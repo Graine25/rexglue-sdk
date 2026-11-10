@@ -341,8 +341,7 @@ void ImGuiHost::Initialize() {
     jp_font_config.OversampleH = jp_font_config.OversampleV = 1;
     jp_font_config.PixelSnapH = true;
     jp_font_config.FontNo = 0;
-    io.Fonts->AddFontFromFileTTF(jp_font_path, 12.0f, &jp_font_config,
-                                 io.Fonts->GetGlyphRangesJapanese());
+    io.Fonts->AddFontFromFileTTF(jp_font_path, 12.0f, &jp_font_config);
   } else {
     REXUI_WARN("Unable to load Japanese font, JP characters will be boxes");
   }
