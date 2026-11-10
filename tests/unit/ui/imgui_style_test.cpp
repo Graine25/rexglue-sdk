@@ -59,11 +59,11 @@ REX_TEST_CASE("ApplyDefaultStyle maps every control role to its slot", "[ui][sty
   controls.plot_histogram = role(15);
   rex::ui::ApplyDefaultStyle(style, custom.palette, custom.metrics);
   const ImGuiCol slots[] = {
-      ImGuiCol_MenuBarBg,    ImGuiCol_Separator,          ImGuiCol_SliderGrab,
-      ImGuiCol_ResizeGrip,   ImGuiCol_ResizeGripHovered,  ImGuiCol_ResizeGripActive,
-      ImGuiCol_Tab,          ImGuiCol_TabHovered,         ImGuiCol_TabActive,
-      ImGuiCol_TabUnfocused, ImGuiCol_TabUnfocusedActive, ImGuiCol_Header,
-      ImGuiCol_PlotLines,    ImGuiCol_PlotLinesHovered,   ImGuiCol_PlotHistogram,
+      ImGuiCol_MenuBarBg,  ImGuiCol_Separator,         ImGuiCol_SliderGrab,
+      ImGuiCol_ResizeGrip, ImGuiCol_ResizeGripHovered, ImGuiCol_ResizeGripActive,
+      ImGuiCol_Tab,        ImGuiCol_TabHovered,        ImGuiCol_TabSelected,
+      ImGuiCol_TabDimmed,  ImGuiCol_TabDimmedSelected, ImGuiCol_Header,
+      ImGuiCol_PlotLines,  ImGuiCol_PlotLinesHovered,  ImGuiCol_PlotHistogram,
   };
   for (rex::i32 i = 0; i < 15; ++i) {
     INFO("slot " << static_cast<rex::i32>(slots[i]));

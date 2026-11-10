@@ -21,3 +21,9 @@
  * @endcode
  */
 #define IMGUI_API REX_API
+
+/**
+ * Removes the ImGui functions and names that newer releases replaced, so code that uses one
+ * fails to compile.
+ */
+#define IMGUI_DISABLE_OBSOLETE_FUNCTIONS

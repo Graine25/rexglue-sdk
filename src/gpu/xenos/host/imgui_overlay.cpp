@@ -92,7 +92,7 @@ void ImGuiOverlay::UpdateTextures(ImDrawData& draw_data) {
 }
 
 void ImGuiOverlay::Render(OverlayDrawContext& context, ImDrawData& draw_data) {
-  if (draw_data.CmdListsCount == 0 || draw_data.DisplaySize.x <= 0.0f ||
+  if (draw_data.CmdLists.Size == 0 || draw_data.DisplaySize.x <= 0.0f ||
       draw_data.DisplaySize.y <= 0.0f) {
     return;
   }

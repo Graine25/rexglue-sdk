@@ -75,7 +75,6 @@ struct ColorFrame {
     list.CmdBuffer.push_back(command);
     data.Valid = true;
     data.CmdLists.push_back(&list);
-    data.CmdListsCount = 1;
     data.TotalVtxCount = list.VtxBuffer.Size;
     data.TotalIdxCount = list.IdxBuffer.Size;
     data.DisplaySize = size;

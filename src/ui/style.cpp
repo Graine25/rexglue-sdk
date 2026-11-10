@@ -55,9 +55,9 @@ void ApplyDefaultStyle(ImGuiStyle& imgui_style, const Palette& palette, const Me
   set(ImGuiCol_ResizeGripActive, controls.resize_grip_active);
   set(ImGuiCol_Tab, controls.tab);
   set(ImGuiCol_TabHovered, controls.tab_hovered);
-  set(ImGuiCol_TabActive, controls.tab_active);
-  set(ImGuiCol_TabUnfocused, controls.tab_unfocused);
-  set(ImGuiCol_TabUnfocusedActive, controls.tab_unfocused_active);
+  set(ImGuiCol_TabSelected, controls.tab_active);
+  set(ImGuiCol_TabDimmed, controls.tab_unfocused);
+  set(ImGuiCol_TabDimmedSelected, controls.tab_unfocused_active);
   set(ImGuiCol_PlotLines, controls.plot_lines);
   set(ImGuiCol_PlotLinesHovered, controls.plot_lines_hovered);
   set(ImGuiCol_PlotHistogram, controls.plot_histogram);
