@@ -9,7 +9,7 @@ A host executable is the native program that a project builds. It links the SDK 
 The `CMakeLists.txt` that `rexglue init` writes for `foobar`, whose entrypoint is `default.xex`, calls the three project functions in this order:
 
 ```cmake
-cmake_minimum_required(VERSION 3.25)
+cmake_minimum_required(VERSION 3.30)
 project(foobar LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 23)

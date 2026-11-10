@@ -1,6 +1,6 @@
 # Checks the arguments rexglue_configure_target refuses. Run with
 # cmake -DREXGLUE_ROOT=<root> -DARGS=<arguments, as a list> -P.
-cmake_minimum_required(VERSION 3.25)
+cmake_minimum_required(VERSION 3.30)
 
 include(${REXGLUE_ROOT}/cmake/rexglue_target.cmake)
 

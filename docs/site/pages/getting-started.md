@@ -6,7 +6,7 @@ The SDK's `rexglue` command line tool has two commands for projects. `rexglue in
 
 ## Install the Tools
 
-Every system needs CMake 3.25 or newer and Ninja. The compiler differs by system:
+Every system needs CMake 3.30 or newer and Ninja. The compiler differs by system:
 
 | System | Compiler | With it |
 |---|---|---|
@@ -30,10 +30,11 @@ Every system needs CMake 3.25 or newer and Ninja. The compiler differs by system
 === "Linux"
 
     1. Install Clang 20 and lld 20, and a GCC for its C++ standard library, libstdc++. The released SDK packages are built against libstdc++ 13, so install `g++-13` and `libstdc++-13-dev` to build projects against a released package. Such a project then uses GCC 13 when a newer GCC is installed next to it. An SDK that you build from source uses the newest GCC on the machine.
-    2. Install the build dependencies. On Ubuntu 24.04 or newer:
+    2. Install CMake 3.30 or newer. Ubuntu 24.04 provides CMake 3.28, so run `pip install cmake` or use the Kitware apt repository.
+    3. Install the build dependencies. On Ubuntu 24.04 or newer:
 
         ```
-        sudo apt install cmake ninja-build libgtk-3-dev libx11-xcb-dev libxss-dev \
+        sudo apt install ninja-build libgtk-3-dev libx11-xcb-dev libxss-dev \
           libwayland-dev libwayland-bin wayland-protocols libxkbcommon-dev libdecor-0-dev \
           libasound2-dev libpulse-dev libpipewire-0.3-dev
         ```
