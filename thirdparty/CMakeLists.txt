@@ -212,6 +212,56 @@ if (APPLE)
 endif ()
 
 #=============================================================================
+# NRI - graphics API abstraction, built as static libraries
+#=============================================================================
+# Direct3D 12 and the Agility SDK keep NRI's Windows defaults. NRI downloads the Vulkan headers and
+# VMA at configure time, and on Windows also the Agility SDK and D3D12MemoryAllocator.
+foreach (_nri_on NRI_STATIC_LIBRARY NRI_ENABLE_IMGUI_EXTENSION NRI_ENABLE_VK_SUPPORT
+                 NRI_ENABLE_NONE_SUPPORT NRI_ENABLE_VALIDATION_SUPPORT
+)
+  set(${_nri_on}
+      ON
+      CACHE BOOL "" FORCE
+  )
+endforeach ()
+# Metal stays off because macOS draws through Vulkan on MoltenVK.
+foreach (
+  _nri_off
+  NRI_ENABLE_D3D11_SUPPORT
+  NRI_ENABLE_WGPU_SUPPORT
+  NRI_ENABLE_METAL_SUPPORT
+  NRI_ENABLE_NVAPI
+  NRI_ENABLE_AMDAGS
+  NRI_ENABLE_NVTX_SUPPORT
+  NRI_ENABLE_NGX_SDK
+  NRI_ENABLE_FFX_SDK
+  NRI_ENABLE_XESS_SDK
+  NRI_ENABLE_NIS_SDK
+)
+  set(${_nri_off}
+      OFF
+      CACHE BOOL "" FORCE
+  )
+endforeach ()
+add_subdirectory(NRI EXCLUDE_FROM_ALL)
+# NRI builds its own sources with -Werror. A warning from a newer compiler must not fail the SDK
+# build.
+foreach (_nri_target NRI NRI_Shared NRI_NONE NRI_VK NRI_D3D12 NRI_Validation)
+  if (TARGET ${_nri_target})
+    target_compile_options(${_nri_target} PRIVATE -Wno-error)
+  endif ()
+endforeach ()
+if (UNIX
+    AND NOT APPLE
+    AND NOT NRI_ENABLE_XLIB_SUPPORT
+    AND NOT NRI_ENABLE_WAYLAND_SUPPORT
+)
+  message(FATAL_ERROR "NRI found neither the X11 nor the Wayland headers. Install libx11-dev or "
+                      "libwayland-dev so that NRI can create a swap chain."
+  )
+endif ()
+
+#=============================================================================
 # SDL3 - Cross-platform media layer
 #=============================================================================
 set(SDL_INSTALL ON)

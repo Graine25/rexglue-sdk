@@ -28,6 +28,7 @@
 *[FFmpeg]: The media library that decodes XMA audio.
 *[ImGui]: Dear ImGui, the immediate mode GUI library that draws the UI overlays.
 *[spdlog]: The logging library behind the SDK log.
+*[NRI]: The NVIDIA Render Interface, a library that abstracts Direct3D 12 and Vulkan.
 *[XInput]: The Windows gamepad API behind rexhid-xinput.
 *[Xenos]: The GPU of the Xbox 360. A Xenos graphics driver emulates it on Direct3D 12 or Vulkan, and the gpu.xenos.* settings apply to both.
 *[XThread]: The kernel thread object of a guest thread.

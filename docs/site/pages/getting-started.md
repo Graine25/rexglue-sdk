@@ -86,6 +86,8 @@ Every system needs CMake 3.30 or newer and Ninja. The compiler differs by system
 
     The `PATH` change lasts for this shell only. Add the folder to your user `PATH` to keep it.
 
+    The first configure needs network access. NRI, the graphics layer, downloads the Vulkan headers and the Vulkan Memory Allocator on every platform. On Windows it also downloads the Direct3D 12 Agility SDK from nuget.org and the D3D12 Memory Allocator.
+
 3. Run `rexglue --help`. It prints the list of commands. If the shell does not find `rexglue`, the `PATH` line did not run in this shell.
 
 See [CMake](reference/cmake.md#presets) for the other presets, and [Android](android.md) to build a project as an Android app.

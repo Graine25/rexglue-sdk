@@ -328,6 +328,17 @@ if (APPLE)
   )
 endif ()
 
+# Install the NRI public headers. A title includes them as <NRI/NRI.h>, and NRI's own relative
+# includes work unchanged under that folder.
+install(
+  DIRECTORY thirdparty/NRI/Include/
+  DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/NRI
+  FILES_MATCHING
+  PATTERN "*.h"
+  PATTERN "NRI.hlsl"
+  PATTERN "NRIAgilitySDK.h" EXCLUDE
+)
+
 if (APPLE)
   get_target_property(_vulkan_loader_path Vulkan::Vulkan IMPORTED_LOCATION)
   get_filename_component(_vulkan_loader_path "${_vulkan_loader_path}" REALPATH)

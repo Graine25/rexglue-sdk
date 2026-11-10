@@ -51,3 +51,7 @@
 [submodule "thirdparty/Vulkan-Headers"]
 	path = thirdparty/Vulkan-Headers
 	url = https://github.com/KhronosGroup/Vulkan-Headers.git
+[submodule "thirdparty/NRI"]
+	path = thirdparty/NRI
+	url = https://github.com/NVIDIA-RTX/NRI.git
+	ignore = untracked
