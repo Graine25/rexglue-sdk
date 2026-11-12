@@ -328,7 +328,7 @@ if (APPLE)
   )
 endif ()
 
-# Install the NRI public headers. A title includes them as <NRI/NRI.h>, and NRI's own relative
+# Install the NRI public headers. A project includes them as <NRI/NRI.h>, and NRI's own relative
 # includes work unchanged under that folder.
 install(
   DIRECTORY thirdparty/NRI/Include/
