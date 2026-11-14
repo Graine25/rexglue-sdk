@@ -86,7 +86,7 @@ Every system needs CMake 3.30 or newer and Ninja. The compiler differs by system
 
     The `PATH` change lasts for this shell only. Add the folder to your user `PATH` to keep it.
 
-    On Windows the first configure needs network access, because NRI, the graphics layer, downloads the Direct3D 12 Agility SDK from nuget.org.
+    On Windows the first configure needs network access, because the SDK downloads the Direct3D 12 Agility SDK from nuget.org and checks it against a pinned checksum. Linux and macOS need no network access to configure, since every other dependency is a submodule.
 
     A program that draws with Vulkan needs a driver and GPU with Vulkan 1.3, and Vulkan 1.4 on macOS, where the install includes MoltenVK. See [Vulkan Requirements](devices/graphics.md#vulkan-requirements).
 

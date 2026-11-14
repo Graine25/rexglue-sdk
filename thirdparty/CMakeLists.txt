@@ -229,6 +229,38 @@ set(FETCHCONTENT_SOURCE_DIR_D3D12MA
     "${CMAKE_CURRENT_SOURCE_DIR}/D3D12MemoryAllocator"
     CACHE PATH "" FORCE
 )
+
+# The one download the SDK allows is the Direct3D 12 Agility SDK, a nuget package that the SDK pins
+# by version and checksum. The version is a retail release, so D3D12SDKVersion is its second number.
+# Only Windows needs it. NRI declares the same package, and the first declaration of a name wins, so
+# NRI uses this copy.
+include(FetchContent)
+set(REXGLUE_AGILITY_SDK_VERSION 1.620.1)
+set(REXGLUE_AGILITY_SDK_URL "https://www.nuget.org/api/v2/package/Microsoft.Direct3D.D3D12")
+set(REXGLUE_AGILITY_SDK_SHA256 a8a494c3e5f687d9be0a465ec8248da70781ab689d888db8806b600422722be6)
+string(REGEX MATCH "^1\\.([0-9]+)\\.([0-9]+)$" _agility_match "${REXGLUE_AGILITY_SDK_VERSION}")
+set(REXGLUE_AGILITY_SDK_MAJOR ${CMAKE_MATCH_1})
+set(REXGLUE_AGILITY_SDK_MINOR ${CMAKE_MATCH_2})
+if (WIN32)
+  fetchcontent_declare(
+    agilitysdk
+    URL "${REXGLUE_AGILITY_SDK_URL}/${REXGLUE_AGILITY_SDK_VERSION}"
+    URL_HASH SHA256=${REXGLUE_AGILITY_SDK_SHA256}
+    DOWNLOAD_EXTRACT_TIMESTAMP ON
+    DOWNLOAD_NO_PROGRESS ON
+    SOURCE_SUBDIR "ignore CMakeLists.txt"
+  )
+  fetchcontent_makeavailable(agilitysdk)
+  set(NRI_AGILITY_SDK_VERSION_MAJOR
+      ${REXGLUE_AGILITY_SDK_MAJOR}
+      CACHE STRING "" FORCE
+  )
+  set(NRI_AGILITY_SDK_VERSION_MINOR
+      ${REXGLUE_AGILITY_SDK_MINOR}
+      CACHE STRING "" FORCE
+  )
+endif ()
+
 foreach (_nri_on NRI_STATIC_LIBRARY NRI_ENABLE_IMGUI_EXTENSION NRI_ENABLE_VK_SUPPORT
                  NRI_ENABLE_NONE_SUPPORT NRI_ENABLE_VALIDATION_SUPPORT
 )
@@ -256,7 +288,15 @@ foreach (
       CACHE BOOL "" FORCE
   )
 endforeach ()
+# NRI downloads nothing but the Agility package above. With the configure disconnected and CMP0170
+# set to NEW, a package that has no source folder fails the configure and names the package, so a
+# new NRI version that adds a download cannot fetch silently. NRI's cmake_minimum_required leaves
+# CMP0170 unset, so the default below applies inside it.
+set(FETCHCONTENT_FULLY_DISCONNECTED ON)
+set(CMAKE_POLICY_DEFAULT_CMP0170 NEW)
 add_subdirectory(NRI EXCLUDE_FROM_ALL)
+unset(CMAKE_POLICY_DEFAULT_CMP0170)
+unset(FETCHCONTENT_FULLY_DISCONNECTED)
 # NRI builds its own sources with -Werror. A warning from a newer compiler must not fail the SDK
 # build.
 foreach (_nri_target NRI NRI_Shared NRI_NONE NRI_VK NRI_D3D12 NRI_Validation)
