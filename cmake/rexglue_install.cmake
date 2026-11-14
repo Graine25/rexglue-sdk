@@ -339,6 +339,15 @@ install(
   PATTERN "NRIAgilitySDK.h" EXCLUDE
 )
 
+# The Agility SDK runtime files and their license. A Windows project copies the runtime
+# files into the D3D12 folder beside its executable, which rexglue_configure_target does.
+set(REXGLUE_AGILITY_INSTALL_DIR ${CMAKE_INSTALL_DATADIR}/rexglue/agility)
+if (WIN32 AND REXGLUE_AGILITY_DIR)
+  install(FILES ${REXGLUE_AGILITY_DIR}/D3D12Core.dll ${REXGLUE_AGILITY_DIR}/d3d12SDKLayers.dll
+                ${REXGLUE_AGILITY_LICENSE} DESTINATION ${REXGLUE_AGILITY_INSTALL_DIR}
+  )
+endif ()
+
 if (APPLE)
   get_target_property(_vulkan_loader_path Vulkan::Vulkan IMPORTED_LOCATION)
   get_filename_component(_vulkan_loader_path "${_vulkan_loader_path}" REALPATH)
@@ -388,6 +397,7 @@ install(
         ${CMAKE_CURRENT_SOURCE_DIR}/cmake/rexglue_stdlib.cmake
         ${CMAKE_CURRENT_SOURCE_DIR}/cmake/rexglue_stage_pdbs.cmake
         ${CMAKE_CURRENT_SOURCE_DIR}/cmake/rexglue_optimus.cpp.in
+        ${CMAKE_CURRENT_SOURCE_DIR}/cmake/rexglue_agility.cpp.in
         ${CMAKE_CURRENT_SOURCE_DIR}/cmake/rexglue_host_alloc_stub.cpp
   DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/rexglue
 )

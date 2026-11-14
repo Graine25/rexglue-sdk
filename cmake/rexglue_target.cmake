@@ -472,7 +472,7 @@ function (_rexglue_check_copy_args unparsed missing no_copy excluded)
   if (unparsed)
     list(GET unparsed 0 rejected)
     message(FATAL_ERROR "rexglue_configure_target: '${rejected}' is not accepted. The keywords "
-                        "are NO_COPY and EXCLUDE <name>..."
+                        "are NO_COPY, NO_AGILITY_SDK and EXCLUDE <name>..."
     )
   endif ()
   if ("EXCLUDE" IN_LIST missing)
@@ -525,7 +525,47 @@ function (_rexglue_stage_runtime_files target_name)
   _rexglue_add_stage_step(${target_name} "${dll_excludes}" ${stage_commands})
 endfunction ()
 
-# rexglue_configure_target(<target> [NO_COPY] [EXCLUDE <name>...]) - Host application
+# Gives a Windows host the Agility SDK: the D3D12SDKVersion and D3D12SDKPath exports, which make the
+# Direct3D 12 runtime load D3D12Core.dll from the D3D12 folder beside the executable, and that
+# folder with D3D12Core.dll, plus d3d12SDKLayers.dll for Debug. It applies when the Direct3D 12
+# driver module exists and is not excluded. With no_copy the exports apply, and the host must
+# put the files in the folder itself.
+function (_rexglue_add_agility target_name no_copy excluded)
+  # The folder beside the executable that holds D3D12Core.dll, and the one the D3D12SDKPath export
+  # names. It is set here so that it is in scope wherever the package was found.
+  set(agility_subdir D3D12)
+  if (NOT WIN32
+      OR NOT REXGLUE_AGILITY_DIR
+      OR "rexgpu-xenos-d3d12" IN_LIST excluded
+  )
+    return()
+  endif ()
+  if (NOT TARGET rexgpu-xenos-d3d12 AND NOT TARGET rex::gpu-xenos-d3d12)
+    return()
+  endif ()
+
+  set(agility_source "${CMAKE_CURRENT_BINARY_DIR}/${target_name}_agility.cpp")
+  configure_file(
+    "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/rexglue_agility.cpp.in" "${agility_source}" @ONLY
+  )
+  target_sources(${target_name} PRIVATE "${agility_source}")
+  if (no_copy)
+    return()
+  endif ()
+
+  set(agility_dir "$<TARGET_FILE_DIR:${target_name}>/${agility_subdir}")
+  add_custom_command(
+    TARGET ${target_name}
+    POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${agility_dir}"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${REXGLUE_AGILITY_DIR}/D3D12Core.dll"
+            "$<$<CONFIG:Debug>:${REXGLUE_AGILITY_DIR}/d3d12SDKLayers.dll>" "${agility_dir}"
+    COMMENT "Copying the Agility SDK for ${target_name}"
+    COMMAND_EXPAND_LISTS VERBATIM
+  )
+endfunction ()
+
+# rexglue_configure_target(<target> [NO_COPY] [NO_AGILITY_SDK] [EXCLUDE <name>...]) - Host app
 # It adds
 #   - Build-config define for the version stamp
 #   - $ORIGIN RPATH on UNIX so the host finds librexkernel.so next to itself, and in the install
@@ -535,8 +575,12 @@ endfunction ()
 #     DLL modules colocate with the host (see rexglue_configure_module_target),
 #     so this single copy handles them transitively.
 # Keywords:
-#   NO_COPY           Copies nothing. The RPATH, the defines, the allocator and the optimus source
-#                     still apply.
+#   NO_COPY           Copies nothing. The RPATH, the defines, the allocator, the optimus source
+#                     and the Agility SDK exports apply. On Windows the host then puts
+#                     D3D12Core.dll in its D3D12 folder itself.
+#   NO_AGILITY_SDK    Leaves out the Agility SDK exports and the D3D12 folder, for a host that
+#                     manages the Agility SDK itself. The host then uses the system runtime of
+#                     Direct3D 12 unless it exports D3D12SDKVersion and D3D12SDKPath on its own.
 #   EXCLUDE <name>... Skips the named items. A name is a provider module target (rexfilesystem,
 #                     rexapu, rexhid, rexui, rexgpu, rexxam, rexxbdm, rexgpu-xenos-null,
 #                     rexgpu-xenos-vulkan, rexgpu-xenos-d3d12, rexapu-sdl3, rexhid-sdl3,
@@ -544,7 +588,7 @@ endfunction ()
 #                     rexkernel, rexapp, TracyClient) or SDL3. A name of another platform is
 #                     accepted and ignored. NO_COPY with EXCLUDE is an error.
 function (rexglue_configure_target target_name)
-  cmake_parse_arguments(PARSE_ARGV 1 ARG "NO_COPY" "" "EXCLUDE")
+  cmake_parse_arguments(PARSE_ARGV 1 ARG "NO_COPY;NO_AGILITY_SDK" "" "EXCLUDE")
   rexglue_check_stdlib()
   _rexglue_check_copy_args(
     "${ARG_UNPARSED_ARGUMENTS}" "${ARG_KEYWORDS_MISSING_VALUES}" "${ARG_NO_COPY}" "${ARG_EXCLUDE}"
@@ -570,6 +614,10 @@ function (rexglue_configure_target target_name)
       "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/rexglue_optimus.cpp.in" "${optimus_source}" COPYONLY
     )
     target_sources(${target_name} PRIVATE "${optimus_source}")
+  endif ()
+
+  if (NOT ARG_NO_AGILITY_SDK)
+    _rexglue_add_agility(${target_name} "${ARG_NO_COPY}" "${ARG_EXCLUDE}")
   endif ()
 
   if (NOT ARG_NO_COPY)

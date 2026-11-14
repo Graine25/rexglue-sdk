@@ -24,6 +24,18 @@ In a program that requires `xenos`, startup fails when the selection finds no dr
 
 `gpu.d3d12.adapter` and `gpu.vulkan.device` choose the host GPU by its index when the machine has more than one. The default of both, -1, lets the driver choose. `gpu.d3d12.adapter = -2` selects WARP, the software adapter of Direct3D. Both are read once, when the driver starts.
 
+### Direct3D 12 and the Agility SDK
+
+On Windows the Direct3D 12 driver runs on the Agility SDK 1.620.1 that the SDK pins, and not on the Direct3D 12 runtime of the system, so the driver behaves the same on every machine with Windows 10 version 1909 or newer. The Direct3D 12 runtime loads the Agility SDK when the executable exports two symbols, `D3D12SDKVersion` and `D3D12SDKPath`. The path names the folder that holds `D3D12Core.dll`.
+
+`rexglue_configure_target` does both for a project. It adds a generated source to the executable with the two exports, and after each build it copies `D3D12Core.dll` into a `D3D12` folder beside the executable, with `d3d12SDKLayers.dll`, the debug layer, only in Debug builds. The files come from the install, in `share/rexglue/agility`, together with the license text of the package. Do not distribute the debug layer.
+
+A project that does not call `rexglue_configure_target` must do the same itself by exporting `D3D12SDKVersion` as the number `620` and `D3D12SDKPath` as `".\\D3D12\\"` from the executable, and copying `D3D12Core.dll` from `share/rexglue/agility` into that folder. A project that calls it with `NO_COPY` gets the exports and must do the copy. A project that calls it with `NO_AGILITY_SDK` gets neither and uses the system runtime of Direct3D 12 unless it provides its own Agility SDK. A project that exports `D3D12SDKVersion` and `D3D12SDKPath` itself fails to link with a duplicate symbol, so it passes `NO_AGILITY_SDK` or removes its own exports.
+
+A project that packages or installs its executable includes the `D3D12` folder with `D3D12Core.dll` beside it. It never includes `d3d12SDKLayers.dll`.
+
+When the Direct3D 12 device exists, the driver writes one debug line to the log. It names the version the executable asks for and reports whether `D3D12Core.dll` was loaded from the application folder or from the system.
+
 ### Vulkan Requirements
 
 The Vulkan driver needs Vulkan 1.3. On macOS it needs Vulkan 1.4, which the MoltenVK that the install includes provides. The loader and every device must report at least that version, and the floor is not a setting.

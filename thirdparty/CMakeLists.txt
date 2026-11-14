@@ -241,6 +241,15 @@ set(REXGLUE_AGILITY_SDK_SHA256 a8a494c3e5f687d9be0a465ec8248da70781ab689d888db88
 string(REGEX MATCH "^1\\.([0-9]+)\\.([0-9]+)$" _agility_match "${REXGLUE_AGILITY_SDK_VERSION}")
 set(REXGLUE_AGILITY_SDK_MAJOR ${CMAKE_MATCH_1})
 set(REXGLUE_AGILITY_SDK_MINOR ${CMAKE_MATCH_2})
+# The install and the projects of an add_subdirectory build read these.
+set(REXGLUE_AGILITY_SDK_VERSION
+    ${REXGLUE_AGILITY_SDK_VERSION}
+    CACHE STRING "" FORCE
+)
+set(REXGLUE_AGILITY_SDK_MAJOR
+    ${REXGLUE_AGILITY_SDK_MAJOR}
+    CACHE STRING "" FORCE
+)
 if (WIN32)
   fetchcontent_declare(
     agilitysdk
@@ -251,6 +260,19 @@ if (WIN32)
     SOURCE_SUBDIR "ignore CMakeLists.txt"
   )
   fetchcontent_makeavailable(agilitysdk)
+  if (IS_ARM64)
+    set(_agility_arch arm64)
+  else ()
+    set(_agility_arch x64)
+  endif ()
+  set(REXGLUE_AGILITY_DIR
+      "${agilitysdk_SOURCE_DIR}/build/native/bin/${_agility_arch}"
+      CACHE STRING "" FORCE
+  )
+  set(REXGLUE_AGILITY_LICENSE
+      "${agilitysdk_SOURCE_DIR}/LICENSE.txt"
+      CACHE STRING "" FORCE
+  )
   set(NRI_AGILITY_SDK_VERSION_MAJOR
       ${REXGLUE_AGILITY_SDK_MAJOR}
       CACHE STRING "" FORCE

@@ -120,10 +120,10 @@ Applies the SDK settings, the include paths and the codegen dependency to a libr
 ### `rexglue_setup_target`
 
 ```
-rexglue_setup_target(<target> [NO_COPY] [EXCLUDE <name>...])
+rexglue_setup_target(<target> [NO_COPY] [NO_AGILITY_SDK] [EXCLUDE <name>...])
 ```
 
-Makes an executable the host executable of the project. It adds the generated sources of the entrypoint to the target, links `rex::sdk`, and calls [`rexglue_configure_target`](#rexglue_configure_target) with the `NO_COPY` and `EXCLUDE` arguments. Call [`rexglue_project`](#rexglue_project) first.
+Makes an executable the host executable of the project. It adds the generated sources of the entrypoint to the target, links `rex::sdk`, and calls [`rexglue_configure_target`](#rexglue_configure_target) with the `NO_COPY`, `NO_AGILITY_SDK` and `EXCLUDE` arguments. Call [`rexglue_project`](#rexglue_project) first.
 
 ```mermaid
 flowchart TD
@@ -147,7 +147,7 @@ flowchart TD
 ### `rexglue_configure_target`
 
 ```
-rexglue_configure_target(<target> [NO_COPY] [EXCLUDE <name>...])
+rexglue_configure_target(<target> [NO_COPY] [NO_AGILITY_SDK] [EXCLUDE <name>...])
 ```
 
 Makes an executable a host executable. It applies the compile settings, links the host allocator, and after each build copies the runtime files next to the executable. The runtime files are the SDK libraries, SDK modules and third party libraries that the program loads, listed under [Runtime Files](#runtime-files).
@@ -155,7 +155,8 @@ Makes an executable a host executable. It applies the compile settings, links th
 | Argument | Meaning |
 |---|---|
 | `<target>` | The host executable target. |
-| `NO_COPY` | Copies no runtime files. Cannot be combined with `EXCLUDE`. |
+| `NO_COPY` | Copies no runtime files. Cannot be combined with `EXCLUDE`. On Windows the Agility SDK exports apply, so the executable must put the [Agility SDK files](../devices/graphics.md#direct3d-12-and-the-agility-sdk) in its `D3D12` folder itself. |
+| `NO_AGILITY_SDK` | Windows only. Leaves out the Agility SDK exports and the `D3D12` folder, for an executable that manages the Agility SDK itself. |
 | `EXCLUDE` | Leaves the listed [runtime files](#runtime-files) out of the copy. A name is an SDK module or driver module target such as `rexhid-xinput`, a linked SDK library such as `rexbase`, or `SDL3`. |
 
 For example, a project that uses neither XInput nor the null graphics driver leaves both out of its output folder:
@@ -169,6 +170,7 @@ Exclude a driver module only when no setting of the program selects it.
 - Defines `REXGLUE_BUILD_CONFIG` as the build configuration.
 - On Linux and macOS, the run path is the executable folder and the install library folder.
 - On Windows, exports the symbols that select the discrete GPU on hybrid graphics systems.
+- On Windows, when the Direct3D 12 driver module exists and `EXCLUDE` does not name `rexgpu-xenos-d3d12`, adds the Agility SDK exports and copies the Agility SDK files. See [Direct3D 12 and the Agility SDK](../devices/graphics.md#direct3d-12-and-the-agility-sdk).
 - Any other argument is a configure error.
 
 #### Runtime Files
@@ -180,6 +182,7 @@ Exclude a driver module only when no setting of the program selects it.
 | Driver modules | `rexgpu-xenos-null`, `rexgpu-xenos-vulkan`, `rexapu-sdl3`, `rexhid-sdl3`, `rexui-sdl3`, and on Windows `rexgpu-xenos-d3d12` and `rexhid-xinput` |
 | Third party libraries | SDL3, under its soname on Linux and macOS, such as `libSDL3.so.0`. On macOS, the Vulkan loader and MoltenVK with its ICD file, in a `vulkan` folder. |
 | Windows only | The DLLs of the linked shared libraries and their PDB files |
+| Windows only | `D3D12Core.dll` in a `D3D12` folder beside the executable, and `d3d12SDKLayers.dll` there in Debug builds |
 
 See [Binaries and Modules](../appendix/binaries-and-modules.md) for what each library and module does.
 
