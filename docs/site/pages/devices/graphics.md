@@ -24,6 +24,14 @@ In a program that requires `xenos`, startup fails when the selection finds no dr
 
 `gpu.d3d12.adapter` and `gpu.vulkan.device` choose the host GPU by its index when the machine has more than one. The default of both, -1, lets the driver choose. `gpu.d3d12.adapter = -2` selects WARP, the software adapter of Direct3D. Both are read once, when the driver starts.
 
+### Vulkan Requirements
+
+The Vulkan driver needs Vulkan 1.3. On macOS it needs Vulkan 1.4, which the MoltenVK that the install includes provides. The loader and every device must report at least that version, and the floor is not a setting.
+
+A device below the floor is not used. The log has one warning line for it that names the device, the version it reports and the lowest version used. When no device qualifies, the failure lists every device the driver saw with the reason for each, such as the version or a missing feature.
+
+Every device needs the features `independentBlend`, `fragmentStoresAndAtomics` and `vertexPipelineStoresAndAtomics`. Two more depend on settings, `geometryShader` while `gpu.vulkan.require_geometry_shader` is on, and `fillModeNonSolid` while `gpu.vulkan.require_fill_mode_non_solid` is on. Both settings are off by default on macOS.
+
 ## Picture and Frame Rate
 
 These settings change the picture and the frame rate. See [gpu](../reference/cvars.md#gpu) and [gpu.xenos](../reference/cvars.md#gpuxenos) in the Settings Reference for the type, default and range of each.

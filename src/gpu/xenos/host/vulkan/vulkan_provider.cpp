@@ -10,6 +10,8 @@
  */
 
 #include <algorithm>
+#include <format>
+#include <string>
 #include <vector>
 
 #include <rex/logging/log_category.h>
@@ -56,10 +58,29 @@ std::unique_ptr<VulkanProvider> VulkanProvider::Create(const bool with_gpu_emula
                std::string_view{physical_device_properties.deviceName});
   }
 
+  // Why each device is not used, for the message when none is.
+  std::vector<std::string> rejections;
+  const auto device_name = [&](const VkPhysicalDevice physical_device) {
+    VkPhysicalDeviceProperties physical_device_properties;
+    ifn.vkGetPhysicalDeviceProperties(physical_device, &physical_device_properties);
+    return std::string(physical_device_properties.deviceName);
+  };
+  const auto try_device = [&](const VkPhysicalDevice physical_device) {
+    std::string reason;
+    auto device =
+        VulkanDevice::CreateIfSupported(provider->vulkan_instance_.get(), physical_device,
+                                        with_gpu_emulation, with_presentation, settings, &reason);
+    if (!device) {
+      rejections.push_back(std::format(
+          "{}: {}", device_name(physical_device),
+          reason.empty() ? std::string("creating the logical device failed, see the log")
+                         : reason));
+    }
+    return device;
+  };
+
   if (device_index >= 0 && static_cast<u32>(device_index) < physical_devices.size()) {
-    provider->vulkan_device_ = VulkanDevice::CreateIfSupported(
-        provider->vulkan_instance_.get(), physical_devices[static_cast<size_t>(device_index)],
-        with_gpu_emulation, with_presentation, settings);
+    provider->vulkan_device_ = try_device(physical_devices[static_cast<size_t>(device_index)]);
   }
 
   if (!provider->vulkan_device_) {
@@ -110,19 +131,21 @@ std::unique_ptr<VulkanProvider> VulkanProvider::Create(const bool with_gpu_emula
       }
     }
 
+    // A device that was tried by index and rejected is tried again below, and listed once.
+    rejections.clear();
     for (const VkPhysicalDevice physical_device : physical_devices_ordered) {
-      provider->vulkan_device_ =
-          VulkanDevice::CreateIfSupported(provider->vulkan_instance_.get(), physical_device,
-                                          with_gpu_emulation, with_presentation, settings);
+      provider->vulkan_device_ = try_device(physical_device);
       if (provider->vulkan_device_) {
         break;
       }
     }
 
     if (!provider->vulkan_device_) {
-      REXUI_WARN(
-          "Couldn't choose a compatible Vulkan physical device or initialize a "
-          "Vulkan logical device");
+      std::string listing;
+      for (const std::string& rejection : rejections) {
+        listing += std::format("\n  {}", rejection);
+      }
+      REXUI_WARN("No Vulkan physical device is usable, {} seen:{}", rejections.size(), listing);
       return nullptr;
     }
   }

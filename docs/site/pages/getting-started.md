@@ -88,6 +88,10 @@ Every system needs CMake 3.30 or newer and Ninja. The compiler differs by system
 
     On Windows the first configure needs network access, because NRI, the graphics layer, downloads the Direct3D 12 Agility SDK from nuget.org and the D3D12 Memory Allocator.
 
+    A program that draws with Vulkan needs a driver and GPU with Vulkan 1.3, and Vulkan 1.4 on macOS, where the install includes MoltenVK. See [Vulkan Requirements](devices/graphics.md#vulkan-requirements).
+
+    `rexglue shadergen build` runs `dxc`, and so do the unit tests that compile shaders. The SDK includes no `dxc`. Install the Vulkan SDK, which has one and sets `VULKAN_SDK`, or put a `dxc` on `PATH`, or name its folder with `--dxc-directory` or `dxc_directory` in the manifest. Without one the command and those tests fail, and the error lists the places searched. See [`shadergen build`](reference/cli.md#shadergen-build).
+
 3. Run `rexglue --help`. It prints the list of commands. If the shell does not find `rexglue`, the `PATH` line did not run in this shell.
 
 See [CMake](reference/cmake.md#presets) for the other presets, and [Android](android.md) to build a project as an Android app.

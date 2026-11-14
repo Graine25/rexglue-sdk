@@ -15,10 +15,12 @@
 #include <bit>
 #include <memory>
 #include <mutex>
+#include <string>
 #include <vector>
 
 #include "gpu/xenos/host/vulkan/vulkan_instance.h"
 #include "gpu/xenos/host/vulkan/vulkan_settings.h"
+#include <rex/platform.h>
 #include <rex/types.h>
 #include <rex/utility.h>
 
@@ -39,19 +41,31 @@ class VulkanDevice : public rex::NonCopyable {
    * @param with_gpu_emulation True to require and enable the GPU emulation features.
    * @param with_swapchain True to require swapchain and presentation support.
    * @param settings The gpu.vulkan settings.
+   * @param rejection Receives the reason when the device is not used, or null to not collect it.
    * @return The device, or null when unsupported or creation fails.
    */
   static std::unique_ptr<VulkanDevice> CreateIfSupported(const VulkanInstance* vulkan_instance,
                                                          VkPhysicalDevice physical_device,
                                                          bool with_gpu_emulation,
                                                          bool with_swapchain,
-                                                         const VulkanSettings& settings);
+                                                         const VulkanSettings& settings,
+                                                         std::string* rejection = nullptr);
 
   ~VulkanDevice();
 
   const VulkanInstance* GetVulkanInstance() const { return vulkan_instance_; }
 
   VkPhysicalDevice GetPhysicalDevice() const { return physical_device_; }
+
+  /**
+   * Lowest Vulkan version the emulation runs on, for the instance and for every device. The patch
+   * is ignored. macOS needs 1.4, which the MoltenVK in the install provides.
+   */
+#if REX_PLATFORM_MAC
+  static constexpr u32 kRequiredAPIVersion = VK_MAKE_API_VERSION(0, 1, 4, 0);
+#else
+  static constexpr u32 kRequiredAPIVersion = VK_MAKE_API_VERSION(0, 1, 3, 0);
+#endif
 
   /** Highest Vulkan version used, for VkApplicationInfo apiVersion. The patch is ignored. */
   static constexpr u32 kHighestUsedAPIVersion = VK_MAKE_API_VERSION(0, 1, 3, 0);

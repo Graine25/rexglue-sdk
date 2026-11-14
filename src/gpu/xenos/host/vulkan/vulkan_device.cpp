@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <format>
 #include <string>
 #include <vector>
 
@@ -24,9 +25,6 @@
 #include "gpu/xenos/host/vulkan/vulkan_device_request.h"
 #include "gpu/xenos/host/vulkan/vulkan_objects.h"
 #include "gpu/xenos/host/vulkan/vulkan_to_string.h"
-#ifdef REXGLUE_ENABLE_PERF_COUNTERS
-#include <format>
-#endif
 
 namespace rex {
 namespace gpu {
@@ -73,7 +71,8 @@ struct VulkanFeatures {
 
 std::unique_ptr<VulkanDevice> VulkanDevice::CreateIfSupported(
     const VulkanInstance* const vulkan_instance, const VkPhysicalDevice physical_device,
-    const bool with_gpu_emulation, const bool with_swapchain, const VulkanSettings& settings) {
+    const bool with_gpu_emulation, const bool with_swapchain, const VulkanSettings& settings,
+    std::string* const rejection) {
   REX_ASSERT(vulkan_instance != nullptr);
   REX_ASSERT(physical_device != nullptr);
 
@@ -82,7 +81,24 @@ std::unique_ptr<VulkanDevice> VulkanDevice::CreateIfSupported(
   VkPhysicalDeviceProperties properties = {};
   ifn.vkGetPhysicalDeviceProperties(physical_device, &properties);
 
+  // One warning line for the device, and the same reason for the caller to list.
+  const auto reject = [&](const std::string& reason) -> std::unique_ptr<VulkanDevice> {
+    REXUI_WARN("Vulkan device '{}' is not used, it {}", std::string_view{properties.deviceName},
+               reason);
+    if (rejection) {
+      *rejection = reason;
+    }
+    return nullptr;
+  };
+
   const u32 unclamped_api_version = properties.apiVersion;
+  if (VK_MAKE_API_VERSION(0, VK_API_VERSION_MAJOR(unclamped_api_version),
+                          VK_API_VERSION_MINOR(unclamped_api_version), 0) < kRequiredAPIVersion) {
+    return reject(std::format(
+        "reports Vulkan {}.{}, and the lowest version used is {}.{}",
+        VK_API_VERSION_MAJOR(unclamped_api_version), VK_API_VERSION_MINOR(unclamped_api_version),
+        VK_API_VERSION_MAJOR(kRequiredAPIVersion), VK_API_VERSION_MINOR(kRequiredAPIVersion)));
+  }
   properties.apiVersion =
       ResolveDeviceApiVersion(vulkan_instance->GetAPIVersion(), unclamped_api_version);
 
@@ -91,39 +107,24 @@ std::unique_ptr<VulkanDevice> VulkanDevice::CreateIfSupported(
 
   if (with_gpu_emulation) {
     if (!supported_features.independentBlend) {
-      REXUI_WARN(
-          "Vulkan device '{}' doesn't support the independentBlend feature "
-          "required for GPU emulation",
-          std::string_view{properties.deviceName});
-      return nullptr;
+      return reject("doesn't support the independentBlend feature required for GPU emulation");
     }
     if (!supported_features.fragmentStoresAndAtomics) {
-      REXUI_WARN(
-          "Vulkan device '{}' doesn't support fragmentStoresAndAtomics, which "
-          "is required for Vulkan GPU emulation parity",
-          std::string_view{properties.deviceName});
-      return nullptr;
+      return reject(
+          "doesn't support fragmentStoresAndAtomics, which is required for Vulkan GPU emulation "
+          "parity");
     }
     if (!supported_features.vertexPipelineStoresAndAtomics) {
-      REXUI_WARN(
-          "Vulkan device '{}' doesn't support vertexPipelineStoresAndAtomics, which "
-          "is required for Vulkan GPU emulation parity",
-          std::string_view{properties.deviceName});
-      return nullptr;
+      return reject(
+          "doesn't support vertexPipelineStoresAndAtomics, which is required for Vulkan GPU "
+          "emulation parity");
     }
     if (settings.require_geometry_shader.Get() && !supported_features.geometryShader) {
-      REXUI_WARN(
-          "Vulkan device '{}' doesn't support geometryShader, but "
-          "vulkan.require_geometry_shader=true",
-          std::string_view{properties.deviceName});
-      return nullptr;
+      return reject("doesn't support geometryShader, but vulkan.require_geometry_shader=true");
     }
     if (settings.require_fill_mode_non_solid.Get() && !supported_features.fillModeNonSolid) {
-      REXUI_WARN(
-          "Vulkan device '{}' doesn't support fillModeNonSolid, but "
-          "vulkan.require_fill_mode_non_solid=true",
-          std::string_view{properties.deviceName});
-      return nullptr;
+      return reject(
+          "doesn't support fillModeNonSolid, but vulkan.require_fill_mode_non_solid=true");
     }
   }
 
@@ -141,18 +142,14 @@ std::unique_ptr<VulkanDevice> VulkanDevice::CreateIfSupported(
         physical_device, nullptr, &supported_extension_count, nullptr);
     if (get_supported_extension_count_result != VK_SUCCESS &&
         get_supported_extension_count_result != VK_INCOMPLETE) {
-      REXUI_WARN("Failed to get the Vulkan device '{}' extension count",
-                 std::string_view{properties.deviceName});
-      return nullptr;
+      return reject("failed to report its extension count");
     }
     if (supported_extension_count) {
       supported_extensions.resize(supported_extension_count);
       if (ifn.vkEnumerateDeviceExtensionProperties(physical_device, nullptr,
                                                    &supported_extension_count,
                                                    supported_extensions.data()) != VK_SUCCESS) {
-        REXUI_WARN("Failed to get the Vulkan device '{}' extensions",
-                   std::string_view{properties.deviceName});
-        return nullptr;
+        return reject("failed to report its extensions");
       }
       REX_ASSERT(supported_extension_count == supported_extensions.size());
     }
@@ -175,9 +172,7 @@ std::unique_ptr<VulkanDevice> VulkanDevice::CreateIfSupported(
   }
 
   if (with_swapchain && !device->extensions_.ext_KHR_swapchain) {
-    REXUI_WARN("Vulkan device '{}' doesn't support swapchains",
-               std::string_view{properties.deviceName});
-    return nullptr;
+    return reject("doesn't support swapchains");
   }
 
   auto device_create_info =
@@ -359,19 +354,11 @@ std::unique_ptr<VulkanDevice> VulkanDevice::CreateIfSupported(
   }
 
   if (first_queue_family_graphics_compute == UINT32_MAX) {
-    REXUI_WARN(
-        "Vulkan device '{}' doesn't provide a graphics and compute queue "
-        "family",
-        std::string_view{properties.deviceName});
-    return nullptr;
+    return reject("doesn't provide a graphics and compute queue family");
   }
 
   if (with_swapchain && !has_presentation_queue_family) {
-    REXUI_WARN(
-        "Vulkan device '{}' doesn't provide a queue family that supports "
-        "presentation",
-        std::string_view{properties.deviceName});
-    return nullptr;
+    return reject("doesn't provide a queue family that supports presentation");
   }
 
   if (first_queue_family_sparse_binding == UINT32_MAX) {

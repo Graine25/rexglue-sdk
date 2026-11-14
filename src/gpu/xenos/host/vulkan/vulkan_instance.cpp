@@ -110,6 +110,17 @@ std::unique_ptr<VulkanInstance> VulkanInstance::Create(const bool with_surface,
     ifn.vkEnumerateInstanceVersion(&vulkan_instance->api_version_);
   }
 
+  const u32 instance_version = vulkan_instance->api_version_;
+  if (VK_MAKE_API_VERSION(0, VK_API_VERSION_MAJOR(instance_version),
+                          VK_API_VERSION_MINOR(instance_version),
+                          0) < VulkanDevice::kRequiredAPIVersion) {
+    REXUI_FAIL(nullptr,
+               "The Vulkan loader reports version {}.{}, and the lowest version used is {}.{}",
+               VK_API_VERSION_MAJOR(instance_version), VK_API_VERSION_MINOR(instance_version),
+               VK_API_VERSION_MAJOR(VulkanDevice::kRequiredAPIVersion),
+               VK_API_VERSION_MINOR(VulkanDevice::kRequiredAPIVersion));
+  }
+
   // Name pointers from requested_extensions are used in the enabled extensions vector.
   std::unordered_map<std::string, bool*> requested_extensions;
   if (vulkan_instance->api_version_ >= VK_MAKE_API_VERSION(0, 1, 1, 0)) {
