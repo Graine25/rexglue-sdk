@@ -32,6 +32,8 @@ A device below the floor is not used. The log has one warning line for it that n
 
 Every device needs the features `independentBlend`, `fragmentStoresAndAtomics` and `vertexPipelineStoresAndAtomics`. Two more depend on settings, `geometryShader` while `gpu.vulkan.require_geometry_shader` is on, and `fillModeNonSolid` while `gpu.vulkan.require_fill_mode_non_solid` is on. Both settings are off by default on macOS.
 
+When the device is created the driver writes one info block to the log. It names the API version of the instance and of the device, the lowest version used, the driver name and version, and whether each optional extension and feature is on or off, namely geometry shaders, non solid fill, dynamic rendering, maintenance4, fragment shader interlock, shader stencil export, custom border colors, the robustness2 null descriptor, `nonSeamlessCubeMap`, image format lists, memory budget, demotion to helper invocations, float controls, YCbCr conversion, SPIR-V 1.4, sampler mirror clamp and the portability subset. The block states when the device lacks `VK_KHR_get_physical_device_properties2`, which leaves every extension and feature structure unqueried.
+
 ## Picture and Frame Rate
 
 These settings change the picture and the frame rate. See [gpu](../reference/cvars.md#gpu) and [gpu.xenos](../reference/cvars.md#gpuxenos) in the Settings Reference for the type, default and range of each.

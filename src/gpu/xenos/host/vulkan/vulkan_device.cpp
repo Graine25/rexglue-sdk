@@ -13,6 +13,7 @@
 #include <cstring>
 #include <format>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <rex/assert.h>
@@ -424,13 +425,6 @@ std::unique_ptr<VulkanDevice> VulkanDevice::CreateIfSupported(
   rex::string::CopyTruncating(device->properties_.deviceName, properties.deviceName,
                               sizeof(device->properties_.deviceName));
 
-  REXUI_INFO(
-      "Vulkan device '{}': API {}.{}.{} ({}.{} used), vendor 0x{:04X}, device 0x{:04X}, "
-      "driver version 0x{:X}",
-      std::string_view{properties.deviceName}, VK_VERSION_MAJOR(unclamped_api_version),
-      VK_VERSION_MINOR(unclamped_api_version), VK_VERSION_PATCH(unclamped_api_version),
-      VK_VERSION_MAJOR(properties.apiVersion), VK_VERSION_MINOR(properties.apiVersion),
-      properties.vendorID, properties.deviceID, properties.driverVersion);
   for (const std::string& missing_extension : request.missing_extensions) {
     REXUI_INFO("Vulkan device '{}' lacks extension {}", std::string_view{properties.deviceName},
                missing_extension);
@@ -801,6 +795,53 @@ std::unique_ptr<VulkanDevice> VulkanDevice::CreateIfSupported(
   PublishDeviceRunInfo(device->properties_, unclamped_api_version,
                        creation.ext_1_2_KHR_driver_properties);
 #endif
+
+  // One block for what the device and the driver provide, so a missing feature shows in the log.
+  const auto version_text = [](const u32 version) {
+    return std::format("{}.{}.{}", VK_API_VERSION_MAJOR(version), VK_API_VERSION_MINOR(version),
+                       VK_API_VERSION_PATCH(version));
+  };
+  const VulkanDevice::Properties& provided = device->properties_;
+  const VulkanDevice::Extensions& extensions = device->extensions_;
+  std::string block = std::format(
+      "Vulkan device '{}'\n  instance API {}, device API {} (used {}), lowest version used {}.{}\n"
+      "  driver {} (version 0x{:X}), vendor 0x{:04X}, device 0x{:04X}",
+      std::string_view{properties.deviceName}, version_text(vulkan_instance->GetAPIVersion()),
+      version_text(unclamped_api_version), version_text(properties.apiVersion),
+      VK_API_VERSION_MAJOR(kRequiredAPIVersion), VK_API_VERSION_MINOR(kRequiredAPIVersion),
+      creation.ext_1_2_KHR_driver_properties
+          ? std::string_view{properties_1_2_khr_driver_properties.driverName}
+          : std::string_view{"unknown, no driver properties"},
+      properties.driverVersion, properties.vendorID, properties.deviceID);
+  if (!get_physical_device_properties2_supported) {
+    block +=
+        "\n  get_physical_device_properties2 is missing, so no extension or feature structure was "
+        "queried";
+  }
+  const std::pair<const char*, bool> optional_features[] = {
+      {"geometryShader", provided.geometryShader},
+      {"fillModeNonSolid", provided.fillModeNonSolid},
+      {"dynamic rendering", provided.dynamicRendering},
+      {"maintenance4", extensions.ext_1_3_KHR_maintenance4},
+      {"fragment shader sample interlock", provided.fragmentShaderSampleInterlock},
+      {"fragment shader pixel interlock", provided.fragmentShaderPixelInterlock},
+      {"shader stencil export", extensions.ext_EXT_shader_stencil_export},
+      {"custom border color", provided.customBorderColors},
+      {"robustness2 null descriptor", provided.nullDescriptor},
+      {"image format list", extensions.ext_1_2_KHR_image_format_list},
+      {"memory budget", extensions.ext_EXT_memory_budget},
+      {"shader demote to helper invocation", provided.shaderDemoteToHelperInvocation},
+      {"shader float controls", creation.ext_1_2_KHR_shader_float_controls},
+      {"sampler YCbCr conversion", extensions.ext_1_1_KHR_sampler_ycbcr_conversion},
+      {"SPIR-V 1.4", extensions.ext_1_2_KHR_spirv_1_4},
+      {"sampler mirror clamp to edge", provided.samplerMirrorClampToEdge},
+      {"portability subset", creation.ext_KHR_portability_subset},
+  };
+  for (const auto& [name, enabled] : optional_features) {
+    block += std::format("\n  {}: {}", name, enabled ? "on" : "off");
+  }
+  REXUI_INFO("{}", block);
+
   return device;
 }
 
