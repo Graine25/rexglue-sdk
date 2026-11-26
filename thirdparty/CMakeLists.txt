@@ -214,8 +214,17 @@ endif ()
 #=============================================================================
 # NRI - graphics API abstraction, built as static libraries
 #=============================================================================
-# Direct3D 12 and the Agility SDK keep NRI's Windows defaults. NRI downloads the Vulkan headers and
-# VMA at configure time, and on Windows also the Agility SDK and D3D12MemoryAllocator.
+# Direct3D 12 and the Agility SDK keep NRI's Windows defaults. NRI takes the Vulkan headers and VMA
+# from the submodules above, and on Windows downloads the Agility SDK and D3D12MemoryAllocator at
+# configure time.
+set(FETCHCONTENT_SOURCE_DIR_VULKAN_HEADERS
+    "${CMAKE_CURRENT_SOURCE_DIR}/Vulkan-Headers"
+    CACHE PATH "" FORCE
+)
+set(FETCHCONTENT_SOURCE_DIR_VMA
+    "${CMAKE_CURRENT_SOURCE_DIR}/VulkanMemoryAllocator"
+    CACHE PATH "" FORCE
+)
 foreach (_nri_on NRI_STATIC_LIBRARY NRI_ENABLE_IMGUI_EXTENSION NRI_ENABLE_VK_SUPPORT
                  NRI_ENABLE_NONE_SUPPORT NRI_ENABLE_VALIDATION_SUPPORT
 )
