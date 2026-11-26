@@ -289,11 +289,16 @@ endif ()
 install(FILES thirdparty/inja/LICENSE DESTINATION ${_licenses}/inja)
 install(FILES thirdparty/excrypt/LICENSE DESTINATION ${_licenses}/excrypt)
 install(FILES thirdparty/spdlog/LICENSE DESTINATION ${_licenses}/spdlog)
+install(FILES thirdparty/NRI/LICENSE.txt DESTINATION ${_licenses}/NRI)
 install(FILES thirdparty/VulkanMemoryAllocator/LICENSE.txt
         DESTINATION ${_licenses}/VulkanMemoryAllocator
 )
 install(FILES thirdparty/Vulkan-Headers/LICENSE.md thirdparty/Vulkan-Headers/LICENSES/Apache-2.0.txt
               thirdparty/Vulkan-Headers/LICENSES/MIT.txt DESTINATION ${_licenses}/Vulkan-Headers
+)
+install(FILES thirdparty/D3D12MemoryAllocator/LICENSE.txt
+              thirdparty/D3D12MemoryAllocator/NOTICES.txt
+        DESTINATION ${_licenses}/D3D12MemoryAllocator
 )
 install(
   FILES docs/licenses/disasm/COPYING
@@ -302,6 +307,9 @@ install(
 )
 if (REXGLUE_ENABLE_TRACY)
   install(FILES thirdparty/tracy/LICENSE DESTINATION ${_licenses}/tracy)
+endif ()
+if (WIN32 AND REXGLUE_AGILITY_DIR)
+  install(FILES ${REXGLUE_AGILITY_LICENSE} DESTINATION ${_licenses}/AgilitySDK)
 endif ()
 install(FILES LICENSE DESTINATION ${_licenses})
 install(FILES thirdparty/inja/third_party/include/nlohmann/LICENSE.MIT

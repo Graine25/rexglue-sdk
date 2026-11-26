@@ -56,6 +56,7 @@ The license file of a part is in its folder under `thirdparty`. Where the Licens
 |---|---|---|---|---|---|
 | Vulkan loader | [KhronosGroup/Vulkan-Loader](https://github.com/KhronosGroup/Vulkan-Loader) vulkan-sdk-1.4.363.0, from the Vulkan SDK 1.4.363.1 | Apache-2.0 and others | `docs/licenses/Vulkan-Loader/LICENSE.txt`, `docs/licenses/Vulkan-Loader/LICENSES` | macOS install | license text |
 | MoltenVK | [KhronosGroup/MoltenVK](https://github.com/KhronosGroup/MoltenVK) v1.4.1, from the Vulkan SDK 1.4.363.1 | Apache-2.0 | `docs/licenses/MoltenVK/LICENSE` | macOS install | license text |
+| Agility SDK | `Microsoft.Direct3D.D3D12` 1.620.1 from nuget.org | Microsoft Direct3D 12 Agility SDK license | `LICENSE.txt` of the package | Windows install, the `D3D12` folder beside the executable | license text |
 | Windows SDK | the Windows SDK of the build | Microsoft SDK license | none | build only | none |
 | D3DCompiler and DXC | `D3DCompiler_47.dll` and `dxcompiler.dll`, loaded from the system at run time | Microsoft | none | not copied | none |
 
@@ -82,4 +83,5 @@ The `rexglue` tool is distributed under GPL 2.0 or later, because it includes th
 ## Other Remarks
 
 - dxc holds two headers of DirectXShaderCompiler. Its README gives the commit and the license.
+- The Agility SDK downloads from nuget.org at the first configure and is checked against a pinned checksum. The install copies `D3D12Core.dll` and `d3d12SDKLayers.dll` to `share/rexglue/agility`.
 - On macOS the install copies the Vulkan loader and MoltenVK from the Vulkan SDK, with their license texts. On other platforms the Vulkan SDK is a build requirement only.
