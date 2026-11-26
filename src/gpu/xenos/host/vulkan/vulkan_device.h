@@ -11,6 +11,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <atomic>
 #include <bit>
 #include <memory>
@@ -67,8 +68,13 @@ class VulkanDevice : public rex::NonCopyable {
   static constexpr u32 kRequiredAPIVersion = VK_MAKE_API_VERSION(0, 1, 3, 0);
 #endif
 
-  /** Highest Vulkan version used, for VkApplicationInfo apiVersion. The patch is ignored. */
-  static constexpr u32 kHighestUsedAPIVersion = VK_MAKE_API_VERSION(0, 1, 3, 0);
+  /**
+   * Highest Vulkan version used, for VkApplicationInfo apiVersion. The patch is ignored. It is at
+   * least kRequiredAPIVersion, because MoltenVK reports each device at the version the instance
+   * asks for, so asking for less than the floor rejects every device.
+   */
+  static constexpr u32 kHighestUsedAPIVersion =
+      std::max(VK_MAKE_API_VERSION(0, 1, 3, 0), kRequiredAPIVersion);
 
   struct Properties {
     u32 apiVersion = VK_MAKE_API_VERSION(0, 1, 0, 0);

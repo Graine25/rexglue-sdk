@@ -26,6 +26,7 @@ using rex::gpu::vulkan::DeviceRequest;
 using rex::gpu::vulkan::DeviceRequestInput;
 using rex::gpu::vulkan::ResolveDeviceApiVersion;
 using rex::gpu::vulkan::ResolveDeviceRequest;
+using rex::gpu::vulkan::VulkanDevice;
 
 namespace {
 
@@ -219,9 +220,11 @@ REX_TEST_CASE("The other Vulkan device extension requests are unchanged", "[gpu]
 }
 
 REX_TEST_CASE("The Vulkan device API version is clamped to the highest used version", "[gpu]") {
+  constexpr u32 kHighest = VulkanDevice::kHighestUsedAPIVersion;
+  CHECK(kHighest >= VulkanDevice::kRequiredAPIVersion);
   CHECK(ResolveDeviceApiVersion(kApi14, VK_MAKE_API_VERSION(0, 1, 4, 329)) ==
-        VK_MAKE_API_VERSION(0, 1, 3, 329));
-  CHECK(ResolveDeviceApiVersion(kApi13, VK_MAKE_API_VERSION(0, 1, 5, 0)) == kApi13);
+        VK_MAKE_API_VERSION(0, 1, VK_API_VERSION_MINOR(kHighest), 329));
+  CHECK(ResolveDeviceApiVersion(kApi13, VK_MAKE_API_VERSION(0, 1, 5, 0)) == kHighest);
   CHECK(ResolveDeviceApiVersion(kApi14, VK_MAKE_API_VERSION(0, 1, 2, 198)) ==
         VK_MAKE_API_VERSION(0, 1, 2, 198));
   CHECK(ResolveDeviceApiVersion(kApi10, VK_MAKE_API_VERSION(0, 1, 3, 250)) ==
