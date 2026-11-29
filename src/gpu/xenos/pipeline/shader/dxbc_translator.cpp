@@ -2441,8 +2441,10 @@ void DXBCShaderTranslator::WriteOutputSignature() {
           cull_distance.system_value = dxbc::SystemValueName::kCullDistance;
           cull_distance.component_type = dxbc::SignatureRegisterComponentType::kFloat32;
           cull_distance.register_index = clip_cull_distance_register;
+          // Cull distances follow the clip distances, so in the register that holds both they
+          // start after the clip distances, as in the output declarations.
           u8 cull_distance_mask =
-              (UINT8_C(1) << std::min(cull_distance_count - i, UINT32_C(4))) - 1;
+              (UINT8_C(1) << std::min(clip_and_cull_distance_count - i, UINT32_C(4))) - 1;
           if (i < clip_distance_count) {
             cull_distance_mask &= ~((UINT8_C(1) << (clip_distance_count - i)) - 1);
           }
