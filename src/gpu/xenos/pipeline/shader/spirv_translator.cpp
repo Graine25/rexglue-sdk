@@ -3164,6 +3164,15 @@ spv::Id SPIRVShaderTranslator::GetStorageAddressingIndex(
     index = builder_->createBinOp(spv::OpIAdd, type_int, index,
                                   builder_->makeIntConstant(static_cast<int>(storage_index)));
   }
+  // a0 and aL hold whatever the title put there, so keep the index in the array. Not every host
+  // bounds the access: Metal has no robust buffer access, and the registers are a function array.
+  const u32 index_count =
+      is_float_constant ? constant_register_map.float_count : GetRegisterCount();
+  if (index_count) {
+    index = builder_->CreateTriBuiltinCall(
+        type_int, ext_inst_glsl_std_450_, GLSLstd450SClamp, index, const_int_0_,
+        builder_->makeIntConstant(static_cast<int>(index_count - 1)));
+  }
   return index;
 }
 
