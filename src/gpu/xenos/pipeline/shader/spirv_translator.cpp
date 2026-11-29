@@ -160,6 +160,7 @@ void SPIRVShaderTranslator::Reset() {
   var_main_kill_pixel_ = spv::NoResult;
   var_main_fragment_depth_ = spv::NoResult;
   var_main_fsi_color_written_ = spv::NoResult;
+  std::fill(output_fragment_data_.begin(), output_fragment_data_.end(), spv::NoResult);
 
   main_switch_op_.reset();
   main_switch_next_pc_phi_operands_.clear();
@@ -2719,8 +2720,7 @@ void SPIRVShaderTranslator::StartFragmentShaderBeforeMain() {
   }
 
   if (!edram_fragment_shader_interlock_) {
-    std::fill(output_or_var_fragment_data_.begin(), output_or_var_fragment_data_.end(),
-              spv::NoResult);
+    std::fill(output_fragment_data_.begin(), output_fragment_data_.end(), spv::NoResult);
     if (!is_depth_only_fragment_shader_) {
       static const char* const kFragmentDataOutputNames[] = {
           "xe_out_fragment_data_0",
@@ -2735,7 +2735,7 @@ void SPIRVShaderTranslator::StartFragmentShaderBeforeMain() {
         spv::Id output_fragment_data_rt =
             builder_->createVariable(spv::NoPrecision, spv::StorageClassOutput, type_float4,
                                      kFragmentDataOutputNames[color_target_index]);
-        output_or_var_fragment_data_[color_target_index] = output_fragment_data_rt;
+        output_fragment_data_[color_target_index] = output_fragment_data_rt;
         builder_->addDecoration(output_fragment_data_rt, spv::DecorationLocation,
                                 static_cast<int>(color_target_index));
         builder_->addDecoration(output_fragment_data_rt, spv::DecorationInvariant);
@@ -2774,17 +2774,22 @@ void SPIRVShaderTranslator::StartFragmentShaderInMain() {
     }
   }
 
+  // Colors are written to variables in main on both render target paths, so the alpha tests can
+  // read them back. Framebuffer outputs are stored from them at the end of the shader.
+  std::fill(output_or_var_fragment_data_.begin(), output_or_var_fragment_data_.end(),
+            spv::NoResult);
+  var_main_fsi_color_written_ = spv::NoResult;
   if (edram_fragment_shader_interlock_) {
-    std::fill(output_or_var_fragment_data_.begin(), output_or_var_fragment_data_.end(),
-              spv::NoResult);
     var_main_fragment_depth_ = spv::NoResult;
-    var_main_fsi_color_written_ = spv::NoResult;
     if (GetCurrentShader().IsDepthWritten()) {
       var_main_fragment_depth_ =
           builder_->createVariable(spv::NoPrecision, spv::StorageClassFunction, type_float,
                                    "xe_var_fragment_depth", const_float_0);
     }
-    u32 color_targets_written = GetCurrentShader().GetWritesColorTargets();
+  }
+  {
+    u32 color_targets_written =
+        is_depth_only_fragment_shader_ ? 0 : GetCurrentShader().GetWritesColorTargets();
     if (color_targets_written) {
       static const char* const kFragmentDataVariableNames[] = {
           "xe_var_fragment_data_0",
@@ -2802,7 +2807,7 @@ void SPIRVShaderTranslator::StartFragmentShaderInMain() {
       }
       var_main_fsi_color_written_ =
           builder_->createVariable(spv::NoPrecision, spv::StorageClassFunction, type_uint,
-                                   "xe_var_fsi_color_written", const_uint_0_);
+                                   "xe_var_color_written", const_uint_0_);
     }
   }
 
@@ -3063,16 +3068,8 @@ void SPIRVShaderTranslator::StartFragmentShaderInMain() {
                                                id_vector_temp_));
   }
 
-  if (!edram_fragment_shader_interlock_) {
-    for (u32 i = 0; i < xenos::kMaxColorRenderTargets; ++i) {
-      spv::Id output_fragment_data_rt = output_or_var_fragment_data_[i];
-      if (output_fragment_data_rt != spv::NoResult) {
-        builder_->createStore(const_float4_0, output_fragment_data_rt);
-      }
-    }
-    if (output_fragment_depth_ != spv::NoResult) {
-      builder_->createStore(const_float_0, output_fragment_depth_);
-    }
+  if (!edram_fragment_shader_interlock_ && output_fragment_depth_ != spv::NoResult) {
+    builder_->createStore(const_float_0, output_fragment_depth_);
   }
 }
 
@@ -3396,8 +3393,7 @@ void SPIRVShaderTranslator::StoreResult(const InstructionResult& result, spv::Id
       REX_ASSERT(used_write_mask != 0);
       REX_ASSERT(GetCurrentShader().IsColorTargetWritten(result.storage_index));
       target_pointer = output_or_var_fragment_data_[result.storage_index];
-      if (edram_fragment_shader_interlock_) {
-        REX_ASSERT(var_main_fsi_color_written_ != spv::NoResult);
+      if (var_main_fsi_color_written_ != spv::NoResult) {
         builder_->createStore(
             builder_->createBinOp(
                 spv::OpBitwiseOr, type_uint,

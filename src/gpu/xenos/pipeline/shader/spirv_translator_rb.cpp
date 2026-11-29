@@ -367,8 +367,8 @@ void SPIRVShaderTranslator::CompleteFragmentShaderInMain() {
 
   if ((color_targets_written & 0b1) && !IsExecutionModeEarlyFragmentTests()) {
     spv::Id fsi_sample_mask_in_rt_0_alpha_tests = spv::NoResult;
-    spv::Block* block_fsi_rt_0_alpha_tests_rt_written_head = nullptr;
-    spv::Block* block_fsi_rt_0_alpha_tests_rt_written_merge = nullptr;
+    spv::Block* block_rt_0_alpha_tests_rt_written_head = nullptr;
+    spv::Block* block_rt_0_alpha_tests_rt_written_merge = nullptr;
     if (!edram_fragment_shader_interlock_ && output_fragment_sample_mask_ != spv::NoResult) {
       id_vector_temp_.clear();
       id_vector_temp_.push_back(const_int_0_);
@@ -378,36 +378,38 @@ void SPIRVShaderTranslator::CompleteFragmentShaderInMain() {
                                       id_vector_temp_));
     }
     builder_->makeNewBlock();
-    if (edram_fragment_shader_interlock_) {
-      fsi_sample_mask_in_rt_0_alpha_tests = main_fsi_sample_mask_;
+    if (var_main_fsi_color_written_ != spv::NoResult) {
+      // Like Direct3D 9, the alpha tests are skipped when render target 0 is not written on the
+      // execution path taken.
+      if (edram_fragment_shader_interlock_) {
+        fsi_sample_mask_in_rt_0_alpha_tests = main_fsi_sample_mask_;
+      }
       spv::Id rt_0_written = builder_->createBinOp(
           spv::OpINotEqual, type_bool,
           builder_->createBinOp(spv::OpBitwiseAnd, type_uint,
                                 builder_->createLoad(var_main_fsi_color_written_, spv::NoPrecision),
                                 builder_->makeUintConstant(0b1)),
           const_uint_0_);
-      block_fsi_rt_0_alpha_tests_rt_written_head = builder_->getBuildPoint();
-      spv::Block& block_fsi_rt_0_alpha_tests_rt_written = builder_->makeNewBlock();
-      block_fsi_rt_0_alpha_tests_rt_written_merge = &builder_->makeNewBlock();
-      builder_->createSelectionMerge(block_fsi_rt_0_alpha_tests_rt_written_merge,
+      block_rt_0_alpha_tests_rt_written_head = builder_->getBuildPoint();
+      spv::Block& block_rt_0_alpha_tests_rt_written = builder_->makeNewBlock();
+      block_rt_0_alpha_tests_rt_written_merge = &builder_->makeNewBlock();
+      builder_->createSelectionMerge(block_rt_0_alpha_tests_rt_written_merge,
                                      spv::SelectionControlDontFlattenMask);
       {
         std::unique_ptr<spv::Instruction> rt_0_written_branch_conditional_op =
             std::make_unique<spv::Instruction>(spv::OpBranchConditional);
         rt_0_written_branch_conditional_op->addIdOperand(rt_0_written);
+        rt_0_written_branch_conditional_op->addIdOperand(block_rt_0_alpha_tests_rt_written.getId());
         rt_0_written_branch_conditional_op->addIdOperand(
-            block_fsi_rt_0_alpha_tests_rt_written.getId());
-        rt_0_written_branch_conditional_op->addIdOperand(
-            block_fsi_rt_0_alpha_tests_rt_written_merge->getId());
+            block_rt_0_alpha_tests_rt_written_merge->getId());
         rt_0_written_branch_conditional_op->addImmediateOperand(2);
         rt_0_written_branch_conditional_op->addImmediateOperand(1);
         builder_->getBuildPoint()->addInstruction(std::move(rt_0_written_branch_conditional_op));
       }
-      block_fsi_rt_0_alpha_tests_rt_written.addPredecessor(
-          block_fsi_rt_0_alpha_tests_rt_written_head);
-      block_fsi_rt_0_alpha_tests_rt_written_merge->addPredecessor(
-          block_fsi_rt_0_alpha_tests_rt_written_head);
-      builder_->setBuildPoint(&block_fsi_rt_0_alpha_tests_rt_written);
+      block_rt_0_alpha_tests_rt_written.addPredecessor(block_rt_0_alpha_tests_rt_written_head);
+      block_rt_0_alpha_tests_rt_written_merge->addPredecessor(
+          block_rt_0_alpha_tests_rt_written_head);
+      builder_->setBuildPoint(&block_rt_0_alpha_tests_rt_written);
     }
 
     spv::Id alpha_test_function = builder_->createTriOp(
@@ -422,9 +424,8 @@ void SPIRVShaderTranslator::CompleteFragmentShaderInMain() {
       id_vector_temp_.clear();
       id_vector_temp_.push_back(builder_->makeIntConstant(3));
       spv::Id alpha_test_alpha = builder_->createLoad(
-          builder_->createAccessChain(edram_fragment_shader_interlock_ ? spv::StorageClassFunction
-                                                                       : spv::StorageClassOutput,
-                                      output_or_var_fragment_data_[0], id_vector_temp_),
+          builder_->createAccessChain(spv::StorageClassFunction, output_or_var_fragment_data_[0],
+                                      id_vector_temp_),
           spv::NoPrecision);
       id_vector_temp_.clear();
       id_vector_temp_.push_back(builder_->makeIntConstant(kSystemConstantAlphaTestReference));
@@ -511,9 +512,8 @@ void SPIRVShaderTranslator::CompleteFragmentShaderInMain() {
         id_vector_temp_.clear();
         id_vector_temp_.push_back(builder_->makeIntConstant(3));
         spv::Id alpha_to_coverage_alpha = builder_->createLoad(
-            builder_->createAccessChain(edram_fragment_shader_interlock_ ? spv::StorageClassFunction
-                                                                         : spv::StorageClassOutput,
-                                        output_or_var_fragment_data_[0], id_vector_temp_),
+            builder_->createAccessChain(spv::StorageClassFunction, output_or_var_fragment_data_[0],
+                                        id_vector_temp_),
             spv::NoPrecision);
         REX_ASSERT(input_fragment_coordinates_ != spv::NoResult);
         spv::Id const_uint_1 = builder_->makeUintConstant(1);
@@ -672,16 +672,16 @@ void SPIRVShaderTranslator::CompleteFragmentShaderInMain() {
       if_alpha_to_coverage_enabled.MakeEndIf();
     }
 
-    if (edram_fragment_shader_interlock_) {
-      builder_->createBranch(block_fsi_rt_0_alpha_tests_rt_written_merge);
-      spv::Block& block_fsi_rt_0_alpha_tests_rt_written_end = *builder_->getBuildPoint();
-      builder_->setBuildPoint(block_fsi_rt_0_alpha_tests_rt_written_merge);
-      if (!features_.demote_to_helper_invocation) {
+    if (block_rt_0_alpha_tests_rt_written_merge) {
+      builder_->createBranch(block_rt_0_alpha_tests_rt_written_merge);
+      spv::Block& block_rt_0_alpha_tests_rt_written_end = *builder_->getBuildPoint();
+      builder_->setBuildPoint(block_rt_0_alpha_tests_rt_written_merge);
+      if (edram_fragment_shader_interlock_ && !features_.demote_to_helper_invocation) {
         id_vector_temp_.clear();
         id_vector_temp_.push_back(fsi_sample_mask_in_rt_0_alpha_tests);
-        id_vector_temp_.push_back(block_fsi_rt_0_alpha_tests_rt_written_end.getId());
+        id_vector_temp_.push_back(block_rt_0_alpha_tests_rt_written_end.getId());
         id_vector_temp_.push_back(main_fsi_sample_mask_);
-        id_vector_temp_.push_back(block_fsi_rt_0_alpha_tests_rt_written_head->getId());
+        id_vector_temp_.push_back(block_rt_0_alpha_tests_rt_written_head->getId());
         main_fsi_sample_mask_ = builder_->createOp(spv::OpPhi, type_uint, id_vector_temp_);
       }
     }
@@ -1234,6 +1234,20 @@ void SPIRVShaderTranslator::CompleteFragmentShaderInMain() {
       depth = SPIRVShaderTranslator::Depth20e4To32(*builder_, depth_float24, 0, true, false,
                                                    ext_inst_glsl_std_450_);
       builder_->createStore(depth, output_fragment_depth_);
+    }
+  }
+
+  if (!edram_fragment_shader_interlock_) {
+    // The framebuffer outputs take the colors after the alpha tests have read them.
+    u32 color_targets_remaining = color_targets_written;
+    u32 color_target_index;
+    while (rex::bit_scan_forward(color_targets_remaining, &color_target_index)) {
+      color_targets_remaining &= ~(UINT32_C(1) << color_target_index);
+      spv::Id color_variable = output_or_var_fragment_data_[color_target_index];
+      spv::Id color_output = output_fragment_data_[color_target_index];
+      if (color_variable != spv::NoResult && color_output != spv::NoResult) {
+        builder_->createStore(builder_->createLoad(color_variable, spv::NoPrecision), color_output);
+      }
     }
   }
 

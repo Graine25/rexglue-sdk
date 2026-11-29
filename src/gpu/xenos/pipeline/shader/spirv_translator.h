@@ -1191,10 +1191,12 @@ class SPIRVShaderTranslator : public ShaderTranslator {
   spv::Id output_per_vertex_;
 
   /**
-   * Variables in main with fragment shader interlock, framebuffer color attachment outputs
-   * otherwise.
+   * Variables in main that the colors are written to on both render target paths, so the alpha
+   * tests can read them back.
    */
   std::array<spv::Id, xenos::kMaxColorRenderTargets> output_or_var_fragment_data_;
+  /** Without fragment shader interlock, the framebuffer color attachment outputs. */
+  std::array<spv::Id, xenos::kMaxColorRenderTargets> output_fragment_data_;
   /** float, host render targets only when needed. */
   spv::Id output_fragment_depth_;
   /** int[1], host render targets only when needed. */
@@ -1249,8 +1251,9 @@ class SPIRVShaderTranslator : public ShaderTranslator {
   /** float, PS with fragment shader interlock and depth export. */
   spv::Id var_main_fragment_depth_;
   /**
-   * uint, PS writing color render targets with fragment shader interlock only. Tracks which color
-   * buffers were written, since Direct3D 9 exports no unwritten color register.
+   * uint, PS writing color render targets. Tracks which color buffers were written, since
+   * Direct3D 9 exports no unwritten color register and skips the alpha tests without render target
+   * 0.
    */
   spv::Id var_main_fsi_color_written_;
   /**
