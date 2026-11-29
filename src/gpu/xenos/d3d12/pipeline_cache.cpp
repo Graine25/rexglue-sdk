@@ -24,6 +24,7 @@
 #include <deque>
 #include <mutex>
 #include <set>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -223,14 +224,19 @@ void PipelineCache::InitializeShaderStorage(const std::filesystem::path& cache_r
   auto shader_storage_root = cache_root / "shaders";
   // Shareable files can move between hosts, host PSO blobs belong in shaders/local/.
   auto shader_storage_shareable_root = shader_storage_root / "shareable";
-  if (!std::filesystem::exists(shader_storage_shareable_root)) {
-    if (!std::filesystem::create_directories(shader_storage_shareable_root)) {
-      REXGPU_ERROR(
-          "Failed to create the shareable shader storage directory, persistent "
-          "shader storage will be disabled, path {}",
-          rex::string::PathToUTF8(shader_storage_shareable_root));
-      return;
+  std::error_code storage_ec;
+  if (!std::filesystem::exists(shader_storage_shareable_root, storage_ec) && !storage_ec) {
+    if (!std::filesystem::create_directories(shader_storage_shareable_root, storage_ec) &&
+        !storage_ec) {
+      storage_ec = std::make_error_code(std::errc::io_error);
     }
+  }
+  if (storage_ec) {
+    REXGPU_ERROR(
+        "Failed to create the shareable shader storage directory, persistent "
+        "shader storage will be disabled, path {}, {}",
+        rex::string::PathToUTF8(shader_storage_shareable_root), storage_ec.message());
+    return;
   }
 
   bool edram_rov_used =
@@ -692,7 +698,8 @@ void PipelineCache::EndSubmission() {
     storage_.shader_file_flush_needed = false;
     storage_.pipeline_file_flush_needed = false;
   }
-  if (!creation_threads_.empty()) {
+  if (!creation_threads_.empty() &&
+      !command_processor_.GetXenosSettings().async_shader_compilation.Get()) {
     CreateQueuedPipelinesOnProcessorThread();
     bool await_creation_completion_event;
     {
@@ -2804,8 +2811,9 @@ bool PipelineCache::PrepareRuntimeDescriptionForQueuedCreation(
     if (!translation->IsTranslated()) {
       std::lock_guard<std::mutex> lock(translation_request_lock_);
       if (!translation->IsTranslated()) {
+        string::StringBuffer ucode_disasm_buffer;
         translation->GetShader().AnalyzeUcode(
-            ucode_disasm_buffer_, command_processor_.GetXenosSettings().dump_shaders.Get());
+            ucode_disasm_buffer, command_processor_.GetXenosSettings().dump_shaders.Get());
         if (!TranslateAnalyzedShader(*shader_translator_, *translation, dxbc_converter_, dxc_utils_,
                                      dxc_compiler_)) {
           REXGPU_FAIL(false, "Failed to translate queued {} shader", shader_type);

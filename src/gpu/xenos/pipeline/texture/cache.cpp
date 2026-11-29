@@ -451,11 +451,16 @@ TextureCache::Texture::Texture(TextureCache& texture_cache, const TextureKey& ke
 }
 
 TextureCache::Texture::~Texture() {
-  if (mips_watch_handle_) {
-    GetTextureCache().GetSharedMemory().UnwatchMemoryRange(mips_watch_handle_);
-  }
-  if (base_watch_handle_) {
-    GetTextureCache().GetSharedMemory().UnwatchMemoryRange(base_watch_handle_);
+  {
+    // The handles are read and unlinked under the watch lock.
+    SharedMemory& shared_memory = GetTextureCache().GetSharedMemory();
+    auto lock = shared_memory.AcquireLock();
+    if (mips_watch_handle_) {
+      shared_memory.UnwatchMemoryRange(lock, mips_watch_handle_);
+    }
+    if (base_watch_handle_) {
+      shared_memory.UnwatchMemoryRange(lock, base_watch_handle_);
+    }
   }
 
   if (in_usage_list_) {
@@ -696,22 +701,25 @@ void TextureCache::GetTextureKeyFromFetchConstant(const xenos::TextureFetch& fet
   switch (fetch.type) {
     case xenos::FetchConstantType::kTexture:
       break;
-    case xenos::FetchConstantType::kInvalidTexture:
+    case xenos::FetchConstantType::kInvalidTexture: {
       if (settings_.allow_invalid_fetch_constants.Get()) {
         break;
       }
-      REXGPU_WARN(
-          "Texture fetch constant ({:08X} {:08X} {:08X} {:08X} {:08X} {:08X}) "
-          "has \"invalid\" type! This is incorrect behavior, but you can try "
-          "bypassing this by setting "
-          "xenos.allow_invalid_fetch_constants=true.",
-          fetch.dword_0, fetch.dword_1, fetch.dword_2, fetch.dword_3, fetch.dword_4, fetch.dword_5);
+      REXGPU_WARN_FIRST(8,
+                        "Texture fetch constant ({:08X} {:08X} {:08X} {:08X} {:08X} {:08X}) "
+                        "has \"invalid\" type! This is incorrect behavior, but you can try "
+                        "bypassing this by setting "
+                        "xenos.allow_invalid_fetch_constants=true.",
+                        fetch.dword_0, fetch.dword_1, fetch.dword_2, fetch.dword_3, fetch.dword_4,
+                        fetch.dword_5);
       return;
+    }
     default:
-      REXGPU_WARN(
-          "Texture fetch constant ({:08X} {:08X} {:08X} {:08X} {:08X} {:08X}) "
-          "is invalid!",
-          fetch.dword_0, fetch.dword_1, fetch.dword_2, fetch.dword_3, fetch.dword_4, fetch.dword_5);
+      REXGPU_WARN_FIRST(8,
+                        "Texture fetch constant ({:08X} {:08X} {:08X} {:08X} {:08X} {:08X}) "
+                        "is invalid!",
+                        fetch.dword_0, fetch.dword_1, fetch.dword_2, fetch.dword_3, fetch.dword_4,
+                        fetch.dword_5);
       return;
   }
 

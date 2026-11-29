@@ -34,6 +34,8 @@ namespace rex::kernel {
 
 namespace {
 
+constexpr std::string_view kGamePartitionPath = "\\Device\\Harddisk0\\Partition1";
+
 bool SameObject(const ObjectPin& a, const ObjectPin& b) {
   return &a.GetKernelObject() == &b.GetKernelObject();
 }
@@ -199,11 +201,15 @@ void ModuleRegistry::UnloadAll() {
     }
   }
   Shutdown();
-  std::lock_guard lock(recompiled_mutex_);
-  if (!module_libraries_.empty()) {
-    REXSYS_ERROR("ModuleRegistry: {} recompiled libraries still loaded after module sweep",
-                 module_libraries_.size());
+  size_t remaining;
+  {
+    std::lock_guard lock(recompiled_mutex_);
+    remaining = module_libraries_.size();
     module_libraries_.clear();
+  }
+  if (remaining != 0) {
+    REXSYS_ERROR("ModuleRegistry: {} recompiled libraries still loaded after module sweep",
+                 remaining);
   }
 }
 
@@ -480,7 +486,8 @@ Result<X_HANDLE> ModuleRegistry::LoadUserModule(std::string_view raw_name, bool 
               xex->GetBaseAddress() + xex->GetImageSize());
         } else if (!StateOf(runtime_).GetFunctionDispatcher()->InitializeFunctionTable(
                        image_info->code_base, image_info->code_size, image_info->image_base,
-                       image_info->image_size)) {
+                       image_info->image_size, /*is_entrypoint=*/false,
+                       image_info->function_table_base)) {
           REXSYS_ERROR("InitializeFunctionTable failed for module '{}'", recomp->pe_name);
         } else {
           StateOf(runtime_).GetFunctionDispatcher()->RegisterModule(
@@ -592,24 +599,34 @@ void ModuleRegistry::UnloadUserModule(X_HANDLE module_handle, bool call_entry) {
 
 void ModuleRegistry::RegisterRecompiledModule(const char* pe_name, const char* guest_path,
                                               const char* shared_lib_name) {
-  std::lock_guard lock(recompiled_mutex_);
   RecompiledModule info;
   info.pe_name = pe_name ? pe_name : "";
   info.guest_path = guest_path ? rex::string::NormalizeGuestPath(guest_path) : "";
   info.shared_lib_name = shared_lib_name ? shared_lib_name : "";
 
-  for (const auto& existing : recompiled_modules_) {
-    if (existing.guest_path == info.guest_path) {
-      REXSYS_ERROR(
-          "RegisterRecompiledModule: duplicate guest_path '{}' (existing pe='{}', new pe='{}')",
-          info.guest_path, existing.pe_name, info.pe_name);
-      return;
+  std::optional<RecompiledModule> duplicate;
+  {
+    std::lock_guard lock(recompiled_mutex_);
+    for (const auto& existing : recompiled_modules_) {
+      if (existing.guest_path == info.guest_path) {
+        duplicate = existing;
+        break;
+      }
     }
+    if (!duplicate) {
+      recompiled_modules_.push_back(info);
+    }
+  }
+
+  if (duplicate) {
+    REXSYS_ERROR(
+        "RegisterRecompiledModule: duplicate guest_path '{}' (existing pe='{}', new pe='{}')",
+        info.guest_path, duplicate->pe_name, info.pe_name);
+    return;
   }
 
   REXSYS_DEBUG("Registered recompiled module: pe='{}' path='{}' lib='{}'", info.pe_name,
                info.guest_path, info.shared_lib_name);
-  recompiled_modules_.push_back(std::move(info));
 }
 
 void ModuleRegistry::AddImportCandidate(std::string_view path) {
@@ -621,6 +638,11 @@ std::optional<ModuleRegistry::RecompiledModule> ModuleRegistry::FindRecompiledMo
     std::string_view guest_path) {
   std::lock_guard lock(recompiled_mutex_);
   auto normalized = rex::string::NormalizeGuestPath(guest_path);
+  static const std::string kNormalizedPartition =
+      rex::string::NormalizeGuestPath(kGamePartitionPath) + "/";
+  if (normalized.starts_with(kNormalizedPartition)) {
+    normalized.erase(0, kNormalizedPartition.size());
+  }
   for (const auto& info : recompiled_modules_) {
     if (info.guest_path == normalized) {
       return info;

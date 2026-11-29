@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 #include <rex/chrono.h>
 #include <rex/input_keys.h>
@@ -75,6 +76,7 @@ struct InputSystem::State {
   std::array<detail::KeystrokeSynth, detail::kMaxUsers> synth;
   std::array<bool, detail::kMaxUsers> connected{};
   std::array<u16, detail::kMaxUsers> consumed{};
+  std::array<u16, detail::kMaxUsers> presses{};
   std::array<u32, detail::kMaxUsers> packet{};
   std::array<rex::hid::PadState, detail::kMaxUsers> last_state{};
   std::array<u64, detail::kMaxUsers> last_signature{};
@@ -99,6 +101,13 @@ struct InputSystem::State {
   std::mutex pointer_mutex;
   MoveOnlyFunction<void()> pointer_listener;
   u64 pointer_serial = 0;
+
+  void NotifyPointerListener() {
+    std::lock_guard lock(pointer_mutex);
+    if (pointer_listener) {
+      pointer_listener();
+    }
+  }
 
   bool IsActive() const {
     return focused.load(std::memory_order_relaxed) && captured.load(std::memory_order_relaxed);
@@ -161,6 +170,11 @@ void InputSystem::State::RefreshDevicesLocked(std::vector<ConnectionEvent>& even
   }
 
   detail::AssignOrdinals(devices, seen);
+  for (detail::Device& device : seen) {
+    if (const detail::Device* old = FindDeviceLocked(device.key)) {
+      device.seen_buttons = old->seen_buttons;
+    }
+  }
   for (const detail::Device& old : devices) {
     if (std::ranges::none_of(seen,
                              [&](const detail::Device& device) { return device.key == old.key; })) {
@@ -188,6 +202,7 @@ void InputSystem::State::UpdateConnectionsLocked(std::vector<ConnectionEvent>& e
     } else {
       REXHID_INFO("Controller disconnected from user {}.", user);
       consumed[user] = 0;
+      presses[user] = 0;
     }
     events.push_back({user, now});
   }
@@ -222,6 +237,17 @@ Result<rex::hid::PadState> InputSystem::State::ReadRawLocked(u32 user) {
       *state = rex::hid::PadState{};
     }
     active.Observe(user, key, *state);
+    u16 pressed = sources[key.source]->TakeDevicePresses(key.id);
+    for (detail::Device& device : devices) {
+      if (device.key == key) {
+        pressed |= static_cast<u16>(state->buttons & ~device.seen_buttons);
+        device.seen_buttons = state->buttons;
+        break;
+      }
+    }
+    if (ui_blocks.load() == 0 && !(key.source == keyboard_mouse_source && !IsActive())) {
+      presses[user] |= pressed;
+    }
     if (!any) {
       merged = *state;
       any = true;
@@ -385,6 +411,33 @@ Result<InputSystem::PadReading> InputSystem::GetState(u32 user) {
   return result;
 }
 
+Result<u16> InputSystem::TakePadPresses(u32 user) {
+  State& state = *state_;
+  std::vector<ConnectionEvent> events;
+  Result<u16> result = std::unexpected(NotFound("input is not started"));
+  {
+    std::lock_guard lock(state.mutex);
+    if (state.started) {
+      state.RefreshDevicesLocked(events);
+      auto raw = state.ReadRawLocked(user);
+      if (raw) {
+        u16 taken = std::exchange(state.presses[user], u16{0});
+        if (state.ui_blocks.load() > 0) {
+          taken = 0;
+        }
+        if (!settings_.guide_button.Get()) {
+          taken = static_cast<u16>(taken & ~rex::hid::kPadGuide);
+        }
+        result = taken;
+      } else {
+        result = std::unexpected(raw.error());
+      }
+    }
+  }
+  state.Fire(events);
+  return result;
+}
+
 Result<rex::hid::PadCapabilities> InputSystem::GetCapabilities(u32 user) {
   State& state = *state_;
   std::vector<ConnectionEvent> events;
@@ -542,6 +595,7 @@ ScopeGuard InputSystem::OnConnectionChange(MoveOnlyFunction<void(u32 user, bool 
 
 void InputSystem::AcquireUIBlock() {
   state_->ui_blocks.fetch_add(1);
+  state_->NotifyPointerListener();
 }
 
 void InputSystem::ReleaseUIBlock() {
@@ -560,6 +614,7 @@ void InputSystem::ReleaseUIBlock() {
     state.ui_blocks.fetch_sub(1);
   }
   state.Fire(events);
+  state.NotifyPointerListener();
 }
 
 void InputSystem::OnInputEvent(InputEvent& event) {
@@ -721,15 +776,12 @@ i32 InputSystem::GetWheel() const {
 
 void InputSystem::SetPointerMode(PointerMode mode) {
   state_->requested_mode.store(mode, std::memory_order_relaxed);
-  std::lock_guard lock(state_->pointer_mutex);
-  if (state_->pointer_listener) {
-    state_->pointer_listener();
-  }
+  state_->NotifyPointerListener();
 }
 
 PointerMode InputSystem::GetPointerModeToApply() const {
   const State& state = *state_;
-  if (!state.IsActive()) {
+  if (state.ui_blocks.load() > 0 || !state.IsActive()) {
     return PointerMode::kFree;
   }
   if (state.keyboard_mouse->IsPointerLockWanted()) {

@@ -54,6 +54,8 @@ class AudioOwner final : public rex::SettingOwner {
   REX_SETTING(rex::i32, count, 3, "Count");
   REX_SETTING(std::string, mode, "fast", "Mode", rex::Allowed("fast", "slow"));
   REX_SETTING(bool, flag, false, "Flag");
+  REX_SETTING(rex::i32, samples, 0, "Samples", rex::Allowed("0", "2", "4"));
+  REX_SETTING(bool, locked_on, true, "Locked on", rex::Allowed("true"));
 };
 
 class AliasNamed final : public rex::SettingOwner {
@@ -118,6 +120,20 @@ REX_TEST_CASE("settings: alias maps an old name", "[base][settings]") {
     notices += line.text.find("apu.old") != std::string::npos;
   }
   REQUIRE(notices == 1);
+}
+
+REX_TEST_CASE("settings: find resolves an old name", "[base][settings]") {
+  RunInInit([] {
+    AudioOwner audio;
+    REQUIRE(REX_SETTINGS().Register(audio));
+    REX_SETTINGS().AddAlias("apu.found", "audio.gain");
+    REX_SETTINGS().AddAlias("apu.gone", "");
+    auto found = REX_SETTINGS().Find("apu.found");
+    REQUIRE(found);
+    REQUIRE(*found == &audio.gain);
+    REQUIRE_FALSE(REX_SETTINGS().Find("apu.gone"));
+    REQUIRE(REX_SETTINGS().Reset("apu.found"));
+  });
 }
 
 REX_TEST_CASE("a setting cannot take a name that is an alias", "[base][settings]") {
@@ -205,6 +221,20 @@ REX_TEST_CASE("settings: higher layers win", "[base][settings]") {
   });
 }
 
+REX_TEST_CASE("settings: a typed Set at a named layer replaces a lower layer", "[base][settings]") {
+  RunInInit([] {
+    AudioOwner audio;
+    REQUIRE(REX_SETTINGS().Register(audio));
+    REQUIRE(REX_SETTINGS().SetText(SettingLayer::kFile, "audio.count", "20"));
+    REQUIRE(audio.count.Get() == 20);
+    REQUIRE(audio.count.Set(SettingLayer::kRuntime, 7));
+    REQUIRE(audio.count.Get() == 7);
+    REQUIRE(audio.count.GetLayer() == SettingLayer::kRuntime);
+    REQUIRE_FALSE(audio.count.Set(SettingLayer::kTitle, 9));
+    REQUIRE(audio.count.Get() == 7);
+  });
+}
+
 REX_TEST_CASE("settings: path template resolves at read", "[base][settings]") {
   RunInInit([] {
     PathOwner paths;
@@ -237,6 +267,25 @@ REX_TEST_CASE("settings: range, allowed texts and types are checked", "[base][se
     REQUIRE(audio.flag.Get());
     REQUIRE(REX_SETTINGS().SetText("audio.nothing", "1").error().category ==
             rex::ErrorCategory::kNotFound);
+  });
+}
+
+REX_TEST_CASE("settings: allowed values apply to every setting type", "[base][settings]") {
+  RunInInit([] {
+    AudioOwner audio;
+    REQUIRE(REX_SETTINGS().Register(audio));
+    REQUIRE(audio.samples.Set(2));
+    const auto refused = audio.samples.Set(3);
+    REQUIRE_FALSE(refused);
+    REQUIRE(refused.error().message.find("is not an accepted value") != std::string::npos);
+    REQUIRE(audio.samples.Get() == 2);
+    REQUIRE(REX_SETTINGS().SetText("audio.samples", "4"));
+    REQUIRE(audio.samples.Get() == 4);
+    REQUIRE_FALSE(REX_SETTINGS().SetText("audio.samples", "1"));
+    REQUIRE_FALSE(audio.locked_on.Set(false));
+    REQUIRE(audio.locked_on.Set(true));
+    REQUIRE_FALSE(audio.mode.Set("medium"));
+    REQUIRE(audio.mode.Set("slow"));
   });
 }
 
@@ -317,6 +366,56 @@ REX_TEST_CASE("settings: save writes changed settings and load reads them back",
   REQUIRE(app.Start());
   app.Finish();
   std::filesystem::remove(file);
+}
+
+REX_TEST_CASE("settings: a refused value in the config file is skipped and the rest applies",
+              "[base][settings]") {
+  AudioOwner audio;
+  HarnessApp app;
+  app.configure = [&](rex::SettingsRegistry& settings) -> rex::Result<void> {
+    return settings.Register(audio);
+  };
+  const auto file = app.folder / "refused.toml";
+  std::ofstream(file, std::ios::binary) << "[audio]\nsamples = 3\ncount = 9\n";
+  rex::log::LogCaptureSink sink;
+  auto sink_guard = REX_LOGGER().AddSink(sink);
+  REQUIRE(app.Start({"--config_file=" + file.string()}));
+  CHECK(audio.samples.Get() == 0);
+  CHECK(audio.count.Get() == 9);
+  app.Finish();
+  sink_guard.Reset();
+  std::vector<rex::log::CapturedMessage> lines;
+  sink.CopySince(0, lines);
+  CHECK(std::ranges::any_of(lines, [](const rex::log::CapturedMessage& line) {
+    return line.level == rex::log::Level::kWarn && line.text.contains("refused.toml") &&
+           line.text.contains("audio.samples: '3' is not an accepted value") &&
+           line.text.ends_with(", so it is ignored");
+  }));
+}
+
+REX_TEST_CASE("settings: a command line value that does not parse keeps the default",
+              "[base][settings]") {
+  AudioOwner audio;
+  HarnessApp app;
+  app.configure = [&](rex::SettingsRegistry& settings) -> rex::Result<void> {
+    return settings.Register(audio);
+  };
+  rex::log::LogCaptureSink sink;
+  auto sink_guard = REX_LOGGER().AddSink(sink);
+  REQUIRE(app.Start({"--audio.count=abc", "--no-audio.count", "--audio.flag"}));
+  CHECK(audio.count.Get() == 3);
+  CHECK(audio.flag.Get());
+  app.Finish();
+  sink_guard.Reset();
+  std::vector<rex::log::CapturedMessage> lines;
+  sink.CopySince(0, lines);
+  const auto warned = [&](std::string_view text) {
+    return std::ranges::any_of(lines, [&](const rex::log::CapturedMessage& line) {
+      return line.level == rex::log::Level::kWarn && line.text.contains(text);
+    });
+  };
+  CHECK(warned("audio.count: 'abc'"));
+  CHECK(warned("--no-audio.count needs a bool setting"));
 }
 
 REX_TEST_CASE("settings: a duplicate full name is refused and names both owners",

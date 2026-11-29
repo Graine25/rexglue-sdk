@@ -3,6 +3,7 @@ set(CMAKE_FOLDER "tests/unit")
 add_executable(
   unit_tests
   test_memory.cpp
+  test_logger.cpp
   benchmark_pool.cpp
   crash_child_runner.cpp
   hid/xam_input_error_test.cpp
@@ -47,7 +48,7 @@ add_executable(
   kernel/xam_input_test.cpp
   kernel/object_table_test.cpp
   kernel/shim_crt_test.cpp
-  kernel/shim_debug_test.cpp
+  kernel/title_debug_output_test.cpp
   kernel/shim_math_test.cpp
   kernel/shim_registry_test.cpp
   kernel/exports_test.cpp
@@ -85,6 +86,7 @@ add_executable(
   kernel/xmp_test.cpp
   kernel/identity_test.cpp
   kernel/object_resolve_benchmark_test.cpp
+  kernel/heap_benchmark_test.cpp
   kernel/wait_poll_benchmark_test.cpp
   kernel/irql_benchmark_test.cpp
   kernel/dbgprint_test.cpp
@@ -108,6 +110,7 @@ add_executable(
   base/module_test.cpp
   base/module_group_test.cpp
   base/module_served_test.cpp
+  base/locale_parse_test.cpp
   base/logger_test.cpp
   base/stub_log_test.cpp
   base/math_test.cpp
@@ -184,7 +187,6 @@ add_executable(
   kernel/timeout_test.cpp
   kernel/guest_path_test.cpp
   kernel/map_parser_test.cpp
-  kernel/best_fit_range_allocator_test.cpp
   kernel/guest_allocator_test.cpp
   kernel/guest_memory_test.cpp
   kernel/guest_stack_range_test.cpp
@@ -243,6 +245,7 @@ add_executable(
   codegen/setjmp_test.cpp
   codegen/skip_lr_test.cpp
   codegen/call_usage_test.cpp
+  codegen/non_volatile_live_in_test.cpp
   codegen/function_scanner_test.cpp
   codegen/hook_scan_test.cpp
   codegen/manifest_test.cpp
@@ -256,6 +259,7 @@ add_executable(
   codegen/shim_config_test.cpp
   codegen/mmio_analysis_test.cpp
   rexglue/init_command_test.cpp
+  rexglue/presentation_sink_test.cpp
   rexglue/project_scan_test.cpp
   rexglue/test_recompiler_test.cpp
   rexglue/test_spec_test.cpp

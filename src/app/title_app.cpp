@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <format>
 #include <string>
+#include <system_error>
 
 #include <rex/platform.h>
 #include <rex/platform/file.h>
@@ -119,7 +120,13 @@ Result<void> TitleApp::LaunchTitle() {
   if (game_root.empty()) {
     return failure("--game_data_root was not provided");
   }
-  if (!std::filesystem::is_directory(game_root)) {
+  // A folder with the game files, or a disc image file.
+  std::error_code exists_ec;
+  if (!std::filesystem::exists(game_root, exists_ec)) {
+    if (exists_ec) {
+      return failure(std::format("--game_data_root {} cannot be checked, {}", game_root.string(),
+                                 exists_ec.message()));
+    }
     return failure(std::format("--game_data_root {} does not exist", game_root.string()));
   }
 
@@ -197,7 +204,7 @@ void TitleApp::ReportError(std::string_view message) {
     return;
   }
   if (!IsHeadlessRequested()) {
-    detail::ShowStartupBox(MessageType::kError, std::format("{}\n\n{}", GetName(), message));
+    ShowMessageBox(MessageType::kError, std::format("{}\n\n{}", GetName(), message));
   }
 }
 

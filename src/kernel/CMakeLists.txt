@@ -90,6 +90,7 @@ set(REXKERNEL_SOURCES
     object/symbolic_link_object.cpp
     object/object.cpp
     test_access.cpp
+    title_debug_output.cpp
     title_state.cpp
     thread_state.cpp
     kernel_thread.cpp
@@ -110,7 +111,6 @@ set(REXKERNEL_SOURCES
     user_module.cpp
     memory.cpp
     guest_memory.cpp
-    best_fit_range_allocator.cpp
     guest_allocator.cpp
     workspace_heap.cpp
     function_dispatcher.cpp
@@ -141,7 +141,6 @@ set(REXKERNEL_SOURCES
     xboxkrnl/xboxkrnl_audio.cpp
     xboxkrnl/xboxkrnl_audio_xma.cpp
     shim/heap.cpp
-    shim/debug.cpp
     shim/file.cpp
     shim/math.cpp
     shim/memory.cpp

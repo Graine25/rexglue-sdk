@@ -1,6 +1,7 @@
 #include <atomic>
 #include <bit>
 #include <format>
+#include <system_error>
 
 #include <rex/chrono.h>
 #include <rex/filesystem/mount.h>
@@ -146,11 +147,13 @@ IInterface* TitleState::FindServedInterface(std::string_view name, u32 version) 
 
 void TitleState::BeginServing() {
   g_serving.store(this, std::memory_order_release);
+  ::rex::detail::ForgetAppInterfaces();
 }
 
 void TitleState::EndServing() {
   TitleState* self = this;
   g_serving.compare_exchange_strong(self, nullptr, std::memory_order_acq_rel);
+  ::rex::detail::ForgetAppInterfaces();
 }
 
 TitleRuntime* TitleState::GetActive() {
@@ -329,9 +332,9 @@ Result<void> TitleState::InstallImage() {
     function_dispatcher_->AddRecompiledCode(image_info.recompiled_code());
   }
 
-  if (!function_dispatcher_->InitializeFunctionTable(image_info.code_base, image_info.code_size,
-                                                     image_info.image_base, image_info.image_size,
-                                                     /*is_entrypoint=*/true)) {
+  if (!function_dispatcher_->InitializeFunctionTable(
+          image_info.code_base, image_info.code_size, image_info.image_base, image_info.image_size,
+          /*is_entrypoint=*/true, image_info.function_table_base)) {
     Shutdown();
     return Err(SetupError(X_STATUS_UNSUCCESSFUL, "the function table cannot be initialized"));
   }
@@ -797,7 +800,12 @@ void TitleState::LoadAchievements() {
 Result<void> TitleState::CreateXAM() {
   std::filesystem::path user_data_root = user_data_root_;
   if (!user_data_root.empty()) {
-    user_data_root = std::filesystem::absolute(user_data_root);
+    std::error_code ec;
+    user_data_root = std::filesystem::absolute(user_data_root, ec);
+    if (ec) {
+      return Err(SetupError(X_STATUS_UNSUCCESSFUL,
+                            std::format("user data root cannot be resolved, {}", ec.message())));
+    }
   }
   xam_ = GetKernelServices()->xam;
   xam_managers_ = GetKernelServices()->managers;
@@ -816,10 +824,6 @@ Result<void> TitleState::CreateXAM() {
   }
   xam_->SetTitleLanguage(user_language_);
   return {};
-}
-
-void TitleState::WriteTitleDebugString(std::string_view text) {
-  REXTITLE_DEV("{}", text);
 }
 
 void TitleState::ReleaseXAMApps() {

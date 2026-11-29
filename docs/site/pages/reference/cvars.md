@@ -28,7 +28,7 @@ See [When a Setting Can Change](../app/settings.md#when-a-setting-can-change) fo
 
 - A setting exists while its [settings class](../app/settings.md#declaring-settings) exists. Each table gives its settings class.
 - A value can be given for a setting before its settings class is registered, for example for a driver setting. The SDK keeps the value and applies it when the class registers.
-- A name that no class has declared by the end of startup logs a warning when it came from the config file, and stops startup when it came from the command line.
+- A name that no class has declared by the end of startup logs a warning when it came from the config file or the command line.
 - The SDK reads an environment variable only for a registered setting.
 
 See [Unknown Names](../app/settings.md#unknown-names).
@@ -96,6 +96,7 @@ Every program has these settings. Declared by [`AudioSettings`](../devices/audio
 | `apu.center` | `f64` | `1.0` |  | Center level on a surround device. 0.0 to 2.0. |
 | `apu.surround` | `f64` | `1.0` |  | Surround level on a surround device. 0.0 to 2.0. |
 | `apu.lfe` | `f64` | `1.0` |  | LFE level on a surround device. 0.0 to 2.0. |
+| `apu.force_stereo` | `bool` | `false` | init only | Open the device with 2 channels and fold the mix to stereo, even when the device offers more. |
 | `apu.peak_limit` | `f64` | `0.0` |  | Silences a stream whose peak stays above it. 0 is off. 0.0 to 8.0. |
 | `apu.max_queued_frames` | `u32` | `8` | locked in game | Frames one stream may queue. 4 to 64. |
 
@@ -159,8 +160,9 @@ Every program has these settings. Declared by [`GraphicsSettings`](../devices/gr
 | Name | Type | Default | Restriction | Meaning |
 |---|---|---|---|---|
 | `gpu.driver` | `string` | `"any"` | init only | `d3d12`, `vulkan`, `null`, `none` or `any`. `any` is `d3d12` on Windows and `vulkan` elsewhere. `null` runs the graphics commands of the game and shows no picture. `none` fails in an app that requires graphics, such as a `TitleApp`. |
-| `gpu.vsync` | `bool` | `true` |  | Wait for vblank when presenting. |
+| `gpu.vsync` | `bool` | `true` |  | Wait for vblank when presenting. Vulkan then presents with mailbox, else immediate, and uses FIFO only when both are disallowed. D3D12 waits for vblank. |
 | `gpu.frame_limit` | `f64` | `0.0` |  | Most presents per second. 0 is no limit. 0.0 to 1000.0. |
+| `gpu.vblank_rate` | `f64` | `0.0` |  | Guest vblank rate in Hz. 0 is the refresh rate of the video mode of the game. It does not change the refresh rate the game reads, so a game that presents on vblank is capped to this rate. Ignored when `gpu.vsync` is off. Values from 1.0 to 1000.0 apply. 0.0 to 1000.0. |
 | `gpu.resolution_scale_x` | `i32` | `1` | requires restart | Horizontal draw resolution scale. 1 to 8. |
 | `gpu.resolution_scale_y` | `i32` | `1` | requires restart | Vertical draw resolution scale. 1 to 8. |
 | `gpu.anisotropic_override` | `i32` | `3` |  | -1 keeps the choice of the game, 0 is off, 1 to 5 select 1x to 16x. |
@@ -172,6 +174,7 @@ These settings exist while a Xenos driver is initialized, with any host API. Dec
 | Name | Type | Default | Restriction | Meaning |
 |---|---|---|---|---|
 | `gpu.xenos.present_letterbox` | `bool` | `true` |  | Keep the aspect ratio of the game with bars. |
+| `gpu.xenos.present_aspect` | `string` | `""` |  | The aspect ratio to present at as `W:H`, such as `16:9`, in place of the aspect ratio of the video mode. Each term is 1 to 4095, and the ratio is 16:1 to 1:16. With `gpu.xenos.present_letterbox` the bars keep this ratio; without it the image fills the window, and the ratio only changes how much `gpu.xenos.present_allow_overscan_cutoff` cuts off. Empty or invalid keeps the ratio of the video mode. A title that renders wider than 16:9 but shows 16:9 content, such as movies, can set it at run time while that content is on screen. Never written to the config file. |
 | `gpu.xenos.present_safe_area_x` | `i32` | `90` |  | The horizontal safe area as a percent of the screen. 50 to 100. |
 | `gpu.xenos.present_safe_area_y` | `i32` | `90` |  | The vertical safe area as a percent of the screen. 50 to 100. |
 | `gpu.xenos.present_dither` | `bool` | `false` |  | Dither when presenting to an 8 bit swap chain. |
@@ -196,7 +199,7 @@ These settings exist while a Xenos driver is initialized, with any host API. Dec
 | `gpu.xenos.primitive_processor_cache_min_indices` | `i32` | `0` |  | The smallest index count for which the primitive processor caches a result. 0 to 1000000. |
 | `gpu.xenos.half_pixel_offset` | `bool` | `true` |  | Apply the half pixel offset. |
 | `gpu.xenos.resolve_resolution_scale_fill_half_pixel_offset` | `bool` | `true` |  | Fill the half pixel offset during a resolve with resolution scaling. |
-| `gpu.xenos.execute_unclipped_draw_vs_on_cpu` | `bool` | `false` |  | Run the vertex shader of an unclipped draw on the CPU. |
+| `gpu.xenos.execute_unclipped_draw_vs_on_cpu` | `bool` | `true` |  | Run the vertex shader of an unclipped draw on the CPU. |
 | `gpu.xenos.execute_unclipped_draw_vs_on_cpu_with_scissor` | `bool` | `false` |  | Run the vertex shader of an unclipped draw on the CPU, with the scissor applied. |
 | `gpu.xenos.clear_memory_page_state` | `bool` | `true` |  | Refresh page valid state from GPU written memory each frame. Off can break coherency. |
 | `gpu.xenos.occlusion_query_enable` | `bool` | `true` |  | Handle occlusion queries on the host. |
@@ -236,7 +239,7 @@ These settings exist while the Vulkan driver is initialized. Declared by `Vulkan
 | `gpu.vulkan.require_fill_mode_non_solid` | `bool` | `true` | init only | Require fillModeNonSolid support. Turn it off to fall back to solid fill for line and point polygon modes. |
 | `gpu.vulkan.log_debug_messages` | `bool` | `true` |  | Log Vulkan debug messages. |
 | `gpu.vulkan.render_pass_clear` | `bool` | `true` |  | Clear the render pass during presentation. |
-| `gpu.vulkan.allow_present_mode_immediate` | `bool` | `true` |  | Allow the immediate present mode, which does not wait for vsync. |
+| `gpu.vulkan.allow_present_mode_immediate` | `bool` | `true` |  | Allow the immediate present mode, which does not wait for vsync and may tear. With `gpu.vsync` it is used when mailbox is unavailable; disable it and mailbox to present with FIFO. |
 | `gpu.vulkan.allow_present_mode_mailbox` | `bool` | `true` |  | Allow the mailbox present mode, which gives triple buffering. |
 | `gpu.vulkan.allow_present_mode_fifo_relaxed` | `bool` | `true` |  | Allow the FIFO relaxed present mode. |
 | `gpu.vulkan.validation` | `bool` | `false` | init only | Enable the Vulkan validation layers. |
@@ -303,6 +306,7 @@ These settings exist while the `rexkernel` module is connected. Declared by `Ker
 | `kernel.user_country` | `u32` | `103` | locked in game | Country code that the game reads from the console configuration. |
 | `kernel.license_mask` | `u32` | `0` | locked in game | The license bits that `XamContentGetLicenseMask` returns to the game, combined with OR. |
 | `kernel.command_line` | `string` | `""` | locked in game | Command line arguments that the game sees after `default.xex`. |
+| `kernel.debug_text_encoding` | `string` | `"utf8"` |  | Encoding of the narrow [debug text of the title](../runtime/kernel.md#debug-text-of-the-title), `utf8` or `shift_jis`. |
 
 ### title
 
@@ -310,7 +314,7 @@ These settings exist while the `rexkernel` module is connected. Declared by `Tit
 
 | Name | Type | Default | Restriction | Meaning |
 |---|---|---|---|---|
-| `title.game_root` | `path` | `""` | locked in game | Game files, mounted read only as `game:`. |
+| `title.game_root` | `path` | `""` | locked in game | Game files, or a disc image of them, mounted read only as `game:`. |
 | `title.game_writable` | `bool` | `false` | locked in game | Mount `game:` read write. |
 | `title.update_root` | `path` | `""` | locked in game | Title update files. Empty means none. |
 | `title.metadata_root` | `path` | `""` | locked in game | Achievement icons and other metadata. Empty searches near `title.game_root`. |
@@ -560,6 +564,44 @@ These names have no setting. The registry ignores a value set under one of them,
 | Old name | Effect |
 |---|---|
 | `xenos.present_from_non_ui_thread` | Ignored. Presentation no longer depends on a setting. |
+| `max_file_size_bytes` | Removed. |
+| `progress_log_frequency` | Removed. |
+| `max_discovery_iterations` | Removed. |
+| `max_vtable_iterations` | Removed. |
+| `max_resolve_iterations` | Removed. |
+| `max_eh_states` | Removed. |
+| `max_eh_try_blocks` | Removed. |
+| `max_eh_ip_map_entries` | Removed. |
+| `max_seh_scope_entries` | Removed. |
+| `backward_scan_limit` | Removed. |
+| `max_jump_table_entries` | Removed. |
+| `max_blocks_per_function` | Removed. |
+| `clock_source_raw` | Removed. |
+| `log_verbose` | Removed. |
+| `log_noisy` | Removed. |
+| `perf_log_csv` | Removed. |
+| `dump_source` | Removed. |
+| `dump_path` | Removed. |
+| `allow_game_relative_writes` | Removed. |
+| `input_backend` | Removed. |
+| `hid_mappings_file` | Removed. |
+| `rexcrt_heap_enable` | Removed. |
+| `rexcrt_heap_size_mb` | Removed. |
+| `license_mask` | Removed. |
+| `user_country` | Removed. |
+| `headless` | Removed. |
+| `user_language` | Removed. |
+| `kernel_pix` | Removed. |
+| `log_high_frequency_kernel_calls` | Removed. |
+| `cl` | Removed. |
+| `kernel_debug_monitor` | Removed. |
+| `kernel_cert_monitor` | Removed. |
+| `game_data_root` | Removed. |
+| `user_data_root` | Removed. |
+| `update_data_root` | Removed. |
+| `cache_root` | Removed. |
+| `metadata_root` | Removed. |
+| `video_driver` | Removed. |
 | `log.timestamps` | Set `log.pattern` to change the line layout. |
 | `log.show_category` | Set `log.pattern` to change the line layout. |
 | `log.show_thread` | Set `log.pattern` to change the line layout. |
