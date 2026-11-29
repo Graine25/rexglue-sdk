@@ -23,6 +23,7 @@
 
 #include <rex/assert.h>
 #include <rex/memory/endian.h>
+#include <rex/memory/prefetch.h>
 #include <rex/platform.h>
 #include <rex/types.h>
 
@@ -278,6 +279,26 @@ class REX_API RingBuffer {
    * @param count Byte count, clamped to the capacity.
    */
   ReadRange BeginRead(size_t count);
+
+  /**
+   * Returns the bytes at the read offset like BeginRead, prefetching the part after a wrap, which
+   * hardware prefetchers do not follow back to the buffer start.
+   *
+   * @tparam tag Where the prefetches put the lines.
+   * @param count Byte count, clamped to the capacity.
+   */
+  template <swcache::PrefetchTag tag>
+  REX_FORCEINLINE ReadRange BeginPrefetchedRead(size_t count) {
+    ReadRange range = BeginRead(count);
+    if (range.second) {
+      RingSizeT line_count = static_cast<RingSizeT>(
+          (range.second_length + swcache::kHostCacheLineSize - 1) / swcache::kHostCacheLineSize);
+      for (RingSizeT i = 0; i < line_count; ++i) {
+        swcache::Prefetch<tag>(range.second + i * swcache::kHostCacheLineSize);
+      }
+    }
+    return range;
+  }
 
   /**
    * Moves the read offset past a range BeginRead returned.

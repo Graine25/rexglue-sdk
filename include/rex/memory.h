@@ -13,5 +13,6 @@
 #include <rex/memory/endian.h>
 #include <rex/memory/host.h>
 #include <rex/memory/mapped_ptr.h>
+#include <rex/memory/prefetch.h>
 #include <rex/memory/stream.h>
 #include <rex/memory/virtual_memory.h>

@@ -74,6 +74,36 @@
 #include <bit>
 #include <cstdint>
 
+/** Keeps a function out of line, such as a rarely taken path kept out of a hot one. */
+#if REX_COMPILER_MSVC
+#define REX_NOINLINE __declspec(noinline)
+#else
+#define REX_NOINLINE __attribute__((noinline))
+#endif  // REX_COMPILER_MSVC
+
+/** Inlines a function even where the optimizer would not. */
+#if REX_COMPILER_MSVC
+#define REX_FORCEINLINE __forceinline
+#else
+#define REX_FORCEINLINE inline __attribute__((always_inline))
+#endif  // REX_COMPILER_MSVC
+
+/** Marks a function as rarely called, so the optimizer places and tunes it for size. */
+#if REX_COMPILER_MSVC
+#define REX_COLD
+#else
+#define REX_COLD __attribute__((cold))
+#endif  // REX_COMPILER_MSVC
+
+/** A condition expected to hold, for branch layout. */
+#define REX_LIKELY(condition) (__builtin_expect(static_cast<bool>(condition), 1))
+/** A condition expected not to hold, for branch layout. */
+#define REX_UNLIKELY(condition) (__builtin_expect(static_cast<bool>(condition), 0))
+/** An if statement whose condition is expected to hold. */
+#define REX_LIKELY_IF(condition) if (condition) [[likely]]
+/** An if statement whose condition is expected not to hold. */
+#define REX_UNLIKELY_IF(condition) if (condition) [[unlikely]]
+
 /**
  * Wraps a declaration in 1 byte packing.
  *

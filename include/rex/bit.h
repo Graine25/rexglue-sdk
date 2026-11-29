@@ -32,6 +32,13 @@
 namespace rex {
 
 /** Reports whether a value is a power of 2 or 0. */
+/** Clears the lowest set bit, such as to step through the set bits of a mask. */
+template <typename T>
+constexpr T clear_lowest_bit(T value) {
+  static_assert(std::is_integral_v<T>);
+  return (value - static_cast<T>(1)) & value;
+}
+
 template <typename T>
 constexpr bool is_pow2(T value) {
   return (value & (value - 1)) == 0;

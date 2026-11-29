@@ -208,4 +208,128 @@ struct Vec2 {
   constexpr bool operator==(const Vec2& other) const = default;
 };
 
+/**
+ * Unsigned 32 bit division by a divisor known ahead of time, as a multiply and a shift (Hacker's
+ * Delight, 10-10), for divisions in hot loops where the divisor is not a compile time constant.
+ */
+namespace divisors {
+
+/** The shift and the add flag of a magic division, packed in 32 bits. */
+union MagicDivExtra {
+  u32 value;
+  struct {
+    u32 shift : 31;
+    u32 add : 1;
+  } info;
+};
+
+/**
+ * Computes the magic multiplier for a divisor.
+ *
+ * @param denominator The divisor, not 0.
+ * @param extra_out Receives the packed shift and add flag.
+ * @return The multiplier.
+ */
+constexpr u32 PregenerateUint32Div(u32 denominator, u32& extra_out) {
+  MagicDivExtra extra{};
+  u32 d = denominator;
+  bool add = false;
+  u32 nc = static_cast<u32>(-1) - static_cast<u32>(-static_cast<i32>(d)) % d;
+  int p = 31;
+  u32 q1 = 0x80000000u / nc;
+  u32 r1 = 0x80000000u - q1 * nc;
+  u32 q2 = 0x7FFFFFFFu / d;
+  u32 r2 = 0x7FFFFFFFu - q2 * d;
+  u32 delta = 0;
+  do {
+    p += 1;
+    if (r1 >= nc - r1) {
+      q1 = 2 * q1 + 1;
+      r1 = 2 * r1 - nc;
+    } else {
+      q1 = 2 * q1;
+      r1 = 2 * r1;
+    }
+    if (r2 + 1 >= d - r2) {
+      if (q2 >= 0x7FFFFFFFu) {
+        add = true;
+      }
+      q2 = 2 * q2 + 1;
+      r2 = 2 * r2 + 1 - d;
+    } else {
+      if (q2 >= 0x80000000u) {
+        add = true;
+      }
+      q2 = 2 * q2;
+      r2 = 2 * r2 + 1;
+    }
+    delta = d - 1 - r2;
+  } while (p < 64 && (q1 < delta || r1 == 0));
+  extra.info.add = add ? 1 : 0;
+  extra.info.shift = static_cast<u32>(p - 32);
+  extra_out = extra.value;
+  return q2 + 1;
+}
+
+/**
+ * Divides by the divisor that a multiplier and its extra data were computed for.
+ *
+ * @param numerator The dividend.
+ * @param multiplier The multiplier from PregenerateUint32Div.
+ * @param extra_data The extra data from PregenerateUint32Div.
+ */
+constexpr u32 ApplyUint32Div(u32 numerator, u32 multiplier, u32 extra_data) {
+  MagicDivExtra extra{};
+  extra.value = extra_data;
+  u32 result = static_cast<u32>((static_cast<u64>(numerator) * static_cast<u64>(multiplier)) >> 32);
+  if (extra.info.add) {
+    u32 addend = result + numerator;
+    addend = (addend < result ? 0x80000000u : 0u) | addend;
+    result = addend;
+  }
+  return result >> extra.info.shift;
+}
+
+/**
+ * Takes the remainder of a division by the divisor that a multiplier was computed for.
+ *
+ * @param numerator The dividend.
+ * @param multiplier The multiplier from PregenerateUint32Div.
+ * @param extra_data The extra data from PregenerateUint32Div.
+ * @param denominator The divisor itself.
+ */
+constexpr u32 ApplyUint32UMod(u32 numerator, u32 multiplier, u32 extra_data, u32 denominator) {
+  return numerator - ApplyUint32Div(numerator, multiplier, extra_data) * denominator;
+}
+
+/** A divisor prepared for division as a multiply and a shift. */
+struct MagicDiv {
+  u32 multiplier_ = 0;
+  u32 extradata_ = 0;
+
+  constexpr MagicDiv() = default;
+  /** @param denominator The divisor, not 0. */
+  constexpr MagicDiv(u32 denominator) {
+    multiplier_ = PregenerateUint32Div(denominator, extradata_);
+  }
+
+  constexpr u32 GetRightShift() const {
+    MagicDivExtra extra{};
+    extra.value = extradata_;
+    return extra.info.shift;
+  }
+  constexpr bool AddFlag() const {
+    MagicDivExtra extra{};
+    extra.value = extradata_;
+    return extra.info.add != 0;
+  }
+  constexpr u32 GetMultiplier() const { return multiplier_; }
+  /** Divides a number by the divisor. */
+  constexpr u32 Apply(u32 numerator) const {
+    return ApplyUint32Div(numerator, multiplier_, extradata_);
+  }
+};
+
+}  // namespace divisors
+
 }  // namespace rex

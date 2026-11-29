@@ -190,7 +190,11 @@ enum class PlotFormat : u8 {
  * REX_PROFILE_SCOPE("CommandProcessor::ExecutePacket");
  * @endcode
  */
-#define REX_PROFILE_SCOPE(name) ZoneNamedN(___tracy_cpu_zone, name, TracyIsStarted)
+#define REX_PROFILE_CONCAT_INNER(a, b) a##b
+#define REX_PROFILE_CONCAT(a, b) REX_PROFILE_CONCAT_INNER(a, b)
+// Each zone gets a variable named after its line, so scopes may nest.
+#define REX_PROFILE_SCOPE(name) \
+  ZoneNamedN(REX_PROFILE_CONCAT(rex_profile_zone_, __LINE__), name, TracyIsStarted)
 
 /**
  * Opens a Tracy CPU zone with a text annotation that lasts until the end of the enclosing scope.
@@ -202,9 +206,9 @@ enum class PlotFormat : u8 {
  * REX_PROFILE_SCOPE_TEXT("APU::SubmitFrame", client_name);
  * @endcode
  */
-#define REX_PROFILE_SCOPE_TEXT(name, detail)             \
-  ZoneNamedN(___tracy_cpu_zone_i, name, TracyIsStarted); \
-  ZoneTextV(___tracy_cpu_zone_i, detail, std::strlen(detail))
+#define REX_PROFILE_SCOPE_TEXT(name, detail)                                              \
+  ZoneNamedN(REX_PROFILE_CONCAT(rex_profile_zone_text_, __LINE__), name, TracyIsStarted); \
+  ZoneTextV(REX_PROFILE_CONCAT(rex_profile_zone_text_, __LINE__), detail, std::strlen(detail))
 
 /**
  * Names the calling thread in the profiler.
