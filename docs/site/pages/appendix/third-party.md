@@ -33,6 +33,9 @@ The configure fails when a folder or submodule in `thirdparty` has no row in the
 | pe | vendored | `pe_image.h` as in Xenia | Microsoft, terms not stated | none | header only, compiled into `rexfilesystem` | none stated |
 | renderdoc | vendored | [baldurk/renderdoc](https://github.com/baldurk/renderdoc) `renderdoc_app.h`, API 1.0.1 | MIT | `docs/licenses/renderdoc/LICENSE` | Xenos GPU modules | attribution |
 | stb | vendored | [nothings/stb](https://github.com/nothings/stb) `stb_image.h` v2.29 | MIT OR Unlicense | `docs/licenses/stb/LICENSE` | `rexbase`, `rexui` | none under the Unlicense |
+| FidelityFX-FSR | vendored | [GPUOpen-Effects/FidelityFX-FSR](https://github.com/GPUOpen-Effects/FidelityFX-FSR) `a21ffb8`, `ffx_a.h` and `ffx_fsr1.h` | MIT | `FidelityFX-FSR/license.txt` | the FSR presentation shaders of the Xenos GPU modules | attribution |
+| FidelityFX-CAS | vendored | [GPUOpen-Effects/FidelityFX-CAS](https://github.com/GPUOpen-Effects/FidelityFX-CAS) `9fabcc9`, `ffx_a.h` and `ffx_cas.h` | MIT | `FidelityFX-CAS/LICENSE.txt` | the CAS presentation shaders of the Xenos GPU modules | attribution |
+| fxaa | vendored | `FXAA3_11.h` of the NVIDIA GameWorks samples, SDK v2.11, as in Xenia | BSD-3-Clause | `fxaa/LICENSE` | the FXAA shaders of the Xenos GPU modules | attribution |
 
 ## Other Third Party Code
 
