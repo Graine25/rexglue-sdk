@@ -9,6 +9,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <utility>
 
 #include <rex/platform/process.h>
 #include <rex/platform/file.h>
@@ -166,12 +167,30 @@ std::vector<fs::path> CollectSDKRoots() {
   return roots;
 }
 
-void SetIfUnset(std::string_view name, const fs::path& value) {
+void SetIfUnset(std::string_view name, std::string_view value) {
   auto current = rex::platform::GetEnvironmentValue(name);
   if (!current || current->empty()) {
-    rex::platform::SetEnvironmentValue(name, value.string());
+    rex::platform::SetEnvironmentValue(name, value);
   }
 }
+
+void SetIfUnset(std::string_view name, const fs::path& value) {
+  SetIfUnset(name, std::string_view(value.string()));
+}
+
+/**
+ * MoltenVK reads its MVK_CONFIG_* settings from the environment when the instance is created. These
+ * tune the translation to Metal only, never the rendered result, and a value already in the
+ * environment wins.
+ */
+constexpr std::array<std::pair<std::string_view, std::string_view>, 3> kMoltenVKDefaults = {{
+    // A recoverable Metal command buffer error stays recoverable instead of losing the device.
+    {"MVK_CONFIG_RESUME_LOST_DEVICE", "1"},
+    // Dual GPU Macs draw on the discrete GPU.
+    {"MVK_CONFIG_FORCE_LOW_POWER_GPU", "0"},
+    // Errors and warnings, without the startup report of every MoltenVK feature.
+    {"MVK_CONFIG_LOG_LEVEL", "2"},
+}};
 
 }  // namespace
 
@@ -195,6 +214,9 @@ MacOSVulkanRuntimePaths DetectMacOSVulkanRuntimePaths() {
 }
 
 void ConfigureMacOSVulkanEnvironment(const MacOSVulkanRuntimePaths& paths) {
+  for (const auto& [name, value] : kMoltenVKDefaults) {
+    SetIfUnset(name, value);
+  }
   if (!paths.sdk_root.empty()) {
     SetIfUnset("VULKAN_SDK", paths.sdk_root);
   }
