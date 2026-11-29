@@ -659,7 +659,10 @@ std::unique_ptr<VulkanDevice> VulkanDevice::CreateIfSupported(
     }
   }
 
-  if (ext_KHR_fragment_shader_barycentric || ext_NV_fragment_shader_barycentric) {
+  // MoltenVK advertises fragment shader barycentrics, but SPIRV-Cross cannot translate the per
+  // vertex inputs to MSL, so the pipelines would fail to compile.
+  if ((ext_KHR_fragment_shader_barycentric || ext_NV_fragment_shader_barycentric) &&
+      device->properties_.driverID != VK_DRIVER_ID_MOLTENVK) {
     if (with_gpu_emulation) {
       REX_VK_FEATURE_2(features_khr_fragment_shader_barycentric, fragmentShaderBarycentric)
     }
