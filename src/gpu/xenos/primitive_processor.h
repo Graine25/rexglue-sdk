@@ -183,10 +183,16 @@ class REX_GPU_XENOS_API PrimitiveProcessor : public rex::NonCopyable,
    * @param rectangle_lists_supported_without_vs_expansion True when rectangle lists need none.
    * @return True when initialization succeeded.
    */
+  /**
+   * @param primitive_reset_always_enabled True when the host restarts primitives at the maximum
+   * index whatever the pipeline asks, as Metal and MoltenVK do. A 16 bit buffer drawn with reset
+   * disabled that uses 0xFFFF as a vertex is then widened to 32 bit.
+   */
   bool InitializeCommon(bool full_32bit_vertex_indices_supported, bool triangle_fans_supported,
                         bool line_loops_supported, bool quad_lists_supported,
                         bool point_sprites_supported_without_vs_expansion,
-                        bool rectangle_lists_supported_without_vs_expansion);
+                        bool rectangle_lists_supported_without_vs_expansion,
+                        bool primitive_reset_always_enabled = false);
   /**
    * Sets up the driver index buffer for primitive type remapping, when any conversion is needed
    * for auto indexed draws. Called from InitializeCommon, so once per lifetime. The driver
@@ -429,6 +435,8 @@ class REX_GPU_XENOS_API PrimitiveProcessor : public rex::NonCopyable,
   SharedMemory& shared_memory_;
 
   bool full_32bit_vertex_indices_used_ = false;
+  /** The host restarts at the maximum index even with reset disabled, see InitializeCommon. */
+  bool host_primitive_reset_always_enabled_ = false;
   bool convert_triangle_fans_to_lists_ = false;
   bool convert_line_loops_to_strips_ = false;
   bool convert_quad_lists_to_triangle_lists_ = false;

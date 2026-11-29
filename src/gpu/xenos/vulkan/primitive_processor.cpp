@@ -42,10 +42,12 @@ bool VulkanPrimitiveProcessor::Initialize() {
       geometry_shader_primitive_emulation_allowed &&
       !command_processor_.GetVulkanSettings().force_expand_rectangle_lists_in_vs.Get();
 
+  // Metal restarts at the maximum index whatever the pipeline asks.
+  const bool primitive_reset_always_enabled = device_properties.driverID == VK_DRIVER_ID_MOLTENVK;
   if (!InitializeCommon(
           device_properties.fullDrawIndexUint32, kTriangleFansSupportedWithoutConversion, false,
           quad_lists_supported_without_conversion, point_sprites_supported_without_vs_expansion,
-          rectangle_lists_supported_without_vs_expansion)) {
+          rectangle_lists_supported_without_vs_expansion, primitive_reset_always_enabled)) {
     Shutdown();
     return false;
   }

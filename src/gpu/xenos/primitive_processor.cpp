@@ -38,8 +38,10 @@ bool PrimitiveProcessor::InitializeCommon(bool full_32bit_vertex_indices_support
                                           bool triangle_fans_supported, bool line_loops_supported,
                                           bool quad_lists_supported,
                                           bool point_sprites_supported_without_vs_expansion,
-                                          bool rectangle_lists_supported_without_vs_expansion) {
+                                          bool rectangle_lists_supported_without_vs_expansion,
+                                          bool primitive_reset_always_enabled) {
   full_32bit_vertex_indices_used_ = full_32bit_vertex_indices_supported;
+  host_primitive_reset_always_enabled_ = primitive_reset_always_enabled;
   convert_triangle_fans_to_lists_ =
       !triangle_fans_supported || settings_.force_convert_triangle_fans_to_lists.Get();
   convert_line_loops_to_strips_ =
@@ -719,6 +721,37 @@ bool PrimitiveProcessor::Process(ProcessingResult& result_out) {
             cache_transaction.SetNewResult(cacheable);
             cache_transaction.Commit();
           }
+        }
+      } else if (host_primitive_reset_always_enabled_ &&
+                 guest_index_format == xenos::IndexFormat::kInt16) {
+        // The host restarts at 0xFFFF even with reset disabled, which would drop the primitives
+        // around a real 0xFFFF vertex, so such a buffer is widened to 32 bit. 0xFFFF is the same
+        // in every endian. The cache key omits the primitive type, as widening keeps every index.
+        CacheTransaction cache_transaction(
+            *this, CacheKey(guest_index_base, guest_draw_vertex_count, guest_index_format,
+                            guest_index_endian, guest_primitive_reset_enabled));
+        if (cache_transaction.GetFoundResult()) {
+          cacheable = *cache_transaction.GetFoundResult();
+        } else {
+          auto guest_indices = GetPhysicalForRead<u16>(physical_memory_, guest_index_base,
+                                                       guest_index_buffer_needed_bytes);
+          if (!guest_indices) {
+            return false;
+          }
+          if (IsResetIndexUsed(guest_indices, guest_draw_vertex_count, UINT16_MAX)) {
+            cacheable.index_buffer_type = ProcessedIndexBufferType::kHostConverted;
+            cacheable.host_index_format = xenos::IndexFormat::kInt32;
+            auto host_indices =
+                reinterpret_cast<u32*>(RequestHostConvertedIndexBufferForCurrentFrame(
+                    xenos::IndexFormat::kInt32, guest_draw_vertex_count, true, guest_index_base,
+                    cacheable.host_index_buffer_handle));
+            if (!host_indices) {
+              return false;
+            }
+            Widen16To32(host_indices, guest_indices, guest_draw_vertex_count);
+          }
+          cache_transaction.SetNewResult(cacheable);
+          cache_transaction.Commit();
         }
       }
 

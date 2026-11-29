@@ -258,6 +258,23 @@ REX_TEST_CASE("16 bit reset replacement matches a plain loop", "[gpu][primitive_
   }
 }
 
+REX_TEST_CASE("16 bit widening keeps 0xFFFF as a vertex", "[gpu][primitive_processor]") {
+  for (const u32 count : kCounts) {
+    const auto values = Indices16(count, true, true);
+    for (size_t offset = 0; offset < 8; ++offset) {
+      for (size_t dest_offset = 0; dest_offset < 4; ++dest_offset) {
+        AlignedCopy<u16> source(values, offset);
+        AlignedCopy<u32> dest(std::vector<u32>(count), dest_offset);
+        rex::gpu::Widen16To32(dest.start, source.start, count);
+        INFO("count " << count << " source " << offset << " dest " << dest_offset);
+        for (u32 i = 0; i < count; ++i) {
+          REQUIRE(dest.start[i] == u32{values[i]});
+        }
+      }
+    }
+  }
+}
+
 namespace {
 
 template <rex::xenos::Endian HostSwap>

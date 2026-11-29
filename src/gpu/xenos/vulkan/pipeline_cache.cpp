@@ -2824,7 +2824,16 @@ bool VulkanPipelineCache::CreatePipeline(const PipelineCreationArguments& creati
       REX_UNHANDLED_CASE(description.primitive_topology);
       return false;
   }
-  input_assembly_state.primitiveRestartEnable = description.primitive_restart ? VK_TRUE : VK_FALSE;
+  // Metal restarts strips whatever the pipeline asks, and MoltenVK warns about every strip pipeline
+  // with restart disabled. The primitive processor widens 16 bit buffers that use 0xFFFF as a
+  // vertex on such hosts, and a 32 bit buffer never holds 0xFFFFFFFF as one.
+  bool primitive_restart = description.primitive_restart;
+  if (vulkan_device->GetProperties().driverID == VK_DRIVER_ID_MOLTENVK &&
+      (description.primitive_topology == PipelinePrimitiveTopology::kLineStrip ||
+       description.primitive_topology == PipelinePrimitiveTopology::kTriangleStrip)) {
+    primitive_restart = true;
+  }
+  input_assembly_state.primitiveRestartEnable = primitive_restart ? VK_TRUE : VK_FALSE;
 
   VkPipelineViewportStateCreateInfo viewport_state;
   viewport_state.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;

@@ -170,6 +170,29 @@ void ReplaceResetIndex16To32(u32* dest, const u16* source, u32 count,
   }
 }
 
+void Widen16To32(u32* dest, const u16* source, u32 count) {
+  while (count &&
+         (reinterpret_cast<uintptr_t>(source) & (REXGPU_PRIMITIVE_PROCESSOR_SIMD_SIZE - 1))) {
+    --count;
+    *(dest++) = *(source++);
+  }
+  if (count >= kSIMDVectorU16Elements) {
+    const simde__m128i zero = simde_mm_setzero_si128();
+    while (count >= kSIMDVectorU16Elements) {
+      count -= kSIMDVectorU16Elements;
+      SIMDVectorU16 source_simd = LoadAlignedVectorU16(source);
+      source += kSIMDVectorU16Elements;
+      StoreUnalignedVectorU32(dest, simde_mm_unpacklo_epi16(source_simd, zero));
+      StoreUnalignedVectorU32(dest + kSIMDVectorU16Elements / 2,
+                              simde_mm_unpackhi_epi16(source_simd, zero));
+      dest += kSIMDVectorU16Elements;
+    }
+  }
+  while (count--) {
+    *(dest++) = *(source++);
+  }
+}
+
 template void ReplaceResetIndex32To24<xenos::Endian::kNone>(u32* dest, const u32* source, u32 count,
                                                             u32 reset_index_guest_endian,
                                                             u32 low_bits_mask_guest_endian);

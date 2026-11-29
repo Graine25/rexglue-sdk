@@ -85,6 +85,13 @@ void ReplaceResetIndex16To16(u16* dest, const u16* source, u32 count, u16 reset_
  */
 void ReplaceResetIndex16To32(u32* dest, const u16* source, u32 count, u16 reset_index_guest_endian);
 /**
+ * Zero extends 16 bit indices to 32 bit without a swap, so a real 0xFFFF index becomes 0x0000FFFF.
+ * An 8-in-16 swap of the result in the vertex shader still swaps the low 16 bits only.
+ *
+ * @param dest Receives the 32 bit indices.
+ */
+void Widen16To32(u32* dest, const u16* source, u32 count);
+/**
  * Masks 32 bit indices to 24 bits and replaces the reset index with 0xFFFFFFFF.
  *
  * When the host supports 32 bit indices and the vertex shader swaps them, HostSwap is kNone and
