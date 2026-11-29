@@ -1246,7 +1246,9 @@ bool BaseHeap::AllocFixedLocked(u32 base_address, u32 size, u32 alignment, u32 a
     }
   }
 
-  if (allocation_type == kernel::kMemoryAllocationReserve) {
+  // The raw physical view is committed read write once in Initialize. Committing it again would
+  // mprotect pages a GPU may have imported as host memory, which drops the import's pin.
+  if (allocation_type == kernel::kMemoryAllocationReserve || IsRawPhysicalView(*this)) {
   } else if (page_size_ >= memory_->system_page_size_) {
     auto alloc_type = (allocation_type & kernel::kMemoryAllocationCommit)
                           ? rex::memory::AllocationType::kCommit
@@ -1406,7 +1408,9 @@ bool BaseHeap::AllocRangeLocked(u32 low_address, u32 high_address, u32 size, u32
     return false;
   }
 
-  if (allocation_type == kernel::kMemoryAllocationReserve) {
+  // The raw physical view is committed read write once in Initialize. Committing it again would
+  // mprotect pages a GPU may have imported as host memory, which drops the import's pin.
+  if (allocation_type == kernel::kMemoryAllocationReserve || IsRawPhysicalView(*this)) {
   } else if (page_size_ >= memory_->system_page_size_) {
     auto alloc_type = (allocation_type & kernel::kMemoryAllocationCommit)
                           ? rex::memory::AllocationType::kCommit
