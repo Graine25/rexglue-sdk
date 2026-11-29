@@ -1,6 +1,7 @@
 # rexxenos
 add_library(
   rexxenos STATIC
+  alu.cpp
   format.cpp
   register.cpp
   register_file.cpp

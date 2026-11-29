@@ -631,6 +631,17 @@ union alignas(u32) RB_DEPTHCONTROL {
 };
 REX_STATIC_ASSERT_SIZE(RB_DEPTHCONTROL, sizeof(u32));
 
+union alignas(u32) RB_HIZCONTROL {
+  u32 value;
+  struct {
+    u32 hiz_write_enable : 1;  // +0
+    u32 hiz_enable : 1;        // +1
+    u32 _pad_2 : 30;           // +2
+  };
+  static constexpr Register kRegisterIndex = xenos::Register::RB_HIZCONTROL;
+};
+REX_STATIC_ASSERT_SIZE(RB_HIZCONTROL, sizeof(u32));
+
 /** RB_STENCILREFMASK_BF uses this format too. */
 union alignas(u32) RB_STENCILREFMASK {
   u32 value;

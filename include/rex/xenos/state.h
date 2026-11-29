@@ -332,7 +332,7 @@ constexpr u32 kMaxResolveSize = (1 << kResolveSizeBits) - kResolveAlignmentPixel
 enum class CopyCommand : u32 {
   kRaw = 0,
   kConvert = 1,
-  kConstantOne = 2,
+  kConvertTo1111 = 2,
   kNull = 3,
 };
 
@@ -369,5 +369,53 @@ struct alignas(u32) DepthSampleCounts {
   LE<u32> StencilFail_B;
 };
 REX_STATIC_ASSERT_SIZE(DepthSampleCounts, sizeof(u32) * 8);
+
+/**
+ * The shader ALU's RCP, RSQ, SQRT, EXP and LOG each evaluate a cubic in the low bits of the
+ * mantissa, or of the fraction for EXP, using the integer coefficients of one of 32 segments.
+ */
+struct ScalarEstimate {
+  /** Offset bits below a sticky bit that the square leaves out. */
+  u32 square_input_shift;
+  u32 square_shift;
+  /** How much coarser the square in the cubic term is. */
+  u32 square_coarse_shift;
+  /** Offset bits below the block that sets the cubic coefficient. */
+  u32 block_shift;
+  u32 cubic_shift;
+  bool cubic_rounds_up;
+  /**
+   * C0 and the magnitudes of C1, C2 and C3 of each segment. RSQ and SQRT use segments 16 to 31 for
+   * operands with an odd exponent.
+   */
+  u32 coefficients[32][4];
+};
+extern const ScalarEstimate kRcpEstimate;
+extern const ScalarEstimate kRsqEstimate;
+extern const ScalarEstimate kSqrtEstimate;
+extern const ScalarEstimate kExpEstimate;
+extern const ScalarEstimate kLogEstimate;
+
+/** The scalar ALU RCP as the console computes it, bit for bit. */
+f32 Rcp(f32 value);
+/** The scalar ALU RSQ as the console computes it, bit for bit. */
+f32 Rsq(f32 value);
+/** The scalar ALU SQRT as the console computes it, bit for bit. */
+f32 Sqrt(f32 value);
+/** The scalar ALU EXP as the console computes it, bit for bit. */
+f32 Exp(f32 value);
+/** The scalar ALU LOG as the console computes it, bit for bit. */
+f32 Log(f32 value);
+
+/** The name of a primitive type for logs, such as "triangle strip". */
+const char* GetPrimitiveTypeEnglishDescription(PrimitiveType prim_type);
+
+/**
+ * Most rows that a wide (more than 8192 texels) 1D texture mapped to 2D materializes. Titles
+ * declare huge index space widths, 2^23 seen, with little data behind them. 5345084D has data in
+ * all 96 rows of a 786432 texel k_8_8_8_8 texture. The texture cache and the shader translators
+ * must agree.
+ */
+constexpr u32 kTexture1DWideMaxRows = 128;
 
 }  // namespace rex::xenos
