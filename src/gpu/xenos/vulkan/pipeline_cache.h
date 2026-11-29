@@ -22,6 +22,7 @@
 #include <cstring>
 #include <deque>
 #include <filesystem>
+#include <span>
 #include <fstream>
 #include <functional>
 #include <memory>
@@ -106,6 +107,12 @@ class VulkanPipelineCache {
                                     bool* is_placeholder_out = nullptr) const;
 
  private:
+  /**
+   * Replaces the driver pipeline cache with one created from saved data, or an empty one when the
+   * driver refuses the data.
+   */
+  void CreateVulkanPipelineCache(std::span<const u8> initial_data);
+
   REX_PACKED_STRUCT(ShaderStoredHeader, {
     u64 ucode_data_hash;
 
@@ -402,6 +409,14 @@ class VulkanPipelineCache {
       tessellation_control_shaders_;
 
   VkShaderModule depth_only_fragment_shader_ = VK_NULL_HANDLE;
+
+  /**
+   * Driver pipeline cache that every pipeline is created through. With MoltenVK it holds the
+   * compiled Metal pipelines, so a title that starts again skips most of the compilation.
+   */
+  VkPipelineCache vk_pipeline_cache_ = VK_NULL_HANDLE;
+  /** Where the pipeline cache of the title is saved, empty without shader storage. */
+  std::filesystem::path vk_pipeline_cache_path_;
   VkShaderModule placeholder_pixel_shader_ = VK_NULL_HANDLE;
   VkShaderModule depth_float24_truncate_fragment_shader_ = VK_NULL_HANDLE;
   VkShaderModule depth_float24_round_fragment_shader_ = VK_NULL_HANDLE;

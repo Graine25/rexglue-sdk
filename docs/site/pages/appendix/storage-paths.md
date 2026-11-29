@@ -34,5 +34,8 @@ These paths are under the folder in `app.cache_root`. The variant is the render 
 | Direct3D 12 pipeline descriptions | `shaders/shareable/<TitleID>.<variant>.d3d12.xpso` |
 | Vulkan pipeline descriptions | `shaders/shareable/<TitleID>.<variant>.vk.xpso` |
 | Guest shaders | `shaders/shareable/<TitleID>.xsh` |
+| Vulkan driver pipeline cache | `shaders/local/<TitleID>.vk.bin` |
+
+The Vulkan driver pipeline cache holds the pipelines the Vulkan driver of the device compiled, which with MoltenVK are the Metal pipelines. It belongs to the device and driver version that wrote it, so it is kept apart from the shareable files, and a driver that refuses it starts from an empty cache.
 
 See [Shader Cache](../filesystem/folders-and-storage.md#shader-cache) for when the drivers write these files.

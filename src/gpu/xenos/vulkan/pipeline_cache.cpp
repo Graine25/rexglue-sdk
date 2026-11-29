@@ -104,6 +104,8 @@ bool VulkanPipelineCache::Initialize() {
       render_target_cache_.GetDrawResolutionScaleY(),
       command_processor_.GetVulkanSettings().precise_interpolation.Get());
 
+  CreateVulkanPipelineCache({});
+
   if (edram_fragment_shader_interlock) {
     std::vector<u8> depth_only_fragment_shader_code =
         shader_translator_->CreateDepthOnlyFragmentShader();
@@ -385,6 +387,16 @@ void VulkanPipelineCache::InitializeShaderStorage(const std::filesystem::path& c
     }
   }
 
+  // The driver cache is device specific, so it is kept locally rather than with the shareable
+  // pipeline descriptions, and it is loaded before the stored pipelines are created again.
+  vk_pipeline_cache_path_ = shader_storage_root / "local" / std::format("{:08X}.vk.bin", title_id);
+  std::vector<u8> vk_pipeline_cache_data;
+  if (auto read = platform::ReadHostFile(vk_pipeline_cache_path_)) {
+    vk_pipeline_cache_data = std::move(*read);
+    REXGPU_INFO("Loaded {} bytes of Vulkan pipeline cache data", vk_pipeline_cache_data.size());
+  }
+  CreateVulkanPipelineCache(vk_pipeline_cache_data);
+
   std::vector<PipelineCreationArguments> pipeline_creations;
   pipeline_creations.reserve(pipeline_stored_descriptions.size());
   for (const PipelineStoredDescription& pipeline_stored_description :
@@ -510,7 +522,53 @@ void VulkanPipelineCache::InitializeShaderStorage(const std::filesystem::path& c
 }
 
 void VulkanPipelineCache::ShutdownShaderStorage() {
+  if (vk_pipeline_cache_ != VK_NULL_HANDLE && !vk_pipeline_cache_path_.empty()) {
+    const gpu::vulkan::VulkanDevice* const vulkan_device = command_processor_.GetVulkanDevice();
+    const gpu::vulkan::VulkanDevice::Functions& dfn = vulkan_device->GetFunctions();
+    const VkDevice device = vulkan_device->GetDevice();
+    size_t cache_size = 0;
+    if (dfn.vkGetPipelineCacheData(device, vk_pipeline_cache_, &cache_size, nullptr) ==
+            VK_SUCCESS &&
+        cache_size) {
+      std::vector<u8> cache_data(cache_size);
+      if (dfn.vkGetPipelineCacheData(device, vk_pipeline_cache_, &cache_size, cache_data.data()) ==
+          VK_SUCCESS) {
+        cache_data.resize(cache_size);
+        if (auto written = platform::WriteHostFile(vk_pipeline_cache_path_, cache_data); !written) {
+          REXGPU_WARN("Vulkan pipeline cache was not saved, {}", written.error().GetDescription());
+        }
+      }
+    }
+  }
+  vk_pipeline_cache_path_.clear();
   storage_.Shutdown();
+}
+
+void VulkanPipelineCache::CreateVulkanPipelineCache(std::span<const u8> initial_data) {
+  const gpu::vulkan::VulkanDevice* const vulkan_device = command_processor_.GetVulkanDevice();
+  const gpu::vulkan::VulkanDevice::Functions& dfn = vulkan_device->GetFunctions();
+  const VkDevice device = vulkan_device->GetDevice();
+  gpu::vulkan::objects::DestroyAndNullHandle(dfn.vkDestroyPipelineCache, device,
+                                             vk_pipeline_cache_);
+  VkPipelineCacheCreateInfo create_info = {};
+  create_info.sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO;
+  create_info.initialDataSize = initial_data.size();
+  create_info.pInitialData = initial_data.empty() ? nullptr : initial_data.data();
+  if (dfn.vkCreatePipelineCache(device, &create_info, nullptr, &vk_pipeline_cache_) == VK_SUCCESS) {
+    return;
+  }
+  // The driver refuses data from another driver version, so start from an empty cache.
+  vk_pipeline_cache_ = VK_NULL_HANDLE;
+  if (!initial_data.empty()) {
+    create_info.initialDataSize = 0;
+    create_info.pInitialData = nullptr;
+    if (dfn.vkCreatePipelineCache(device, &create_info, nullptr, &vk_pipeline_cache_) ==
+        VK_SUCCESS) {
+      return;
+    }
+    vk_pipeline_cache_ = VK_NULL_HANDLE;
+  }
+  REXGPU_WARN("VulkanPipelineCache: Failed to create the Vulkan pipeline cache");
 }
 
 void VulkanPipelineCache::EndSubmission() {
@@ -600,6 +658,9 @@ void VulkanPipelineCache::Shutdown() {
     }
   }
   pipelines_.clear();
+
+  gpu::vulkan::objects::DestroyAndNullHandle(dfn.vkDestroyPipelineCache, device,
+                                             vk_pipeline_cache_);
 
   gpu::vulkan::objects::DestroyAndNullHandle(dfn.vkDestroyShaderModule, device,
                                              depth_only_fragment_shader_);
@@ -3098,7 +3159,7 @@ bool VulkanPipelineCache::CreatePipeline(const PipelineCreationArguments& creati
   const gpu::vulkan::VulkanDevice::Functions& dfn = vulkan_device->GetFunctions();
   const VkDevice device = vulkan_device->GetDevice();
   VkPipeline pipeline;
-  VkResult create_result = dfn.vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1,
+  VkResult create_result = dfn.vkCreateGraphicsPipelines(device, vk_pipeline_cache_, 1,
                                                          &pipeline_create_info, nullptr, &pipeline);
   if (create_result != VK_SUCCESS) {
     u64 ps_hash = creation_arguments.pixel_shader
