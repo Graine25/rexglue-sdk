@@ -32,7 +32,7 @@ class SPIRVShaderTranslator : public ShaderTranslator {
  public:
   union Modification {
     /** Pipeline storage version, incremented when the layout changes incompatibly. */
-    static constexpr u32 kVersion = 13;
+    static constexpr u32 kVersion = 14;
 
     // NOLINTNEXTLINE(performance-enum-size): packed key bit field, MSVC packs per type
     enum class DepthStencilMode : u32 {
@@ -78,6 +78,8 @@ class SPIRVShaderTranslator : public ShaderTranslator {
       /** Set for point primitives and clear for others when param_gen_enable is set. */
       u32 param_gen_point : 1;
       DepthStencilMode depth_stencil_mode : 3;
+      /** Interpolates the inputs in the shader from the values of the vertices. */
+      u32 precise_interpolation : 1;
     } pixel;
     u64 value = 0;
 
@@ -360,17 +362,27 @@ class SPIRVShaderTranslator : public ShaderTranslator {
 
     bool demote_to_helper_invocation;
     bool sample_rate_shading;
+
+    bool fragment_shader_barycentric;
   };
 
+  /**
+   * @param precise_interpolation Interpolate pixel shader inputs in the shader from the values of
+   *        the vertices where the device has fragment shader barycentrics. Hardware interpolation
+   *        on some GPUs, such as Nvidia's, varies slightly even when every vertex has the same
+   *        value, which breaks titles that compare interpolated values for equality.
+   */
   SPIRVShaderTranslator(const Features& features, bool native_2x_msaa_with_attachments,
                         bool native_2x_msaa_no_attachments, bool edram_fragment_shader_interlock,
-                        u32 draw_resolution_scale_x = 1, u32 draw_resolution_scale_y = 1)
+                        u32 draw_resolution_scale_x = 1, u32 draw_resolution_scale_y = 1,
+                        bool precise_interpolation = false)
       : features_(features),
         native_2x_msaa_with_attachments_(native_2x_msaa_with_attachments),
         native_2x_msaa_no_attachments_(native_2x_msaa_no_attachments),
         edram_fragment_shader_interlock_(edram_fragment_shader_interlock),
         draw_resolution_scale_x_(draw_resolution_scale_x ? draw_resolution_scale_x : 1),
-        draw_resolution_scale_y_(draw_resolution_scale_y ? draw_resolution_scale_y : 1) {}
+        draw_resolution_scale_y_(draw_resolution_scale_y ? draw_resolution_scale_y : 1),
+        precise_interpolation_(precise_interpolation) {}
 
   u64 GetDefaultVertexShaderModification(u32 dynamic_addressable_register_count,
                                          Shader::HostVertexShaderType host_vertex_shader_type =
@@ -565,6 +577,18 @@ class SPIRVShaderTranslator : public ShaderTranslator {
   bool IsSampleRate() const {
     REX_ASSERT(IsPixelShader());
     return IsWritingFloat24Depth() && !GetCurrentShader().IsDepthWritten();
+  }
+  /**
+   * Reports whether the pixel shader interpolates its inputs from the values of the vertices.
+   * Points have no barycentric coordinates.
+   */
+  bool UsesPreciseInterpolation() const {
+    if (!IsPixelShader() || is_depth_only_fragment_shader_ ||
+        !features_.fragment_shader_barycentric) {
+      return false;
+    }
+    Modification modification = GetSPIRVShaderModification();
+    return modification.pixel.precise_interpolation && !modification.pixel.param_gen_point;
   }
 
   u32 GetModificationInterpolatorMask() const {
@@ -984,6 +1008,7 @@ class SPIRVShaderTranslator : public ShaderTranslator {
   bool edram_fragment_shader_interlock_;
   u32 draw_resolution_scale_x_;
   u32 draw_resolution_scale_y_;
+  bool precise_interpolation_;
 
   bool is_depth_only_fragment_shader_ = false;
 
@@ -1132,6 +1157,14 @@ class SPIRVShaderTranslator : public ShaderTranslator {
   spv::Id input_sample_id_;
   /** int[1], PS only when needed. */
   spv::Id input_sample_mask_;
+
+  /** PS with precise interpolation, gl_BaryCoordKHR - float3. */
+  spv::Id input_barycentric_coord_;
+  /**
+   * PS with precise interpolation, the values of each needed interpolator at the three vertices,
+   * indexed by the guest interpolator index - float4[3].
+   */
+  std::array<spv::Id, xenos::kMaxInterpolators> input_interpolators_per_vertex_;
 
   /**
    * float4 indexed by the guest interpolator index, spv::NoResult for unneeded ones. Adreno

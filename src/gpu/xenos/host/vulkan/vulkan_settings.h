@@ -40,6 +40,11 @@ class VulkanSettings : public SettingOwner {
               "Number of pipeline creation threads for async pipeline creation, -1 for auto",
               Range{-1, 32}, kRequiresRestart);
   REX_SETTING(bool, tessellation_wireframe, false, "Render tessellation as wireframe");
+  REX_SETTING(bool, precise_interpolation, true,
+              "Interpolate pixel shader inputs from the vertex values in the shader where the "
+              "device has fragment shader barycentrics, so a value equal at every vertex stays "
+              "exact, which hardware interpolation on Nvidia GPUs does not guarantee",
+              kRequiresRestart);
   REX_SETTING(bool, force_expand_point_sprites_in_vs, false,
               "Force point sprite expansion in the vertex shader, even when geometry shaders are "
               "available",

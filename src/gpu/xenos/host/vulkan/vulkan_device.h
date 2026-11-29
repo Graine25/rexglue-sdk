@@ -167,6 +167,10 @@ class VulkanDevice : public rex::NonCopyable {
 
     bool nonSeamlessCubeMap = false;
 
+    // VK_KHR_fragment_shader_barycentric (#323) or VK_NV_fragment_shader_barycentric (#204)
+
+    bool fragmentShaderBarycentric = false;
+
     // VK_EXT_custom_border_color
 
     bool customBorderColors = false;
