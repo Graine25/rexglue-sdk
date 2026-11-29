@@ -86,6 +86,20 @@ class REX_GPU_XENOS_API TextureCache : public rex::NonCopyable {
 
   static u32 GuestToHostSwizzle(u32 guest_swizzle, u32 host_format_swizzle);
 
+  /**
+   * Packs the scale that turns a normalized host sample of a fixed point texture fetched with an
+   * integer num_format back into guest integer values, such as 0 to 255 rather than 0 to 1.
+   *
+   * @param guest_format Format of the fetch constant.
+   * @param num_format The num_format of the fetch constant, 0 for fraction and 1 for integer.
+   * @param guest_swizzle The swizzle of the fetch constant.
+   * @param swizzled_signs Packed TextureSign values after the fetch swizzle.
+   * @return 5 bits per result component, bits 0:3 the component width minus 1 and bit 4 set for
+   *         a signed component, or 0 when no component is scaled.
+   */
+  static u32 GetIntegerScaleBits(xenos::TextureFormat guest_format, u32 num_format,
+                                 u32 guest_swizzle, u8 swizzled_signs);
+
   void TextureFetchConstantWritten(u32 index) { TextureFetchConstantsWritten(index, index); }
   void TextureFetchConstantsWritten(u32 first_index, u32 last_index) {
     if (first_index > last_index) {
@@ -424,12 +438,6 @@ class REX_GPU_XENOS_API TextureCache : public rex::NonCopyable {
     REX_ASSERT(load_shader_index < kLoadShaderCount);
     return kLoadShaderInfo[load_shader_index];
   }
-  /**
-   * Packs the scale the fetch shader applies to turn normalized host samples of a
-   * fixed-point texture with an integer num_format back into guest integer units.
-   */
-  static u32 GetIntegerScaleBits(xenos::TextureFormat guest_format, u32 num_format,
-                                 u32 host_swizzle, u8 swizzled_signs);
   bool LoadTextureData(Texture& texture);
   /**
    * Loads the base level, the mips or both from the shared memory or the scaled resolve memory.
