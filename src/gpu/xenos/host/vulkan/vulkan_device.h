@@ -211,6 +211,9 @@ class VulkanDevice : public rex::NonCopyable {
     bool ext_EXT_robustness2 = false;
     bool ext_1_3_KHR_maintenance4 = false;
     bool ext_1_3_KHR_dynamic_rendering = false;
+#if REX_PLATFORM_WIN32
+    bool ext_EXT_full_screen_exclusive = false;
+#endif
   };
 
   const Extensions& GetExtensions() const { return extensions_; }

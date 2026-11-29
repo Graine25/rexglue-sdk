@@ -151,6 +151,10 @@ std::unique_ptr<VulkanDevice> VulkanDevice::CreateIfSupported(
 
   if (with_swapchain) {
     REX_VK_STRUCT_EXTENSION(KHR_swapchain)
+#if REX_PLATFORM_WIN32
+    // Lets swapchains refuse exclusive fullscreen, which corrupts the HDR state of the display.
+    REX_VK_STRUCT_EXTENSION(EXT_full_screen_exclusive)
+#endif
   }
 
   bool ext_1_2_KHR_sampler_mirror_clamp_to_edge = false;

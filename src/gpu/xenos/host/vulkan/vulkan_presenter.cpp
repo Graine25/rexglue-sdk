@@ -755,6 +755,17 @@ VkSwapchainKHR VulkanPresenter::PaintContext::CreateSwapchainForVulkanSurface(
   VkSwapchainCreateInfoKHR swapchain_create_info;
   swapchain_create_info.sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR;
   swapchain_create_info.pNext = nullptr;
+#if REX_PLATFORM_WIN32
+  // Exclusive fullscreen transitions corrupt the HDR state of the display on Windows, so the
+  // compositor keeps control of it.
+  VkSurfaceFullScreenExclusiveInfoEXT full_screen_exclusive_info;
+  if (vulkan_device->GetExtensions().ext_EXT_full_screen_exclusive) {
+    full_screen_exclusive_info.sType = VK_STRUCTURE_TYPE_SURFACE_FULL_SCREEN_EXCLUSIVE_INFO_EXT;
+    full_screen_exclusive_info.pNext = nullptr;
+    full_screen_exclusive_info.fullScreenExclusive = VK_FULL_SCREEN_EXCLUSIVE_DISALLOWED_EXT;
+    swapchain_create_info.pNext = &full_screen_exclusive_info;
+  }
+#endif
   swapchain_create_info.flags = 0;
   swapchain_create_info.surface = surface;
   swapchain_create_info.minImageCount =
