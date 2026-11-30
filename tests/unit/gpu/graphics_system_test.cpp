@@ -190,6 +190,8 @@ class GraphicsApp final : public rex::test::ObjectApp<rex::codegen::ToolApp> {
     g_fake.Reset();
     rex::test::ReleaseTestMemory();
     rex::test::ResetTitlePaths();
+    // The window opens through the fake UI, whose state another test may have left behind.
+    static_cast<rex::test_ui::FakeUIData&>(rex::test_ui::g_ui) = rex::test_ui::FakeUIData{};
   }
 
   rex::Result<void> StartApp() { return Init(rex::CLIArgList::Parse(std::vector<std::string>{})); }

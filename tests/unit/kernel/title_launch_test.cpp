@@ -133,6 +133,8 @@ struct Fixture {
     g_pad_revision = 1;
     rex::test::g_entry.Reset();
     rex::test::ResetTitleSettings();
+    // The window opens through the fake UI, whose state another test may have left behind.
+    static_cast<rex::test_ui::FakeUIData&>(rex::test_ui::g_ui) = rex::test_ui::FakeUIData{};
   }
 };
 
