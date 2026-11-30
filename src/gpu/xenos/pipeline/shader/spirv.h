@@ -16,7 +16,6 @@
 
 #include "gpu/xenos/pipeline/shader/shader.h"
 #include <rex/xenos/state.h>
-#include "gpu/xenos/pipeline/shader/spirv_translator.h"
 #include <rex/xenos/fetch.h>
 
 namespace rex::gpu {
