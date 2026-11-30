@@ -1036,8 +1036,7 @@ void TextureCache::GetTextureKeyFromFetchConstant(const XenosSettings& settings,
       REXGPU_WARN_FIRST(8,
                         "Texture fetch constant ({:08X} {:08X} {:08X} {:08X} {:08X} {:08X}) "
                         "has \"invalid\" type! This is incorrect behavior, but you can try "
-                        "bypassing this by launching Xenia with "
-                        "--gpu_allow_invalid_fetch_constants=true.",
+                        "bypassing this by setting gpu.xenos.allow_invalid_fetch_constants=true.",
                         fetch.dword_0, fetch.dword_1, fetch.dword_2, fetch.dword_3, fetch.dword_4,
                         fetch.dword_5);
       return;

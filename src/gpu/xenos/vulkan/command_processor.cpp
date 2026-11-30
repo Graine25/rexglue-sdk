@@ -3702,11 +3702,9 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, u32 index
               break;
             }
             REXGPU_WARN(
-                "Vertex fetch constant {} ({:08X} {:08X}) has \"invalid\" "
-                "type! "
+                "Vertex fetch constant {} ({:08X} {:08X}) has \"invalid\" type! "
                 "This is incorrect behavior, but you can try bypassing this by "
-                "launching Xenia with "
-                "--gpu_allow_invalid_fetch_constants=true.",
+                "setting gpu.xenos.allow_invalid_fetch_constants=true.",
                 vfetch_index, vfetch_constant.dword_0, vfetch_constant.dword_1);
             return false;
           default:
@@ -3716,7 +3714,7 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, u32 index
               REXGPU_WARN(
                   "Vertex fetch constant {} ({:08X} {:08X}) has wrong type {} "
                   "(texture fetch constant in vertex slot) - allowing due to "
-                  "--gpu_allow_invalid_fetch_constants=true. This will likely "
+                  "gpu.xenos.allow_invalid_fetch_constants. This will likely "
                   "crash or produce garbage!",
                   vfetch_index, vfetch_constant.dword_0, vfetch_constant.dword_1,
                   static_cast<u32>(vfetch_constant.type));
