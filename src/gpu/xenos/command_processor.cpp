@@ -1093,7 +1093,7 @@ void CommandProcessor::UpdateQuerySegment(u32 scale_area, bool count_total, bool
   const bool viz =
       GetXenosSettings().occlusion_query_viz.Get() && viz_query.viz_query_ena && viz_active.active;
   // Surveys are killed after hi-Z on hardware, so no report counts them.
-  const bool report = !survey && segment.report_measuring();
+  const bool report = !survey && segment.IsReportMeasuring();
   if (!segment.report && !report && !viz) {
     return;
   }

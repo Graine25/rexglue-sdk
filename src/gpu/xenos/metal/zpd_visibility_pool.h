@@ -34,15 +34,15 @@ class MetalZPDVisibilityPool {
   bool EnsureInitialized(MTL::Device* device, u32 requested_capacity);
   void Shutdown();
 
-  bool is_initialized() const {
+  bool IsInitialized() const {
     return visibility_buffer_ != nullptr && visibility_mapping_ != nullptr && capacity_ != 0;
   }
 
   u32 capacity() const { return capacity_; }
 
-  MTL::Buffer* visibility_buffer() const { return visibility_buffer_; }
+  MTL::Buffer* GetVisibilityBuffer() const { return visibility_buffer_; }
 
-  bool has_free_indices() const { return !free_indices_.empty(); }
+  bool HasFreeIndices() const { return !free_indices_.empty(); }
 
   bool Acquire(u32& index, u32& generation, size_t& offset);
   void Release(u32 index, u32 generation);

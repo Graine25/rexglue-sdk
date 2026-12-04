@@ -446,10 +446,10 @@ class ShaderStorageWriter {
   }
 
   u32 storage_index() const { return storage_index_; }
-  FILE* shader_storage_file() const { return shader_storage_file_; }
-  FILE* pipeline_storage_file() const { return pipeline_storage_file_; }
-  bool is_active() const { return shader_storage_file_ != nullptr; }
-  const std::filesystem::path& cache_root() const { return cache_root_; }
+  FILE* GetShaderStorageFile() const { return shader_storage_file_; }
+  FILE* GetPipelineStorageFile() const { return pipeline_storage_file_; }
+  bool IsActive() const { return shader_storage_file_ != nullptr; }
+  const std::filesystem::path& GetCacheRoot() const { return cache_root_; }
   u32 title_id() const { return title_id_; }
 
   void QueueShaderWrite(const rex::gpu::Shader* shader) {
@@ -601,7 +601,7 @@ class ShaderStorageWriter {
 
       if (shader) {
         shader_header.ucode_data_hash = shader->GetUcodeDataHash();
-        shader_header.ucode_dword_count = shader->ucode_dword_count();
+        shader_header.ucode_dword_count = shader->GetUcodeDwordCount();
         shader_header.type = shader->GetType();
         REX_ASSERT(shader_storage_file_);
         if (fwrite(&shader_header, sizeof(shader_header), 1, shader_storage_file_) != 1) {
@@ -675,7 +675,7 @@ size_t ReplayStoredPipelines(const std::vector<TPipelineStoredDescription>& stor
     }
     // Stored shaders count as drawn only with a pipeline queued for them here,
     // which those only another backend or render target path drew lack.
-    vertex_shader->set_drawn();
+    vertex_shader->SetDrawn();
     ++queued_count;
   }
   std::string skipped;

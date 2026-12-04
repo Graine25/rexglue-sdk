@@ -29,8 +29,8 @@ class VulkanGPUCompletionTimeline : public GPUCompletionTimeline {
       : vulkan_device_(vulkan_device), name_(name) {}
 
   const char* name() const { return name_; }
-  size_t pending_submission_count() const { return pending_submission_fences_.size(); }
-  u64 front_pending_submission() const {
+  size_t GetPendingSubmissionCount() const { return pending_submission_fences_.size(); }
+  u64 GetFrontPendingSubmission() const {
     return pending_submission_fences_.empty() ? 0 : pending_submission_fences_.front().first;
   }
 

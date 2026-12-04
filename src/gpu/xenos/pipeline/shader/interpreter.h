@@ -57,7 +57,7 @@ class ShaderInterpreter {
     // Texture instructions are not very common in vertex shaders (and not used
     // in Direct3D 9's internal rectangles such as clears) and are extremely
     // complex, not implemented.
-    if (shader.uses_texture_fetch_instruction_results()) {
+    if (shader.HasTextureFetchInstructionResults()) {
       return false;
     }
     return true;

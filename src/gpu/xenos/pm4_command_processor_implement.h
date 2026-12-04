@@ -321,7 +321,7 @@ bool COMMAND_PROCESSOR::ExecutePacketType3(u32 packet) REX_RESTRICT_VAR {
 
       case PM4_SET_BIN_MASK_LO: {
         u32 value = reader_.ReadAndSwap<u32>();
-        if (COMMAND_PROCESSOR::debug_markers_enabled()) {
+        if (COMMAND_PROCESSOR::AreDebugMarkersEnabled()) {
           COMMAND_PROCESSOR::InsertDebugMarker("PM4_SET_BIN_MASK_LO: 0x%08X", value);
         }
         bin_mask_ = (bin_mask_ & 0xFFFFFFFF00000000ull) | value;
@@ -329,7 +329,7 @@ bool COMMAND_PROCESSOR::ExecutePacketType3(u32 packet) REX_RESTRICT_VAR {
       } break;
       case PM4_SET_BIN_MASK_HI: {
         u32 value = reader_.ReadAndSwap<u32>();
-        if (COMMAND_PROCESSOR::debug_markers_enabled()) {
+        if (COMMAND_PROCESSOR::AreDebugMarkersEnabled()) {
           COMMAND_PROCESSOR::InsertDebugMarker("PM4_SET_BIN_MASK_HI: 0x%08X", value);
         }
         bin_mask_ = (bin_mask_ & 0xFFFFFFFFull) | (static_cast<u64>(value) << 32);
@@ -337,7 +337,7 @@ bool COMMAND_PROCESSOR::ExecutePacketType3(u32 packet) REX_RESTRICT_VAR {
       } break;
       case PM4_SET_BIN_SELECT_LO: {
         u32 value = reader_.ReadAndSwap<u32>();
-        if (COMMAND_PROCESSOR::debug_markers_enabled()) {
+        if (COMMAND_PROCESSOR::AreDebugMarkersEnabled()) {
           COMMAND_PROCESSOR::InsertDebugMarker("PM4_SET_BIN_SELECT_LO: 0x%08X", value);
         }
         bin_select_ = (bin_select_ & 0xFFFFFFFF00000000ull) | value;
@@ -345,7 +345,7 @@ bool COMMAND_PROCESSOR::ExecutePacketType3(u32 packet) REX_RESTRICT_VAR {
       } break;
       case PM4_SET_BIN_SELECT_HI: {
         u32 value = reader_.ReadAndSwap<u32>();
-        if (COMMAND_PROCESSOR::debug_markers_enabled()) {
+        if (COMMAND_PROCESSOR::AreDebugMarkersEnabled()) {
           COMMAND_PROCESSOR::InsertDebugMarker("PM4_SET_BIN_SELECT_HI: 0x%08X", value);
         }
         bin_select_ = (bin_select_ & 0xFFFFFFFFull) | (static_cast<u64>(value) << 32);
@@ -355,7 +355,7 @@ bool COMMAND_PROCESSOR::ExecutePacketType3(u32 packet) REX_RESTRICT_VAR {
         REX_ASSERT(count == 2);
         u64 val_hi = reader_.ReadAndSwap<u32>();
         u64 val_lo = reader_.ReadAndSwap<u32>();
-        if (COMMAND_PROCESSOR::debug_markers_enabled()) {
+        if (COMMAND_PROCESSOR::AreDebugMarkersEnabled()) {
           COMMAND_PROCESSOR::InsertDebugMarker("PM4_SET_BIN_MASK: 0x%08X%08X", u32(val_hi),
                                                u32(val_lo));
         }
@@ -366,7 +366,7 @@ bool COMMAND_PROCESSOR::ExecutePacketType3(u32 packet) REX_RESTRICT_VAR {
         REX_ASSERT(count == 2);
         u64 val_hi = reader_.ReadAndSwap<u32>();
         u64 val_lo = reader_.ReadAndSwap<u32>();
-        if (COMMAND_PROCESSOR::debug_markers_enabled()) {
+        if (COMMAND_PROCESSOR::AreDebugMarkersEnabled()) {
           COMMAND_PROCESSOR::InsertDebugMarker("PM4_SET_BIN_SELECT: 0x%08X%08X", u32(val_hi),
                                                u32(val_lo));
         }
@@ -376,7 +376,7 @@ bool COMMAND_PROCESSOR::ExecutePacketType3(u32 packet) REX_RESTRICT_VAR {
       case PM4_CONTEXT_UPDATE: {
         REX_ASSERT(count == 1);
         u32 value = reader_.ReadAndSwap<u32>();
-        if (COMMAND_PROCESSOR::debug_markers_enabled()) {
+        if (COMMAND_PROCESSOR::AreDebugMarkersEnabled()) {
           COMMAND_PROCESSOR::InsertDebugMarker("PM4_CONTEXT_UPDATE: 0x%08X", value);
         }
         REXGPU_DEBUG("GPU context update = {:08X}", value);
@@ -395,7 +395,7 @@ bool COMMAND_PROCESSOR::ExecutePacketType3(u32 packet) REX_RESTRICT_VAR {
         // This opcode is used by 5454084E while going / being ingame.
         REX_ASSERT(count == 1);
         u32 value = reader_.ReadAndSwap<u32>();
-        if (COMMAND_PROCESSOR::debug_markers_enabled()) {
+        if (COMMAND_PROCESSOR::AreDebugMarkersEnabled()) {
           COMMAND_PROCESSOR::InsertDebugMarker("PM4_WAIT_FOR_IDLE: 0x%08X", value);
         }
         REXGPU_DEBUG("GPU wait for idle = {:08X}", value);
@@ -429,7 +429,7 @@ REX_NOINLINE
 bool COMMAND_PROCESSOR::ExecutePacketType3_ME_INIT([[maybe_unused]] u32 packet,
                                                    u32 count) REX_RESTRICT_VAR {
   // initialize CP's micro-engine
-  if (COMMAND_PROCESSOR::debug_markers_enabled()) {
+  if (COMMAND_PROCESSOR::AreDebugMarkersEnabled()) {
     COMMAND_PROCESSOR::InsertDebugMarker("PM4_ME_INIT: %u dwords", count);
   }
   me_bin_.resize(count);
@@ -454,7 +454,7 @@ bool COMMAND_PROCESSOR::ExecutePacketType3_INTERRUPT([[maybe_unused]] u32 packet
   // generate interrupt from the command stream
   u32 cpu_mask = reader_.ReadAndSwap<u32>();
 
-  if (COMMAND_PROCESSOR::debug_markers_enabled()) {
+  if (COMMAND_PROCESSOR::AreDebugMarkersEnabled()) {
     COMMAND_PROCESSOR::InsertDebugMarker("PM4_INTERRUPT: cpu_mask=0x%02X", cpu_mask);
   }
 
@@ -491,7 +491,7 @@ bool COMMAND_PROCESSOR::ExecutePacketType3_XE_SWAP([[maybe_unused]] u32 packet,
   }
   reader_.AdvanceRead((count - read_count) * sizeof(u32));
 
-  if (COMMAND_PROCESSOR::debug_markers_enabled()) {
+  if (COMMAND_PROCESSOR::AreDebugMarkersEnabled()) {
     COMMAND_PROCESSOR::InsertDebugMarker("PM4_XE_SWAP: 0x%08X %ux%u", frontbuffer_ptr,
                                          frontbuffer_width, frontbuffer_height);
   }
@@ -586,7 +586,7 @@ bool COMMAND_PROCESSOR::ExecutePacketType3_INDIRECT_BUFFER(
   REX_ASSERT(!(list_length & ~0xFFFFF));
   list_length &= 0xFFFFF;
 
-  if (COMMAND_PROCESSOR::debug_markers_enabled()) {
+  if (COMMAND_PROCESSOR::AreDebugMarkersEnabled()) {
     COMMAND_PROCESSOR::InsertDebugMarker("PM4_INDIRECT_BUFFER: 0x%08X (%u)", list_ptr, list_length);
   }
 
@@ -624,7 +624,7 @@ bool COMMAND_PROCESSOR::ExecutePacketType3_WAIT_REG_MEM(
 
   bool is_memory = (wait_info & 0x10) != 0;
 
-  if (COMMAND_PROCESSOR::debug_markers_enabled()) {
+  if (COMMAND_PROCESSOR::AreDebugMarkersEnabled()) {
     COMMAND_PROCESSOR::InsertDebugMarker("PM4_WAIT_REG_MEM: %s 0x%08X ref=0x%08X mask=0x%08X",
                                          is_memory ? "mem" : "reg", poll_reg_addr, ref, mask);
   }
@@ -704,7 +704,7 @@ bool COMMAND_PROCESSOR::ExecutePacketType3_REG_RMW([[maybe_unused]] u32 packet,
   u32 and_mask = reader_.ReadAndSwap<u32>();
   u32 or_mask = reader_.ReadAndSwap<u32>();
 
-  if (COMMAND_PROCESSOR::debug_markers_enabled()) {
+  if (COMMAND_PROCESSOR::AreDebugMarkersEnabled()) {
     COMMAND_PROCESSOR::InsertDebugMarker("PM4_REG_RMW: reg[0x%04X] &=0x%08X |=0x%08X",
                                          rmw_info & 0x1FFF, and_mask, or_mask);
   }
@@ -736,7 +736,7 @@ bool COMMAND_PROCESSOR::ExecutePacketType3_REG_TO_MEM([[maybe_unused]] u32 packe
   u32 reg_addr = reader_.ReadAndSwap<u32>();
   u32 mem_addr = reader_.ReadAndSwap<u32>();
 
-  if (COMMAND_PROCESSOR::debug_markers_enabled()) {
+  if (COMMAND_PROCESSOR::AreDebugMarkersEnabled()) {
     COMMAND_PROCESSOR::InsertDebugMarker("PM4_REG_TO_MEM: reg[0x%04X] -> 0x%08X", reg_addr,
                                          mem_addr & ~0x3);
   }
@@ -757,7 +757,7 @@ bool COMMAND_PROCESSOR::ExecutePacketType3_MEM_WRITE([[maybe_unused]] u32 packet
                                                      u32 count) REX_RESTRICT_VAR {
   u32 write_addr = reader_.ReadAndSwap<u32>();
 
-  if (COMMAND_PROCESSOR::debug_markers_enabled()) {
+  if (COMMAND_PROCESSOR::AreDebugMarkersEnabled()) {
     COMMAND_PROCESSOR::InsertDebugMarker("PM4_MEM_WRITE: 0x%08X (%u dwords)", write_addr & ~0x3,
                                          count - 1);
   }
@@ -786,7 +786,7 @@ bool COMMAND_PROCESSOR::ExecutePacketType3_COND_WRITE([[maybe_unused]] u32 packe
   u32 write_reg_addr = reader_.ReadAndSwap<u32>();
   u32 write_data = reader_.ReadAndSwap<u32>();
 
-  if (COMMAND_PROCESSOR::debug_markers_enabled()) {
+  if (COMMAND_PROCESSOR::AreDebugMarkersEnabled()) {
     bool poll_memory = (wait_info & 0x10) != 0;
     bool write_memory = (wait_info & 0x100) != 0;
     COMMAND_PROCESSOR::InsertDebugMarker("PM4_COND_WRITE: poll %s 0x%08X -> write %s 0x%08X",
@@ -834,7 +834,7 @@ bool COMMAND_PROCESSOR::ExecutePacketType3_EVENT_WRITE([[maybe_unused]] u32 pack
   u32 initiator = reader_.ReadAndSwap<u32>();
   u32 event_type = initiator & 0x3f;
 
-  if (COMMAND_PROCESSOR::debug_markers_enabled()) {
+  if (COMMAND_PROCESSOR::AreDebugMarkersEnabled()) {
     COMMAND_PROCESSOR::InsertDebugMarker("PM4_EVENT_WRITE: %s", GetEventName(event_type));
   }
 
@@ -858,7 +858,7 @@ bool COMMAND_PROCESSOR::ExecutePacketType3_EVENT_WRITE_SHD(
   u32 value = reader_.ReadAndSwap<u32>();
   u32 event_type = initiator & 0x3F;
 
-  if (COMMAND_PROCESSOR::debug_markers_enabled()) {
+  if (COMMAND_PROCESSOR::AreDebugMarkersEnabled()) {
     COMMAND_PROCESSOR::InsertDebugMarker("PM4_EVENT_WRITE_SHD: %s @ 0x%08X",
                                          GetEventName(event_type), address);
   }
@@ -908,7 +908,7 @@ bool COMMAND_PROCESSOR::ExecutePacketType3_EVENT_WRITE_EXT(
   u32 address = reader_.ReadAndSwap<u32>();
   u32 event_type = initiator & 0x3F;
 
-  if (COMMAND_PROCESSOR::debug_markers_enabled()) {
+  if (COMMAND_PROCESSOR::AreDebugMarkersEnabled()) {
     COMMAND_PROCESSOR::InsertDebugMarker("PM4_EVENT_WRITE_EXT: %s @ 0x%08X",
                                          GetEventName(event_type), address);
   }
@@ -953,7 +953,7 @@ bool COMMAND_PROCESSOR::ExecutePacketType3_EVENT_WRITE_ZPD([[maybe_unused]] u32 
   u32 initiator = reader_.ReadAndSwap<u32>();
   u32 event_type = initiator & 0x3F;
 
-  if (COMMAND_PROCESSOR::debug_markers_enabled()) {
+  if (COMMAND_PROCESSOR::AreDebugMarkersEnabled()) {
     COMMAND_PROCESSOR::InsertDebugMarker("PM4_EVENT_WRITE_ZPD: %s", GetEventName(event_type));
   }
 
@@ -1098,7 +1098,7 @@ bool COMMAND_PROCESSOR::ExecutePacketType3Draw([[maybe_unused]] u32 packet, cons
     // ordinary draws here.
     if (COMMAND_PROCESSOR::PrepareVIZDraw(viz_query_condition)) {
       // Push PM4 command marker as parent for IssueDraw/IssueCopy operations.
-      if (COMMAND_PROCESSOR::debug_markers_enabled()) {
+      if (COMMAND_PROCESSOR::AreDebugMarkersEnabled()) {
         COMMAND_PROCESSOR::PushDebugMarker("%s", opcode_name);
       }
 
@@ -1109,7 +1109,7 @@ bool COMMAND_PROCESSOR::ExecutePacketType3Draw([[maybe_unused]] u32 packet, cons
       viz_draw_predicate_ = {};
 
       // Pop PM4 command marker.
-      if (COMMAND_PROCESSOR::debug_markers_enabled()) {
+      if (COMMAND_PROCESSOR::AreDebugMarkersEnabled()) {
         COMMAND_PROCESSOR::PopDebugMarker();
       }
 
@@ -1165,7 +1165,7 @@ bool COMMAND_PROCESSOR::ExecutePacketType3_SET_CONSTANT([[maybe_unused]] u32 pac
   u32 type = (offset_type >> 16) & 0xFF;
   u32 countm1 = count - 1;
 
-  if (COMMAND_PROCESSOR::debug_markers_enabled()) {
+  if (COMMAND_PROCESSOR::AreDebugMarkersEnabled()) {
     COMMAND_PROCESSOR::InsertDebugMarker("PM4_SET_CONSTANT: %s[%u] x%u", GetConstantTypeName(type),
                                          index, countm1);
   }
@@ -1210,7 +1210,7 @@ bool COMMAND_PROCESSOR::ExecutePacketType3_SET_CONSTANT2([[maybe_unused]] u32 pa
   u32 index = offset_type & 0xFFFF;
   u32 countm1 = count - 1;
 
-  if (COMMAND_PROCESSOR::debug_markers_enabled()) {
+  if (COMMAND_PROCESSOR::AreDebugMarkersEnabled()) {
     COMMAND_PROCESSOR::InsertDebugMarker("PM4_SET_CONSTANT2: reg[0x%04X] x%u", index, countm1);
   }
 
@@ -1230,7 +1230,7 @@ bool COMMAND_PROCESSOR::ExecutePacketType3_LOAD_ALU_CONSTANT(
   size_dwords &= 0xFFF;
   u32 type = (offset_type >> 16) & 0xFF;
 
-  if (COMMAND_PROCESSOR::debug_markers_enabled()) {
+  if (COMMAND_PROCESSOR::AreDebugMarkersEnabled()) {
     COMMAND_PROCESSOR::InsertDebugMarker("PM4_LOAD_ALU_CONSTANT: %s[%u] x%u @ 0x%08X",
                                          GetConstantTypeName(type), index, size_dwords, address);
   }
@@ -1274,7 +1274,7 @@ bool COMMAND_PROCESSOR::ExecutePacketType3_SET_SHADER_CONSTANTS([[maybe_unused]]
   u32 index = offset_type & 0xFFFF;
   u32 countm1 = count - 1;
 
-  if (COMMAND_PROCESSOR::debug_markers_enabled()) {
+  if (COMMAND_PROCESSOR::AreDebugMarkersEnabled()) {
     COMMAND_PROCESSOR::InsertDebugMarker("PM4_SET_SHADER_CONSTANTS: reg[0x%04X] x%u", index,
                                          countm1);
   }
@@ -1297,7 +1297,7 @@ bool COMMAND_PROCESSOR::ExecutePacketType3_IM_LOAD([[maybe_unused]] u32 packet,
   u32 size_dwords = start_size & 0xFFFF;  // dwords
   REX_ASSERT(start == 0);
 
-  if (COMMAND_PROCESSOR::debug_markers_enabled()) {
+  if (COMMAND_PROCESSOR::AreDebugMarkersEnabled()) {
     COMMAND_PROCESSOR::InsertDebugMarker("PM4_IM_LOAD: %s @ 0x%08X (%u dwords)",
                                          shader_type == xenos::ShaderType::kVertex ? "VS" : "PS",
                                          addr, size_dwords);
@@ -1335,7 +1335,7 @@ bool COMMAND_PROCESSOR::ExecutePacketType3_IM_LOAD_IMMEDIATE([[maybe_unused]] u3
   REX_ASSERT(reader_.GetReadCount() >= size_dwords * 4);
   REX_ASSERT(count - 2 >= size_dwords);
 
-  if (COMMAND_PROCESSOR::debug_markers_enabled()) {
+  if (COMMAND_PROCESSOR::AreDebugMarkersEnabled()) {
     COMMAND_PROCESSOR::InsertDebugMarker("PM4_IM_LOAD_IMMEDIATE: %s (%u dwords)",
                                          shader_type == xenos::ShaderType::kVertex ? "VS" : "PS",
                                          size_dwords);
@@ -1369,7 +1369,7 @@ bool COMMAND_PROCESSOR::ExecutePacketType3_INVALIDATE_STATE(
   // selective invalidation of state pointers
   u32 mask = reader_.ReadAndSwap<u32>();
 
-  if (COMMAND_PROCESSOR::debug_markers_enabled()) {
+  if (COMMAND_PROCESSOR::AreDebugMarkersEnabled()) {
     COMMAND_PROCESSOR::InsertDebugMarker("PM4_INVALIDATE_STATE: mask=0x%08X", mask);
   }
 
@@ -1402,7 +1402,7 @@ bool COMMAND_PROCESSOR::ExecutePacketType3_VIZ_QUERY([[maybe_unused]] u32 packet
   u32 id = dword0 & 0x3F;
   u32 end = dword0 & 0x100;
 
-  if (COMMAND_PROCESSOR::debug_markers_enabled()) {
+  if (COMMAND_PROCESSOR::AreDebugMarkersEnabled()) {
     COMMAND_PROCESSOR::InsertDebugMarker("PM4_VIZ_QUERY: %s id=%u", end ? "end" : "begin", id);
   }
 

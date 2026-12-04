@@ -763,7 +763,7 @@ MTL::PixelFormat MetalTextureCache::GetPixelFormatForKey(TextureKey key) const {
 bool MetalTextureCache::TryGpuLoadTexture(Texture& texture, bool load_base, bool load_mips) {
   REX_PROFILE_SCOPE("gpu");
   MetalTexture* metal_texture = static_cast<MetalTexture*>(&texture);
-  if (!metal_texture || !metal_texture->metal_texture()) {
+  if (!metal_texture || !metal_texture->GetMetalTexture()) {
     return false;
   }
 
@@ -1185,7 +1185,7 @@ bool MetalTextureCache::TryGpuLoadTexture(Texture& texture, bool load_base, bool
     encoder->endEncoding();
   }
 
-  MTL::Texture* mtl_texture = metal_texture->metal_texture();
+  MTL::Texture* mtl_texture = metal_texture->GetMetalTexture();
   if (use_blit_upload) {
     REX_PROFILE_SCOPE("MetalTextureCache::EncodeUploadBlits");
     MTL::BlitCommandEncoder* blit = cmd->blitCommandEncoder();
@@ -2946,7 +2946,7 @@ bool MetalTextureCache::LoadHostTextureDataFromResidentMemory(Texture& texture, 
   REX_PROFILE_SCOPE("gpu");
 
   MetalTexture* metal_texture = static_cast<MetalTexture*>(&texture);
-  if (!metal_texture || !metal_texture->metal_texture()) {
+  if (!metal_texture || !metal_texture->GetMetalTexture()) {
     REXGPU_ERROR("LoadTextureDataFromResidentMemoryImpl: Invalid Metal texture");
     return false;
   }

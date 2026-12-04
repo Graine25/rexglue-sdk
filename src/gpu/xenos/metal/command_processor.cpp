@@ -558,7 +558,7 @@ MTL::Function* MetalCommandProcessor::GetHostShaderFunction(
   if (!translation) {
     return nullptr;
   }
-  return static_cast<const MetalShader::MetalTranslation*>(translation)->metal_function();
+  return static_cast<const MetalShader::MetalTranslation*>(translation)->GetMetalFunction();
 }
 
 MetalCommandProcessor::ShaderCompileStatus MetalCommandProcessor::EnsureTranslationSpirv(
@@ -1368,10 +1368,10 @@ bool MetalCommandProcessor::InitializeShaderTranslation() {
   // linear -> gamma for 8-bit gamma render targets. When false, we use 16-bit
   // UNORM format where hardware handles gamma implicitly.
   bool gamma_render_target_as_unorm8 =
-      !(edram_rov_used || render_target_cache_->gamma_render_target_as_unorm16());
+      !(edram_rov_used || render_target_cache_->IsGammaRenderTargetAsUnorm16());
 
   REXGPU_INFO("Shader translator init: gamma_as_unorm8={}, msaa_2x={}, scale={}x{}",
-              gamma_render_target_as_unorm8, render_target_cache_->msaa_2x_supported(),
+              gamma_render_target_as_unorm8, render_target_cache_->IsMSAA2xSupported(),
               render_target_cache_->GetDrawResolutionScaleX(),
               render_target_cache_->GetDrawResolutionScaleY());
 
@@ -1392,13 +1392,13 @@ bool MetalCommandProcessor::InitializeShaderTranslation() {
   // Snapshotted so a compile thread can build its own translator without
   // reading the render target cache from off the draw thread.
   spirv_translator_features_ = spirv_features;
-  spirv_translator_native_2x_msaa_ = render_target_cache_->msaa_2x_supported();
+  spirv_translator_native_2x_msaa_ = render_target_cache_->IsMSAA2xSupported();
   spirv_translator_resolution_scale_x_ = render_target_cache_->GetDrawResolutionScaleX();
   spirv_translator_resolution_scale_y_ = render_target_cache_->GetDrawResolutionScaleY();
   spirv_shader_translator_ = CreateSpirvShaderTranslator();
 
   REXGPU_INFO("SPIRVShaderTranslator init: msaa_2x={}, scale={}x{}",
-              render_target_cache_->msaa_2x_supported(),
+              render_target_cache_->IsMSAA2xSupported(),
               render_target_cache_->GetDrawResolutionScaleX(),
               render_target_cache_->GetDrawResolutionScaleY());
 
@@ -2038,7 +2038,7 @@ void MetalCommandProcessor::ShutdownQueryResources() {
 }
 
 bool MetalCommandProcessor::IsQueryPoolReady() const {
-  return zpd_visibility_pool_ && zpd_visibility_pool_->is_initialized();
+  return zpd_visibility_pool_ && zpd_visibility_pool_->IsInitialized();
 }
 
 bool MetalCommandProcessor::CanOpenQuery() const {
@@ -2056,10 +2056,10 @@ CommandProcessor::QueryOpenResult MetalCommandProcessor::OpenQuery(bool can_clos
     return QueryOpenResult::kDeferred;
   }
 
-  bool is_pool_exhausted = !zpd_visibility_pool_->has_free_indices();
+  bool is_pool_exhausted = !zpd_visibility_pool_->HasFreeIndices();
   if (is_pool_exhausted) {
     PumpQueryResolves();
-    is_pool_exhausted = !zpd_visibility_pool_->has_free_indices();
+    is_pool_exhausted = !zpd_visibility_pool_->HasFreeIndices();
   }
 
   bool waited_for_submission = false;
@@ -2093,7 +2093,7 @@ CommandProcessor::QueryOpenResult MetalCommandProcessor::OpenQuery(bool can_clos
       AwaitSubmissionCompletion(wait_for);
       waited_for_submission = true;
       PumpQueryResolves();
-      is_pool_exhausted = !zpd_visibility_pool_->has_free_indices();
+      is_pool_exhausted = !zpd_visibility_pool_->HasFreeIndices();
     }
   }
 
@@ -2116,7 +2116,7 @@ CommandProcessor::QueryOpenResult MetalCommandProcessor::OpenQuery(bool can_clos
 bool MetalCommandProcessor::CloseQuery(ReportHandle report_handle, const VIZQueryHandle& viz,
                                        u64& out_submission) {
   if (!current_render_encoder_ || !render_encoder_has_zpd_visibility_ ||
-      !zpd_active_query_.is_open()) {
+      !zpd_active_query_.IsOpen()) {
     return false;
   }
 
@@ -2448,8 +2448,8 @@ void MetalCommandProcessor::ComputeDrawViewportInfo(
   gviargs.Setup(
       texture_cache_ ? texture_cache_->GetDrawResolutionScaleX() : 1,
       texture_cache_ ? texture_cache_->GetDrawResolutionScaleY() : 1,
-      texture_cache_ ? texture_cache_->draw_resolution_scale_x_divisor() : divisors::MagicDiv(1),
-      texture_cache_ ? texture_cache_->draw_resolution_scale_y_divisor() : divisors::MagicDiv(1),
+      texture_cache_ ? texture_cache_->GetDrawResolutionScaleXDivisor() : divisors::MagicDiv(1),
+      texture_cache_ ? texture_cache_->GetDrawResolutionScaleYDivisor() : divisors::MagicDiv(1),
       true, kViewportBoundsMax, kViewportBoundsMax, false, normalized_depth_control,
       convert_z_to_float24, true, pixel_shader && pixel_shader->IsDepthWritten(), false);
   gviargs.SetupRegisterValues(regs, false,
@@ -3324,7 +3324,7 @@ bool MetalCommandProcessor::WriteGuestOutput(MTL::Texture* source, MTL::Texture*
     MTL::Buffer* upload = device_->newBuffer(kGammaRampTableBytes + kGammaRampPWLBytes,
                                              MTL::ResourceStorageModeShared);
     if (upload) {
-      std::memcpy(upload->contents(), gamma_ramp_256_entry_table(), kGammaRampTableBytes);
+      std::memcpy(upload->contents(), GetGammaRamp256EntryTable(), kGammaRampTableBytes);
       std::memcpy(static_cast<u8*>(upload->contents()) + kGammaRampTableBytes, GetGammaRampPWLRGB(),
                   kGammaRampPWLBytes);
       MTL::BlitCommandEncoder* blit = command_buffer->blitCommandEncoder();
@@ -3637,7 +3637,7 @@ void MetalCommandProcessor::BeginCommandBuffer() {
   // Only passes that host a query need the buffer. A segment pending later
   // restarts the encoder above to pick it up.
   if (zpd_segment_pending && IsQueryPoolReady()) {
-    pass_descriptor->setVisibilityResultBuffer(zpd_visibility_pool_->visibility_buffer());
+    pass_descriptor->setVisibilityResultBuffer(zpd_visibility_pool_->GetVisibilityBuffer());
   } else {
     pass_descriptor->setVisibilityResultBuffer(nullptr);
   }
@@ -3681,7 +3681,7 @@ void MetalCommandProcessor::BeginCommandBuffer() {
         NS::String::string("XeniaRenderEncoder", NS::UTF8StringEncoding));
     render_encoder_has_zpd_visibility_ =
         IsQueryPoolReady() &&
-        (pass_descriptor->visibilityResultBuffer() == zpd_visibility_pool_->visibility_buffer());
+        (pass_descriptor->visibilityResultBuffer() == zpd_visibility_pool_->GetVisibilityBuffer());
     ff_blend_factor_valid_ = false;
     current_render_pass_descriptor_ = pass_descriptor;
 
@@ -4272,13 +4272,13 @@ u64 MetalCommandProcessor::PopulatePipelineCompileRequest(
 
   // Record the guest ucode alongside the pipeline that uses it, so the next run
   // has something to rebuild from.
-  if (storage_writer_.is_active()) {
+  if (storage_writer_.IsActive()) {
     for (const Shader::Translation* translation : {vertex_translation, pixel_translation}) {
       if (!translation) {
         continue;
       }
       Shader& shader = translation->GetShader();
-      if (shader.try_set_ucode_storage_index(storage_writer_.storage_index())) {
+      if (shader.TrySetUcodeStorageIndex(storage_writer_.storage_index())) {
         storage_writer_.QueueShaderWrite(&shader);
         shader_storage_flush_needed_ = true;
       }
@@ -4361,7 +4361,7 @@ MTL::RenderPipelineState* MetalCommandProcessor::AcquirePipelineState(
     if (it == async_pipeline_cache_.end() && !replaying_stored_pipelines_ &&
         async_pipeline_pending_.find(key) == async_pipeline_pending_.end() &&
         async_pipeline_failed_.find(key) == async_pipeline_failed_.end() &&
-        storage_writer_.is_active()) {
+        storage_writer_.IsActive()) {
       // Recorded before creation, so one that fails on this driver is still
       // described for another. Replay would re-record what it just read.
       PipelineStoredDescription stored;

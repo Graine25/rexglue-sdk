@@ -56,12 +56,12 @@ class VulkanSharedMemory : public SharedMemory {
   // unavailable. Bound instead of buffer() for memexport-touching draws, and
   // the destination of resolve readback, so their output is coherent with the
   // CPU (no clobber) - it aliases guest RAM.
-  VkBuffer host_buffer() const { return host_buffer_; }
+  VkBuffer GetHostBuffer() const { return host_buffer_; }
 
   // True when the buffer aliases guest RAM directly
   // (VK_EXT_external_memory_host import). Uploads and memexport readback copies
   // are then unnecessary.
-  bool is_zero_copy() const { return zero_copy_; }
+  bool IsZeroCopy() const { return zero_copy_; }
 
  protected:
   bool AllocateSparseHostGPUMemoryRange(u32 offset_allocations, u32 length_allocations) override;

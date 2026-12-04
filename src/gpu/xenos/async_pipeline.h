@@ -107,7 +107,7 @@ inline bool CanInterpretVertexShader(const XenosSettings& settings, const Shader
          host_primitive_type != xenos::PrimitiveType::kPointList &&
          host_primitive_type != xenos::PrimitiveType::kRectangleList &&
          host_primitive_type != xenos::PrimitiveType::kQuadList &&
-         vertex_shader.texture_bindings().empty() && !vertex_shader.uses_subroutine_calls() &&
+         vertex_shader.GetTextureBindings().empty() && !vertex_shader.UsesSubroutineCalls() &&
          vertex_shader.GetMemExportEMWritten() == 0 &&
          vertex_shader.GetConstantRegisterMap().loop_bitmap == 0;
 }

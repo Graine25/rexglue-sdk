@@ -62,15 +62,15 @@ class GuestSpirvShaderCache {
     // Depth float24 policy, which lives on the backend's RenderTargetCache
     // subclass (not the shared base, so it can't be read through the base ref).
     virtual bool IsDepthFloat24Rounded() const = 0;
-    virtual bool depth_float24_convert_in_pixel_shader() const = 0;
+    virtual bool IsDepthFloat24ConvertInPixelShader() const = 0;
 
     // Whether the host can clip the raw vertex shader position with clip
     // distances and clamp the depth (see
     // draw_state::IsZClippedWithClipDistances).
-    virtual bool raw_clipping_supported() const = 0;
+    virtual bool IsRawClippingSupported() const = 0;
     // Whether the host has cull distances (see
     // draw_state::IsDiscardBandCulledWithCullDistances).
-    virtual bool cull_distances_supported() const = 0;
+    virtual bool AreCullDistancesSupported() const = 0;
   };
 
   GuestSpirvShaderCache(Host& host, const xenos::RegisterFile& register_file,

@@ -28,13 +28,13 @@ bool VulkanQueryPool::EnsureInitialized(const vulkan::VulkanDevice* vulkan_devic
 
   if (capacity_ != 0 && capacity_ != requested_capacity) {
     if (!can_recreate) {
-      return fbo_initialized() || (initialize_counter && counter_initialized());
+      return IsFBOInitialized() || (initialize_counter && IsCounterInitialized());
     }
     Shutdown();
   }
 
-  if (capacity_ == requested_capacity && fbo_initialized() &&
-      (!initialize_counter || counter_initialized())) {
+  if (capacity_ == requested_capacity && IsFBOInitialized() &&
+      (!initialize_counter || IsCounterInitialized())) {
     return true;
   }
 
@@ -59,7 +59,7 @@ bool VulkanQueryPool::EnsureInitialized(const vulkan::VulkanDevice* vulkan_devic
   };
 
   auto initialize_host_query_path = [&]() -> bool {
-    if (fbo_initialized()) {
+    if (IsFBOInitialized()) {
       return true;
     }
 
@@ -165,7 +165,7 @@ bool VulkanQueryPool::EnsureInitialized(const vulkan::VulkanDevice* vulkan_devic
   };
 
   auto initialize_counter_path = [&]() -> bool {
-    if (counter_initialized()) {
+    if (IsCounterInitialized()) {
       return true;
     }
 
@@ -485,7 +485,7 @@ void VulkanQueryPool::QueueQueryResolve(u32 query_index, bool counter) {
 
 void VulkanQueryPool::ClearCounter(DeferredCommandBuffer& deferred_command_buffer,
                                    u32 query_index) {
-  REX_ASSERT(counter_initialized() && query_index < capacity_);
+  REX_ASSERT(IsCounterInitialized() && query_index < capacity_);
   counter_dirty_[query_index] = 0;
 
   VkDeviceSize offset = static_cast<VkDeviceSize>(query_index) * XenosZPDReport::kCounterSizeBytes;
@@ -527,7 +527,7 @@ void VulkanQueryPool::FlushCounterClears(DeferredCommandBuffer& deferred_command
   if (counter_dirty_indices_.empty()) {
     return;
   }
-  REX_ASSERT(counter_initialized());
+  REX_ASSERT(IsCounterInitialized());
 
   // One barrier pair around all of the fills, since a released slot can have
   // been written by shader atomics or by a previous fill.
@@ -622,7 +622,7 @@ void VulkanQueryPool::RecordResolveBatch(VkCommandBuffer command_buffer) {
   const vulkan::VulkanDevice::Functions& dfn = vulkan_device_->GetFunctions();
 
   if (!resolve_batch_indices_.empty()) {
-    REX_ASSERT(fbo_initialized());
+    REX_ASSERT(IsFBOInitialized());
     build_ranges(resolve_batch_indices_);
 
     VkDeviceSize barrier_offset = VK_WHOLE_SIZE;
@@ -660,7 +660,7 @@ void VulkanQueryPool::RecordResolveBatch(VkCommandBuffer command_buffer) {
     return;
   }
 
-  REX_ASSERT(counter_initialized());
+  REX_ASSERT(IsCounterInitialized());
 
   build_ranges(counter_resolve_batch_indices_);
 

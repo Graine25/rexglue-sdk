@@ -171,12 +171,12 @@ class SPIRVShaderTranslator : public ShaderTranslator {
 
       // The shifts assume the widths declared above. Nothing in C++ can
       // measure a bitfield, so set_fsi_bits round-trips as the guard.
-      u32 fsi_bits() const {
+      u32 GetFSIBits() const {
         return u32(depth_stencil_mode) | (u32(rt0_blend_rgb_factor_for_premult) << 3) |
                (u32(rt0_blend_a_factor_for_premult) << 8) | (color_targets_used << 13) |
                (resolution_scale_native << 17);
       }
-      void set_fsi_bits(u32 bits) {
+      void SetFSIBits(u32 bits) {
         REX_ASSERT(!(bits >> kFsiBitCount));
         depth_stencil_mode = DepthStencilMode(bits & 0x7);
         rt0_blend_rgb_factor_for_premult = xenos::BlendFactor((bits >> 3) & 0x1F);
@@ -184,42 +184,40 @@ class SPIRVShaderTranslator : public ShaderTranslator {
         color_targets_used = (bits >> 13) & 0xF;
         resolution_scale_native = (bits >> 17) & 1;
         // Catches a field having been narrowed under the shifts above.
-        REX_ASSERT(fsi_bits() == bits);
+        REX_ASSERT(GetFSIBits() == bits);
       }
 
-      xenos::MSAASamples fsi_msaa_samples() const {
-        return xenos::MSAASamples(fsi_bits() & ((u32(1) << xenos::kMSAASamplesBits) - 1));
+      xenos::MSAASamples GetFSIMSAASamples() const {
+        return xenos::MSAASamples(GetFSIBits() & ((u32(1) << xenos::kMSAASamplesBits) - 1));
       }
-      void set_fsi_msaa_samples(xenos::MSAASamples msaa_samples) {
+      void SetFSIMSAASamples(xenos::MSAASamples msaa_samples) {
         // The per-sample code is emitted for 1 << this many samples, and the
         // render target cache rejects the draw above 4x before this is read.
         REX_ASSERT(msaa_samples <= xenos::MSAASamples::k4X);
         constexpr u32 kMask = (u32(1) << xenos::kMSAASamplesBits) - 1;
-        set_fsi_bits((fsi_bits() & ~kMask) | u32(msaa_samples));
+        SetFSIBits((GetFSIBits() & ~kMask) | u32(msaa_samples));
       }
 
       // Only meaningful for render targets the shader writes, the rest stay
       // at zero.
-      xenos::ColorRenderTargetFormat fsi_rt_format(u32 rt) const {
+      xenos::ColorRenderTargetFormat GetFSIRTFormat(u32 rt) const {
         REX_ASSERT(rt < xenos::kMaxColorRenderTargets);
         constexpr u32 kMask = (u32(1) << xenos::kColorRenderTargetFormatBits) - 1;
         return xenos::ColorRenderTargetFormat(
-            (fsi_bits() >> (kFsiRtFormatsShift + rt * xenos::kColorRenderTargetFormatBits)) &
+            (GetFSIBits() >> (kFsiRtFormatsShift + rt * xenos::kColorRenderTargetFormatBits)) &
             kMask);
       }
-      bool fsi_no_blending() const { return fsi_no_blending_or_zpd_total != 0; }
-      void set_fsi_no_blending(bool no_blending) {
-        fsi_no_blending_or_zpd_total = u32(no_blending);
-      }
-      bool zpd_total() const { return fsi_no_blending_or_zpd_total != 0; }
-      void set_zpd_total(bool total) { fsi_no_blending_or_zpd_total = u32(total); }
+      bool IsFSINoBlending() const { return fsi_no_blending_or_zpd_total != 0; }
+      void SetFSINoBlending(bool no_blending) { fsi_no_blending_or_zpd_total = u32(no_blending); }
+      bool IsZPDTotal() const { return fsi_no_blending_or_zpd_total != 0; }
+      void SetZPDTotal(bool total) { fsi_no_blending_or_zpd_total = u32(total); }
 
-      void set_fsi_rt_format(u32 rt, xenos::ColorRenderTargetFormat format) {
+      void SetFSIRTFormat(u32 rt, xenos::ColorRenderTargetFormat format) {
         REX_ASSERT(rt < xenos::kMaxColorRenderTargets);
         REX_ASSERT(!(u32(format) >> xenos::kColorRenderTargetFormatBits));
         u32 shift = kFsiRtFormatsShift + rt * xenos::kColorRenderTargetFormatBits;
         u32 mask = ((u32(1) << xenos::kColorRenderTargetFormatBits) - 1) << shift;
-        set_fsi_bits((fsi_bits() & ~mask) | ((u32(format) << shift) & mask));
+        SetFSIBits((GetFSIBits() & ~mask) | ((u32(format) << shift) & mask));
       }
     } pixel;
     u64 value = 0;
@@ -731,7 +729,7 @@ class SPIRVShaderTranslator : public ShaderTranslator {
   // The modification bit is shared with fsi_no_blending, so it only means
   // zpd_total on the host render target path.
   bool IsZpdTotal() const {
-    return !edram_fragment_shader_interlock_ && GetSPIRVShaderModification().pixel.zpd_total();
+    return !edram_fragment_shader_interlock_ && GetSPIRVShaderModification().pixel.IsZPDTotal();
   }
 
   bool IsExecutionModeEarlyFragmentTests() const {
@@ -960,18 +958,18 @@ class SPIRVShaderTranslator : public ShaderTranslator {
   // code is emitted for that count alone rather than selected at runtime.
   xenos::MSAASamples FSI_GetMsaaSamples() const {
     REX_ASSERT(edram_fragment_shader_interlock_);
-    return GetSPIRVShaderModification().pixel.fsi_msaa_samples();
+    return GetSPIRVShaderModification().pixel.GetFSIMSAASamples();
   }
   // Set when nothing the shader writes blends, so the blending path can be
   // left out entirely.
   bool FSI_GetNoBlending() const {
     REX_ASSERT(edram_fragment_shader_interlock_);
-    return GetSPIRVShaderModification().pixel.fsi_no_blending();
+    return GetSPIRVShaderModification().pixel.IsFSINoBlending();
   }
   // Only call for render targets the shader writes.
   xenos::ColorRenderTargetFormat FSI_GetRtFormat(u32 rt) const {
     REX_ASSERT(edram_fragment_shader_interlock_);
-    return GetSPIRVShaderModification().pixel.fsi_rt_format(rt);
+    return GetSPIRVShaderModification().pixel.GetFSIRTFormat(rt);
   }
   // Guest samples per pixel - how many of main_fsi_sample_mask_'s per-sample
   // bits and of the EDRAM ROP code are meaningful.

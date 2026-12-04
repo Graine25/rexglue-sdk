@@ -71,14 +71,14 @@ u64 GuestSpirvShaderCache::GetVertexShaderModification(
   modification.vertex.vertex_kill_and =
       u32((shader.GetWritesPointSizeEdgeFlagKillVertex() & 0b100) && !pa_cl_clip_cntl.vtx_kill_or);
 
-  if (draw_state::IsZClippedWithClipDistances(regs, host_.raw_clipping_supported())) {
+  if (draw_state::IsZClippedWithClipDistances(regs, host_.IsRawClippingSupported())) {
     modification.vertex.z_clip_distances = 1;
     modification.vertex.z_clip_near_at_minus_w = u32(!pa_cl_clip_cntl.dx_clip_space_def);
   }
   modification.vertex.guard_band_clip_distances =
-      u32(draw_state::IsGuardBandClippedWithClipDistances(regs, host_.raw_clipping_supported()));
-  modification.vertex.discard_band_cull_distances =
-      u32(draw_state::IsDiscardBandCulledWithCullDistances(regs, host_.cull_distances_supported()));
+      u32(draw_state::IsGuardBandClippedWithClipDistances(regs, host_.IsRawClippingSupported()));
+  modification.vertex.discard_band_cull_distances = u32(
+      draw_state::IsDiscardBandCulledWithCullDistances(regs, host_.AreCullDistancesSupported()));
 
   // For kPointListAsTriangleStrip the bit means output coordinates (only the
   // Vulkan fallback uses that host type). Otherwise it means output point size.
@@ -130,7 +130,7 @@ u64 GuestSpirvShaderCache::GetPixelShaderModification(
     modification.pixel.resolution_scale_native = u32(render_target_cache_.IsDrawScaleNative());
 
     using DepthStencilMode = SPIRVShaderTranslator::Modification::DepthStencilMode;
-    if (host_.depth_float24_convert_in_pixel_shader() && normalized_depth_control.z_enable &&
+    if (host_.IsDepthFloat24ConvertInPixelShader() && normalized_depth_control.z_enable &&
         regs.Get<xenos::reg::RB_DEPTH_INFO>().depth_format ==
             xenos::DepthRenderTargetFormat::kD24FS8) {
       modification.pixel.depth_stencil_mode =
@@ -179,7 +179,7 @@ u64 GuestSpirvShaderCache::GetPixelShaderModification(
   } else {
     // The FSI shader runs the EDRAM ROP itself, so specialize it for the
     // sample count. No new pipeline permutations, they already vary by it.
-    modification.pixel.set_fsi_msaa_samples(regs.Get<xenos::reg::RB_SURFACE_INFO>().msaa_samples);
+    modification.pixel.SetFSIMSAASamples(regs.Get<xenos::reg::RB_SURFACE_INFO>().msaa_samples);
     // Per render target, the format that drives the pack and unpack trees
     // and whether it blends. Unlike the sample count these add pipeline
     // permutations - the FSI render pass has no attachments to vary by - so
@@ -189,7 +189,7 @@ u64 GuestSpirvShaderCache::GetPixelShaderModification(
       if (!shader.IsColorTargetWritten(i) || !((normalized_color_mask >> (i * 4)) & 0xF)) {
         continue;
       }
-      modification.pixel.set_fsi_rt_format(
+      modification.pixel.SetFSIRTFormat(
           i, regs.Get<xenos::reg::RB_COLOR_INFO>(xenos::reg::RB_COLOR_INFO::kRTRegisterIndices[i])
                  .color_format);
       // The shader treats 1 * source + 0 * destination as no blending.
@@ -200,7 +200,7 @@ u64 GuestSpirvShaderCache::GetPixelShaderModification(
       }
     }
     // With no blending anywhere, the whole blending path can be left out.
-    modification.pixel.set_fsi_no_blending(!any_blending);
+    modification.pixel.SetFSINoBlending(!any_blending);
   }
 
   return modification.value;

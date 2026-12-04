@@ -1048,7 +1048,7 @@ bool VulkanRenderTargetCache::Resolve(IPhysicalMemory& memory, VulkanSharedMemor
   // Copying.
   bool copied = false;
   if (resolve_info.copy_dest_extent_length) {
-    if (command_processor_.debug_markers_enabled() || GetXenosSettings().log_resolves.Get()) {
+    if (command_processor_.AreDebugMarkersEnabled() || GetXenosSettings().log_resolves.Get()) {
       char label[draw_state::kDebugMarkerLabelMaxLength];
       draw_state::FormatResolveCopyDebugMarker(GetXenosSettings(), label, sizeof(label),
                                                resolve_info);
@@ -1112,11 +1112,11 @@ bool VulkanRenderTargetCache::Resolve(IPhysicalMemory& memory, VulkanSharedMemor
         // destination uses a separate buffer - native copies write to shared
         // memory even with resolution scaling on.
         const bool use_persistent_dest =
-            texture_cache.shared_memory_persistent_descriptor_set() != VK_NULL_HANDLE &&
+            texture_cache.GetSharedMemoryPersistentDescriptorSet() != VK_NULL_HANDLE &&
             !copy_dest_scaled;
         VkDescriptorSet descriptor_set_dest =
             use_persistent_dest
-                ? texture_cache.shared_memory_persistent_descriptor_set()
+                ? texture_cache.GetSharedMemoryPersistentDescriptorSet()
                 : command_processor_.AllocateSingleTransientDescriptor(
                       VulkanCommandProcessor::SingleTransientDescriptorLayout ::kStorageBuffer);
         if (descriptor_set_dest != VK_NULL_HANDLE) {
@@ -1301,7 +1301,7 @@ bool VulkanRenderTargetCache::Resolve(IPhysicalMemory& memory, VulkanSharedMemor
   bool clear_depth = resolve_info.IsClearingDepth();
   bool clear_color = resolve_info.IsClearingColor();
   if (clear_depth || clear_color) {
-    if (command_processor_.debug_markers_enabled() || GetXenosSettings().log_resolves.Get()) {
+    if (command_processor_.AreDebugMarkersEnabled() || GetXenosSettings().log_resolves.Get()) {
       char label[draw_state::kDebugMarkerLabelMaxLength];
       draw_state::FormatResolveClearDebugMarker(GetXenosSettings(), label, sizeof(label),
                                                 resolve_info, clear_depth, clear_color);
@@ -1708,7 +1708,7 @@ VkRenderPass VulkanRenderTargetCache::GetHostRenderTargetsRenderPass(RenderPassK
 
 VkFormat VulkanRenderTargetCache::GetDepthVulkanFormat(
     xenos::DepthRenderTargetFormat format) const {
-  if (format == xenos::DepthRenderTargetFormat::kD24S8 && depth_unorm24_vulkan_format_supported()) {
+  if (format == xenos::DepthRenderTargetFormat::kD24S8 && IsDepthUnorm24VulkanFormatSupported()) {
     return VK_FORMAT_D24_UNORM_S8_UINT;
   }
   return VK_FORMAT_D32_SFLOAT_S8_UINT;
@@ -2028,12 +2028,12 @@ bool VulkanRenderTargetCache::IsHostDepthEncodingDifferent(
     xenos::DepthRenderTargetFormat format) const {
   switch (format) {
     case xenos::DepthRenderTargetFormat::kD24S8:
-      return !depth_unorm24_vulkan_format_supported();
+      return !IsDepthUnorm24VulkanFormatSupported();
     case xenos::DepthRenderTargetFormat::kD24FS8:
       // When converting in the pixel shader, the host float32 depth already
       // holds float24-grid values, so it's the canonical encoding and the
       // separate host depth tracking isn't needed.
-      return !depth_float24_convert_in_pixel_shader();
+      return !IsDepthFloat24ConvertInPixelShader();
   }
   return false;
 }
@@ -2293,7 +2293,7 @@ VkShaderModule VulkanRenderTargetCache::GetTransferShader(EdramTransferShaderKey
       vulkan_device->GetExtensions().ext_EXT_shader_stencil_export;
   options.sample_rate_shading_supported = vulkan_device->GetProperties().sampleRateShading;
   options.depth_float24_round = IsDepthFloat24Rounded();
-  options.depth_float24_convert_in_pixel_shader = depth_float24_convert_in_pixel_shader();
+  options.depth_float24_convert_in_pixel_shader = IsDepthFloat24ConvertInPixelShader();
   options.no_discard_stencil = GetXenosSettings().no_discard_stencil_in_transfer_pipelines.Get();
 
   std::vector<u32> shader_code = BuildEdramTransferShaderSpirv(key, options);
@@ -3448,7 +3448,7 @@ VkPipeline VulkanRenderTargetCache::GetDumpPipeline(EdramDumpShaderKey key) {
     GetColorOwnershipTransferVulkanFormat(key.GetColorFormat(), &shader_options.source_is_uint);
   }
   shader_options.depth_float24_round = IsDepthFloat24Rounded();
-  shader_options.depth_float24_convert_in_pixel_shader = depth_float24_convert_in_pixel_shader();
+  shader_options.depth_float24_convert_in_pixel_shader = IsDepthFloat24ConvertInPixelShader();
   std::vector<u32> shader_code = BuildEdramDumpShaderSpirv(key, shader_options);
 
   // Create the pipeline, and store the handle even if creation fails not to try
@@ -3482,7 +3482,7 @@ bool VulkanRenderTargetCache::DirectResolveRenderTargets(
   // address.
   VkDescriptorSet descriptor_set_dest = VK_NULL_HANDLE;
   if (!copy_dest_scaled) {
-    descriptor_set_dest = texture_cache.shared_memory_persistent_descriptor_set();
+    descriptor_set_dest = texture_cache.GetSharedMemoryPersistentDescriptorSet();
     if (descriptor_set_dest == VK_NULL_HANDLE) {
       static bool no_persistent_dest_logged = false;
       if (!no_persistent_dest_logged) {

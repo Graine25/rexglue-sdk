@@ -180,12 +180,12 @@ class VulkanCommandProcessor final : public CommandProcessor {
   }
   // Returns the command list executed ahead of deferred_command_buffer() in the
   // currently open submission, outside any render pass.
-  DeferredCommandBuffer& early_upload_command_buffer() {
+  DeferredCommandBuffer& GetEarlyUploadCommandBuffer() {
     REX_ASSERT(submission_open_);
     return early_upload_command_buffer_;
   }
 
-  bool submission_open() const { return submission_open_; }
+  bool IsSubmissionOpen() const { return submission_open_; }
   u64 GetCurrentSubmission() const { return completion_timeline_.GetCurrentSubmission(); }
   u64 GetCompletedSubmission() const override {
     return completion_timeline_.GetCompletedSubmissionFromLastUpdate();
@@ -299,7 +299,7 @@ class VulkanCommandProcessor final : public CommandProcessor {
   void PushDebugMarker(const char* format, ...);
   void PopDebugMarker();
   void InsertDebugMarker(const char* format, ...);
-  bool debug_markers_enabled() const { return debug_markers_enabled_; }
+  bool AreDebugMarkersEnabled() const { return debug_markers_enabled_; }
 
  protected:
   bool SetupContext() override;
@@ -359,7 +359,7 @@ class VulkanCommandProcessor final : public CommandProcessor {
   // Without the host buffer or zero-copy, export output reaches guest RAM only
   // through the staging copy, which a wait makes.
   bool CanHoldSignalsForMemexport() const {
-    return shared_memory_->host_buffer() != VK_NULL_HANDLE || shared_memory_->is_zero_copy();
+    return shared_memory_->GetHostBuffer() != VK_NULL_HANDLE || shared_memory_->IsZeroCopy();
   }
   void EndSubmissionForMemexport() { EndResolveSubmission(); }
   // Export ranges staged but not yet copied out, in record order - a later

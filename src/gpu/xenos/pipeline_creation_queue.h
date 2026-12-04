@@ -110,7 +110,7 @@ class PipelineCreationQueue {
     return held;
   }
 
-  bool has_threads() const { return !threads_.empty(); }
+  bool HasThreads() const { return !threads_.empty(); }
 
   // Grows or shrinks the pool. Shrink with the queue drained - a thread only
   // leaves between requests, so anything still queued would be stranded.

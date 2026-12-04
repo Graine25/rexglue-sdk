@@ -51,9 +51,9 @@ class DrawExtentEstimator {
       vertex_kill_.reset();
     }
 
-    const std::optional<float>& position_y() const { return position_y_; }
-    const std::optional<float>& position_w() const { return position_w_; }
-    const std::optional<float>& point_size() const { return point_size_; }
+    const std::optional<float>& GetPositionY() const { return position_y_; }
+    const std::optional<float>& GetPositionW() const { return position_w_; }
+    const std::optional<float>& GetPointSize() const { return point_size_; }
     const std::optional<u32>& vertex_kill() const { return vertex_kill_; }
 
    private:

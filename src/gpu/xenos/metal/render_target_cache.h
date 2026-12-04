@@ -40,11 +40,11 @@ class MetalRenderTargetCache final : public gpu::RenderTargetCache {
     ~MetalRenderTarget() override;
 
     MTL::Texture* texture() const { return texture_; }
-    MTL::Texture* draw_texture() const { return draw_texture_ ? draw_texture_ : texture_; }
-    MTL::Texture* transfer_texture() const {
+    MTL::Texture* GetDrawTexture() const { return draw_texture_ ? draw_texture_ : texture_; }
+    MTL::Texture* GetTransferTexture() const {
       return transfer_texture_ ? transfer_texture_ : texture_;
     }
-    MTL::Texture* stencil_view() const { return stencil_view_; }
+    MTL::Texture* GetStencilView() const { return stencil_view_; }
     void SetStencilView(MTL::Texture* view) { stencil_view_ = view; }
 
     void SetTemporarySortIndex(u32 index) { temporary_sort_index_ = index; }
@@ -61,7 +61,7 @@ class MetalRenderTargetCache final : public gpu::RenderTargetCache {
     }
     void SetDrawTexture(MTL::Texture* texture) { draw_texture_ = texture; }
     void SetTransferTexture(MTL::Texture* texture) { transfer_texture_ = texture; }
-    bool needs_initial_clear() const { return needs_initial_clear_; }
+    bool NeedsInitialClear() const { return needs_initial_clear_; }
     void SetNeedsInitialClear(bool needs_initial_clear) {
       needs_initial_clear_ = needs_initial_clear;
     }
@@ -102,11 +102,11 @@ class MetalRenderTargetCache final : public gpu::RenderTargetCache {
   }
 
   // Whether 2x MSAA is supported on this device.
-  bool msaa_2x_supported() const { return msaa_2x_supported_; }
+  bool IsMSAA2xSupported() const { return msaa_2x_supported_; }
 
   // Whether gamma render targets use UNORM16 storage (separate from sRGB).
   // When true, gamma correction is done in shaders rather than via sRGB format.
-  bool gamma_render_target_as_unorm16() const { return gamma_render_target_as_unorm16_; }
+  bool IsGammaRenderTargetAsUnorm16() const { return gamma_render_target_as_unorm16_; }
 
   bool IsGammaFormatHostStorageSeparate() const override;
 

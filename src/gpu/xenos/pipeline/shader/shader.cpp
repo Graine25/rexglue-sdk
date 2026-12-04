@@ -144,7 +144,7 @@ std::pair<std::filesystem::path, std::filesystem::path> Shader::DumpUcode(
   if (IsUcodeAnalyzed()) {
     disasm_path =
         target_path / std::format("shader_{:016X}.ucode.{}", GetUcodeDataHash(), type_extension);
-    if (auto written = platform::WriteHostFile(disasm_path, ucode_disassembly()); !written) {
+    if (auto written = platform::WriteHostFile(disasm_path, GetUcodeDisassembly()); !written) {
       REXGPU_WARN("write failed: {}", written.error().GetDescription());
     }
   }

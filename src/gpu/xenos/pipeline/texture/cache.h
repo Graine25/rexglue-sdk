@@ -92,10 +92,10 @@ class TextureCache {
   u32 GetDrawResolutionScaleX() const { return draw_resolution_scale_x_; }
   u32 GetDrawResolutionScaleY() const { return draw_resolution_scale_y_; }
 
-  divisors::MagicDiv draw_resolution_scale_x_divisor() const {
+  divisors::MagicDiv GetDrawResolutionScaleXDivisor() const {
     return draw_resolution_scale_x_divisor_;
   }
-  divisors::MagicDiv draw_resolution_scale_y_divisor() const {
+  divisors::MagicDiv GetDrawResolutionScaleYDivisor() const {
     return draw_resolution_scale_y_divisor_;
   }
 
@@ -342,17 +342,17 @@ class TextureCache {
     u64 last_usage_submission_index() const { return last_usage_submission_index_; }
     u64 last_usage_time() const { return last_usage_time_; }
 
-    bool base_outdated([[maybe_unused]] const ScopeGuard& global_lock) const {
+    bool IsBaseOutdated([[maybe_unused]] const ScopeGuard& global_lock) const {
       return base_outdated_;
     }
-    bool mips_outdated([[maybe_unused]] const ScopeGuard& global_lock) const {
+    bool IsMipsOutdated([[maybe_unused]] const ScopeGuard& global_lock) const {
       return mips_outdated_;
     }
     // Lockless accessors for pre-check optimization.
     // Safe to read without lock - worst case is false positive (outdated when
     // not).
-    bool base_outdated_lockless() const { return base_outdated_; }
-    bool mips_outdated_lockless() const { return mips_outdated_; }
+    bool IsBaseOutdatedLockless() const { return base_outdated_; }
+    bool IsMipsOutdatedLockless() const { return mips_outdated_; }
     bool MakeUpToDateAndWatch(const ScopeGuard& global_lock);
 
     void WatchCallback(bool is_mip);

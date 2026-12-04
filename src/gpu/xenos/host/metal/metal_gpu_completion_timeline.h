@@ -34,7 +34,7 @@ class MetalGPUCompletionTimeline : public GPUCompletionTimeline {
 
   ~MetalGPUCompletionTimeline();
 
-  MTL::SharedEvent* shared_event() const { return shared_event_; }
+  MTL::SharedEvent* GetSharedEvent() const { return shared_event_; }
 
   // Returns whether signaling was scheduled successfully.
   bool SignalAndAdvance(MTL::CommandBuffer* command_buffer);

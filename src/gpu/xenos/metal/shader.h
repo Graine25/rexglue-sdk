@@ -35,7 +35,7 @@ class MetalShader : public SPIRVShader {
     // shader using something spirv2air doesn't support.
     bool CompileToAir(MTL::Device* device);
 
-    MTL::Function* metal_function() const { return metal_function_; }
+    MTL::Function* GetMetalFunction() const { return metal_function_; }
 
    private:
     MTL::Library* metal_library_ = nullptr;

@@ -424,7 +424,7 @@ void VulkanSharedMemory::RecordEarlyUploadBarrier(Usage old_usage, Usage new_usa
   barrier.buffer = buffer_;
   barrier.offset = 0;
   barrier.size = VK_WHOLE_SIZE;
-  command_processor_.early_upload_command_buffer().CmdVkPipelineBarrier(
+  command_processor_.GetEarlyUploadCommandBuffer().CmdVkPipelineBarrier(
       src_stage_mask, dst_stage_mask, 0, 0, nullptr, 1, &barrier, 0, nullptr);
 }
 
@@ -573,7 +573,7 @@ bool VulkanSharedMemory::UploadRanges(const std::vector<std::pair<u32, u32>>& up
                                        (range_back.first + range_back.second) << GetPageSizeLog2(),
                                        total_upload_bytes / 1024, num_upload_ranges);
   }
-  DeferredCommandBuffer& command_buffer = early ? command_processor_.early_upload_command_buffer()
+  DeferredCommandBuffer& command_buffer = early ? command_processor_.GetEarlyUploadCommandBuffer()
                                                 : command_processor_.GetDeferredCommandBuffer();
   u64 submission_current = command_processor_.GetCurrentSubmission();
   bool successful = true;

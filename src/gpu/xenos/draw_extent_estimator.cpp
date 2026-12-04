@@ -175,22 +175,22 @@ u32 DrawExtentEstimator::EstimateVertexMaxY(const Shader& vertex_shader,
         (position_y_export_sink.vertex_kill().value() & ~(UINT32_C(1) << 31))) {
       continue;
     }
-    if (!position_y_export_sink.position_y().has_value()) {
+    if (!position_y_export_sink.GetPositionY().has_value()) {
       continue;
     }
-    float vertex_y = position_y_export_sink.position_y().value();
+    float vertex_y = position_y_export_sink.GetPositionY().value();
     if (!pa_cl_vte_cntl.vtx_xy_fmt) {
-      if (!position_y_export_sink.position_w().has_value()) {
+      if (!position_y_export_sink.GetPositionW().has_value()) {
         continue;
       }
-      vertex_y /= position_y_export_sink.position_w().value();
+      vertex_y /= position_y_export_sink.GetPositionW().value();
     }
 
     vertex_y = vertex_y * viewport_y_scale + viewport_y_offset;
 
     if (vgt_draw_initiator.prim_type == xenos::PrimitiveType::kPointList) {
       float point_radius_y;
-      if (position_y_export_sink.point_size().has_value()) {
+      if (position_y_export_sink.GetPointSize().has_value()) {
         // Vertex-specified diameter. Clamped effectively as a signed integer in
         // the hardware, -NaN, -Infinity ... -0 to the minimum, +Infinity, +NaN
         // to the maximum.
@@ -199,7 +199,7 @@ u32 DrawExtentEstimator::EstimateVertexMaxY(const Shader& vertex_shader,
             rex::Reinterpret<float>(std::min(
                 point_vertex_max_diameter_float,
                 std::max(point_vertex_min_diameter_float,
-                         rex::Reinterpret<i32>(position_y_export_sink.point_size().value()))));
+                         rex::Reinterpret<i32>(position_y_export_sink.GetPointSize().value()))));
       } else {
         // Constant radius.
         point_radius_y = point_constant_radius_y;

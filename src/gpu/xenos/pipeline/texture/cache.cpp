@@ -478,7 +478,7 @@ bool TextureCache::AnyUsedTextureRequestWorkPending(u32 used_texture_mask) const
 
 bool TextureCache::IsBindingOutdatedForUse(const TranslatedTextureBinding& binding) const {
   auto is_texture_outdated = [](const Texture* texture) {
-    return texture && (texture->base_outdated_lockless() || texture->mips_outdated_lockless());
+    return texture && (texture->IsBaseOutdatedLockless() || texture->IsMipsOutdatedLockless());
   };
   return is_texture_outdated(binding.texture) || is_texture_outdated(binding.texture_signed);
 }
@@ -814,7 +814,7 @@ void TextureCache::LoadTexturesData(Texture** textures, u32 n_textures) {
   u32 likely_outdated = 0;
   for (u32 i = 0; i < n_textures; ++i) {
     Texture* current = textures[i];
-    if (current->base_outdated_lockless() || current->mips_outdated_lockless()) {
+    if (current->IsBaseOutdatedLockless() || current->IsMipsOutdatedLockless()) {
       ++likely_outdated;
     }
   }
@@ -832,8 +832,8 @@ void TextureCache::LoadTexturesData(Texture** textures, u32 n_textures) {
     for (u32 i = 0; i < n_textures; ++i) {
       Texture* current = textures[i];
 
-      auto base_outdated = current->base_outdated(global_lock);
-      auto mips_outdated = current->mips_outdated(global_lock);
+      auto base_outdated = current->IsBaseOutdated(global_lock);
+      auto mips_outdated = current->IsMipsOutdated(global_lock);
 
       index_base_outdated |= static_cast<u64>(base_outdated) << i;
       index_mips_outdated |= static_cast<u64>(mips_outdated) << i;
@@ -939,7 +939,7 @@ bool TextureCache::LoadTextureData(Texture& texture) {
   // Lockless pre-check: if texture appears up-to-date, skip the lock.
   // This is safe because worst case is a false positive (we acquire lock
   // unnecessarily), never a false negative.
-  if (!texture.base_outdated_lockless() && !texture.mips_outdated_lockless()) {
+  if (!texture.IsBaseOutdatedLockless() && !texture.IsMipsOutdatedLockless()) {
     return true;
   }
 
@@ -947,8 +947,8 @@ bool TextureCache::LoadTextureData(Texture& texture) {
   bool base_outdated, mips_outdated;
   {
     auto global_lock = GetSharedMemory().AcquireLock();
-    base_outdated = texture.base_outdated(global_lock);
-    mips_outdated = texture.mips_outdated(global_lock);
+    base_outdated = texture.IsBaseOutdated(global_lock);
+    mips_outdated = texture.IsMipsOutdated(global_lock);
   }
   if (!base_outdated && !mips_outdated) {
     return true;

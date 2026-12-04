@@ -381,7 +381,7 @@ void ParsedTextureFetchInstruction::Disassemble(string::StringBuffer* out) const
   out->Append(opcode_name);
   out->Append(' ');
   bool needs_comma = false;
-  if (has_result()) {
+  if (HasResult()) {
     DisassembleResultOperand(result, out);
     needs_comma = true;
   }

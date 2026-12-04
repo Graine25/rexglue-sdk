@@ -202,7 +202,7 @@ std::vector<u8> SPIRVShaderTranslator::CreateDepthOnlyFragmentShader(
   shader.AnalyzeUcode(instruction_disassembly_buffer, {});
   Modification modification(GetPixelShaderInputModification(input_modification));
   modification.pixel.depth_stencil_mode = depth_stencil_mode;
-  modification.pixel.set_zpd_total(zpd_total);
+  modification.pixel.SetZPDTotal(zpd_total);
   Shader::Translation& translation = *shader.GetOrCreateTranslation(modification.value);
   TranslateAnalyzedShader(translation);
   is_depth_only_fragment_shader_ = false;
@@ -214,7 +214,7 @@ std::vector<u8> SPIRVShaderTranslator::CreateDepthOnlyFragmentShader(
     xenos::MSAASamples fsi_msaa_samples, bool viz_survey, u64 input_modification) {
   // The sample count lives in depth_stencil_mode's bits on the FSI path.
   Modification modification(0);
-  modification.pixel.set_fsi_msaa_samples(fsi_msaa_samples);
+  modification.pixel.SetFSIMSAASamples(fsi_msaa_samples);
   return CreateDepthOnlyFragmentShader(modification.pixel.depth_stencil_mode, false, viz_survey,
                                        input_modification);
 }
@@ -1189,7 +1189,7 @@ void SPIRVShaderTranslator::PostTranslation() {
   } else if (spirv_shader) {
     // Wait for the translation still publishing the shader's bindings since
     // this one counts as done on return.
-    while (!spirv_shader->bindings_ready()) {
+    while (!spirv_shader->AreBindingsReady()) {
       std::this_thread::yield();
     }
   }

@@ -152,7 +152,7 @@ class REX_GPU_XENOS_API CommandProcessor : public rex::NonCopyable {
   virtual bool Initialize();
   virtual void Shutdown();
 
-  XenosGraphicsDriverBase* graphics_system() const { return graphics_system_; }
+  XenosGraphicsDriverBase* GetGraphicsSystem() const { return graphics_system_; }
 
   // Safe from any thread, even while the context is being torn down.
   std::string GetTitleStateSuffix() const;
@@ -325,7 +325,7 @@ class REX_GPU_XENOS_API CommandProcessor : public rex::NonCopyable {
 
   void WriteREGISTERSRangeFromMem(u32 start_index, u32* base, u32 num_registers);
 
-  const xenos::reg::DC_LUT_30_COLOR* gamma_ramp_256_entry_table() const {
+  const xenos::reg::DC_LUT_30_COLOR* GetGammaRamp256EntryTable() const {
     return gamma_ramp_256_entry_table_;
   }
   const xenos::reg::DC_LUT_PWL_DATA* GetGammaRampPWLRGB() const { return gamma_ramp_pwl_rgb_[0]; }
@@ -444,7 +444,7 @@ class REX_GPU_XENOS_API CommandProcessor : public rex::NonCopyable {
     bool report = false;
     VIZQueryHandle viz;
     bool survey = false;
-    bool report_measuring() const { return segment_pending_begin || (segment_active && report); }
+    bool IsReportMeasuring() const { return segment_pending_begin || (segment_active && report); }
   };
 
   // Logged by the backend every 100 frames if ZPD logging cvar is true.
@@ -644,7 +644,7 @@ class REX_GPU_XENOS_API CommandProcessor : public rex::NonCopyable {
   virtual bool IssueCopy() { return false; }
 
   // Debug marker stubs for base class (overridden by D3D12/Vulkan backends).
-  bool debug_markers_enabled() const { return false; }
+  bool AreDebugMarkersEnabled() const { return false; }
   void PushDebugMarker([[maybe_unused]] const char* format, ...) {}
   void PopDebugMarker() {}
   void InsertDebugMarker([[maybe_unused]] const char* format, ...) {}

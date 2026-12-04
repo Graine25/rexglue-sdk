@@ -65,7 +65,7 @@ class SPIRVShader : public Shader {
   // release ordering after the binding vectors are filled (which may happen on
   // a pipeline creation thread), so a draw-thread reader that sees this true
   // (acquire) is guaranteed the bindings are fully written and immutable.
-  bool bindings_ready() const { return bindings_ready_.load(std::memory_order_acquire); }
+  bool AreBindingsReady() const { return bindings_ready_.load(std::memory_order_acquire); }
 
  protected:
   Translation* CreateTranslationInstance(u64 modification) override;

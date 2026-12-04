@@ -80,7 +80,7 @@ bool MetalArgumentBinder::GatherStage(const SPIRVShader* shader, StageRange& ran
     MTL::SamplerState* sampler =
         texture_cache->GetOrCreateSampler(texture_cache->GetSamplerParameters(binding));
     if (!sampler) {
-      sampler = command_processor_.null_sampler();
+      sampler = command_processor_.GetNullSampler();
     }
     if (!sampler) {
       REXGPU_ERROR("MetalArgumentBinder: no sampler for fetch constant {}",

@@ -95,7 +95,7 @@ class VulkanTextureCache final : public TextureCache {
   // memory buffer for compute load/store, or VK_NULL_HANDLE if the buffer
   // doesn't fit in maxStorageBufferRange. When valid, the byte offset into the
   // buffer must be supplied via push constants. Shared with resolve.
-  VkDescriptorSet shared_memory_persistent_descriptor_set() const {
+  VkDescriptorSet GetSharedMemoryPersistentDescriptorSet() const {
     return shared_memory_persistent_descriptor_set_;
   }
 

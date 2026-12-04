@@ -130,7 +130,7 @@ class MetalCommandProcessor : public CommandProcessor {
   // done with it.
   bool AcquireSpirvArgumentBufferSlice(u32 bytes, u32 alignment, MTL::Buffer** buffer_out,
                                        NS::UInteger* offset_out);
-  MTL::SamplerState* null_sampler() const { return null_sampler_; }
+  MTL::SamplerState* GetNullSampler() const { return null_sampler_; }
 
   // Get current render pass descriptor (for render target binding)
   MTL::RenderPassDescriptor* GetCurrentRenderPassDescriptor();
@@ -446,7 +446,7 @@ class MetalCommandProcessor : public CommandProcessor {
 
  public:
   MetalSharedMemory* GetSharedMemory() const { return shared_memory_.get(); }
-  MetalRenderTargetCache* render_target_cache() const { return render_target_cache_.get(); }
+  MetalRenderTargetCache* GetRenderTargetCache() const { return render_target_cache_.get(); }
   MetalTextureCache* GetTextureCache() const { return texture_cache_.get(); }
 
  private:
@@ -730,7 +730,7 @@ class MetalCommandProcessor : public CommandProcessor {
     u32 generation = 0;
     size_t offset = 0;
 
-    bool is_open() const { return index != UINT32_MAX; }
+    bool IsOpen() const { return index != UINT32_MAX; }
     void Reset() { *this = {}; }
   };
   std::unique_ptr<MetalZPDVisibilityPool> zpd_visibility_pool_;

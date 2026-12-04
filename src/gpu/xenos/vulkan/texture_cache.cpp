@@ -706,7 +706,7 @@ VulkanTextureCache::SamplerParameters VulkanTextureCache::GetSamplerParameters(
 }
 
 VkSampler VulkanTextureCache::UseSampler(SamplerParameters parameters, bool& has_overflown_out) {
-  REX_ASSERT(command_processor_.submission_open());
+  REX_ASSERT(command_processor_.IsSubmissionOpen());
   u64 submission_current = command_processor_.GetCurrentSubmission();
 
   // Try to find an existing sampler.

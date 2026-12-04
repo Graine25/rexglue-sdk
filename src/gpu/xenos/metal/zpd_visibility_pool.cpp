@@ -19,11 +19,11 @@
 namespace rex::gpu::metal {
 
 bool MetalZPDVisibilityPool::EnsureInitialized(MTL::Device* device, u32 requested_capacity) {
-  if (is_initialized() && capacity_ == requested_capacity) {
+  if (IsInitialized() && capacity_ == requested_capacity) {
     return true;
   }
 
-  if (is_initialized()) {
+  if (IsInitialized()) {
     // Can't resize while resolves may be in flight. Caller must ensure
     // the pool is idle before requesting a different capacity.
     REX_ASSERT(free_indices_.size() == capacity_);

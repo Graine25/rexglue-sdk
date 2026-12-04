@@ -94,7 +94,7 @@ VulkanPipelineCache::VulkanPipelineCache(VulkanCommandProcessor& command_process
 
 bool VulkanPipelineCache::IsAsyncCreationAvailable() const {
   return command_processor_.GetXenosSettings().async_shader_compilation.Get() &&
-         creation_queue_.has_threads() && placeholder_pixel_shader_ != VK_NULL_HANDLE;
+         creation_queue_.HasThreads() && placeholder_pixel_shader_ != VK_NULL_HANDLE;
 }
 
 void VulkanPipelineCache::AnalyzeShaderUCode(Shader& shader) {
@@ -113,25 +113,25 @@ std::unique_ptr<SPIRVShaderTranslator> VulkanPipelineCache::CreateTranslator() c
   const XenosSettings& settings = command_processor_.GetXenosSettings();
   return std::make_unique<SPIRVShaderTranslator>(
       settings, SPIRVShaderTranslator::Features(vulkan_device, settings),
-      render_target_cache_.msaa_2x_attachments_supported(),
-      render_target_cache_.msaa_2x_no_attachments_supported(), edram_fragment_shader_interlock,
-      precise_interpolation_supported(), render_target_cache_.GetDrawResolutionScaleX(),
+      render_target_cache_.IsMSAA2xAttachmentsSupported(),
+      render_target_cache_.IsMSAA2xNoAttachmentsSupported(), edram_fragment_shader_interlock,
+      IsPreciseInterpolationSupported(), render_target_cache_.GetDrawResolutionScaleX(),
       render_target_cache_.GetDrawResolutionScaleY());
 }
 
-bool VulkanPipelineCache::precise_interpolation_supported() const {
+bool VulkanPipelineCache::IsPreciseInterpolationSupported() const {
   // The translator gates emission on the device barycentric feature, so the
   // cvar is the only extra control here.
   return command_processor_.GetVulkanSettings().precise_interpolation.Get();
 }
 
-bool VulkanPipelineCache::raw_clipping_supported() const {
+bool VulkanPipelineCache::IsRawClippingSupported() const {
   const vulkan::VulkanDevice::Properties& device_properties =
       command_processor_.GetVulkanDevice()->GetProperties();
   return device_properties.depthClamp && device_properties.shaderClipDistance;
 }
 
-bool VulkanPipelineCache::cull_distances_supported() const {
+bool VulkanPipelineCache::AreCullDistancesSupported() const {
   return command_processor_.GetVulkanDevice()->GetProperties().shaderCullDistance;
 }
 
@@ -209,7 +209,7 @@ bool VulkanPipelineCache::Initialize() {
       return out != VK_NULL_HANDLE;
     };
     if (!build(DepthStencilMode::kNoModifiers, zpd_total_depth_only_fragment_shader_) ||
-        (render_target_cache_.depth_float24_convert_in_pixel_shader() &&
+        (render_target_cache_.IsDepthFloat24ConvertInPixelShader() &&
          (!build(DepthStencilMode::kFloat24Truncating,
                  zpd_total_float24_truncate_fragment_shader_) ||
           !build(DepthStencilMode::kFloat24Rounding, zpd_total_float24_round_fragment_shader_)))) {
@@ -227,7 +227,7 @@ bool VulkanPipelineCache::Initialize() {
   // Not on the FSI path - it converts the depth in the EDRAM ROP itself, and
   // the modification keeps the sample count where the mode would be.
   if (!edram_fragment_shader_interlock &&
-      render_target_cache_.depth_float24_convert_in_pixel_shader()) {
+      render_target_cache_.IsDepthFloat24ConvertInPixelShader()) {
     using DepthStencilMode = SPIRVShaderTranslator::Modification::DepthStencilMode;
     auto build = [&](DepthStencilMode mode, VkShaderModule& out) -> bool {
       std::vector<u8> code = guest_shader_cache_.translator().CreateDepthOnlyFragmentShader(mode);
@@ -564,11 +564,11 @@ VulkanPipelineCache::GetGuestGraphicsPipelineLayout(
   // the minimal layout; the creation thread recomputes the real one once ready.
   auto texture_count = [](const VulkanShader::VulkanTranslation* translation) -> size_t {
     const VulkanShader& shader = static_cast<const VulkanShader&>(translation->GetShader());
-    return shader.bindings_ready() ? shader.GetTextureBindingsAfterTranslation().size() : 0;
+    return shader.AreBindingsReady() ? shader.GetTextureBindingsAfterTranslation().size() : 0;
   };
   auto sampler_count = [](const VulkanShader::VulkanTranslation* translation) -> size_t {
     const VulkanShader& shader = static_cast<const VulkanShader&>(translation->GetShader());
-    return shader.bindings_ready() ? shader.GetSamplerBindingsAfterTranslation().size() : 0;
+    return shader.AreBindingsReady() ? shader.GetSamplerBindingsAfterTranslation().size() : 0;
   };
   return command_processor_.GetPipelineLayout(pixel_shader ? texture_count(pixel_shader) : 0,
                                               pixel_shader ? sampler_count(pixel_shader) : 0,
@@ -640,15 +640,15 @@ bool VulkanPipelineCache::ConfigurePipeline(
 
   auto& pipeline_pair = *pipelines_.emplace(description, Pipeline(pipeline_layout)).first;
 
-  if (storage_writer_.is_active()) {
+  if (storage_writer_.IsActive()) {
     VulkanShader& vs = static_cast<VulkanShader&>(vertex_shader->GetShader());
-    if (vs.try_set_ucode_storage_index(storage_writer_.storage_index())) {
+    if (vs.TrySetUcodeStorageIndex(storage_writer_.storage_index())) {
       shader_storage_file_flush_needed_ = true;
       storage_writer_.QueueShaderWrite(&vs);
     }
     if (pixel_shader) {
       VulkanShader& ps = static_cast<VulkanShader&>(pixel_shader->GetShader());
-      if (ps.try_set_ucode_storage_index(storage_writer_.storage_index())) {
+      if (ps.TrySetUcodeStorageIndex(storage_writer_.storage_index())) {
         shader_storage_file_flush_needed_ = true;
         storage_writer_.QueueShaderWrite(&ps);
       }
@@ -986,11 +986,11 @@ void VulkanPipelineCache::TranslateShadersForStorage(
   std::atomic<size_t> translations_completed{0};
 
   const vulkan::VulkanDevice* vulkan_device = command_processor_.GetVulkanDevice();
-  bool msaa_2x_attachments = render_target_cache_.msaa_2x_attachments_supported();
-  bool msaa_2x_no_attachments = render_target_cache_.msaa_2x_no_attachments_supported();
+  bool msaa_2x_attachments = render_target_cache_.IsMSAA2xAttachmentsSupported();
+  bool msaa_2x_no_attachments = render_target_cache_.IsMSAA2xNoAttachmentsSupported();
   u32 draw_res_x = render_target_cache_.GetDrawResolutionScaleX();
   u32 draw_res_y = render_target_cache_.GetDrawResolutionScaleY();
-  bool precise_interpolation = precise_interpolation_supported();
+  bool precise_interpolation = IsPreciseInterpolationSupported();
 
   auto translate_function = [this, &translations_to_do, &translation_index, &translations_completed,
                              vulkan_device, msaa_2x_attachments, msaa_2x_no_attachments,
@@ -1257,7 +1257,7 @@ bool VulkanPipelineCache::GetCurrentStateDescription(
 
   description_out.depth_clamp_enable =
       device_properties.depthClamp &&
-      draw_state::IsDepthClampedAtZPlanes(regs, raw_clipping_supported());
+      draw_state::IsDepthClampedAtZPlanes(regs, IsRawClippingSupported());
 
   // TODO(Triang3l): Tessellation.
   bool primitive_polygonal = draw_state::IsPrimitivePolygonal(regs);
@@ -1381,9 +1381,9 @@ bool VulkanPipelineCache::ArePipelineRequirementsMet(const PipelineDescription& 
   // storage from another device.
   if (((vertex_shader_modification.vertex.z_clip_distances ||
         vertex_shader_modification.vertex.guard_band_clip_distances) &&
-       !raw_clipping_supported()) ||
+       !IsRawClippingSupported()) ||
       (vertex_shader_modification.vertex.discard_band_cull_distances &&
-       !cull_distances_supported())) {
+       !AreCullDistancesSupported())) {
     return false;
   }
 
@@ -1714,7 +1714,7 @@ bool VulkanPipelineCache::EnsurePipelineCreated(const PipelineCreationArguments&
       // Native ZPD query without a guest pixel shader.
       // Coverage still has to be counted.
       shader_stage_fragment.module = zpd_total_depth_only_fragment_shader_;
-      if (render_target_cache_.depth_float24_convert_in_pixel_shader() &&
+      if (render_target_cache_.IsDepthFloat24ConvertInPixelShader() &&
           (description.depth_write_enable ||
            description.depth_compare_op != xenos::CompareFunction::kAlways) &&
           (description.render_pass_key.depth_and_color_used & 0b1) &&
@@ -1729,7 +1729,7 @@ bool VulkanPipelineCache::EnsurePipelineCreated(const PipelineCreationArguments&
           (description.viz_survey
                ? viz_survey_fragment_shaders_
                : depth_only_fragment_shaders_)[size_t(description.render_pass_key.msaa_samples)];
-    } else if (render_target_cache_.depth_float24_convert_in_pixel_shader() &&
+    } else if (render_target_cache_.IsDepthFloat24ConvertInPixelShader() &&
                (description.depth_write_enable ||
                 description.depth_compare_op != xenos::CompareFunction::kAlways) &&
                (description.render_pass_key.depth_and_color_used & 0b1) &&

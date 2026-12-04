@@ -502,7 +502,7 @@ bool VulkanCommandProcessor::SetupContext() {
   // Shared memory, EDRAM, and ZPD counter common bindings. A second set
   // (binding 0 -> host-imported buffer) is allocated for memexport routing when
   // the host buffer is available.
-  const bool create_host_shared_memory_set = shared_memory_->host_buffer() != VK_NULL_HANDLE;
+  const bool create_host_shared_memory_set = shared_memory_->GetHostBuffer() != VK_NULL_HANDLE;
   const u32 shared_memory_set_count = create_host_shared_memory_set ? 2u : 1u;
   VkDescriptorPoolSize descriptor_pool_sizes[1];
   descriptor_pool_sizes[0].type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
@@ -594,7 +594,7 @@ bool VulkanCommandProcessor::SetupContext() {
     }
     VkDescriptorBufferInfo edram_descriptor_buffer_info;
     if (edram_fragment_shader_interlock) {
-      edram_descriptor_buffer_info.buffer = render_target_cache_->edram_buffer();
+      edram_descriptor_buffer_info.buffer = render_target_cache_->GetEDRAMBuffer();
       edram_descriptor_buffer_info.offset = 0;
       edram_descriptor_buffer_info.range = VK_WHOLE_SIZE;
       VkWriteDescriptorSet& write_edram = write_descriptor_sets[write_count++];
@@ -615,7 +615,7 @@ bool VulkanCommandProcessor::SetupContext() {
                                     shared_memory_->GetBuffer());
   if (create_host_shared_memory_set) {
     write_shared_memory_and_edram_set(shared_memory_host_and_edram_descriptor_set_,
-                                      shared_memory_->host_buffer());
+                                      shared_memory_->GetHostBuffer());
   }
   if (zpd_counter_binding_used) {
     zpd_counter_descriptor_buffer_ = zpd_counter_sink_buffer_;
@@ -1691,7 +1691,7 @@ bool VulkanCommandProcessor::FaultCopyResolveToGuestRam(
   auto memory_barrier =
       vulkan::objects::BuildStructure<VkMemoryBarrier>(VK_STRUCTURE_TYPE_MEMORY_BARRIER);
   bool staging = false;
-  if (shared_memory_->is_zero_copy()) {
+  if (shared_memory_->IsZeroCopy()) {
     // With zero-copy the resolve wrote guest RAM itself, so there is nothing
     // to copy, only its writes to make visible to the host.
     memory_barrier.srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT;
@@ -1711,7 +1711,7 @@ bool VulkanCommandProcessor::FaultCopyResolveToGuestRam(
                              nullptr);
     // Without the host buffer, the ranges are packed into a readback buffer and
     // copied out to guest RAM here once the GPU is done.
-    VkBuffer dest = shared_memory_->host_buffer();
+    VkBuffer dest = shared_memory_->GetHostBuffer();
     staging = dest == VK_NULL_HANDLE;
     resolve_fault_copy_regions_.clear();
     VkDeviceSize staging_offset = 0;
@@ -2035,7 +2035,7 @@ void VulkanCommandProcessor::IssueSwap([[maybe_unused]] u32 frontbuffer_ptr,
           } else {
             std::memcpy(gamma_ramp_frame_upload,
                         use_pwl_gamma_ramp ? static_cast<const void*>(GetGammaRampPWLRGB())
-                                           : static_cast<const void*>(gamma_ramp_256_entry_table()),
+                                           : static_cast<const void*>(GetGammaRamp256EntryTable()),
                         gamma_ramp_size);
           }
           bool gamma_ramp_has_upload_buffer = gamma_ramp_upload_buffer_memory_ != VK_NULL_HANDLE;
@@ -2520,7 +2520,7 @@ void VulkanCommandProcessor::SubmitBarriersAndEnterRenderTargetCacheRenderPass(
 
   // Clear released ZPD counter slots while no pass is open, so a hybrid query
   // opening inside this pass finds a clean slot without breaking it.
-  if (host_query_pool_ && host_query_pool_->has_dirty_counters()) {
+  if (host_query_pool_ && host_query_pool_->HasDirtyCounters()) {
     host_query_pool_->FlushCounterClears(deferred_command_buffer_);
   }
 
@@ -3263,16 +3263,16 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, u32 index
                   *pixel_shader, interpolator_mask, ps_param_gen_pos, normalized_depth_control,
                   normalized_color_mask, apply_host_depth_polygon_offset)
             : SPIRVShaderTranslator::Modification(0);
-    skip_allowed = !active_segment_.report_measuring() || viz_survey;
+    skip_allowed = !active_segment_.IsReportMeasuring() || viz_survey;
     // Hybrid occlusion query draw, counting coverage into the Total counter.
     // Only depth or stencil tested draws w/o depth writes, so scene geometry
     // keeps early depth rejection, and nothing can fail without a test anyway.
     // Surveys never count for a report.
-    zpd_hybrid = zpd_hybrid_supported_ && active_segment_.report_measuring() && !viz_survey &&
+    zpd_hybrid = zpd_hybrid_supported_ && active_segment_.IsReportMeasuring() && !viz_survey &&
                  !normalized_depth_control.z_write_enable &&
                  (normalized_depth_control.z_enable || normalized_depth_control.stencil_enable);
     if (zpd_hybrid && pixel_shader) {
-      pixel_shader_modification.pixel.set_zpd_total(true);
+      pixel_shader_modification.pixel.SetZPDTotal(true);
       // The counter buffer write disables early depth/stencil anyway.
       if (pixel_shader_modification.pixel.depth_stencil_mode ==
           SPIRVShaderTranslator::Modification::DepthStencilMode::kEarlyHint) {
@@ -3341,7 +3341,7 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, u32 index
       // Don't read a shader's sampler bindings while a creation thread is still
       // populating them (an async draw leaves some shaders to it). If the bound
       // pipeline ends up running this shader the draw is redone below.
-      if (!shader->bindings_ready()) {
+      if (!shader->AreBindingsReady()) {
         if (!i) {
           shader_samplers.clear();
         }
@@ -3414,7 +3414,7 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, u32 index
   // cache), translating the shaders - doing this now to obtain the used
   // textures.
   VulkanRenderTargetCache::RenderPassKey render_pass_key =
-      render_target_cache_->last_update_render_pass_key();
+      render_target_cache_->GetLastUpdateRenderPassKey();
   async_draw.stand_in_allowed = stand_in_wait_reason == nullptr;
   async_draw.vertex_shader_translated = vertex_shader_translation->IsTranslated();
   const AsyncPipelinePlan async_plan = PlanAsyncPipeline(GetXenosSettings(), async_draw);
@@ -3488,8 +3488,9 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, u32 index
   // Only read after-translation state for shaders whose bindings are ready (not
   // being populated by a creation thread for an async draw).
   u32 used_texture_mask =
-      (vertex_shader->bindings_ready() ? vertex_shader->GetUsedTextureMaskAfterTranslation() : 0) |
-      (pixel_shader != nullptr && pixel_shader->bindings_ready()
+      (vertex_shader->AreBindingsReady() ? vertex_shader->GetUsedTextureMaskAfterTranslation()
+                                         : 0) |
+      (pixel_shader != nullptr && pixel_shader->AreBindingsReady()
            ? pixel_shader->GetUsedTextureMaskAfterTranslation()
            : 0);
   texture_cache_->RequestTextures(used_texture_mask);
@@ -3570,19 +3571,19 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, u32 index
   draw_state::GetViewportInfoArgs gviargs{};
   gviargs.Setup(
       draw_resolution_scale_x, draw_resolution_scale_y,
-      draw_resolution_scale_x > 1 ? texture_cache_->draw_resolution_scale_x_divisor()
+      draw_resolution_scale_x > 1 ? texture_cache_->GetDrawResolutionScaleXDivisor()
                                   : divisors::MagicDiv(1),
-      draw_resolution_scale_y > 1 ? texture_cache_->draw_resolution_scale_y_divisor()
+      draw_resolution_scale_y > 1 ? texture_cache_->GetDrawResolutionScaleYDivisor()
                                   : divisors::MagicDiv(1),
       false, device_properties.maxViewportDimensions[0], device_properties.maxViewportDimensions[1],
       true, normalized_depth_control,
-      host_render_targets_used && render_target_cache_->depth_float24_convert_in_pixel_shader(),
+      host_render_targets_used && render_target_cache_->IsDepthFloat24ConvertInPixelShader(),
       host_render_targets_used, pixel_shader && pixel_shader->IsDepthWritten(),
       !host_render_targets_used ||
           render_target_cache_->GetSampleLocationsInfo(
               render_pass_key.msaa_samples, render_pass_key.depth_and_color_used) != nullptr);
   gviargs.SetupRegisterValues(regs, window_offset_tiles != 0,
-                              pipeline_cache_->raw_clipping_supported());
+                              pipeline_cache_->IsRawClippingSupported());
   // The host clips at the Z planes without depthClamp.
   gviargs.depth_clamped &= u32(device_properties.depthClamp);
 
@@ -3623,7 +3624,7 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, u32 index
       ucode_base_dwords = ucode_address >> 2;
       cf_instr_count = vertex_shader->cf_pair_index_bound() * 2;
       shared_memory_->RequestRange(ucode_address,
-                                   u32(vertex_shader->ucode_dword_count()) * sizeof(u32));
+                                   u32(vertex_shader->GetUcodeDwordCount()) * sizeof(u32));
     }
     if (system_constants_.interpreter_ucode_base_dwords != ucode_base_dwords ||
         system_constants_.interpreter_cf_instr_count != cf_instr_count) {
@@ -3678,7 +3679,7 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, u32 index
 
   // Ensure vertex buffers are resident.
   //
-  // Use the vertex_fetch_bitmap instead of vertex_bindings() to avoid using
+  // Use the vertex_fetch_bitmap instead of GetVertexBindings() to avoid using
   // cached/stale vertex binding indices. The bitmap is populated during shader
   // translation and represents which fetch constant indices the shader actually
   // references, allowing us to check the current register values at draw time.
@@ -3791,8 +3792,8 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, u32 index
   u32 zpd_hybrid_index_before_render_pass =
       active_segment_.hybrid ? active_query_index_ : UINT32_MAX;
   SubmitBarriersAndEnterRenderTargetCacheRenderPass(
-      render_target_cache_->last_update_render_pass(),
-      render_target_cache_->last_update_framebuffer());
+      render_target_cache_->GetLastUpdateRenderPass(),
+      render_target_cache_->GetLastUpdateFramebuffer());
   u32 zpd_hybrid_index_after_render_pass =
       active_segment_.hybrid ? active_query_index_ : UINT32_MAX;
   if (zpd_hybrid && zpd_hybrid_index_after_render_pass != zpd_hybrid_index_before_render_pass) {
@@ -3812,7 +3813,7 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, u32 index
   submission_in_progress_.last_vs_hash = vertex_shader->GetUcodeDataHash();
   submission_in_progress_.last_ps_hash = pixel_shader ? pixel_shader->GetUcodeDataHash() : 0;
   submission_in_progress_.last_render_pass_key =
-      render_target_cache_->last_update_render_pass_key().key;
+      render_target_cache_->GetLastUpdateRenderPassKey().key;
 
   // Draw.
   OnVIZSurveyDraw(true);
@@ -3832,7 +3833,7 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, u32 index
     switch (primitive_processing_result.index_buffer_type) {
       case PrimitiveProcessor::ProcessedIndexBufferType::kGuestDMA:
         index_buffer.first =
-            route_to_host ? shared_memory_->host_buffer() : shared_memory_->GetBuffer();
+            route_to_host ? shared_memory_->GetHostBuffer() : shared_memory_->GetBuffer();
         index_buffer.second = primitive_processing_result.guest_index_base;
         break;
       case PrimitiveProcessor::ProcessedIndexBufferType::kHostConverted:
@@ -3874,7 +3875,7 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, u32 index
   }
 
   if (!memexport_ranges_.empty()) {
-    if (route_to_host || shared_memory_->is_zero_copy()) {
+    if (route_to_host || shared_memory_->IsZeroCopy()) {
       // Producer draw: output lands in guest RAM (host_buffer_, or buffer_
       // under zero-copy) with no readback needed. Just record the written pages
       // for fences and coherency requests. With the host buffer, consumers then
@@ -3989,7 +3990,7 @@ bool VulkanCommandProcessor::EnsureMemexportRangeInDeviceBuffer(u32 base_bytes, 
   // The barriers span the runs.
   base_bytes = memexport_copy_runs_.front().first;
   size_bytes = memexport_copy_runs_.back().first + memexport_copy_runs_.back().second - base_bytes;
-  VkBuffer host_buffer = shared_memory_->host_buffer();
+  VkBuffer host_buffer = shared_memory_->GetHostBuffer();
   VkBuffer device_buffer = shared_memory_->GetBuffer();
   if (host_buffer == VK_NULL_HANDLE) {
     return false;
@@ -4376,7 +4377,7 @@ void VulkanCommandProcessor::EnsureQueryResources() {
 
   bool can_recreate = zpd_current_report_.handle == kInvalidReportHandle &&
                       !active_segment_.segment_active && active_query_index_ == UINT32_MAX &&
-                      !active_query_is_fsi_ && !host_query_pool_->has_pending_resolve_batch() &&
+                      !active_query_is_fsi_ && !host_query_pool_->HasPendingResolveBatch() &&
                       query_resolves_in_flight_.empty();
 
   bool fsi_path = render_target_cache_ &&
@@ -4386,8 +4387,8 @@ void VulkanCommandProcessor::EnsureQueryResources() {
   // Hybrid queries need the counter too.
   if (host_query_pool_->EnsureInitialized(GetVulkanDevice(), kQueryPoolCapacity, can_recreate,
                                           fsi_path || zpd_hybrid_supported_) &&
-      host_query_pool_->counter_initialized()) {
-    VkBuffer counter_buffer = host_query_pool_->counter_buffer();
+      host_query_pool_->IsCounterInitialized()) {
+    VkBuffer counter_buffer = host_query_pool_->GetCounterBuffer();
     VkDeviceSize counter_range = XenosZPDReport::kCounterSizeBytes * host_query_pool_->capacity();
     if (zpd_counter_descriptor_buffer_ != counter_buffer ||
         zpd_counter_descriptor_range_ != counter_range) {
@@ -4435,15 +4436,15 @@ void VulkanCommandProcessor::EnsureQueryResources() {
 }
 
 bool VulkanCommandProcessor::IsQueryPoolReady() const {
-  if (!host_query_pool_ || !host_query_pool_->fbo_initialized()) {
+  if (!host_query_pool_ || !host_query_pool_->IsFBOInitialized()) {
     return false;
   }
   if (!zpd_fsi_path_) {
     return true;
   }
   VkDeviceSize counter_range = XenosZPDReport::kCounterSizeBytes * host_query_pool_->capacity();
-  return host_query_pool_->counter_initialized() &&
-         zpd_counter_descriptor_buffer_ == host_query_pool_->counter_buffer() &&
+  return host_query_pool_->IsCounterInitialized() &&
+         zpd_counter_descriptor_buffer_ == host_query_pool_->GetCounterBuffer() &&
          zpd_counter_descriptor_range_ == counter_range;
 }
 
@@ -4457,7 +4458,7 @@ bool VulkanCommandProcessor::CanOpenQuery() const {
 }
 
 CommandProcessor::QueryOpenResult VulkanCommandProcessor::OpenQuery(bool can_close_submission) {
-  bool use_fsi_path = zpd_fsi_path_ && host_query_pool_->counter_initialized();
+  bool use_fsi_path = zpd_fsi_path_ && host_query_pool_->IsCounterInitialized();
 
   if (!BeginSubmission(true)) {
     return QueryOpenResult::kFailed;
@@ -4472,11 +4473,11 @@ CommandProcessor::QueryOpenResult VulkanCommandProcessor::OpenQuery(bool can_clo
   // reentering the render pass, and try again.
   bool retried_after_submission_flip = false;
   while (true) {
-    bool is_pool_exhausted = !host_query_pool_->has_free_indices();
+    bool is_pool_exhausted = !host_query_pool_->HasFreeIndices();
 
     if (is_pool_exhausted) {
       PumpQueryResolves();
-      is_pool_exhausted = !host_query_pool_->has_free_indices();
+      is_pool_exhausted = !host_query_pool_->HasFreeIndices();
     }
 
     if (is_pool_exhausted && zpd_mode_ != ZPDMode::kStrict) {
@@ -4546,7 +4547,7 @@ CommandProcessor::QueryOpenResult VulkanCommandProcessor::OpenQuery(bool can_clo
 
   active_query_is_fsi_ = use_fsi_path;
   active_segment_.hybrid = !use_fsi_path && zpd_hybrid_supported_ && active_segment_.count_total &&
-                           host_query_pool_->counter_initialized();
+                           host_query_pool_->IsCounterInitialized();
 
   // FSI queries don't use Vulkan occlusion queries at all.
   // While the segment is open, the translated pixel shader accumulates depth/
@@ -4761,7 +4762,7 @@ void VulkanCommandProcessor::RecordVIZPredicateCopies() {
   }
 
   const VkBuffer counter_buffer =
-      counter_copies ? host_query_pool_->counter_buffer() : VK_NULL_HANDLE;
+      counter_copies ? host_query_pool_->GetCounterBuffer() : VK_NULL_HANDLE;
   // We might still be reading predicates, and earlier copies might still be
   // writing them. Both have to settle first.
   VkBufferMemoryBarrier barriers[2];
@@ -4800,7 +4801,7 @@ void VulkanCommandProcessor::RecordVIZPredicateCopies() {
       continue;
     }
     deferred_command_buffer_.CmdVkCopyQueryPoolResults(
-        host_query_pool_->query_pool(), copy.query_index, 1, viz_predicate_buffer_,
+        host_query_pool_->GetQueryPool(), copy.query_index, 1, viz_predicate_buffer_,
         predicate_offset, sizeof(u32), VK_QUERY_RESULT_WAIT_BIT);
   }
 
@@ -5857,7 +5858,7 @@ void VulkanCommandProcessor::UpdateSystemConstantValues(
   // Gamma writing. When gamma is stored as unorm16, the host render target
   // holds linear values (blended in linear space) and the linear -> gamma
   // encode happens on the EDRAM store, so the pixel shader must not pre-encode.
-  if (!edram_fragment_shader_interlock && !render_target_cache_->gamma_render_target_as_unorm16()) {
+  if (!edram_fragment_shader_interlock && !render_target_cache_->IsGammaRenderTargetAsUnorm16()) {
     for (u32 i = 0; i < xenos::kMaxColorRenderTargets; ++i) {
       if (color_infos[i].color_format == xenos::ColorRenderTargetFormat::k_8_8_8_8_GAMMA) {
         flags |= SPIRVShaderTranslator::kSysFlag_ConvertColor0ToGamma << i;
@@ -5870,7 +5871,7 @@ void VulkanCommandProcessor::UpdateSystemConstantValues(
     // state and passed into the shared helper.
     u32 zpd_fsi_counter_index = UINT32_MAX;
     if (active_query_index_ != UINT32_MAX && active_query_is_fsi_ &&
-        host_query_pool_->counter_initialized()) {
+        host_query_pool_->IsCounterInitialized()) {
       zpd_fsi_counter_index = active_query_index_;
       if (active_segment_.viz.generation != kInvalidVIZGeneration) {
         zpd_fsi_counter_index |= XenosZPDReport::kCounterIndexFirstCopyOnly;
@@ -5887,7 +5888,7 @@ void VulkanCommandProcessor::UpdateSystemConstantValues(
     // into the same counter slot from the pixel shader.
     u32 zpd_counter_index = UINT32_MAX;
     if (active_query_index_ != UINT32_MAX && active_segment_.hybrid &&
-        host_query_pool_->counter_initialized()) {
+        host_query_pool_->IsCounterInitialized()) {
       zpd_counter_index = active_query_index_;
     }
     dirty |= zpd_counter_index_force_update_ ||
@@ -6357,7 +6358,7 @@ bool VulkanCommandProcessor::UpdateBindings(const VulkanShader* vertex_shader,
   // are ready - an async draw doesn't translate here, so a creation thread may
   // still be populating them (reading size()/contents would race). Binding the
   // reference is fine; only size()/iteration touch the racing buffer.
-  bool vertex_bindings_ready = vertex_shader->bindings_ready();
+  bool vertex_bindings_ready = vertex_shader->AreBindingsReady();
   const std::vector<VulkanShader::SamplerBinding>& samplers_vertex =
       vertex_shader->GetSamplerBindingsAfterTranslation();
   const std::vector<VulkanShader::TranslatedTextureBinding>& textures_vertex =
@@ -6367,7 +6368,7 @@ bool VulkanCommandProcessor::UpdateBindings(const VulkanShader* vertex_shader,
   const std::vector<VulkanShader::SamplerBinding>* samplers_pixel;
   const std::vector<VulkanShader::TranslatedTextureBinding>* textures_pixel;
   u32 sampler_count_pixel, texture_count_pixel;
-  if (pixel_shader && pixel_shader->bindings_ready()) {
+  if (pixel_shader && pixel_shader->AreBindingsReady()) {
     samplers_pixel = &pixel_shader->GetSamplerBindingsAfterTranslation();
     textures_pixel = &pixel_shader->GetTextureBindingsAfterTranslation();
     sampler_count_pixel = u32(samplers_pixel->size());
@@ -6399,7 +6400,7 @@ bool VulkanCommandProcessor::UpdateBindings(const VulkanShader* vertex_shader,
   u32 textures_changed = texture_cache_->texture_bindings_changed();
   u32 used_texture_mask_vertex =
       vertex_bindings_ready ? vertex_shader->GetUsedTextureMaskAfterTranslation() : 0;
-  u32 used_texture_mask_pixel = (pixel_shader && pixel_shader->bindings_ready())
+  u32 used_texture_mask_pixel = (pixel_shader && pixel_shader->AreBindingsReady())
                                     ? pixel_shader->GetUsedTextureMaskAfterTranslation()
                                     : 0;
   if ((current_graphics_descriptor_set_values_up_to_date_ &

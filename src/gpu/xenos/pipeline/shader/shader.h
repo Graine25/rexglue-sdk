@@ -502,7 +502,7 @@ struct ParsedTextureFetchInstruction {
   bool predicate_condition = false;
 
   // True if the instruction has a result.
-  bool has_result() const { return result.storage_target != InstructionStorageTarget::kNone; }
+  bool HasResult() const { return result.storage_target != InstructionStorageTarget::kNone; }
   // Describes how the instruction result is stored.
   InstructionResult result;
 
@@ -834,7 +834,7 @@ class Shader {
 
     // Disassembly of the translated from the host graphics layer.
     // May be empty if the host does not support disassembly.
-    const std::string& host_disassembly() const { return host_disassembly_; }
+    const std::string& GetHostDisassembly() const { return host_disassembly_; }
 
     // In case disassembly depends on the GPU backend, for setting it
     // externally.
@@ -881,7 +881,7 @@ class Shader {
   const std::vector<u32>& GetUcodeData() const { return ucode_dwords_; }
   u64 GetUcodeDataHash() const { return ucode_data_hash_; }
   const u32* ucode_dwords() const { return ucode_dwords_.data(); }
-  size_t ucode_dword_count() const { return ucode_dwords_.size(); }
+  size_t GetUcodeDwordCount() const { return ucode_dwords_.size(); }
 
   bool IsUcodeAnalyzed() const { return is_ucode_analyzed_; }
   // ucode_disasm_buffer is temporary storage for disassembly (provided
@@ -892,13 +892,13 @@ class Shader {
   // information has been gathered.
 
   // Microcode disassembly in D3D format.
-  const std::string& ucode_disassembly() const { return ucode_disassembly_; }
+  const std::string& GetUcodeDisassembly() const { return ucode_disassembly_; }
 
   // All vertex bindings used in the shader.
-  const std::vector<VertexBinding>& vertex_bindings() const { return vertex_bindings_; }
+  const std::vector<VertexBinding>& GetVertexBindings() const { return vertex_bindings_; }
 
   // All texture bindings used in the shader.
-  const std::vector<TranslatedTextureBinding>& texture_bindings() const {
+  const std::vector<TranslatedTextureBinding>& GetTextureBindings() const {
     return translated_texture_bindings_;
   }
 
@@ -917,7 +917,7 @@ class Shader {
   }
 
   // Whether the shader contains subroutine calls (cond_call).
-  bool uses_subroutine_calls() const { return uses_subroutine_calls_; }
+  bool UsesSubroutineCalls() const { return uses_subroutine_calls_; }
 
   // c# registers used as the addend in MAD operations to eA.
   const std::set<u32>& GetMemExportStreamConstants() const { return memexport_stream_constants_; }
@@ -986,9 +986,7 @@ class Shader {
 
   // True if the shader has any texture-related instructions (any fetch
   // instructions other than vertex fetch) writing any non-constant components.
-  bool uses_texture_fetch_instruction_results() const {
-    return uses_texture_fetch_instruction_results_;
-  }
+  bool HasTextureFetchInstructionResults() const { return uses_texture_fetch_instruction_results_; }
 
   // Whether each interpolator is written on any execution path.
   u32 GetWritesInterpolators() const { return writes_interpolators_; }
@@ -1044,7 +1042,7 @@ class Shader {
     ucode_storage_index_.store(storage_index, std::memory_order_relaxed);
   }
   // Atomically set storage index if changed. Returns true if updated.
-  bool try_set_ucode_storage_index(u32 new_index) {
+  bool TrySetUcodeStorageIndex(u32 new_index) {
     u32 expected = ucode_storage_index_.load(std::memory_order_relaxed);
     if (expected == new_index) {
       return false;
@@ -1055,8 +1053,8 @@ class Shader {
 
   // Whether a draw has used this vertex shader, or the storage warm-up builds a
   // pipeline with it.
-  bool is_drawn() const { return is_drawn_; }
-  void set_drawn() { is_drawn_ = true; }
+  bool IsDrawn() const { return is_drawn_; }
+  void SetDrawn() { is_drawn_ = true; }
 
   // Dumps the shader's microcode binary and, if analyzed, disassembly, to files
   // in the given directory based on ucode hash. Returns the name of the written

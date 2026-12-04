@@ -166,8 +166,8 @@ class VulkanPipelineCache : public GuestSpirvShaderCache::Host {
       bool apply_polygon_offset_in_shader) const;
 
   // GuestSpirvShaderCache::Host, also for the viewport.
-  bool raw_clipping_supported() const override;
-  bool cull_distances_supported() const override;
+  bool IsRawClippingSupported() const override;
+  bool AreCullDistancesSupported() const override;
 
   // The ucode interpreter placeholder defers translation by not calling this on
   // the draw thread; the creation thread calls it (passing its own worker
@@ -401,15 +401,15 @@ class VulkanPipelineCache : public GuestSpirvShaderCache::Host {
 
   VkShaderModule GetGeometryShader(GeometryShaderKey key);
 
-  bool precise_interpolation_supported() const;
+  bool IsPreciseInterpolationSupported() const;
 
   // GuestSpirvShaderCache::Host.
   std::unique_ptr<SPIRVShaderTranslator> CreateTranslator() const override;
   bool IsDepthFloat24Rounded() const override {
     return render_target_cache_.IsDepthFloat24Rounded();
   }
-  bool depth_float24_convert_in_pixel_shader() const override {
-    return render_target_cache_.depth_float24_convert_in_pixel_shader();
+  bool IsDepthFloat24ConvertInPixelShader() const override {
+    return render_target_cache_.IsDepthFloat24ConvertInPixelShader();
   }
 
   // Get the appropriate tessellation control shader (hull shader) module.

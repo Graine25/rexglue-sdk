@@ -1113,8 +1113,8 @@ const char* RenderTargetCache::GetPipelineStandInWaitReason(u64 frame, Shader& v
                                                             bool pixel_memexport_used,
                                                             bool storage_warm_up_running) {
   bool draw_target_recurring = TrackLastUpdateDrawTarget(frame);
-  bool vertex_shader_drawn = vertex_shader.is_drawn();
-  vertex_shader.set_drawn();
+  bool vertex_shader_drawn = vertex_shader.IsDrawn();
+  vertex_shader.SetDrawn();
   const std::string& inline_hashes = settings_.async_shader_inline_hashes.Get();
   if (IsAsyncShaderInlineHash(inline_hashes, vertex_shader.GetUcodeDataHash()) ||
       (pixel_shader && IsAsyncShaderInlineHash(inline_hashes, pixel_shader->GetUcodeDataHash()))) {

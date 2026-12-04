@@ -151,7 +151,7 @@ class MetalTextureCache : public TextureCache {
                  MTL::Texture* metal_texture, bool track_usage = true);
     ~MetalTexture() override;
 
-    MTL::Texture* metal_texture() const { return metal_texture_; }
+    MTL::Texture* GetMetalTexture() const { return metal_texture_; }
     MTL::Texture* GetOrCreateView(u32 host_swizzle, xenos::FetchOpDimension dimension,
                                   bool is_signed);
     MTL::Texture* GetOrCreate3DAs2DView(u32 host_swizzle, xenos::FetchOpDimension dimension,

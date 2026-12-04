@@ -49,12 +49,12 @@ class VulkanQueryPool {
                          bool can_recreate, bool initialize_counter = false);
   void Shutdown();
 
-  bool fbo_initialized() const {
+  bool IsFBOInitialized() const {
     return query_pool_ != VK_NULL_HANDLE && readback_buffer_ != VK_NULL_HANDLE &&
            readback_mapping_ != nullptr && capacity_ != 0;
   }
 
-  bool counter_initialized() const {
+  bool IsCounterInitialized() const {
     return counter_buffer_ != VK_NULL_HANDLE && counter_memory_ != VK_NULL_HANDLE &&
            counter_readback_buffer_ != VK_NULL_HANDLE && counter_readback_mapping_ != nullptr &&
            capacity_ != 0;
@@ -62,17 +62,15 @@ class VulkanQueryPool {
 
   u32 capacity() const { return capacity_; }
 
-  VkQueryPool query_pool() const { return query_pool_; }
+  VkQueryPool GetQueryPool() const { return query_pool_; }
 
-  bool has_pending_resolve_batch() const {
+  bool HasPendingResolveBatch() const {
     return !resolve_batch_indices_.empty() || !counter_resolve_batch_indices_.empty();
   }
 
-  VkBuffer counter_buffer() const { return counter_buffer_; }
+  VkBuffer GetCounterBuffer() const { return counter_buffer_; }
 
-  bool has_free_indices() const {
-    return !free_indices_.empty() || !counter_dirty_indices_.empty();
-  }
+  bool HasFreeIndices() const { return !free_indices_.empty() || !counter_dirty_indices_.empty(); }
 
   bool AcquireQueryIndex(u32& query_index, u32& query_generation);
   void ReleaseQueryIndex(u32 query_index, u32 query_generation);
@@ -83,7 +81,7 @@ class VulkanQueryPool {
                   bool precise) const;
   void EndQuery(DeferredCommandBuffer& deferred_command_buffer, u32 query_index) const;
   void QueueQueryResolve(u32 query_index, bool counter = false);
-  bool has_dirty_counters() const { return !counter_dirty_indices_.empty(); }
+  bool HasDirtyCounters() const { return !counter_dirty_indices_.empty(); }
   bool IsCounterDirty(u32 query_index) const {
     return query_index < counter_dirty_.size() && counter_dirty_[query_index] != 0;
   }

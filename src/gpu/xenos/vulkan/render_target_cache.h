@@ -108,7 +108,7 @@ class VulkanRenderTargetCache final : public RenderTargetCache {
 
   Path GetPath() const override { return path_; }
 
-  VkBuffer edram_buffer() const { return edram_buffer_; }
+  VkBuffer GetEDRAMBuffer() const { return edram_buffer_; }
 
   // Performs the resolve to a shared memory area according to the current
   // register values, and also clears the render targets if needed. Must be in a
@@ -127,9 +127,9 @@ class VulkanRenderTargetCache final : public RenderTargetCache {
               u32 normalized_color_mask, const Shader& vertex_shader,
               i32 window_offset_tiles) override;
   // Binding information for the last successful update.
-  RenderPassKey last_update_render_pass_key() const { return last_update_render_pass_key_; }
-  VkRenderPass last_update_render_pass() const { return last_update_render_pass_; }
-  const Framebuffer* last_update_framebuffer() const { return last_update_framebuffer_; }
+  RenderPassKey GetLastUpdateRenderPassKey() const { return last_update_render_pass_key_; }
+  VkRenderPass GetLastUpdateRenderPass() const { return last_update_render_pass_; }
+  const Framebuffer* GetLastUpdateFramebuffer() const { return last_update_framebuffer_; }
 
   // For VK_KHR_dynamic_rendering: fills in attachment info structures.
   // Returns the number of color attachments (may be less than max if trailing
@@ -154,17 +154,15 @@ class VulkanRenderTargetCache final : public RenderTargetCache {
            !GetXenosSettings().snorm16_render_target_full_range.Get();
   }
 
-  bool depth_unorm24_vulkan_format_supported() const {
+  bool IsDepthUnorm24VulkanFormatSupported() const {
     return depth_unorm24_vulkan_format_supported_;
   }
   bool IsDepthFloat24Rounded() const { return depth_float24_round_; }
-  bool depth_float24_convert_in_pixel_shader() const {
-    return depth_float24_convert_in_pixel_shader_;
-  }
-  bool gamma_render_target_as_unorm16() const { return gamma_render_target_as_unorm16_; }
+  bool IsDepthFloat24ConvertInPixelShader() const { return depth_float24_convert_in_pixel_shader_; }
+  bool IsGammaRenderTargetAsUnorm16() const { return gamma_render_target_as_unorm16_; }
 
-  bool msaa_2x_attachments_supported() const { return msaa_2x_attachments_supported_; }
-  bool msaa_2x_no_attachments_supported() const { return msaa_2x_no_attachments_supported_; }
+  bool IsMSAA2xAttachmentsSupported() const { return msaa_2x_attachments_supported_; }
+  bool IsMSAA2xNoAttachmentsSupported() const { return msaa_2x_no_attachments_supported_; }
   bool IsMSAA2xSupported(bool subpass_has_attachments) const {
     return subpass_has_attachments ? msaa_2x_attachments_supported_
                                    : msaa_2x_no_attachments_supported_;

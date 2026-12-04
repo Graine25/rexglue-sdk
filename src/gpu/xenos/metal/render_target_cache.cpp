@@ -850,7 +850,7 @@ bool MetalRenderTargetCache::Update(bool is_rasterization_done,
       // The transfer draws supersede the clear the descriptor would have done,
       // matching what the standalone path does with the flag.
       auto* dest_metal_rt = static_cast<MetalRenderTarget*>(accumulated_targets[i]);
-      if (dest_metal_rt->needs_initial_clear()) {
+      if (dest_metal_rt->NeedsInitialClear()) {
         dest_metal_rt->SetNeedsInitialClear(false);
         render_pass_descriptor_dirty_ = true;
       }
@@ -986,7 +986,7 @@ bool MetalRenderTargetCache::CanQueueDrawPassTransfers(
   }
 
   // The transfer draws have to write through the very texture the pass binds.
-  MTL::Texture* dest_draw_texture = dest_metal_rt->draw_texture();
+  MTL::Texture* dest_draw_texture = dest_metal_rt->GetDrawTexture();
   bool dest_is_uint = false;
   if (dest_key.is_depth) {
     if (!dest_draw_texture || dest_draw_texture != dest_metal_rt->texture() ||
@@ -997,7 +997,7 @@ bool MetalRenderTargetCache::CanQueueDrawPassTransfers(
     MTL::PixelFormat transfer_format =
         GetColorOwnershipTransferPixelFormat(dest_key.GetColorFormat(), &dest_is_uint);
     if (dest_is_uint || !dest_draw_texture ||
-        dest_draw_texture != dest_metal_rt->transfer_texture() ||
+        dest_draw_texture != dest_metal_rt->GetTransferTexture() ||
         GetColorDrawPixelFormat(dest_key.GetColorFormat()) != transfer_format ||
         dest_draw_texture->pixelFormat() != transfer_format) {
       return false;
@@ -1013,9 +1013,9 @@ bool MetalRenderTargetCache::CanQueueDrawPassTransfers(
       if (!active_rt) {
         continue;
       }
-      MTL::Texture* active_draw_texture = active_rt->draw_texture();
+      MTL::Texture* active_draw_texture = active_rt->GetDrawTexture();
       if (rt == active_rt || texture == active_draw_texture ||
-          (rt && rt->draw_texture() == active_draw_texture)) {
+          (rt && rt->GetDrawTexture() == active_draw_texture)) {
         return true;
       }
     }
@@ -1052,7 +1052,7 @@ bool MetalRenderTargetCache::CanQueueDrawPassTransfers(
     }
 
     MTL::Texture* source_texture =
-        source_key.is_depth ? source_rt->texture() : source_rt->transfer_texture();
+        source_key.is_depth ? source_rt->texture() : source_rt->GetTransferTexture();
     if (!source_texture) {
       return false;
     }
@@ -1079,7 +1079,7 @@ bool MetalRenderTargetCache::PendingDrawPassTransfersFullyOverwriteTarget(
 
   auto* dest_metal_rt = static_cast<MetalRenderTarget*>(render_target);
   RenderTargetKey dest_key = dest_metal_rt->GetKey();
-  MTL::Texture* dest_texture = dest_metal_rt->draw_texture();
+  MTL::Texture* dest_texture = dest_metal_rt->GetDrawTexture();
   if (!dest_texture) {
     return false;
   }
@@ -1145,7 +1145,7 @@ bool MetalRenderTargetCache::GetCurrentTransferAttachmentFormats(
   bool has_color_attachment = false;
   for (u32 i = 0; i < xenos::kMaxColorRenderTargets; ++i) {
     MTL::Texture* texture =
-        current_color_targets_[i] ? current_color_targets_[i]->draw_texture() : nullptr;
+        current_color_targets_[i] ? current_color_targets_[i]->GetDrawTexture() : nullptr;
     if (!texture) {
       continue;
     }
@@ -1160,7 +1160,7 @@ bool MetalRenderTargetCache::GetCurrentTransferAttachmentFormats(
   }
 
   MTL::Texture* depth_texture =
-      current_depth_target_ ? current_depth_target_->draw_texture() : nullptr;
+      current_depth_target_ ? current_depth_target_->GetDrawTexture() : nullptr;
   if (depth_texture) {
     MTL::PixelFormat depth_pixel_format = depth_texture->pixelFormat();
     attachment_formats_out.depth_attachment_format = depth_pixel_format;
@@ -1587,8 +1587,8 @@ MTL::Texture* MetalRenderTargetCache::GetStencilTextureView(MetalRenderTarget* r
   if (!render_target) {
     return nullptr;
   }
-  if (render_target->stencil_view()) {
-    return render_target->stencil_view();
+  if (render_target->GetStencilView()) {
+    return render_target->GetStencilView();
   }
   RenderTargetKey key = render_target->GetKey();
   if (!key.is_depth) {
@@ -1657,10 +1657,10 @@ MTL::RenderPassDescriptor* MetalRenderTargetCache::GetRenderPassDescriptor(
   // Bind depth target if present
   if (current_depth_target_ && current_depth_target_->texture()) {
     auto* depth_attachment = cached_render_pass_descriptor_->depthAttachment();
-    depth_attachment->setTexture(current_depth_target_->draw_texture());
+    depth_attachment->setTexture(current_depth_target_->GetDrawTexture());
 
     // Clear on first bind to avoid synchronous clears at creation.
-    bool depth_needs_clear = current_depth_target_->needs_initial_clear();
+    bool depth_needs_clear = current_depth_target_->NeedsInitialClear();
     bool depth_load_dontcare = pending_load_dontcare(0);
     if (depth_needs_clear) {
       depth_attachment->setLoadAction(MTL::LoadActionClear);
@@ -1676,12 +1676,12 @@ MTL::RenderPassDescriptor* MetalRenderTargetCache::GetRenderPassDescriptor(
     // If the depth texture includes stencil, bind the same texture to the
     // stencil attachment too (Metal requires explicit stencil attachment
     // binding to match pipeline state).
-    MTL::PixelFormat depth_pixel_format = current_depth_target_->draw_texture()->pixelFormat();
+    MTL::PixelFormat depth_pixel_format = current_depth_target_->GetDrawTexture()->pixelFormat();
     if (depth_pixel_format == MTL::PixelFormatDepth32Float_Stencil8 ||
         depth_pixel_format == MTL::PixelFormatDepth24Unorm_Stencil8 ||
         depth_pixel_format == MTL::PixelFormatX32_Stencil8) {
       auto* stencil_attachment = cached_render_pass_descriptor_->stencilAttachment();
-      stencil_attachment->setTexture(current_depth_target_->draw_texture());
+      stencil_attachment->setTexture(current_depth_target_->GetDrawTexture());
       if (depth_needs_clear) {
         stencil_attachment->setLoadAction(MTL::LoadActionClear);
         stencil_attachment->setClearStencil(0);
@@ -1697,12 +1697,12 @@ MTL::RenderPassDescriptor* MetalRenderTargetCache::GetRenderPassDescriptor(
     // Track this as a real render target for capture
     last_real_depth_target_ = current_depth_target_;
 
-    if (!coverage_width && current_depth_target_->draw_texture()) {
-      coverage_width = static_cast<u32>(current_depth_target_->draw_texture()->width());
-      if (current_depth_target_->draw_texture()->sampleCount() > 0) {
+    if (!coverage_width && current_depth_target_->GetDrawTexture()) {
+      coverage_width = static_cast<u32>(current_depth_target_->GetDrawTexture()->width());
+      if (current_depth_target_->GetDrawTexture()->sampleCount() > 0) {
         coverage_samples =
             std::max<u32>(coverage_samples,
-                          static_cast<u32>(current_depth_target_->draw_texture()->sampleCount()));
+                          static_cast<u32>(current_depth_target_->GetDrawTexture()->sampleCount()));
       }
     }
   }
@@ -1711,10 +1711,10 @@ MTL::RenderPassDescriptor* MetalRenderTargetCache::GetRenderPassDescriptor(
   for (u32 i = 0; i < 4; ++i) {
     if (current_color_targets_[i] && current_color_targets_[i]->texture()) {
       auto* color_attachment = cached_render_pass_descriptor_->colorAttachments()->object(i);
-      color_attachment->setTexture(current_color_targets_[i]->draw_texture());
+      color_attachment->setTexture(current_color_targets_[i]->GetDrawTexture());
 
       // Clear on first bind to avoid synchronous clears at creation.
-      bool color_needs_clear = current_color_targets_[i]->needs_initial_clear();
+      bool color_needs_clear = current_color_targets_[i]->NeedsInitialClear();
       if (color_needs_clear) {
         color_attachment->setLoadAction(MTL::LoadActionClear);
         color_attachment->setClearColor(MTL::ClearColor::Make(0.0, 0.0, 0.0, 0.0));
@@ -1732,11 +1732,11 @@ MTL::RenderPassDescriptor* MetalRenderTargetCache::GetRenderPassDescriptor(
       last_real_color_targets_[i] = current_color_targets_[i];
 
       if (!coverage_width) {
-        coverage_width = static_cast<u32>(current_color_targets_[i]->draw_texture()->width());
-        if (current_color_targets_[i]->draw_texture()->sampleCount() > 0) {
+        coverage_width = static_cast<u32>(current_color_targets_[i]->GetDrawTexture()->width());
+        if (current_color_targets_[i]->GetDrawTexture()->sampleCount() > 0) {
           coverage_samples = std::max<u32>(
               coverage_samples,
-              static_cast<u32>(current_color_targets_[i]->draw_texture()->sampleCount()));
+              static_cast<u32>(current_color_targets_[i]->GetDrawTexture()->sampleCount()));
         }
       }
     }
@@ -1828,15 +1828,16 @@ MTL::RenderPassDescriptor* MetalRenderTargetCache::GetRenderPassDescriptor(
     }
 
     auto* color_attachment = cached_render_pass_descriptor_->colorAttachments()->object(0);
-    color_attachment->setTexture(dummy_color_target_->draw_texture());
+    color_attachment->setTexture(dummy_color_target_->GetDrawTexture());
     color_attachment->setLoadAction(MTL::LoadActionDontCare);
     color_attachment->setStoreAction(MTL::StoreActionDontCare);
 
-    if (!coverage_width && dummy_color_target_->draw_texture()) {
-      coverage_width = static_cast<u32>(dummy_color_target_->draw_texture()->width());
-      if (dummy_color_target_->draw_texture()->sampleCount() > 0) {
-        coverage_samples = std::max<u32>(
-            coverage_samples, static_cast<u32>(dummy_color_target_->draw_texture()->sampleCount()));
+    if (!coverage_width && dummy_color_target_->GetDrawTexture()) {
+      coverage_width = static_cast<u32>(dummy_color_target_->GetDrawTexture()->width());
+      if (dummy_color_target_->GetDrawTexture()->sampleCount() > 0) {
+        coverage_samples =
+            std::max<u32>(coverage_samples,
+                          static_cast<u32>(dummy_color_target_->GetDrawTexture()->sampleCount()));
       }
     }
   }
@@ -1882,19 +1883,19 @@ MTL::Texture* MetalRenderTargetCache::GetColorTargetForDraw(u32 index) const {
   if (index >= 4 || !current_color_targets_[index]) {
     return nullptr;
   }
-  return current_color_targets_[index]->draw_texture();
+  return current_color_targets_[index]->GetDrawTexture();
 }
 
 MTL::Texture* MetalRenderTargetCache::GetDepthTargetForDraw() const {
   if (!current_depth_target_) {
     return nullptr;
   }
-  return current_depth_target_->draw_texture();
+  return current_depth_target_->GetDrawTexture();
 }
 
 MTL::Texture* MetalRenderTargetCache::GetDummyColorTargetForDraw() const {
-  if (dummy_color_target_ && dummy_color_target_->draw_texture()) {
-    return dummy_color_target_->draw_texture();
+  if (dummy_color_target_ && dummy_color_target_->GetDrawTexture()) {
+    return dummy_color_target_->GetDrawTexture();
   }
   return nullptr;
 }
@@ -2160,7 +2161,7 @@ bool MetalRenderTargetCache::DirectResolveRenderTargets(
     } else {
       bool source_is_uint = false;
       GetColorOwnershipTransferPixelFormat(rt_key.GetColorFormat(), &source_is_uint);
-      source.texture = source_is_uint ? rt->transfer_texture() : rt->texture();
+      source.texture = source_is_uint ? rt->GetTransferTexture() : rt->texture();
     }
     if (!source.pipeline || !source.texture) {
       return false;
@@ -2415,7 +2416,7 @@ void MetalRenderTargetCache::DumpRenderTargets(u32 dump_base, u32 dump_row_lengt
     } else {
       bool source_is_uint = false;
       GetColorOwnershipTransferPixelFormat(rt_key.GetColorFormat(), &source_is_uint);
-      source_texture = source_is_uint ? rt->transfer_texture() : rt->texture();
+      source_texture = source_is_uint ? rt->GetTransferTexture() : rt->texture();
     }
     if (!source_texture) {
       continue;
@@ -3251,7 +3252,7 @@ bool MetalRenderTargetCache::PerformTransfersAndResolveClears(
     }
 
     auto* dest_metal_rt = static_cast<MetalRenderTarget*>(dest_rt);
-    if (dest_metal_rt->needs_initial_clear()) {
+    if (dest_metal_rt->NeedsInitialClear()) {
       dest_metal_rt->SetNeedsInitialClear(false);
       render_pass_descriptor_dirty_ = true;
     }
@@ -3265,7 +3266,7 @@ bool MetalRenderTargetCache::PerformTransfersAndResolveClears(
             : GetColorOwnershipTransferPixelFormat(dest_key.GetColorFormat(), &dest_is_uint);
 
     MTL::Texture* dest_texture =
-        dest_is_depth ? dest_metal_rt->texture() : dest_metal_rt->transfer_texture();
+        dest_is_depth ? dest_metal_rt->texture() : dest_metal_rt->GetTransferTexture();
     if (!dest_texture) {
       REXGPU_WARN(
           "MetalRenderTargetCache::PerformTransfersAndResolveClears: "
@@ -3531,7 +3532,7 @@ bool MetalRenderTargetCache::PerformTransfersAndResolveClears(
         }
 
         MTL::Texture* source_texture =
-            dest_is_depth ? source_rt->texture() : source_rt->transfer_texture();
+            dest_is_depth ? source_rt->texture() : source_rt->GetTransferTexture();
         if (!source_texture) {
           return false;
         }
@@ -4256,7 +4257,7 @@ bool MetalRenderTargetCache::PerformTransfersAndResolveClears(
           host_depth_buffer = nullptr;
           u32 source_set = EdramTransferUsesHostDepth(shader_key.mode) ? 1u : 0u;
           if (EdramTransferSourceIsColor(shader_key.mode)) {
-            MTL::Texture* source_texture = source_rt->transfer_texture();
+            MTL::Texture* source_texture = source_rt->GetTransferTexture();
             if (!source_texture) {
               continue;
             }
@@ -4534,7 +4535,7 @@ bool MetalRenderTargetCache::PerformTransfersAndResolveClears(
         bool clear_is_uint = false;
         MTL::PixelFormat clear_format =
             GetColorOwnershipTransferPixelFormat(dest_key.GetColorFormat(), &clear_is_uint);
-        MTL::Texture* clear_texture = dest_metal_rt->transfer_texture();
+        MTL::Texture* clear_texture = dest_metal_rt->GetTransferTexture();
         bool clear_use_uint = clear_is_uint;
 
         if (clear_use_uint) {
