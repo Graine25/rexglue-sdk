@@ -12,6 +12,7 @@
 #pragma once
 
 #include <bit>
+#include <atomic>
 #include <memory>
 #include <mutex>
 #include <vector>
@@ -79,6 +80,8 @@ class VulkanDevice : public rex::NonCopyable {
     u32 maxFragmentInputComponents = 64;
     u32 maxFragmentCombinedOutputResources = 4;
     f32 maxSamplerAnisotropy = 1.0f;
+    /** Nanoseconds per timestamp query tick, 0 without timestamps. */
+    f32 timestampPeriod = 0.0f;
     u32 maxViewportDimensions[2] = {4096, 4096};
     VkDeviceSize minUniformBufferOffsetAlignment = 256;
     VkDeviceSize minStorageBufferOffsetAlignment = 256;
@@ -131,12 +134,17 @@ class VulkanDevice : public rex::NonCopyable {
 
     bool scalarBlockLayout = false;
 
+    // VK_EXT_host_query_reset (#262, promoted to 1.2)
+
+    bool hostQueryReset = false;
+
     // VK_KHR_portability_subset (#164)
 
     bool constantAlphaColorBlendFactors = false;
     bool imageViewFormatReinterpretation = false;
     bool imageViewFormatSwizzle = false;
     bool pointPolygons = false;
+    bool triangleFans = false;
     bool separateStencilMaskRef = false;
     bool shaderSampleRateInterpolationFunctions = false;
 
@@ -149,6 +157,12 @@ class VulkanDevice : public rex::NonCopyable {
     bool shaderSignedZeroInfNanPreserveFloat32 = false;
     bool shaderDenormFlushToZeroFloat32 = false;
     bool shaderRoundingModeRTEFloat32 = false;
+    bool shaderRoundingModeRTZFloat32 = false;
+
+    // VK_EXT_sample_locations (#144)
+
+    VkSampleCountFlags sampleLocationSampleCounts = 0;
+    bool variableSampleLocations = false;
 
     // VK_EXT_fragment_shader_interlock (#252)
 
@@ -180,6 +194,29 @@ class VulkanDevice : public rex::NonCopyable {
     // VK_EXT_robustness2
 
     bool nullDescriptor = false;
+
+    // VK_EXT_external_memory_host (#179)
+
+    /** Alignment of a host pointer to import, 0 without the extension. */
+    VkDeviceSize minImportedHostPointerAlignment = 0;
+
+    // VK_EXT_subgroup_size_control (#226, promoted to 1.3)
+
+    u32 minSubgroupSize = 0;
+    u32 maxSubgroupSize = 0;
+    VkShaderStageFlags requiredSubgroupSizeStages = 0;
+    bool subgroupSizeControl = false;
+    bool computeFullSubgroups = false;
+
+    // VK_EXT_conditional_rendering (#82)
+
+    bool conditionalRendering = false;
+
+    // VK_EXT_depth_bias_control (#284)
+
+    bool depthBiasControl = false;
+    bool leastRepresentableValueForceUnormRepresentation = false;
+    bool depthBiasExact = false;
   };
 
   /**
@@ -211,6 +248,14 @@ class VulkanDevice : public rex::NonCopyable {
     bool ext_EXT_robustness2 = false;
     bool ext_1_3_KHR_maintenance4 = false;
     bool ext_1_3_KHR_dynamic_rendering = false;
+    bool ext_EXT_sample_locations = false;       // #144
+    bool ext_1_2_EXT_host_query_reset = false;   // #262
+    bool ext_EXT_conditional_rendering = false;  // #82
+    bool ext_EXT_depth_bias_control = false;     // #284
+    /** Driver fault descriptions after VK_ERROR_DEVICE_LOST (#342). */
+    bool ext_EXT_device_fault = false;
+    /** Imports guest memory as device memory, so shared memory aliases it (#179). */
+    bool ext_EXT_external_memory_host = false;
 #if REX_PLATFORM_WIN32
     bool ext_EXT_full_screen_exclusive = false;
 #endif
@@ -239,6 +284,9 @@ class VulkanDevice : public rex::NonCopyable {
 #include "gpu/xenos/host/vulkan/functions/device_1_1_khr_bind_memory2.inc"
 #include "gpu/xenos/host/vulkan/functions/device_1_3_khr_maintenance4.inc"
 #include "gpu/xenos/host/vulkan/functions/device_1_3_khr_dynamic_rendering.inc"
+#include "gpu/xenos/host/vulkan/functions/device_1_2_ext_host_query_reset.inc"
+#include "gpu/xenos/host/vulkan/functions/device_ext_conditional_rendering.inc"
+#include "gpu/xenos/host/vulkan/functions/device_ext_depth_bias_control.inc"
 #undef REX_VK_FUNCTION_PROMOTED
 #undef REX_VK_FUNCTION
   };
@@ -296,6 +344,12 @@ class VulkanDevice : public rex::NonCopyable {
    * May equal GetQueueFamilyGraphicsCompute().
    */
   u32 GetQueueFamilySparseBinding() const { return queue_family_sparse_binding_; }
+  /**
+   * The transfer only queue family, the copy engine, distinct from the graphics and compute one.
+   *
+   * @return The family index, or UINT32_MAX when the device has none.
+   */
+  u32 GetQueueFamilyTransfer() const { return queue_family_transfer_; }
 
   Queue::Acquisition AcquireQueue(const u32 queue_family_index, const u32 queue_index) const {
     return GetQueueFamilies()[queue_family_index].queues[queue_index]->Acquire();
@@ -309,6 +363,32 @@ class VulkanDevice : public rex::NonCopyable {
   };
 
   const MemoryTypes& GetMemoryTypes() const { return memory_types_; }
+
+  /** vkGetMemoryHostPointerPropertiesEXT, null without VK_EXT_external_memory_host. */
+  PFN_vkGetMemoryHostPointerPropertiesEXT vkGetMemoryHostPointerPropertiesEXT() const {
+    return vkGetMemoryHostPointerPropertiesEXT_;
+  }
+
+  /**
+   * Records a device loss.
+   *
+   * @return True when this is the first time it is observed, so only the first observer logs it.
+   */
+  bool SetLost() noexcept { return !lost_.exchange(true, std::memory_order_acq_rel); }
+  bool IsLost() const noexcept { return lost_.load(std::memory_order_acquire); }
+
+  /** Logs the VK_EXT_device_fault description of a device loss once. */
+  void LogFaultInfo();
+
+  /** vkQueueSubmit that records a device loss and logs its fault description. */
+  VkResult SubmitAndUpdateLost(const VkQueue queue, const u32 submit_count,
+                               const VkSubmitInfo* const submits, const VkFence fence) {
+    const VkResult submit_result = functions_.vkQueueSubmit(queue, submit_count, submits, fence);
+    if (submit_result == VK_ERROR_DEVICE_LOST && SetLost()) {
+      LogFaultInfo();
+    }
+    return submit_result;
+  }
 
   /** Reports whether vulkan.require_geometry_shader was set at creation. */
   bool IsGeometryShaderRequired() const { return requires_geometry_shader_; }
@@ -332,8 +412,15 @@ class VulkanDevice : public rex::NonCopyable {
   std::vector<QueueFamily> queue_families_;
   u32 queue_family_graphics_compute_ = UINT32_MAX;
   u32 queue_family_sparse_binding_ = UINT32_MAX;
+  u32 queue_family_transfer_ = UINT32_MAX;
 
   MemoryTypes memory_types_;
+
+  std::atomic<bool> lost_{false};
+  /** Set once LogFaultInfo has logged, so concurrent observers log a loss once. */
+  std::atomic_flag fault_info_logged_ = ATOMIC_FLAG_INIT;
+  PFN_vkGetDeviceFaultInfoEXT vkGetDeviceFaultInfoEXT_ = nullptr;
+  PFN_vkGetMemoryHostPointerPropertiesEXT vkGetMemoryHostPointerPropertiesEXT_ = nullptr;
 };
 
 }  // namespace vulkan

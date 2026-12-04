@@ -1,0 +1,3 @@
+// VK_EXT_conditional_rendering used for VIZ_QUERY
+REX_VK_FUNCTION(vkCmdBeginConditionalRenderingEXT)
+REX_VK_FUNCTION(vkCmdEndConditionalRenderingEXT)

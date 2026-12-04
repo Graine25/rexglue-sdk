@@ -24,29 +24,54 @@ namespace gpu {
 namespace vulkan {
 namespace objects {
 
-void FlushMappedMemoryRange(const VulkanDevice* const vulkan_device, const VkDeviceMemory memory,
-                            const u32 memory_type, const VkDeviceSize offset,
-                            const VkDeviceSize memory_size, const VkDeviceSize size) {
+// Builds the atom-aligned range for a non-coherent flush or invalidate.
+// Returns false if nothing is needed (empty range or host-coherent memory).
+static bool GetNonCoherentMappedRange(const VulkanDevice* const vulkan_device,
+                                      const VkDeviceMemory memory, const u32 memory_type,
+                                      const VkDeviceSize offset, const VkDeviceSize memory_size,
+                                      const VkDeviceSize size, VkMappedMemoryRange& range_out) {
   REX_ASSERT(!(size != VK_WHOLE_SIZE && memory_size == VK_WHOLE_SIZE));
   REX_ASSERT(memory_size == VK_WHOLE_SIZE || offset <= memory_size);
   REX_ASSERT(memory_size == VK_WHOLE_SIZE || size <= memory_size - offset);
-  if (!size ||
-      (vulkan_device->GetMemoryTypes().host_coherent & (static_cast<u32>(1) << memory_type))) {
+  if (!size || (vulkan_device->GetMemoryTypes().host_coherent & (u32(1) << memory_type))) {
+    return false;
+  }
+  const VkDeviceSize non_coherent_atom_size = vulkan_device->GetProperties().nonCoherentAtomSize;
+  range_out.sType = VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE;
+  range_out.pNext = nullptr;
+  range_out.memory = memory;
+  range_out.offset = offset / non_coherent_atom_size * non_coherent_atom_size;
+  range_out.size = size;
+  if (size != VK_WHOLE_SIZE) {
+    range_out.size =
+        std::min(rex::RoundUpNonZero(offset + size, non_coherent_atom_size), memory_size) -
+        range_out.offset;
+  }
+  return true;
+}
+
+void FlushMappedMemoryRange(const VulkanDevice* const vulkan_device, const VkDeviceMemory memory,
+                            const u32 memory_type, const VkDeviceSize offset,
+                            const VkDeviceSize memory_size, const VkDeviceSize size) {
+  VkMappedMemoryRange range;
+  if (!GetNonCoherentMappedRange(vulkan_device, memory, memory_type, offset, memory_size, size,
+                                 range)) {
     return;
   }
-  VkMappedMemoryRange range;
-  range.sType = VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE;
-  range.pNext = nullptr;
-  range.memory = memory;
-  range.offset = offset;
-  range.size = size;
-  const VkDeviceSize non_coherent_atom_size = vulkan_device->GetProperties().nonCoherentAtomSize;
-  range.offset = offset / non_coherent_atom_size * non_coherent_atom_size;
-  if (size != VK_WHOLE_SIZE) {
-    range.size = std::min(rex::RoundUpNonZero(offset + size, non_coherent_atom_size), memory_size) -
-                 range.offset;
-  }
   vulkan_device->GetFunctions().vkFlushMappedMemoryRanges(vulkan_device->GetDevice(), 1, &range);
+}
+
+void InvalidateMappedMemoryRange(const VulkanDevice* const vulkan_device,
+                                 const VkDeviceMemory memory, const u32 memory_type,
+                                 const VkDeviceSize offset, const VkDeviceSize memory_size,
+                                 const VkDeviceSize size) {
+  VkMappedMemoryRange range;
+  if (!GetNonCoherentMappedRange(vulkan_device, memory, memory_type, offset, memory_size, size,
+                                 range)) {
+    return;
+  }
+  vulkan_device->GetFunctions().vkInvalidateMappedMemoryRanges(vulkan_device->GetDevice(), 1,
+                                                               &range);
 }
 
 bool CreateDedicatedAllocationBuffer(const VulkanDevice* const vulkan_device,
@@ -179,7 +204,7 @@ bool CreateDedicatedAllocationImage(const VulkanDevice* const vulkan_device,
 VkPipeline CreateComputePipeline(const VulkanDevice* const vulkan_device,
                                  const VkPipelineLayout layout, const VkShaderModule shader,
                                  const VkSpecializationInfo* const specialization_info,
-                                 const char* const entry_point) {
+                                 const char* const entry_point, const u32 required_subgroup_size) {
   VkComputePipelineCreateInfo pipeline_create_info;
   pipeline_create_info.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
   pipeline_create_info.pNext = nullptr;
@@ -194,6 +219,16 @@ VkPipeline CreateComputePipeline(const VulkanDevice* const vulkan_device,
   pipeline_create_info.layout = layout;
   pipeline_create_info.basePipelineHandle = VK_NULL_HANDLE;
   pipeline_create_info.basePipelineIndex = -1;
+  auto subgroup_size_info = BuildStructure<VkPipelineShaderStageRequiredSubgroupSizeCreateInfo>(
+      VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_REQUIRED_SUBGROUP_SIZE_CREATE_INFO);
+  const VulkanDevice::Properties& device_properties = vulkan_device->GetProperties();
+  if (required_subgroup_size && device_properties.subgroupSizeControl &&
+      (device_properties.requiredSubgroupSizeStages & VK_SHADER_STAGE_COMPUTE_BIT) &&
+      required_subgroup_size >= device_properties.minSubgroupSize &&
+      required_subgroup_size <= device_properties.maxSubgroupSize) {
+    subgroup_size_info.requiredSubgroupSize = required_subgroup_size;
+    pipeline_create_info.stage.pNext = &subgroup_size_info;
+  }
   VkPipeline pipeline;
   if (vulkan_device->GetFunctions().vkCreateComputePipelines(
           vulkan_device->GetDevice(), VK_NULL_HANDLE, 1, &pipeline_create_info, nullptr,
@@ -206,14 +241,14 @@ VkPipeline CreateComputePipeline(const VulkanDevice* const vulkan_device,
 VkPipeline CreateComputePipeline(const VulkanDevice* const vulkan_device, VkPipelineLayout layout,
                                  const u32* shader_code, size_t shader_code_size_bytes,
                                  const VkSpecializationInfo* specialization_info,
-                                 const char* entry_point) {
+                                 const char* entry_point, const u32 required_subgroup_size) {
   const VkShaderModule shader =
       CreateShaderModule(vulkan_device, shader_code, shader_code_size_bytes);
   if (shader == VK_NULL_HANDLE) {
     return VK_NULL_HANDLE;
   }
-  const VkPipeline pipeline =
-      CreateComputePipeline(vulkan_device, layout, shader, specialization_info, entry_point);
+  const VkPipeline pipeline = CreateComputePipeline(
+      vulkan_device, layout, shader, specialization_info, entry_point, required_subgroup_size);
   vulkan_device->GetFunctions().vkDestroyShaderModule(vulkan_device->GetDevice(), shader, nullptr);
   return pipeline;
 }

@@ -146,6 +146,14 @@ void FlushMappedMemoryRange(const VulkanDevice* vulkan_device, VkDeviceMemory me
                             VkDeviceSize memory_size = VK_WHOLE_SIZE,
                             VkDeviceSize size = VK_WHOLE_SIZE);
 
+// Invalidates the CPU cache for a mapped range so GPU writes are visible to the
+// host. A no-op if the memory is host-coherent. Same range semantics as
+// FlushMappedMemoryRange.
+void InvalidateMappedMemoryRange(const VulkanDevice* vulkan_device, VkDeviceMemory memory,
+                                 u32 memory_type, VkDeviceSize offset = 0,
+                                 VkDeviceSize memory_size = VK_WHOLE_SIZE,
+                                 VkDeviceSize size = VK_WHOLE_SIZE);
+
 inline VkExtent2D GetMax2DFramebufferExtent(const VulkanDevice::Properties& device_properties) {
   VkExtent2D max_extent;
   max_extent.width =
@@ -213,14 +221,20 @@ inline VkShaderModule CreateShaderModule(const VulkanDevice* const vulkan_device
              : VK_NULL_HANDLE;
 }
 
+/**
+ * Creates a compute pipeline.
+ *
+ * @param required_subgroup_size The subgroup size to run with, such as 64 for wave64 on RDNA, or 0
+ *        for any. Ignored when the device cannot run compute shaders with that size.
+ */
 VkPipeline CreateComputePipeline(const VulkanDevice* vulkan_device, VkPipelineLayout layout,
                                  VkShaderModule shader,
                                  const VkSpecializationInfo* specialization_info = nullptr,
-                                 const char* entry_point = "main");
+                                 const char* entry_point = "main", u32 required_subgroup_size = 0);
 VkPipeline CreateComputePipeline(const VulkanDevice* vulkan_device, VkPipelineLayout layout,
                                  const u32* shader_code, size_t shader_code_size_bytes,
                                  const VkSpecializationInfo* specialization_info = nullptr,
-                                 const char* entry_point = "main");
+                                 const char* entry_point = "main", u32 required_subgroup_size = 0);
 
 /**
  * Writes SPIR-V words to dir/name.vulkan.bin, creating dir.

@@ -166,6 +166,7 @@ std::unique_ptr<VulkanDevice> VulkanDevice::CreateIfSupported(
   bool ext_EXT_non_seamless_cube_map = false;
   bool ext_KHR_fragment_shader_barycentric = false;
   bool ext_NV_fragment_shader_barycentric = false;
+  bool ext_1_3_EXT_subgroup_size_control = false;
   if (with_gpu_emulation) {
     REX_VK_LOCAL_PROMOTED_EXTENSION(KHR_sampler_mirror_clamp_to_edge, 1, 2)
     // Required by VK_KHR_sampler_ycbcr_conversion.
@@ -183,10 +184,24 @@ std::unique_ptr<VulkanDevice> VulkanDevice::CreateIfSupported(
       // Barycentric coordinates and per vertex inputs for interpolating in the pixel shader.
       REX_VK_LOCAL_EXTENSION(KHR_fragment_shader_barycentric)
       REX_VK_LOCAL_EXTENSION(NV_fragment_shader_barycentric)
+      // Wave64 compute on RDNA, requested per pipeline.
+      REX_VK_LOCAL_PROMOTED_EXTENSION(EXT_subgroup_size_control, 1, 3)
       // Required for nonblack YCbCr border color parity with D3D12.
       REX_VK_STRUCT_EXTENSION(EXT_custom_border_color)
       // Required for true null descriptors in bindless texture bindings.
       REX_VK_STRUCT_EXTENSION(EXT_robustness2)
+      // Xenos sample positions for 2x and 4x MSAA.
+      REX_VK_STRUCT_EXTENSION(EXT_sample_locations)
+      // Resetting occlusion queries from the host.
+      REX_VK_STRUCT_PROMOTED_EXTENSION(EXT_host_query_reset, 1, 2)
+      // Draws predicated on VIZ_QUERY results.
+      REX_VK_STRUCT_EXTENSION(EXT_conditional_rendering)
+      // Depth bias in constant units on float depth buffers.
+      REX_VK_STRUCT_EXTENSION(EXT_depth_bias_control)
+      // Driver fault descriptions after a device loss.
+      REX_VK_STRUCT_EXTENSION(EXT_device_fault)
+      // Guest memory imported as device memory for zero-copy shared memory.
+      REX_VK_STRUCT_EXTENSION(EXT_external_memory_host)
     }
     if (properties.apiVersion >= VK_MAKE_API_VERSION(0, 1, 1, 0)) {
       REX_VK_STRUCT_PROMOTED_EXTENSION(KHR_spirv_1_4, 1, 2)
@@ -295,10 +310,36 @@ std::unique_ptr<VulkanDevice> VulkanDevice::CreateIfSupported(
   VulkanFeatures<VkPhysicalDeviceRobustness2FeaturesEXT,
                  VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ROBUSTNESS_2_FEATURES_EXT>
       features_ext_robustness2;
+  VulkanFeatures<VkPhysicalDeviceHostQueryResetFeatures,
+                 VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_HOST_QUERY_RESET_FEATURES>
+      features_1_2_ext_host_query_reset;
+  auto properties_ext_sample_locations =
+      objects::BuildStructure<VkPhysicalDeviceSampleLocationsPropertiesEXT>(
+          VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SAMPLE_LOCATIONS_PROPERTIES_EXT);
+  VulkanFeatures<VkPhysicalDeviceConditionalRenderingFeaturesEXT,
+                 VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_CONDITIONAL_RENDERING_FEATURES_EXT>
+      features_ext_conditional_rendering;
+  VulkanFeatures<VkPhysicalDeviceDepthBiasControlFeaturesEXT,
+                 VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DEPTH_BIAS_CONTROL_FEATURES_EXT>
+      features_ext_depth_bias_control;
+  VulkanFeatures<VkPhysicalDeviceFaultFeaturesEXT,
+                 VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FAULT_FEATURES_EXT>
+      features_ext_device_fault;
+  auto properties_ext_external_memory_host =
+      objects::BuildStructure<VkPhysicalDeviceExternalMemoryHostPropertiesEXT>(
+          VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_MEMORY_HOST_PROPERTIES_EXT);
+  auto properties_1_3_ext_subgroup_size_control =
+      objects::BuildStructure<VkPhysicalDeviceSubgroupSizeControlProperties>(
+          VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_SIZE_CONTROL_PROPERTIES);
+  VulkanFeatures<VkPhysicalDeviceSubgroupSizeControlFeatures,
+                 VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_SIZE_CONTROL_FEATURES>
+      features_1_3_ext_subgroup_size_control;
 
   if (get_physical_device_properties2_supported) {
     if (properties.apiVersion >= VK_MAKE_API_VERSION(0, 1, 2, 0)) {
       features_1_2.Link(supported_features_2, device_create_info);
+    } else if (device->extensions_.ext_1_2_EXT_host_query_reset) {
+      features_1_2_ext_host_query_reset.Link(supported_features_2, device_create_info);
     }
     if (properties.apiVersion >= VK_MAKE_API_VERSION(0, 1, 3, 0)) {
       features_1_3.Link(supported_features_2, device_create_info);
@@ -340,8 +381,39 @@ std::unique_ptr<VulkanDevice> VulkanDevice::CreateIfSupported(
     if (device->extensions_.ext_EXT_robustness2) {
       features_ext_robustness2.Link(supported_features_2, device_create_info);
     }
+    if (device->extensions_.ext_EXT_sample_locations) {
+      properties_ext_sample_locations.pNext = properties_2.pNext;
+      properties_2.pNext = &properties_ext_sample_locations;
+    }
+    if (device->extensions_.ext_EXT_conditional_rendering) {
+      features_ext_conditional_rendering.Link(supported_features_2, device_create_info);
+    }
+    if (device->extensions_.ext_EXT_depth_bias_control) {
+      features_ext_depth_bias_control.Link(supported_features_2, device_create_info);
+    }
+    if (device->extensions_.ext_EXT_device_fault) {
+      features_ext_device_fault.Link(supported_features_2, device_create_info);
+    }
+    if (device->extensions_.ext_EXT_external_memory_host) {
+      properties_ext_external_memory_host.pNext = properties_2.pNext;
+      properties_2.pNext = &properties_ext_external_memory_host;
+    }
+    if (ext_1_3_EXT_subgroup_size_control) {
+      properties_1_3_ext_subgroup_size_control.pNext = properties_2.pNext;
+      properties_2.pNext = &properties_1_3_ext_subgroup_size_control;
+      // The features are in the Vulkan 1.3 structure from 1.3.
+      if (properties.apiVersion < VK_MAKE_API_VERSION(0, 1, 3, 0)) {
+        features_1_3_ext_subgroup_size_control.Link(supported_features_2, device_create_info);
+      }
+    }
     ifn.vkGetPhysicalDeviceProperties2(physical_device, &properties_2);
     ifn.vkGetPhysicalDeviceFeatures2(physical_device, &supported_features_2);
+    // The fault description needs the deviceFault feature, not just the extension.
+    if (device->extensions_.ext_EXT_device_fault &&
+        !features_ext_device_fault.supported.deviceFault) {
+      device->extensions_.ext_EXT_device_fault = false;
+    }
+    features_ext_device_fault.enabled.deviceFault = features_ext_device_fault.supported.deviceFault;
   }
 
   u32 queue_family_count = 0;
@@ -355,6 +427,7 @@ std::unique_ptr<VulkanDevice> VulkanDevice::CreateIfSupported(
   u32 first_queue_family_graphics_compute_sparse_binding = UINT32_MAX;
   u32 first_queue_family_graphics_compute = UINT32_MAX;
   u32 first_queue_family_sparse_binding = UINT32_MAX;
+  u32 first_queue_family_transfer = UINT32_MAX;
   bool has_presentation_queue_family = false;
 
   for (u32 queue_family_index = 0; queue_family_index < queue_family_count; ++queue_family_index) {
@@ -366,6 +439,13 @@ std::unique_ptr<VulkanDevice> VulkanDevice::CreateIfSupported(
     if (!(queue_unsupported_flags & (VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT))) {
       first_queue_family_graphics_compute =
           std::min(queue_family_index, first_queue_family_graphics_compute);
+    }
+
+    // A transfer only family is the copy engine, which resolve readback copies use.
+    if (with_gpu_emulation && !(queue_unsupported_flags & VK_QUEUE_TRANSFER_BIT) &&
+        (queue_unsupported_flags & VK_QUEUE_GRAPHICS_BIT) &&
+        (queue_unsupported_flags & VK_QUEUE_COMPUTE_BIT)) {
+      first_queue_family_transfer = std::min(queue_family_index, first_queue_family_transfer);
     }
 
     if (with_gpu_emulation && supported_features.sparseBinding &&
@@ -438,6 +518,13 @@ std::unique_ptr<VulkanDevice> VulkanDevice::CreateIfSupported(
     device->queue_families_[device->queue_family_sparse_binding_].queues.resize(
         std::max(static_cast<size_t>(1),
                  device->queue_families_[device->queue_family_sparse_binding_].queues.size()));
+  }
+
+  device->queue_family_transfer_ = first_queue_family_transfer;
+  if (device->queue_family_transfer_ != UINT32_MAX) {
+    device->queue_families_[device->queue_family_transfer_].queues.resize(
+        std::max(static_cast<size_t>(1),
+                 device->queue_families_[device->queue_family_transfer_].queues.size()));
   }
 
   size_t max_enabled_queues_per_family = 0;
@@ -556,6 +643,7 @@ std::unique_ptr<VulkanDevice> VulkanDevice::CreateIfSupported(
   REX_VK_LIMIT(maxFragmentInputComponents)
   REX_VK_LIMIT(maxFragmentCombinedOutputResources)
   REX_VK_LIMIT(maxSamplerAnisotropy)
+  REX_VK_LIMIT(timestampPeriod)
   REX_VK_LIMIT(maxViewportDimensions[0])
   REX_VK_LIMIT(maxViewportDimensions[1])
   REX_VK_LIMIT(minUniformBufferOffsetAlignment)
@@ -599,10 +687,14 @@ std::unique_ptr<VulkanDevice> VulkanDevice::CreateIfSupported(
       REX_VK_FEATURE_2(features_1_2, samplerMirrorClampToEdge);
       REX_VK_FEATURE_2(features_1_2, uniformBufferStandardLayout);
       REX_VK_FEATURE_2(features_1_2, scalarBlockLayout);
+      REX_VK_FEATURE_2(features_1_2, hostQueryReset);
     }
   } else {
     if (ext_1_2_KHR_sampler_mirror_clamp_to_edge) {
       REX_VK_FEATURE_IMPLIED(samplerMirrorClampToEdge)
+    }
+    if (device->extensions_.ext_1_2_EXT_host_query_reset && with_gpu_emulation) {
+      REX_VK_FEATURE_2(features_1_2_ext_host_query_reset, hostQueryReset);
     }
   }
 
@@ -633,6 +725,7 @@ std::unique_ptr<VulkanDevice> VulkanDevice::CreateIfSupported(
       REX_VK_FEATURE_2(features_khr_portability_subset, pointPolygons)
       REX_VK_FEATURE_2(features_khr_portability_subset, separateStencilMaskRef)
       REX_VK_FEATURE_2(features_khr_portability_subset, shaderSampleRateInterpolationFunctions)
+      REX_VK_FEATURE_2(features_khr_portability_subset, triangleFans)
     }
   } else {
     REX_VK_FEATURE_IMPLIED(constantAlphaColorBlendFactors)
@@ -641,6 +734,7 @@ std::unique_ptr<VulkanDevice> VulkanDevice::CreateIfSupported(
     REX_VK_FEATURE_IMPLIED(pointPolygons)
     REX_VK_FEATURE_IMPLIED(separateStencilMaskRef)
     REX_VK_FEATURE_IMPLIED(shaderSampleRateInterpolationFunctions)
+    REX_VK_FEATURE_IMPLIED(triangleFans)
   }
 
   if (ext_1_2_KHR_shader_float_controls) {
@@ -648,6 +742,7 @@ std::unique_ptr<VulkanDevice> VulkanDevice::CreateIfSupported(
                       shaderSignedZeroInfNanPreserveFloat32);
     REX_VK_PROPERTY_2(properties_1_2_khr_shader_float_controls, shaderDenormFlushToZeroFloat32);
     REX_VK_PROPERTY_2(properties_1_2_khr_shader_float_controls, shaderRoundingModeRTEFloat32);
+    REX_VK_PROPERTY_2(properties_1_2_khr_shader_float_controls, shaderRoundingModeRTZFloat32);
   }
 
   if (ext_EXT_fragment_shader_interlock) {
@@ -686,6 +781,44 @@ std::unique_ptr<VulkanDevice> VulkanDevice::CreateIfSupported(
     }
   }
 
+  if (device->extensions_.ext_EXT_sample_locations) {
+    REX_VK_ENUM_PROPERTY_2(properties_ext_sample_locations, sampleLocationSampleCounts,
+                           SampleCountFlags)
+    REX_VK_PROPERTY_2(properties_ext_sample_locations, variableSampleLocations)
+  }
+
+  if (device->extensions_.ext_EXT_conditional_rendering) {
+    if (with_gpu_emulation) {
+      REX_VK_FEATURE_2(features_ext_conditional_rendering, conditionalRendering)
+    }
+  }
+
+  if (device->extensions_.ext_EXT_depth_bias_control) {
+    if (with_gpu_emulation) {
+      REX_VK_FEATURE_2(features_ext_depth_bias_control, depthBiasControl)
+      REX_VK_FEATURE_2(features_ext_depth_bias_control,
+                       leastRepresentableValueForceUnormRepresentation)
+      REX_VK_FEATURE_2(features_ext_depth_bias_control, depthBiasExact)
+    }
+  }
+
+  if (device->extensions_.ext_EXT_external_memory_host) {
+    REX_VK_PROPERTY_2(properties_ext_external_memory_host, minImportedHostPointerAlignment)
+  }
+
+  if (ext_1_3_EXT_subgroup_size_control && with_gpu_emulation) {
+    REX_VK_PROPERTY_2(properties_1_3_ext_subgroup_size_control, minSubgroupSize)
+    REX_VK_PROPERTY_2(properties_1_3_ext_subgroup_size_control, maxSubgroupSize)
+    REX_VK_PROPERTY_2(properties_1_3_ext_subgroup_size_control, requiredSubgroupSizeStages)
+    if (properties.apiVersion >= VK_MAKE_API_VERSION(0, 1, 3, 0)) {
+      REX_VK_FEATURE_2(features_1_3, subgroupSizeControl)
+      REX_VK_FEATURE_2(features_1_3, computeFullSubgroups)
+    } else {
+      REX_VK_FEATURE_2(features_1_3_ext_subgroup_size_control, subgroupSizeControl)
+      REX_VK_FEATURE_2(features_1_3_ext_subgroup_size_control, computeFullSubgroups)
+    }
+  }
+
 #undef REX_VK_LIMIT
 #undef REX_VK_ENUM_LIMIT
 #undef REX_VK_FEATURE
@@ -721,6 +854,9 @@ std::unique_ptr<VulkanDevice> VulkanDevice::CreateIfSupported(
 #include "gpu/xenos/host/vulkan/functions/device_1_1_khr_bind_memory2.inc"
 #include "gpu/xenos/host/vulkan/functions/device_1_1_khr_get_memory_requirements2.inc"
   }
+  if (properties.apiVersion >= VK_MAKE_API_VERSION(0, 1, 2, 0)) {
+#include "gpu/xenos/host/vulkan/functions/device_1_2_ext_host_query_reset.inc"
+  }
   if (properties.apiVersion >= VK_MAKE_API_VERSION(0, 1, 3, 0)) {
 #include "gpu/xenos/host/vulkan/functions/device_1_3_khr_dynamic_rendering.inc"
 #include "gpu/xenos/host/vulkan/functions/device_1_3_khr_maintenance4.inc"
@@ -750,9 +886,36 @@ std::unique_ptr<VulkanDevice> VulkanDevice::CreateIfSupported(
   if (device->extensions_.ext_KHR_swapchain) {
 #include "gpu/xenos/host/vulkan/functions/device_khr_swapchain.inc"
   }
+  if (properties.apiVersion < VK_MAKE_API_VERSION(0, 1, 2, 0) &&
+      device->extensions_.ext_1_2_EXT_host_query_reset) {
+#include "gpu/xenos/host/vulkan/functions/device_1_2_ext_host_query_reset.inc"
+  }
+  if (device->extensions_.ext_EXT_conditional_rendering) {
+#include "gpu/xenos/host/vulkan/functions/device_ext_conditional_rendering.inc"
+  }
+  if (device->extensions_.ext_EXT_depth_bias_control) {
+#include "gpu/xenos/host/vulkan/functions/device_ext_depth_bias_control.inc"
+  }
 #undef REX_VK_FUNCTION_PROMOTED
 
 #undef REX_VK_FUNCTION
+
+  // Optional functions, whose absence disables what needs them rather than the device.
+  if (device->extensions_.ext_EXT_device_fault) {
+    device->vkGetDeviceFaultInfoEXT_ = reinterpret_cast<PFN_vkGetDeviceFaultInfoEXT>(
+        ifn.vkGetDeviceProcAddr(device->device_, "vkGetDeviceFaultInfoEXT"));
+    if (!device->vkGetDeviceFaultInfoEXT_) {
+      device->extensions_.ext_EXT_device_fault = false;
+    }
+  }
+  if (device->extensions_.ext_EXT_external_memory_host) {
+    device->vkGetMemoryHostPointerPropertiesEXT_ =
+        reinterpret_cast<PFN_vkGetMemoryHostPointerPropertiesEXT>(
+            ifn.vkGetDeviceProcAddr(device->device_, "vkGetMemoryHostPointerPropertiesEXT"));
+    if (!device->vkGetMemoryHostPointerPropertiesEXT_) {
+      device->extensions_.ext_EXT_external_memory_host = false;
+    }
+  }
 
   if (!functions_loaded) {
     REXUI_FAIL(nullptr, "Failed to get all Vulkan device function pointers for '{}'",
@@ -792,6 +955,69 @@ std::unique_ptr<VulkanDevice> VulkanDevice::CreateIfSupported(
   }
 
   return device;
+}
+
+void VulkanDevice::LogFaultInfo() {
+  if (!extensions_.ext_EXT_device_fault || !vkGetDeviceFaultInfoEXT_) {
+    return;
+  }
+  if (fault_info_logged_.test_and_set(std::memory_order_acq_rel)) {
+    return;
+  }
+  auto counts =
+      objects::BuildStructure<VkDeviceFaultCountsEXT>(VK_STRUCTURE_TYPE_DEVICE_FAULT_COUNTS_EXT);
+  if (vkGetDeviceFaultInfoEXT_(device_, &counts, nullptr) != VK_SUCCESS) {
+    REXUI_ERROR("VK_EXT_device_fault: failed to query the fault info counts");
+    return;
+  }
+  std::vector<VkDeviceFaultAddressInfoEXT> address_infos(counts.addressInfoCount);
+  std::vector<VkDeviceFaultVendorInfoEXT> vendor_infos(counts.vendorInfoCount);
+  auto info =
+      objects::BuildStructure<VkDeviceFaultInfoEXT>(VK_STRUCTURE_TYPE_DEVICE_FAULT_INFO_EXT);
+  info.pAddressInfos = address_infos.empty() ? nullptr : address_infos.data();
+  info.pVendorInfos = vendor_infos.empty() ? nullptr : vendor_infos.data();
+  // The vendor binary has nowhere to go.
+  counts.vendorBinarySize = 0;
+  if (vkGetDeviceFaultInfoEXT_(device_, &counts, &info) != VK_SUCCESS) {
+    REXUI_ERROR("VK_EXT_device_fault: failed to query the fault info");
+    return;
+  }
+  REXUI_ERROR("VK_EXT_device_fault: \"{}\", {} addresses, {} vendor codes",
+              std::string_view{info.description}, counts.addressInfoCount, counts.vendorInfoCount);
+  for (const VkDeviceFaultAddressInfoEXT& address_info : address_infos) {
+    const char* type_name = "unknown";
+    switch (address_info.addressType) {
+      case VK_DEVICE_FAULT_ADDRESS_TYPE_NONE_EXT:
+        type_name = "none";
+        break;
+      case VK_DEVICE_FAULT_ADDRESS_TYPE_READ_INVALID_EXT:
+        type_name = "read invalid";
+        break;
+      case VK_DEVICE_FAULT_ADDRESS_TYPE_WRITE_INVALID_EXT:
+        type_name = "write invalid";
+        break;
+      case VK_DEVICE_FAULT_ADDRESS_TYPE_EXECUTE_INVALID_EXT:
+        type_name = "execute invalid";
+        break;
+      case VK_DEVICE_FAULT_ADDRESS_TYPE_INSTRUCTION_POINTER_UNKNOWN_EXT:
+        type_name = "instruction pointer unknown";
+        break;
+      case VK_DEVICE_FAULT_ADDRESS_TYPE_INSTRUCTION_POINTER_INVALID_EXT:
+        type_name = "instruction pointer invalid";
+        break;
+      case VK_DEVICE_FAULT_ADDRESS_TYPE_INSTRUCTION_POINTER_FAULT_EXT:
+        type_name = "instruction pointer fault";
+        break;
+      default:
+        break;
+    }
+    REXUI_ERROR("  fault address 0x{:016X} (precision 0x{:X}), {}", address_info.reportedAddress,
+                address_info.addressPrecision, type_name);
+  }
+  for (const VkDeviceFaultVendorInfoEXT& vendor_info : vendor_infos) {
+    REXUI_ERROR("  vendor code {}, fault 0x{:016X}, \"{}\"", vendor_info.vendorFaultCode,
+                vendor_info.vendorFaultData, std::string_view{vendor_info.description});
+  }
 }
 
 VulkanDevice::~VulkanDevice() {
