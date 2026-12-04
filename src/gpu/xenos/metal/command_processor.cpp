@@ -575,6 +575,10 @@ MetalCommandProcessor::ShaderCompileStatus MetalCommandProcessor::EnsureTranslat
                  translation->GetShader().GetUcodeDataHash(), translation->GetModification());
     return ShaderCompileStatus::kFailed;
   }
+  if (const std::string& dump_shaders = GetXenosSettings().dump_shaders.Get();
+      !dump_shaders.empty()) {
+    translation->DumpTranslation(dump_shaders, "metal");
+  }
   return ShaderCompileStatus::kReady;
 }
 
