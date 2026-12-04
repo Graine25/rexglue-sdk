@@ -209,7 +209,8 @@ endif ()
 # Metal driver dependencies (macOS, REXGLUE_GPU_METAL only)
 #=============================================================================
 # Guest shaders reach Metal as SPIR-V from the SPIR-V translator, which spirv2air compiles to a
-# metallib, as it does the render target cache's own shaders.
+# metallib, as it does the render target cache's own shaders. metal-cpp is the C++ interface to
+# Metal.
 if (REXGLUE_GPU_METAL)
   set(SPIRV2AIR_SPIRV_HEADERS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/SPIRV-Headers/include")
   include(spirv2air/cmake/spirv2air.cmake)
@@ -219,6 +220,12 @@ if (REXGLUE_GPU_METAL)
       ${_spirv2air_target} PROPERTIES POSITION_INDEPENDENT_CODE ON FOLDER "thirdparty"
     )
   endforeach ()
+
+  add_library(rex-metal-cpp INTERFACE)
+  target_include_directories(rex-metal-cpp SYSTEM INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/metal-cpp)
+  target_link_libraries(
+    rex-metal-cpp INTERFACE "-framework Foundation" "-framework Metal" "-framework QuartzCore"
+  )
 endif ()
 
 #=============================================================================

@@ -200,6 +200,7 @@ install(FILES thirdparty/FidelityFX-FSR/license.txt DESTINATION ${_licenses}/Fid
 install(FILES thirdparty/FidelityFX-CAS/LICENSE.txt DESTINATION ${_licenses}/FidelityFX-CAS)
 install(FILES thirdparty/fxaa/LICENSE DESTINATION ${_licenses}/fxaa)
 if (REXGLUE_GPU_METAL)
+  install(FILES thirdparty/metal-cpp/LICENSE.txt DESTINATION ${_licenses}/metal-cpp)
   install(FILES thirdparty/spirv2air/LICENSE DESTINATION ${_licenses}/spirv2air)
 endif ()
 install(FILES docs/licenses/ProggyFonts/LICENSE DESTINATION ${_licenses}/ProggyFonts)

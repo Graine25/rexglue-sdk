@@ -51,6 +51,10 @@
 [submodule "thirdparty/Vulkan-Headers"]
 	path = thirdparty/Vulkan-Headers
 	url = https://github.com/KhronosGroup/Vulkan-Headers.git
+[submodule "thirdparty/metal-cpp"]
+	path = thirdparty/metal-cpp
+	url = https://github.com/bkaradzic/metal-cpp.git
+	branch = metal-cpp_26
 [submodule "thirdparty/spirv2air"]
 	path = thirdparty/spirv2air
 	url = https://github.com/xenios-jp/spirv2air.git
