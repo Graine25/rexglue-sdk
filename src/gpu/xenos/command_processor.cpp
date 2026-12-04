@@ -59,25 +59,6 @@ ReadbackResolveMode ParseReadbackResolveMode(std::string_view value) {
   return ReadbackResolveMode::kDisabled;
 }
 
-log::OncePerKey<1> store_failed_once;
-
-void StoreReleaseHost(IPhysicalMemory& memory, u32 address, u32 value) {
-  const u32 physical = address & kPhysicalAddressMask;
-  if (auto stored = memory.StoreRelease32(physical, value); !stored) {
-    REXGPU_WARN_ONCE(store_failed_once, 0, "GPU: Store to physical {:08X} failed, {}", physical,
-                     stored.error().message);
-  }
-}
-
-void StoreRelease(IPhysicalMemory& memory, u32 address, u32 value) {
-  StoreReleaseHost(memory, address, rex::byte_swap(value));
-}
-
-u32 LoadAcquire(IPhysicalMemory& memory, u32 address) {
-  auto value = memory.LoadAcquire32(address & kPhysicalAddressMask);
-  return value ? rex::byte_swap(*value) : 0;
-}
-
 // GetRegisterInfo is a switch over every register; this is one bit per register.
 bool IsKnownRegister(u32 index) {
   static const std::bitset<xenos::RegisterFile::kRegisterCount> kKnown = [] {
