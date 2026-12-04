@@ -36,6 +36,17 @@ The three Xenos drivers, for Direct3D 12, Vulkan and no GPU, derive from `XenosG
 
 When a game attaches, the driver starts the `GPU Commands` and `GPU VSync` threads, and when it detaches, the driver stops them. The shader cache opens at attach for the [title](../reference/glossary.md#title) ID, under `app.cache_root`, when that setting is not empty and `gpu.xenos.store_shaders` is on. See [Shader Cache](../filesystem/folders-and-storage.md#shader-cache) for its files.
 
+### Vulkan Xenos Driver
+
+`VulkanXenosGraphicsDriver`, selected with `gpu.driver = vulkan`, runs on Vulkan, and on macOS on MoltenVK. Its GPU code follows [xenia-edge](https://github.com/has207/xenia-edge):
+
+- Guest shaders are translated to SPIR-V in `rexgpu-xenos-base`, and the host shaders are SPIR-V compiled at build time from the sources in `src/gpu/xenos/shaders` and `src/gpu/xenos/host/shaders` with `scripts/compile_shaders.py`.
+- With `gpu.xenos.async_shader_compilation`, pipelines compile on background threads. While a vertex shader compiles, a stand in pipeline interprets its ucode, so the geometry shows (`gpu.xenos.async_shader_vs_interpreter`).
+- With `gpu.xenos.shared_memory_zero_copy`, guest memory is imported as the shared memory buffer through `VK_EXT_external_memory_host`, so the GPU reads it in place. Without it, the pages that change are uploaded. With `gpu.xenos.enable_host_buffer`, a second import of guest memory receives memory export and resolve readback.
+- `gpu.xenos.occlusion_query` selects how occlusion queries are answered.
+
+The runtime commits the physical view of guest memory read write once and never protects it again, which a GPU import of it requires.
+
 ### Null Xenos Driver
 
 `NullXenosGraphicsDriver`, selected with `gpu.driver = null`, runs the command stream with no host GPU. It executes fences, memory writes, register writes and interrupts, and skips draws, copies and swaps. It draws nothing, even when a window is open.

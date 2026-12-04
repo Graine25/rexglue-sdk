@@ -203,7 +203,7 @@ These settings exist while a Xenos driver is initialized, with any host API. Dec
 | `gpu.xenos.execute_unclipped_draw_vs_on_cpu` | `bool` | `true` |  | Run the vertex shader of an unclipped draw on the CPU. |
 | `gpu.xenos.execute_unclipped_draw_vs_on_cpu_with_scissor` | `bool` | `false` |  | Run the vertex shader of an unclipped draw on the CPU, with the scissor applied. |
 | `gpu.xenos.clear_memory_page_state` | `bool` | `true` |  | Refresh page valid state from GPU written memory each frame. Off can break coherency. |
-| `gpu.xenos.occlusion_query_enable` | `bool` | `true` |  | Handle occlusion queries on the host. |
+| `gpu.xenos.occlusion_query_enable` | `bool` | `true` |  | Handle occlusion queries on the host in the Direct3D 12 driver. The Vulkan driver follows `gpu.xenos.occlusion_query`. |
 | `gpu.xenos.readback_resolve_half_pixel_offset` | `bool` | `false` |  | With draw resolution scaling active, sample from the center of each scaled block when a resolve readback scales down. |
 | `gpu.xenos.readback_memexport_fast` | `bool` | `true` |  | Use the fast double buffered memexport readback when possible. It falls back to the full synchronous readback. |
 | `gpu.xenos.async_shader_compilation` | `bool` | `true` |  | Compile shaders and pipelines on background threads. Brief artifacts can appear until compilation finishes. |
@@ -215,6 +215,57 @@ These settings exist while a Xenos driver is initialized, with any host API. Dec
 | `gpu.xenos.snorm16_render_target_full_range` | `bool` | `true` |  | Use the full range for SNORM16 render targets. |
 | `gpu.xenos.direct_host_resolve` | `bool` | `true` |  | Resolve from host render targets to shared memory when possible. |
 | `gpu.xenos.texture_3d_to_2d` | `bool` | `true` |  | Sample 3D textures as 2D textures. |
+| `gpu.xenos.alu_round_toward_zero` | `bool` | `true` |  | Round sums and products in vertex shaders toward zero as Xenos does, with unfused multiply and add and overflow that saturates. |
+| `gpu.xenos.texture_point_snap` | `bool` | `false` |  | Snap the coordinates of point sampled 2D texture fetches to texel centers, which picks the texel the guest would with draw resolution scaling. |
+| `gpu.xenos.texture_border_color_frac` | `bool` | `true` |  | Compute the share of a texture fetch footprint that lies on the border, which `getBCF` returns. |
+| `gpu.xenos.xenos_sample_positions` | `bool` | `false` |  | Rasterize 2x and 4x MSAA render targets at the sample positions of Xenos where the device supports custom sample locations. |
+| `gpu.xenos.native_stencil_value_output` | `bool` | `true` |  | Write the stencil reference from pixel shaders where the device supports it, such as in copies between render targets. |
+| `gpu.xenos.no_discard_stencil_in_transfer_pipelines` | `bool` | `false` |  | Skip the per bit stencil discard in the pipelines that transfer render target contents. |
+| `gpu.xenos.value_convert_7e3_8888_reuse` | `bool` | `true` |  | Decode an EDRAM tile written as 7e3 float and then blended as 8_8_8_8, instead of reinterpreting its bits. |
+| `gpu.xenos.aliased_depth_read_only` | `bool` | `true` |  | Keep the depth buffer bound read only for host render targets when color writes alias only its unused stencil bits. |
+| `gpu.xenos.depth_bias_shader_offset` | `bool` | `false` |  | Apply the polygon offset of decal draws in the shader for host render targets. |
+| `gpu.xenos.window_offset_in_edram` | `bool` | `true` |  | Apply the window offset to the EDRAM bases, so every predicated tile renders where the depth prepass did. |
+| `gpu.xenos.debug_msaa_2x_as_4x` | `bool` | `false` |  | Emulate 2x MSAA with 2 samples of 4x MSAA instead of native 2x MSAA. |
+| `gpu.xenos.draw_resolution_scaled_texture_offsets` | `bool` | `true` |  | Scale the texel offsets of fetches from render to texture results with the draw resolution scale. |
+| `gpu.xenos.draw_resolution_scale_threshold` | `u32` | `0` |  | Render targets with a pitch of this many pixels or fewer are not resolution scaled. 0 scales all of them. |
+| `gpu.xenos.use_fuzzy_alpha_epsilon` | `bool` | `false` |  | Compare alpha with a tolerance in the alpha test, which avoids flicker on Nvidia GPUs. |
+| `gpu.xenos.force_convert_triangle_strips_to_lists` | `bool` | `false` |  | Convert triangle strips to triangle lists on the CPU. |
+| `gpu.xenos.ignore_32bit_vertex_index_support` | `bool` | `false` |  | Mask and swap 32 bit indices on the CPU as on a GPU without full 32 bit index support. For testing. |
+| `gpu.xenos.shared_memory_zero_copy` | `bool` | `false` | requires restart | Import guest memory as the GPU shared memory buffer with `VK_EXT_external_memory_host`, so the GPU reads it in place instead of uploading the pages that change. The default is `true` on ARM64, whose memory the CPU and GPU share. Falls back to uploads where the import fails. |
+| `gpu.xenos.enable_host_buffer` | `bool` | `true` | requires restart | Import guest memory as a second GPU buffer for draws with memory export and for resolve readback, so their results reach the CPU without a staging copy. |
+| `gpu.xenos.memexport_enable` | `bool` | `true` |  | Make the results of shader memory export visible to the CPU. |
+| `gpu.xenos.memexport_await_pixel_exports` | `bool` | `true` |  | Wait for the memory export of pixel shaders to reach guest memory at fences, interrupts and coherency requests that cover its range. |
+| `gpu.xenos.memexport_await_vertex_exports` | `bool` | `false` |  | Wait for the memory export of vertex shaders to reach guest memory at fences, interrupts and coherency requests that cover its range. |
+| `gpu.xenos.occlusion_query` | `string` | `"strict"` |  | How the Vulkan driver answers `EVENT_WRITE_ZPD` occlusion queries, which games use for lens flares, culling and exposure. `fake` writes a fake count without asking the GPU. `fast` asks the GPU, writes a cached result at once and updates it when the GPU finishes, guessing visible. `fast-alt` is `fast` that keeps cached zero results of reports still in flight. `strict` waits for the real count. Titles that use QueryBatch fall back to `fake`. |
+| `gpu.xenos.occlusion_query_fake_lower_threshold` | `i32` | `80` |  | The lowest sample count that a fake occlusion query writes. -1 writes nothing, which hangs some games, and 0 keeps the fake result fully occluded. -1 to 1000000. |
+| `gpu.xenos.occlusion_query_fake_upper_threshold` | `i32` | `100` |  | The highest sample count that a fake occlusion query writes. Keep it above the lower threshold. 0 to 1000000. |
+| `gpu.xenos.occlusion_query_full_counters` | `bool` | `false` |  | Emulate the ZFail, StencilFail and total sample counters of occlusion queries in shaders. |
+| `gpu.xenos.occlusion_query_viz` | `bool` | `false` |  | Run the `VIZ_QUERY` visibility tests of draws on the GPU. |
+| `gpu.xenos.async_shader_vs_interpreter` | `bool` | `true` |  | While a vertex shader compiles, draw with a stand in that interprets its ucode, so the geometry shows. |
+| `gpu.xenos.async_shader_vs_interpreter_debug_color` | `bool` | `false` |  | Draw the interpreted stand ins in flat grey. |
+| `gpu.xenos.async_shader_skip_draws` | `bool` | `true` |  | Skip draws whose shaders are still compiling and have no interpreted stand in. |
+| `gpu.xenos.async_shader_inline_hashes` | `string` | `""` |  | Comma separated hexadecimal ucode hashes of shaders whose draws wait for their pipeline instead of drawing a stand in. |
+| `gpu.xenos.spirv_version_override` | `string` | `"1.0"` |  | The SPIR-V version of translated shaders. `1.0`, `1.3`, `1.4`, `1.5` or `1.6`, or empty to use 1.5 where the driver accepts it and 1.0 elsewhere. |
+| `gpu.xenos.spirv_disable_rounding_mode_rte` | `bool` | `false` |  | Leave the RoundingModeRTE capability out of translated shaders. |
+| `gpu.xenos.spirv_disable_signed_zero_inf_nan_preserve` | `bool` | `false` |  | Leave the SignedZeroInfNanPreserve capability out of translated shaders. |
+| `gpu.xenos.spirv_pixel_interlock_only` | `bool` | `false` |  | Use pixel interlock for the `fsi` render target path even where sample interlock is available. |
+| `gpu.xenos.spirv_fine_derivatives` | `bool` | `false` |  | Use fine instead of coarse derivatives for texture gradients. |
+| `gpu.xenos.spirv_no_contraction_all` | `bool` | `false` |  | Forbid the fusion of every multiply and add in translated shaders. |
+| `gpu.xenos.spirv_moltenvk_allow_contraction` | `bool` | `true` |  | Leave out NoContraction decorations on MoltenVK, whose Metal helpers for them turn off optimization. |
+| `gpu.xenos.shader_bisect_ps_hash` | `string` | `""` |  | Hexadecimal ucode hash of a pixel shader to bisect, a debugging aid that shows one register of it in color 0. Empty bisects nothing. |
+| `gpu.xenos.shader_bisect_instruction` | `i32` | `-1` |  | The instruction of the bisected shader after which the register is captured. -1 captures nothing. |
+| `gpu.xenos.shader_bisect_register` | `i32` | `-1` |  | The register of the bisected shader to write to color 0. -1 writes nothing. |
+| `gpu.xenos.shader_bisect_probe` | `i32` | `0` |  | What the bisected shader writes to color 0 for the register. |
+| `gpu.xenos.shader_bisect_cut` | `bool` | `false` |  | End the bisected shader after the captured instruction. |
+| `gpu.xenos.debug_markers` | `bool` | `false` |  | Label GPU command streams with the draws, resolves and transfers they come from, for tools such as RenderDoc. On by itself when RenderDoc is attached. Needs `VK_EXT_debug_utils`. |
+| `gpu.xenos.shader_profiling` | `bool` | `false` |  | Log the time shader translation and pipeline creation take. |
+| `gpu.xenos.log_guest_driven_gpu_register_written_values` | `bool` | `false` |  | Log each GPU register write of the game. |
+| `gpu.xenos.log_draws` | `bool` | `false` |  | Log each draw. |
+| `gpu.xenos.log_resolves` | `bool` | `false` |  | Log each resolve. |
+| `gpu.xenos.log_transfers` | `bool` | `false` |  | Log each change of EDRAM ownership between render targets. |
+| `gpu.xenos.log_samplers` | `bool` | `false` |  | Log the host sampler made from each texture fetch constant. |
+| `gpu.xenos.log_texture_loads` | `bool` | `false` |  | Log each texture load. |
+| `gpu.xenos.occlusion_query_log` | `bool` | `false` |  | Log the lifetime and statistics of occlusion queries. |
 
 ### gpu.vulkan
 
@@ -249,6 +300,8 @@ These settings exist while the Vulkan driver is initialized. Declared by `Vulkan
 | `gpu.vulkan.prefer_fragment_stores_and_atomics` | `bool` | `true` | init only | When selecting a device automatically, prefer devices that support fragmentStoresAndAtomics. |
 | `gpu.vulkan.prefer_vertex_pipeline_stores_and_atomics` | `bool` | `true` | init only | When selecting a device automatically, prefer devices that support vertexPipelineStoresAndAtomics. |
 | `gpu.vulkan.prefer_fill_mode_non_solid` | `bool` | `true` | init only | When selecting a device automatically, prefer devices that support fillModeNonSolid. |
+| `gpu.vulkan.tiled_shared_memory` | `bool` | `true` | requires restart | Back the resolution scaled resolve buffers with sparse binding, so their large address space takes memory only where used. Turn it off for graphics debuggers without sparse binding. |
+| `gpu.vulkan.depth_bias_force_unorm` | `bool` | `true` |  | Apply depth bias in constant units on float depth buffers where `VK_EXT_depth_bias_control` allows it, so the bias keeps its size at every depth. |
 
 ### gpu.d3d12
 
