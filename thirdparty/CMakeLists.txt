@@ -206,6 +206,22 @@ if (APPLE)
 endif ()
 
 #=============================================================================
+# Metal driver dependencies (macOS, REXGLUE_GPU_METAL only)
+#=============================================================================
+# Guest shaders reach Metal as SPIR-V from the SPIR-V translator, which spirv2air compiles to a
+# metallib, as it does the render target cache's own shaders.
+if (REXGLUE_GPU_METAL)
+  set(SPIRV2AIR_SPIRV_HEADERS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/SPIRV-Headers/include")
+  include(spirv2air/cmake/spirv2air.cmake)
+  foreach (_spirv2air_target mtlb airbc spirv2air)
+    target_compile_options(${_spirv2air_target} PRIVATE -w)
+    set_target_properties(
+      ${_spirv2air_target} PROPERTIES POSITION_INDEPENDENT_CODE ON FOLDER "thirdparty"
+    )
+  endforeach ()
+endif ()
+
+#=============================================================================
 # SDL3 - Cross-platform media layer
 #=============================================================================
 set(SDL_INSTALL ON)
