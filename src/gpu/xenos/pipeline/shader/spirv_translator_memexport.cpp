@@ -9,18 +9,19 @@
  * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
  */
 
+#include "gpu/xenos/pipeline/shader/spirv_translator.h"
+
+#include <SPIRV/GLSL.std.450.h>
+#include <rex/assert.h>
+#include <rex/math.h>
+#include "gpu/xenos/pipeline/shader/spirv_compatibility.h"
+#include <rex/xenos/ucode.h>
 #include <array>
 #include <cstdint>
 #include <functional>
 #include <memory>
 #include <optional>
 #include <utility>
-
-#include <SPIRV/GLSL.std.450.h>
-
-#include <rex/assert.h>
-#include <rex/xenos/ucode.h>
-#include "gpu/xenos/pipeline/shader/spirv_translator.h"
 #include <rex/bit.h>
 
 namespace rex::gpu {
@@ -30,18 +31,79 @@ void SPIRVShaderTranslator::ExportToMemory(u8 export_em) {
     return;
   }
 
-  REX_ASSERT((export_em & ~GetCurrentShader().GetMemExportEMWritten()) == 0);
+  REX_ASSERT(!(export_em & ~GetCurrentShader().GetMemExportEMWritten()));
 
   if (!IsMemExportSupported()) {
     return;
   }
 
+  // Check if memory export is allowed in this guest shader invocation.
   std::optional<SPIRVBuilder::IfBuilder> if_memexport_allowed;
-  if (main_memexport_allowed_ != spv::NoResult) {
-    if_memexport_allowed.emplace(main_memexport_allowed_, spv::SelectionControlDontFlattenMask,
+  spv::Id memexport_allowed = main_memexport_allowed_;
+
+  // For pixel shaders with resolution scaling, only allow memory export from
+  // the center host pixel to avoid duplicate exports.
+  if (IsPixelShader() &&
+      (GetCurrentDrawResolutionScaleX() > 1 || GetCurrentDrawResolutionScaleY() > 1)) {
+    REX_ASSERT(input_fragment_coordinates_ != spv::NoResult);
+
+    // Check if we're at the center pixel (scale/2 for both X and Y).
+    spv::Id is_center_pixel = builder_->makeBoolConstant(true);
+
+    // Check X coordinate.
+    if (GetCurrentDrawResolutionScaleX() > 1) {
+      id_vector_temp_.clear();
+      id_vector_temp_.push_back(const_int_0_);
+      spv::Id pixel_x = builder_->createUnaryOp(
+          spv::OpConvertFToU, type_uint,
+          builder_->createLoad(
+              builder_->createAccessChain(spv::StorageClassInput, input_fragment_coordinates_,
+                                          id_vector_temp_),
+              spv::NoPrecision));
+      spv::Id pixel_x_remainder =
+          builder_->createBinOp(spv::OpUMod, type_uint, pixel_x,
+                                builder_->makeUintConstant(GetCurrentDrawResolutionScaleX()));
+      is_center_pixel = builder_->createBinOp(
+          spv::OpLogicalAnd, type_bool, is_center_pixel,
+          builder_->createBinOp(spv::OpIEqual, type_bool, pixel_x_remainder,
+                                builder_->makeUintConstant(GetCurrentDrawResolutionScaleX() >> 1)));
+    }
+
+    // Check Y coordinate.
+    if (GetCurrentDrawResolutionScaleY() > 1) {
+      id_vector_temp_.clear();
+      id_vector_temp_.push_back(builder_->makeIntConstant(1));
+      spv::Id pixel_y = builder_->createUnaryOp(
+          spv::OpConvertFToU, type_uint,
+          builder_->createLoad(
+              builder_->createAccessChain(spv::StorageClassInput, input_fragment_coordinates_,
+                                          id_vector_temp_),
+              spv::NoPrecision));
+      spv::Id pixel_y_remainder =
+          builder_->createBinOp(spv::OpUMod, type_uint, pixel_y,
+                                builder_->makeUintConstant(GetCurrentDrawResolutionScaleY()));
+      is_center_pixel = builder_->createBinOp(
+          spv::OpLogicalAnd, type_bool, is_center_pixel,
+          builder_->createBinOp(spv::OpIEqual, type_bool, pixel_y_remainder,
+                                builder_->makeUintConstant(GetCurrentDrawResolutionScaleY() >> 1)));
+    }
+
+    // Combine with existing memexport_allowed condition.
+    memexport_allowed = memexport_allowed != spv::NoResult
+                            ? builder_->createBinOp(spv::OpLogicalAnd, type_bool, memexport_allowed,
+                                                    is_center_pixel)
+                            : is_center_pixel;
+  }
+
+  if (memexport_allowed != spv::NoResult) {
+    if_memexport_allowed.emplace(memexport_allowed, spv::SelectionControlDontFlattenMask,
                                  *builder_);
   }
 
+  // If the pixel was killed (but the actual killing on the SPIR-V side has not
+  // been performed yet because the device doesn't support demotion to helper
+  // invocation that doesn't interfere with control flow), the current
+  // invocation is not considered active anymore.
   std::optional<SPIRVBuilder::IfBuilder> if_pixel_not_killed;
   if (var_main_kill_pixel_ != spv::NoResult) {
     if_pixel_not_killed.emplace(
@@ -50,20 +112,25 @@ void SPIRVShaderTranslator::ExportToMemory(u8 export_em) {
         spv::SelectionControlDontFlattenMask, *builder_);
   }
 
+  // Check if the address with the correct sign and exponent was written, and
+  // that the index doesn't overflow the mantissa bits. Z takes all 12 bits of
+  // const_0x4b0 rather than the top 9, so the constants the shader accepts
+  // match the ones draw_state::AddMemExportRanges derives ranges from.
+  // all((eA_vector >> uvec4(30, 23, 20, 23)) == uvec4(0x1, 0x96, 0x4B0, 0x96))
   spv::Id ea_vector =
       builder_->createUnaryOp(spv::OpBitcast, type_uint4,
                               builder_->createLoad(var_main_memexport_address_, spv::NoPrecision));
   id_vector_temp_.clear();
   id_vector_temp_.push_back(builder_->makeUintConstant(30));
   id_vector_temp_.push_back(builder_->makeUintConstant(23));
-  id_vector_temp_.push_back(id_vector_temp_.back());
-  id_vector_temp_.push_back(id_vector_temp_.back());
+  id_vector_temp_.push_back(builder_->makeUintConstant(20));
+  id_vector_temp_.push_back(builder_->makeUintConstant(23));
   spv::Id address_validation_shift = builder_->makeCompositeConstant(type_uint4, id_vector_temp_);
   id_vector_temp_.clear();
   id_vector_temp_.push_back(builder_->makeUintConstant(0x1));
   id_vector_temp_.push_back(builder_->makeUintConstant(0x96));
-  id_vector_temp_.push_back(id_vector_temp_.back());
-  id_vector_temp_.push_back(id_vector_temp_.back());
+  id_vector_temp_.push_back(builder_->makeUintConstant(0x4B0));
+  id_vector_temp_.push_back(builder_->makeUintConstant(0x96));
   spv::Id address_validation_value = builder_->makeCompositeConstant(type_uint4, id_vector_temp_);
   SPIRVBuilder::IfBuilder if_address_valid(
       builder_->createUnaryOp(
@@ -76,34 +143,35 @@ void SPIRVShaderTranslator::ExportToMemory(u8 export_em) {
 
   using EMIdArray = std::array<spv::Id, xenos::ucode::kMaxMemExportElementCount>;
 
-  auto for_each_em = [&]<std::invocable<u32> F>(F&& fn) {
+  auto for_each_em = [&](std::function<void(u32 em_index)> fn) {
     u8 em_remaining = export_em;
     u32 em_index;
     while (rex::bit_scan_forward(em_remaining, &em_index)) {
-      em_remaining &= ~(static_cast<u8>(1) << em_index);
+      em_remaining &= ~(u8(1) << em_index);
       fn(em_index);
     }
   };
 
+  // Load the original eM.
   EMIdArray em_original;
   for_each_em([&](u32 em_index) {
     em_original[em_index] =
         builder_->createLoad(var_main_memexport_data_[em_index], spv::NoPrecision);
   });
 
+  // Swap red and blue if needed.
   spv::Id format_word = builder_->createCompositeExtract(ea_vector, type_uint, 2);
-  spv::Id swap_red_blue = builder_->createBinOp(
-      spv::OpINotEqual, type_bool,
-      builder_->createBinOp(spv::OpBitwiseAnd, type_uint, format_word,
-                            builder_->makeUintConstant(static_cast<u32>(1) << 19)),
-      const_uint_0_);
+  spv::Id swap_red_blue =
+      builder_->createBinOp(spv::OpINotEqual, type_bool,
+                            builder_->createBinOp(spv::OpBitwiseAnd, type_uint, format_word,
+                                                  builder_->makeUintConstant(u32(1) << 19)),
+                            const_uint_0_);
   EMIdArray em_swapped;
   uint_vector_temp_.clear();
   uint_vector_temp_.push_back(2);
   uint_vector_temp_.push_back(1);
   uint_vector_temp_.push_back(0);
   uint_vector_temp_.push_back(3);
-  // Before SPIR-V 1.4, OpSelect between vectors needs a vector condition.
   spv::Id swap_red_blue_bool4 = builder_->smearScalar(spv::NoPrecision, swap_red_blue, type_bool4);
   for_each_em([&](u32 em_index) {
     em_swapped[em_index] = builder_->createTriOp(
@@ -113,21 +181,24 @@ void SPIRVShaderTranslator::ExportToMemory(u8 export_em) {
         em_original[em_index]);
   });
 
-  spv::Id is_signed = builder_->createBinOp(
-      spv::OpINotEqual, type_bool,
-      builder_->createBinOp(spv::OpBitwiseAnd, type_uint, format_word,
-                            builder_->makeUintConstant(static_cast<u32>(1) << 16)),
-      const_uint_0_);
-  spv::Id is_norm = builder_->createBinOp(
-      spv::OpIEqual, type_bool,
-      builder_->createBinOp(spv::OpBitwiseAnd, type_uint, format_word,
-                            builder_->makeUintConstant(static_cast<u32>(1) << 17)),
-      const_uint_0_);
+  // Extract the numeric format.
+  spv::Id is_signed =
+      builder_->createBinOp(spv::OpINotEqual, type_bool,
+                            builder_->createBinOp(spv::OpBitwiseAnd, type_uint, format_word,
+                                                  builder_->makeUintConstant(u32(1) << 16)),
+                            const_uint_0_);
+  spv::Id is_norm =
+      builder_->createBinOp(spv::OpIEqual, type_bool,
+                            builder_->createBinOp(spv::OpBitwiseAnd, type_uint, format_word,
+                                                  builder_->makeUintConstant(u32(1) << 17)),
+                            const_uint_0_);
 
-  auto flush_nan = [&](const EMIdArray& em) -> EMIdArray {
+  // Perform format packing.
+
+  auto flush_nan = [&](const EMIdArray& eM) -> EMIdArray {
     EMIdArray em_flushed;
     for_each_em([&](u32 em_index) {
-      spv::Id element_unflushed = em[em_index];
+      spv::Id element_unflushed = eM[em_index];
       unsigned int component_count = builder_->getNumComponents(element_unflushed);
       em_flushed[em_index] = builder_->createTriOp(
           spv::OpSelect, type_float_vectors[component_count - 1],
@@ -138,7 +209,7 @@ void SPIRVShaderTranslator::ExportToMemory(u8 export_em) {
     return em_flushed;
   };
 
-  auto make_float_constant_vectors = [&](f32 value) -> std::array<spv::Id, 4> {
+  auto make_float_constant_vectors = [&](float value) -> std::array<spv::Id, 4> {
     std::array<spv::Id, 4> const_vectors;
     const_vectors[0] = builder_->makeFloatConstant(value);
     id_vector_temp_.clear();
@@ -155,6 +226,10 @@ void SPIRVShaderTranslator::ExportToMemory(u8 export_em) {
   std::array<spv::Id, 4> const_float_vectors_minus_0_5 = make_float_constant_vectors(-0.5f);
   std::array<spv::Id, 4> const_float_vectors_0_5 = make_float_constant_vectors(0.5f);
 
+  // The widths must be without holes (R, RG, RGB, RGBA), and expecting the
+  // widths to add up to the size of the stored texel (8, 16 or 32 bits), as the
+  // unused upper bits will contain junk from the sign extension of X if the
+  // number is signed.
   auto pack_8_16_32 = [&](std::array<u32, 4> widths) -> EMIdArray {
     unsigned int component_count;
     std::array<u32, 4> offsets{};
@@ -162,13 +237,15 @@ void SPIRVShaderTranslator::ExportToMemory(u8 export_em) {
       if (!widths[component_count]) {
         break;
       }
+      // Only formats for which max + 0.5 can be represented exactly.
       assert(widths[component_count] <= 23);
       if (component_count) {
         offsets[component_count] = offsets[component_count - 1] + widths[component_count - 1];
       }
     }
-    REX_ASSERT(component_count != 0);
+    REX_ASSERT(component_count);
 
+    // Extract the needed components.
     EMIdArray em_unflushed = em_swapped;
     if (component_count < 4) {
       if (component_count == 1) {
@@ -190,19 +267,23 @@ void SPIRVShaderTranslator::ExportToMemory(u8 export_em) {
       }
     }
 
+    // Flush NaNs.
     EMIdArray em_flushed = flush_nan(em_unflushed);
 
+    // Convert to integers.
     SPIRVBuilder::IfBuilder if_signed(is_signed, spv::SelectionControlDontFlattenMask, *builder_);
     EMIdArray em_signed;
     {
+      // Signed.
       SPIRVBuilder::IfBuilder if_norm(is_norm, spv::SelectionControlDontFlattenMask, *builder_);
       EMIdArray em_norm;
       {
+        // Signed normalized.
         id_vector_temp_.clear();
         for (unsigned int component_index = 0; component_index < component_count;
              ++component_index) {
-          id_vector_temp_.push_back(builder_->makeFloatConstant(
-              static_cast<f32>((static_cast<u32>(1) << (widths[component_index] - 1)) - 1)));
+          id_vector_temp_.push_back(
+              builder_->makeFloatConstant(float((u32(1) << (widths[component_index] - 1)) - 1)));
         }
         spv::Id const_max_value =
             component_count > 1 ? builder_->makeCompositeConstant(
@@ -219,9 +300,12 @@ void SPIRVShaderTranslator::ExportToMemory(u8 export_em) {
         });
       }
       if_norm.MakeEndIf();
+      // All phi instructions must be in the beginning of the block.
       for_each_em([&](u32 em_index) {
         em_signed[em_index] = if_norm.CreateMergePhi(em_norm[em_index], em_flushed[em_index]);
       });
+      // Convert to signed integer, adding plus/minus 0.5 before truncating
+      // according to the Direct3D format conversion rules.
       for_each_em([&](u32 em_index) {
         em_signed[em_index] = builder_->createUnaryOp(
             spv::OpBitcast, type_uint_vectors[component_count - 1],
@@ -244,11 +328,12 @@ void SPIRVShaderTranslator::ExportToMemory(u8 export_em) {
       SPIRVBuilder::IfBuilder if_norm(is_norm, spv::SelectionControlDontFlattenMask, *builder_);
       EMIdArray em_norm;
       {
+        // Unsigned normalized.
         id_vector_temp_.clear();
         for (unsigned int component_index = 0; component_index < component_count;
              ++component_index) {
-          id_vector_temp_.push_back(builder_->makeFloatConstant(
-              static_cast<f32>((static_cast<u32>(1) << widths[component_index]) - 1)));
+          id_vector_temp_.push_back(
+              builder_->makeFloatConstant(float((u32(1) << widths[component_index]) - 1)));
         }
         spv::Id const_max_value =
             component_count > 1 ? builder_->makeCompositeConstant(
@@ -265,9 +350,12 @@ void SPIRVShaderTranslator::ExportToMemory(u8 export_em) {
         });
       }
       if_norm.MakeEndIf();
+      // All phi instructions must be in the beginning of the block.
       for_each_em([&](u32 em_index) {
         em_unsigned[em_index] = if_norm.CreateMergePhi(em_norm[em_index], em_flushed[em_index]);
       });
+      // Convert to unsigned integer, adding 0.5 before truncating according to
+      // the Direct3D format conversion rules.
       for_each_em([&](u32 em_index) {
         em_unsigned[em_index] = builder_->createUnaryOp(
             spv::OpConvertFToU, type_uint_vectors[component_count - 1],
@@ -282,6 +370,7 @@ void SPIRVShaderTranslator::ExportToMemory(u8 export_em) {
       em_unpacked[em_index] = if_signed.CreateMergePhi(em_signed[em_index], em_unsigned[em_index]);
     });
 
+    // Pack into a 32-bit value, and pad to a 4-component vector for the phi.
     EMIdArray em_packed;
     for_each_em([&](u32 em_index) {
       spv::Id element_unpacked = em_unpacked[em_index];
@@ -315,6 +404,8 @@ void SPIRVShaderTranslator::ExportToMemory(u8 export_em) {
     spv::Id phi_parent;
   };
   std::vector<FormatCase> format_cases;
+  // Must be called at the end of the switch case segment for the correct phi
+  // parent.
   auto add_format_case = [&](const EMIdArray& em_packed, u32 element_bytes_log2) {
     FormatCase& format_case = format_cases.emplace_back();
     format_case.em_packed = em_packed;
@@ -322,66 +413,82 @@ void SPIRVShaderTranslator::ExportToMemory(u8 export_em) {
     format_case.phi_parent = builder_->getBuildPoint()->getId();
   };
 
+  // k_8, k_8_A, k_8_B
   format_switch.MakeBeginCase(static_cast<unsigned int>(xenos::ColorFormat::k_8));
   format_switch.AddCurrentCaseLiteral(static_cast<unsigned int>(xenos::ColorFormat::k_8_A));
   format_switch.AddCurrentCaseLiteral(static_cast<unsigned int>(xenos::ColorFormat::k_8_B));
   add_format_case(pack_8_16_32({8}), 0);
 
+  // k_1_5_5_5
   format_switch.MakeBeginCase(static_cast<unsigned int>(xenos::ColorFormat::k_1_5_5_5));
   add_format_case(pack_8_16_32({5, 5, 5, 1}), 1);
 
+  // k_5_6_5
   format_switch.MakeBeginCase(static_cast<unsigned int>(xenos::ColorFormat::k_5_6_5));
   add_format_case(pack_8_16_32({5, 6, 5}), 1);
 
+  // k_6_5_5
   format_switch.MakeBeginCase(static_cast<unsigned int>(xenos::ColorFormat::k_6_5_5));
   add_format_case(pack_8_16_32({5, 5, 6}), 1);
 
+  // k_8_8_8_8, k_8_8_8_8_A, k_8_8_8_8_AS_16_16_16_16
   format_switch.MakeBeginCase(static_cast<unsigned int>(xenos::ColorFormat::k_8_8_8_8));
   format_switch.AddCurrentCaseLiteral(static_cast<unsigned int>(xenos::ColorFormat::k_8_8_8_8_A));
   format_switch.AddCurrentCaseLiteral(
       static_cast<unsigned int>(xenos::ColorFormat::k_8_8_8_8_AS_16_16_16_16));
   add_format_case(pack_8_16_32({8, 8, 8, 8}), 2);
 
+  // k_2_10_10_10, k_2_10_10_10_AS_16_16_16_16
   format_switch.MakeBeginCase(static_cast<unsigned int>(xenos::ColorFormat::k_2_10_10_10));
   format_switch.AddCurrentCaseLiteral(
       static_cast<unsigned int>(xenos::ColorFormat::k_2_10_10_10_AS_16_16_16_16));
   add_format_case(pack_8_16_32({10, 10, 10, 2}), 2);
 
+  // k_8_8
   format_switch.MakeBeginCase(static_cast<unsigned int>(xenos::ColorFormat::k_8_8));
   add_format_case(pack_8_16_32({8, 8}), 1);
 
+  // k_4_4_4_4
   format_switch.MakeBeginCase(static_cast<unsigned int>(xenos::ColorFormat::k_4_4_4_4));
   add_format_case(pack_8_16_32({4, 4, 4, 4}), 1);
 
+  // k_10_11_11, k_10_11_11_AS_16_16_16_16
   format_switch.MakeBeginCase(static_cast<unsigned int>(xenos::ColorFormat::k_10_11_11));
   format_switch.AddCurrentCaseLiteral(
       static_cast<unsigned int>(xenos::ColorFormat::k_10_11_11_AS_16_16_16_16));
   add_format_case(pack_8_16_32({11, 11, 10}), 2);
 
+  // k_11_11_10, k_11_11_10_AS_16_16_16_16
   format_switch.MakeBeginCase(static_cast<unsigned int>(xenos::ColorFormat::k_11_11_10));
   format_switch.AddCurrentCaseLiteral(
       static_cast<unsigned int>(xenos::ColorFormat::k_11_11_10_AS_16_16_16_16));
   add_format_case(pack_8_16_32({10, 11, 11}), 2);
 
+  // k_16
   format_switch.MakeBeginCase(static_cast<unsigned int>(xenos::ColorFormat::k_16));
   add_format_case(pack_8_16_32({16}), 1);
 
+  // k_16_16
   format_switch.MakeBeginCase(static_cast<unsigned int>(xenos::ColorFormat::k_16_16));
   add_format_case(pack_8_16_32({16, 16}), 2);
 
+  // k_16_16_16_16
   format_switch.MakeBeginCase(static_cast<unsigned int>(xenos::ColorFormat::k_16_16_16_16));
   {
+    // Flush NaNs.
     EMIdArray fixed16_flushed = flush_nan(em_swapped);
 
+    // Convert to integers.
     SPIRVBuilder::IfBuilder if_signed(is_signed, spv::SelectionControlDontFlattenMask, *builder_);
     EMIdArray fixed16_signed;
     {
+      // Signed.
       SPIRVBuilder::IfBuilder if_norm(is_norm, spv::SelectionControlDontFlattenMask, *builder_);
       EMIdArray fixed16_norm;
       {
+        // Signed normalized.
         id_vector_temp_.clear();
-        id_vector_temp_.resize(4, builder_->makeFloatConstant(
-                                      static_cast<f32>((static_cast<u32>(1) << (16 - 1)) - 1)));
+        id_vector_temp_.resize(4, builder_->makeFloatConstant(float((u32(1) << (16 - 1)) - 1)));
         spv::Id const_snorm16_max_value =
             builder_->makeCompositeConstant(type_float4, id_vector_temp_);
         for_each_em([&](u32 em_index) {
@@ -394,10 +501,13 @@ void SPIRVShaderTranslator::ExportToMemory(u8 export_em) {
         });
       }
       if_norm.MakeEndIf();
+      // All phi instructions must be in the beginning of the block.
       for_each_em([&](u32 em_index) {
         fixed16_signed[em_index] =
             if_norm.CreateMergePhi(fixed16_norm[em_index], fixed16_flushed[em_index]);
       });
+      // Convert to signed integer, adding plus/minus 0.5 before truncating
+      // according to the Direct3D format conversion rules.
       for_each_em([&](u32 em_index) {
         fixed16_signed[em_index] = builder_->createUnaryOp(
             spv::OpBitcast, type_uint4,
@@ -415,12 +525,13 @@ void SPIRVShaderTranslator::ExportToMemory(u8 export_em) {
     if_signed.MakeBeginElse();
     EMIdArray fixed16_unsigned;
     {
+      // Unsigned.
       SPIRVBuilder::IfBuilder if_norm(is_norm, spv::SelectionControlDontFlattenMask, *builder_);
       EMIdArray fixed16_norm;
       {
+        // Unsigned normalized.
         id_vector_temp_.clear();
-        id_vector_temp_.resize(
-            4, builder_->makeFloatConstant(static_cast<f32>((static_cast<u32>(1) << 16) - 1)));
+        id_vector_temp_.resize(4, builder_->makeFloatConstant(float((u32(1) << 16) - 1)));
         spv::Id const_unorm16_max_value =
             builder_->makeCompositeConstant(type_float4, id_vector_temp_);
         for_each_em([&](u32 em_index) {
@@ -433,10 +544,13 @@ void SPIRVShaderTranslator::ExportToMemory(u8 export_em) {
         });
       }
       if_norm.MakeEndIf();
+      // All phi instructions must be in the beginning of the block.
       for_each_em([&](u32 em_index) {
         fixed16_unsigned[em_index] =
             if_norm.CreateMergePhi(fixed16_norm[em_index], fixed16_flushed[em_index]);
       });
+      // Convert to unsigned integer, adding 0.5 before truncating according to
+      // the Direct3D format conversion rules.
       for_each_em([&](u32 em_index) {
         fixed16_unsigned[em_index] = builder_->createUnaryOp(
             spv::OpConvertFToU, type_uint4,
@@ -451,6 +565,7 @@ void SPIRVShaderTranslator::ExportToMemory(u8 export_em) {
           if_signed.CreateMergePhi(fixed16_signed[em_index], fixed16_unsigned[em_index]);
     });
 
+    // Pack into two 32-bit values, and pad to a 4-component vector for the phi.
     EMIdArray fixed16_packed;
     spv::Id const_uint_16 = builder_->makeUintConstant(16);
     for_each_em([&](u32 em_index) {
@@ -474,6 +589,10 @@ void SPIRVShaderTranslator::ExportToMemory(u8 export_em) {
     add_format_case(fixed16_packed, 3);
   }
 
+  // Xbox 360 float16 uses extended range: exponent 31 is a large finite value,
+  // not Inf/NaN. See PackFloat16x2ExtendedRange.
+
+  // k_16_FLOAT
   format_switch.MakeBeginCase(static_cast<unsigned int>(xenos::ColorFormat::k_16_FLOAT));
   {
     EMIdArray format_packed_16_float;
@@ -482,8 +601,7 @@ void SPIRVShaderTranslator::ExportToMemory(u8 export_em) {
       id_vector_temp_.push_back(
           builder_->createCompositeExtract(em_swapped[em_index], type_float, 0));
       id_vector_temp_.push_back(const_float_0);
-      spv::Id format_packed_16_float_x = builder_->CreateUnaryBuiltinCall(
-          type_uint, ext_inst_glsl_std_450_, GLSLstd450PackHalf2x16,
+      spv::Id format_packed_16_float_x = PackFloat16x2ExtendedRange(
           builder_->createCompositeConstruct(type_float2, id_vector_temp_));
       id_vector_temp_.clear();
       id_vector_temp_.resize(4, const_uint_0_);
@@ -494,6 +612,7 @@ void SPIRVShaderTranslator::ExportToMemory(u8 export_em) {
     add_format_case(format_packed_16_float, 1);
   }
 
+  // k_16_16_FLOAT
   format_switch.MakeBeginCase(static_cast<unsigned int>(xenos::ColorFormat::k_16_16_FLOAT));
   {
     EMIdArray format_packed_16_16_float;
@@ -501,10 +620,9 @@ void SPIRVShaderTranslator::ExportToMemory(u8 export_em) {
       uint_vector_temp_.clear();
       uint_vector_temp_.push_back(0);
       uint_vector_temp_.push_back(1);
-      spv::Id format_packed_16_16_float_xy = builder_->CreateUnaryBuiltinCall(
-          type_uint, ext_inst_glsl_std_450_, GLSLstd450PackHalf2x16,
-          builder_->createRvalueSwizzle(spv::NoPrecision, type_float2, em_swapped[em_index],
-                                        uint_vector_temp_));
+      spv::Id format_packed_16_16_float_xy =
+          PackFloat16x2ExtendedRange(builder_->createRvalueSwizzle(
+              spv::NoPrecision, type_float2, em_swapped[em_index], uint_vector_temp_));
       id_vector_temp_.clear();
       id_vector_temp_.resize(4, const_uint_0_);
       id_vector_temp_.front() = format_packed_16_16_float_xy;
@@ -514,6 +632,7 @@ void SPIRVShaderTranslator::ExportToMemory(u8 export_em) {
     add_format_case(format_packed_16_16_float, 2);
   }
 
+  // k_16_16_16_16_FLOAT
   format_switch.MakeBeginCase(static_cast<unsigned int>(xenos::ColorFormat::k_16_16_16_16_FLOAT));
   {
     EMIdArray format_packed_16_16_16_16_float;
@@ -523,10 +642,9 @@ void SPIRVShaderTranslator::ExportToMemory(u8 export_em) {
         uint_vector_temp_.clear();
         uint_vector_temp_.push_back(2 * component_index);
         uint_vector_temp_.push_back(2 * component_index + 1);
-        format_packed_16_16_16_16_float_xy_zw[component_index] = builder_->CreateUnaryBuiltinCall(
-            type_uint, ext_inst_glsl_std_450_, GLSLstd450PackHalf2x16,
-            builder_->createRvalueSwizzle(spv::NoPrecision, type_float2, em_swapped[em_index],
-                                          uint_vector_temp_));
+        format_packed_16_16_16_16_float_xy_zw[component_index] =
+            PackFloat16x2ExtendedRange(builder_->createRvalueSwizzle(
+                spv::NoPrecision, type_float2, em_swapped[em_index], uint_vector_temp_));
       }
       id_vector_temp_.clear();
       id_vector_temp_.push_back(format_packed_16_16_16_16_float_xy_zw[0]);
@@ -539,6 +657,7 @@ void SPIRVShaderTranslator::ExportToMemory(u8 export_em) {
     add_format_case(format_packed_16_16_16_16_float, 3);
   }
 
+  // k_32_FLOAT
   format_switch.MakeBeginCase(static_cast<unsigned int>(xenos::ColorFormat::k_32_FLOAT));
   {
     EMIdArray format_packed_32_float;
@@ -549,6 +668,7 @@ void SPIRVShaderTranslator::ExportToMemory(u8 export_em) {
     add_format_case(format_packed_32_float, 2);
   }
 
+  // k_32_32_FLOAT
   format_switch.MakeBeginCase(static_cast<unsigned int>(xenos::ColorFormat::k_32_32_FLOAT));
   {
     EMIdArray format_packed_32_32_float;
@@ -559,6 +679,7 @@ void SPIRVShaderTranslator::ExportToMemory(u8 export_em) {
     add_format_case(format_packed_32_32_float, 3);
   }
 
+  // k_32_32_32_32_FLOAT
   format_switch.MakeBeginCase(static_cast<unsigned int>(xenos::ColorFormat::k_32_32_32_32_FLOAT));
   {
     EMIdArray format_packed_32_32_32_32_float;
@@ -571,10 +692,13 @@ void SPIRVShaderTranslator::ExportToMemory(u8 export_em) {
 
   format_switch.MakeEndSwitch();
 
+  // Select the result and the element size based on the format.
+  // Phi must be the first instructions in a block.
   EMIdArray em_packed;
   for_each_em([&](u32 em_index) {
     auto em_packed_phi =
         std::make_unique<spv::Instruction>(builder_->getUniqueId(), type_uint4, spv::OpPhi);
+    // Default case for an invalid format.
     em_packed_phi->addIdOperand(const_uint4_0_);
     em_packed_phi->addIdOperand(format_switch.GetDefaultPhiParent());
     for (const FormatCase& format_case : format_cases) {
@@ -588,6 +712,8 @@ void SPIRVShaderTranslator::ExportToMemory(u8 export_em) {
   {
     auto element_bytes_log2_phi =
         std::make_unique<spv::Instruction>(builder_->getUniqueId(), type_uint, spv::OpPhi);
+    // Default case for an invalid format (doesn't enter any element size
+    // conditional, skipped).
     element_bytes_log2_phi->addIdOperand(builder_->makeUintConstant(5));
     element_bytes_log2_phi->addIdOperand(format_switch.GetDefaultPhiParent());
     for (const FormatCase& format_case : format_cases) {
@@ -599,16 +725,23 @@ void SPIRVShaderTranslator::ExportToMemory(u8 export_em) {
     builder_->getBuildPoint()->addInstruction(std::move(element_bytes_log2_phi));
   }
 
+  // Endian-swap.
   spv::Id endian = builder_->createTriOp(spv::OpBitFieldUExtract, type_uint, format_word,
                                          const_uint_0_, builder_->makeUintConstant(3));
   for_each_em(
       [&](u32 em_index) { em_packed[em_index] = EndianSwap128Uint4(em_packed[em_index], endian); });
 
+  // Load the index of eM0 in the stream.
   spv::Id em0_index = builder_->createTriOp(
       spv::OpBitFieldUExtract, type_uint, builder_->createCompositeExtract(ea_vector, type_uint, 1),
       const_uint_0_, builder_->makeUintConstant(23));
 
-  spv::Id em_indices_to_store = builder_->createTriOp(
+  // Check how many elements starting from eM0 are within the bounds of the
+  // stream, and from the eM# that were written, exclude the out-of-bounds ones.
+  // The index can't be negative, and the index and the count are limited to 23
+  // bits, so it's safe to use 32-bit signed subtraction and clamping to get the
+  // remaining eM# count.
+  spv::Id eM_indices_to_store = builder_->createTriOp(
       spv::OpBitFieldUExtract, type_uint,
       builder_->createLoad(var_main_memexport_data_written_, spv::NoPrecision), const_uint_0_,
       builder_->createUnaryOp(
@@ -626,25 +759,33 @@ void SPIRVShaderTranslator::ExportToMemory(u8 export_em) {
                   builder_->createUnaryOp(spv::OpBitcast, type_int, em0_index)),
               const_int_0_, builder_->makeIntConstant(xenos::ucode::kMaxMemExportElementCount))));
 
+  // Get the eM0 address in bytes.
+  // Left-shift the stream base address by 2 to both convert it from dwords to
+  // bytes and drop the upper bits.
   spv::Id const_uint_2 = builder_->makeUintConstant(2);
+  // Masked to physical - the guest may use a mirror window.
   spv::Id em0_address_bytes = builder_->createBinOp(
-      spv::OpIAdd, type_uint,
-      builder_->createBinOp(spv::OpShiftLeftLogical, type_uint,
-                            builder_->createCompositeExtract(ea_vector, type_uint, 0),
-                            const_uint_2),
-      builder_->createBinOp(spv::OpShiftLeftLogical, type_uint, em0_index, element_bytes_log2));
+      spv::OpBitwiseAnd, type_uint,
+      builder_->createBinOp(
+          spv::OpIAdd, type_uint,
+          builder_->createBinOp(spv::OpShiftLeftLogical, type_uint,
+                                builder_->createCompositeExtract(ea_vector, type_uint, 0),
+                                const_uint_2),
+          builder_->createBinOp(spv::OpShiftLeftLogical, type_uint, em0_index, element_bytes_log2)),
+      builder_->makeUintConstant(0x1FFFFFFF));
 
-  auto store_needed_em = [&]<std::invocable<u32> F>(F&& fn) {
+  // Store based on the element size.
+  auto store_needed_em = [&](std::function<void(u32 em_index)> fn) {
     for_each_em([&](u32 em_index) {
-      SPIRVBuilder::IfBuilder if_em_needed(
+      SPIRVBuilder::IfBuilder if_eM_needed(
           builder_->createBinOp(
               spv::OpINotEqual, type_bool,
-              builder_->createBinOp(spv::OpBitwiseAnd, type_uint, em_indices_to_store,
+              builder_->createBinOp(spv::OpBitwiseAnd, type_uint, eM_indices_to_store,
                                     builder_->makeUintConstant(1u << em_index)),
               const_uint_0_),
           spv::SelectionControlDontFlattenMask, *builder_, 2, 1);
       fn(em_index);
-      if_em_needed.MakeEndIf();
+      if_eM_needed.MakeEndIf();
     });
   };
   SPIRVBuilder::SwitchBuilder element_size_switch(element_bytes_log2,
@@ -656,6 +797,7 @@ void SPIRVShaderTranslator::ExportToMemory(u8 export_em) {
           em_index != 0 ? builder_->createBinOp(spv::OpIAdd, type_uint, em0_address_bytes,
                                                 builder_->makeUintConstant(em_index))
                         : em0_address_bytes;
+      // replace_shift = 8 * (element_address_bytes & 3)
       spv::Id replace_shift = builder_->CreateQuadOp(spv::OpBitFieldInsert, type_uint,
                                                      const_uint_0_, element_address_bytes,
                                                      builder_->makeUintConstant(3), const_uint_2);
@@ -680,6 +822,7 @@ void SPIRVShaderTranslator::ExportToMemory(u8 export_em) {
           em_index != 0 ? builder_->createBinOp(spv::OpIAdd, type_uint, em0_address_words,
                                                 builder_->makeUintConstant(em_index))
                         : em0_address_words;
+      // replace_shift = 16 * (element_address_words & 1)
       spv::Id replace_shift = builder_->CreateQuadOp(spv::OpBitFieldInsert, type_uint,
                                                      const_uint_0_, element_address_words,
                                                      builder_->makeUintConstant(4), const_uint_1);
@@ -751,6 +894,8 @@ void SPIRVShaderTranslator::ExportToMemory(u8 export_em) {
   }
   element_size_switch.MakeEndSwitch();
 
+  // Close the conditionals for whether memory export is allowed in this
+  // invocation.
   if_address_valid.MakeEndIf();
   if (if_pixel_not_killed.has_value()) {
     if_pixel_not_killed->MakeEndIf();

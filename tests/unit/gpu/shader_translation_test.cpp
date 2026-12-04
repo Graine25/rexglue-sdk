@@ -31,8 +31,8 @@ class CountedShader final : public rex::gpu::Shader {
   };
 
  protected:
-  std::unique_ptr<Translation> CreateTranslationInstance(rex::u64 modification) override {
-    return std::make_unique<CountedTranslation>(*this, modification);
+  Translation* CreateTranslationInstance(rex::u64 modification) override {
+    return new CountedTranslation(*this, modification);
   }
 };
 

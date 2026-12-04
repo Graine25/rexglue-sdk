@@ -9,27 +9,29 @@
  * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
  */
 
-#include <cinttypes>
+#include "gpu/xenos/pipeline/shader/shader.h"
+
 #include <cstring>
-#include <system_error>
-#include <utility>
 
 #include <format>
-
-#include <rex/logging/log_category.h>
-#include <rex/platform/file.h>
-#include <rex/string/text.h>
-#include <rex/xenos/ucode.h>
-#include "gpu/xenos/pipeline/shader/shader.h"
+#include <filesystem>
 #include <rex/math.h>
 #include <rex/memory.h>
+#include <rex/string/text.h>
+#include <rex/xenos/ucode.h>
+#include <cinttypes>
+#include <system_error>
+#include <utility>
+#include <rex/logging/log_category.h>
+#include <rex/platform/file.h>
 
 namespace rex::gpu {
 using namespace xenos::ucode;
 
-Shader::Shader(xenos::ShaderType shader_type, u64 ucode_hash, const u32* ucode_dwords,
+Shader::Shader(xenos::ShaderType shader_type, u64 ucode_data_hash, const u32* ucode_dwords,
                size_t ucode_dword_count, std::endian ucode_source_endian)
-    : shader_type_(shader_type), ucode_data_hash_(ucode_hash) {
+    : shader_type_(shader_type), ucode_data_hash_(ucode_data_hash) {
+  // We keep ucode data in host native format so it's easier to work with.
   ucode_dwords_.resize(ucode_dword_count);
   if (std::endian::native != ucode_source_endian) {
     memory::copy_and_swap(ucode_dwords_.data(), ucode_dwords, ucode_dword_count);
@@ -38,7 +40,19 @@ Shader::Shader(xenos::ShaderType shader_type, u64 ucode_hash, const u32* ucode_d
   }
 }
 
-Shader::~Shader() = default;
+Shader::~Shader() {
+  for (auto it : translations_) {
+    delete it.second;
+  }
+}
+
+std::string Shader::Translation::GetTranslatedBinaryString() const {
+  std::string result;
+  result.resize(translated_binary_.size());
+  std::memcpy(const_cast<char*>(result.data()), translated_binary_.data(),
+              translated_binary_.size());
+  return result;
+}
 
 std::pair<std::filesystem::path, std::filesystem::path> Shader::Translation::DumpTranslation(
     const std::filesystem::path& base_path, const char* path_label) const {
@@ -46,18 +60,12 @@ std::pair<std::filesystem::path, std::filesystem::path> Shader::Translation::Dum
     return std::make_pair(std::filesystem::path(), std::filesystem::path());
   }
 
+  std::filesystem::path path = base_path;
+  // Ensure target path exists.
   std::filesystem::path target_path = base_path;
   if (!target_path.empty()) {
-    std::error_code ec;
-    target_path = std::filesystem::absolute(target_path, ec);
-    if (!ec) {
-      std::filesystem::create_directories(target_path, ec);
-    }
-    if (ec) {
-      REXGPU_WARN("shader dump folder '{}' is not usable, {}", rex::string::PathToUTF8(base_path),
-                  ec.message());
-      return std::make_pair(std::filesystem::path(), std::filesystem::path());
-    }
+    target_path = std::filesystem::absolute(target_path);
+    std::filesystem::create_directories(target_path);
   }
 
   const char* type_extension =
@@ -93,13 +101,14 @@ Shader::Translation* Shader::GetOrCreateTranslation(u64 modification, bool* is_n
     if (is_new) {
       *is_new = false;
     }
-    return it->second.get();
+    return it->second;
   }
-  auto inserted = translations_.emplace(modification, CreateTranslationInstance(modification));
+  Translation* translation = CreateTranslationInstance(modification);
+  translations_.emplace(modification, translation);
   if (is_new) {
     *is_new = true;
   }
-  return inserted.first->second.get();
+  return translation;
 }
 
 void Shader::DestroyTranslation(u64 modification) {
@@ -107,23 +116,17 @@ void Shader::DestroyTranslation(u64 modification) {
   if (it == translations_.end()) {
     return;
   }
+  delete it->second;
   translations_.erase(it);
 }
 
 std::pair<std::filesystem::path, std::filesystem::path> Shader::DumpUcode(
     const std::filesystem::path& base_path) const {
+  // Ensure target path exists.
   std::filesystem::path target_path = base_path;
   if (!target_path.empty()) {
-    std::error_code ec;
-    target_path = std::filesystem::absolute(target_path, ec);
-    if (!ec) {
-      std::filesystem::create_directories(target_path, ec);
-    }
-    if (ec) {
-      REXGPU_WARN("shader dump folder '{}' is not usable, {}", rex::string::PathToUTF8(base_path),
-                  ec.message());
-      return std::make_pair(std::filesystem::path(), std::filesystem::path());
-    }
+    target_path = std::filesystem::absolute(target_path);
+    std::filesystem::create_directories(target_path);
   }
 
   const char* type_extension = GetType() == xenos::ShaderType::kVertex ? "vert" : "frag";
@@ -141,7 +144,7 @@ std::pair<std::filesystem::path, std::filesystem::path> Shader::DumpUcode(
   if (IsUcodeAnalyzed()) {
     disasm_path =
         target_path / std::format("shader_{:016X}.ucode.{}", GetUcodeDataHash(), type_extension);
-    if (auto written = platform::WriteHostFile(disasm_path, GetUcodeDisassembly()); !written) {
+    if (auto written = platform::WriteHostFile(disasm_path, ucode_disassembly()); !written) {
       REXGPU_WARN("write failed: {}", written.error().GetDescription());
     }
   }
@@ -149,8 +152,9 @@ std::pair<std::filesystem::path, std::filesystem::path> Shader::DumpUcode(
   return std::make_pair(std::move(binary_path), std::move(disasm_path));
 }
 
-std::unique_ptr<Shader::Translation> Shader::CreateTranslationInstance(u64 modification) {
-  return std::make_unique<Translation>(*this, modification);
+Shader::Translation* Shader::CreateTranslationInstance(u64 modification) {
+  // Default implementation for simple cases like ucode disassembly.
+  return new Translation(*this, modification);
 }
 
 }  // namespace rex::gpu

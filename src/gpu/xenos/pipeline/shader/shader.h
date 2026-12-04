@@ -12,24 +12,26 @@
 #pragma once
 
 #include <algorithm>
+#include <atomic>
 #include <cstdint>
 #include <filesystem>
-#include <memory>
 #include <set>
 #include <string>
 #include <unordered_map>
 #include <utility>
 #include <vector>
 
-#include <rex/utility.h>
-#include <rex/xenos/ucode.h>
+#include <rex/types.h>
+#include <rex/math.h>
+#include <rex/string/text.h>
 #include <rex/xenos/register.h>
+#include <rex/xenos/ucode.h>
+#include <memory>
+#include <rex/utility.h>
 #include <rex/xenos/fetch.h>
 #include <rex/xenos/format.h>
 #include <rex/xenos/state.h>
 #include <rex/bit.h>
-#include <rex/string/text.h>
-#include <rex/types.h>
 #include "gpu/xenos/xenos_export.h"
 
 namespace rex::gpu {
@@ -41,29 +43,48 @@ namespace rex::gpu {
  */
 inline constexpr u32 kTranscendentalMantissaBits = 21;
 
-// Shared with disassembly, so parsing keeps nops for XNA round trips.
+// The structures here are used for both translation and disassembly.
+//
+// Because disassembly uses them too, to make sure "assemble -> disassemble ->
+// reassemble" round trip is always successful with the XNA assembler (as it is
+// the accuracy benchmark for translation), only generalization - not
+// optimization like nop skipping/replacement - must be done while converting
+// microcode to these structures (in other words, parsed shader code should be
+// enough to accurately reconstruct the microcode for any shader that could be
+// written by a human in assembly).
+//
+// During the "parsed -> host" part of the translation, however, translators are
+// free to make any optimizations (as long as they don't affect the result, of
+// course) they find appropriate.
 
-enum class InstructionStorageTarget : u8 {
+enum class InstructionStorageTarget {
+  // Result is not stored.
   kNone,
-  /** Temporary register, storage_index in [0-63]. */
+  // Result is stored to a temporary register indexed by storage_index [0-63].
   kRegister,
-  /** Vertex shader interpolator export, storage_index in [0-15]. */
+  // Result is stored into a vertex shader interpolator export [0-15].
   kInterpolator,
+  // Result is stored to the position export (gl_Position).
   kPosition,
-  /** Vertex shader misc export, see ucode::ExportRegister::kVSPointSizeEdgeFlagKillVertex. */
+  // Result is stored to the vertex shader misc export register, see
+  // xenos::ucode::ExportRegister::kVSPointSizeEdgeFlagKillVertex for description of
+  // components.
   kPointSizeEdgeFlagKillVertex,
-  /** Memexport destination address, see xenos::MemExportStream. */
+  // Result is stored as memexport destination address
+  // (see xenos::MemExportStream).
   kExportAddress,
+  // Result is stored to memexport destination data.
   kExportData,
-  /** Color target export, storage_index in [0-3]. */
+  // Result is stored to a color target export indexed by storage_index [0-3].
   kColor,
-  /** Only X is stored. */
+  // X of the result is stored to the depth export (gl_FragDepth).
   kDepth,
 };
 
-/**
- * Only for translation, not disassembly, since oPts.x000 assembles but oPts.x00_ cannot be encoded.
- */
+// Must be used only in translation to skip unused components, but not in
+// disassembly (because oPts.x000 will be assembled, but oPts.x00_ has both
+// skipped components and zeros, which cannot be encoded, and therefore it will
+// not).
 constexpr u32 GetInstructionStorageTargetUsedComponentCount(InstructionStorageTarget target) {
   switch (target) {
     case InstructionStorageTarget::kNone:
@@ -77,20 +98,30 @@ constexpr u32 GetInstructionStorageTargetUsedComponentCount(InstructionStorageTa
   }
 }
 
-enum class InstructionStorageAddressingMode : u8 {
+enum class InstructionStorageAddressingMode {
+  // The storage index is not dynamically addressed.
   kAbsolute,
-  /** Addressed by a0, float constants only. */
+  // The storage index is addressed by a0.
+  // Float constants only.
   kAddressRegisterRelative,
-  /** Addressed by aL, float constants and temporary registers only. */
+  // The storage index is addressed by aL.
+  // Float constants and temporary registers only.
   kLoopRelative,
 };
 
-enum class SwizzleSource : u8 {
+// Describes the source value of a particular component.
+enum class SwizzleSource {
+  // Component receives the source X.
   kX,
+  // Component receives the source Y.
   kY,
+  // Component receives the source Z.
   kZ,
+  // Component receives the source W.
   kW,
+  // Component receives constant 0.
   k0,
+  // Component receives constant 1.
   k1,
 };
 
@@ -101,51 +132,59 @@ constexpr SwizzleSource GetSwizzledALUSourceComponent(u32 swizzle, u32 component
   return GetSwizzleFromComponentIndex(
       xenos::ucode::AluInstruction::GetSwizzledComponentIndex(swizzle, component_index));
 }
+inline char GetCharForComponentIndex(u32 i) {
+  constexpr static char kChars[] = {'x', 'y', 'z', 'w'};
+  return kChars[i];
+}
 inline char GetCharForSwizzle(SwizzleSource swizzle_source) {
-  const static char kChars[] = {'x', 'y', 'z', 'w', '0', '1'};
+  constexpr static char kChars[] = {'x', 'y', 'z', 'w', '0', '1'};
   return kChars[static_cast<u32>(swizzle_source)];
 }
 
-struct REX_GPU_XENOS_API InstructionResult {
+struct InstructionResult {
+  // Where the result is going.
   InstructionStorageTarget storage_target = InstructionStorageTarget::kNone;
+  // Index into the storage_target, if it is indexed.
   u32 storage_index = 0;
+  // How the storage index is dynamically addressed, if it is.
   InstructionStorageAddressingMode storage_addressing_mode =
       InstructionStorageAddressingMode::kAbsolute;
-  /** Saturates the result to [0-1]. */
+  // True to clamp the result value to [0-1].
   bool is_clamped = false;
-  /** Taken from the original microcode, so components missing in the target are included. */
+  // Defines whether each output component is written, though this is from the
+  // original microcode, not taking into account whether such components
+  // actually exist in the target.
   u32 original_write_mask = 0b0000;
+  // Defines the source for each output component xyzw.
   SwizzleSource components[4] = {SwizzleSource::kX, SwizzleSource::kY, SwizzleSource::kZ,
                                  SwizzleSource::kW};
-  /** Returns the write mask limited to the components present in the target. */
+  // Returns the write mask containing only components actually present in the
+  // target.
   u32 GetUsedWriteMask() const {
     u32 target_component_count = GetInstructionStorageTargetUsedComponentCount(storage_target);
     return original_write_mask & ((1 << target_component_count) - 1);
   }
+  // True if the components are in their 'standard' swizzle arrangement (xyzw).
   bool IsStandardSwizzle() const {
     return (GetUsedWriteMask() == 0b1111) && components[0] == SwizzleSource::kX &&
            components[1] == SwizzleSource::kY && components[2] == SwizzleSource::kZ &&
            components[3] == SwizzleSource::kW;
   }
-  /** Returns the result components, before swizzling, that are not discarded or constant. */
+  // Returns the components of the result, before swizzling, that won't be
+  // discarded or replaced with a constant.
   u32 GetUsedResultComponents() const {
     u32 used_write_mask = GetUsedWriteMask();
     u32 used_components = 0b0000;
     for (u32 i = 0; i < 4; ++i) {
       if ((used_write_mask & (1 << i)) && components[i] >= SwizzleSource::kX &&
           components[i] <= SwizzleSource::kW) {
-        used_components |=
-            1 << (static_cast<u32>(components[i]) - std::to_underlying(SwizzleSource::kX));
+        used_components |= 1 << (u32(components[i]) - u32(SwizzleSource::kX));
       }
     }
     return used_components;
   }
-  /**
-   * Returns the constant components of the used write mask, with their values in
-   * constant_values_out.
-   *
-   * @param constant_values_out Receives the values of the constant components.
-   */
+  // Returns which components of the used write mask are constant, and what
+  // values they have.
   u32 GetUsedConstantComponents(u32& constant_values_out) const {
     u32 constant_components = 0;
     u32 constant_values = 0;
@@ -168,50 +207,59 @@ struct REX_GPU_XENOS_API InstructionResult {
   }
 };
 
-enum class InstructionStorageSource : u8 {
-  /** Temporary register, storage_index in [0-63]. */
+enum class InstructionStorageSource {
+  // Source is stored in a temporary register indexed by storage_index [0-63].
   kRegister,
-  /** Float constant, storage_index in [0-255]. */
+  // Source is stored in a float constant indexed by storage_index [0-255].
   kConstantFloat,
-  /** Vertex fetch constant, storage_index in [0-95]. */
+  // Source is stored in a vertex fetch constant indexed by storage_index
+  // [0-95].
   kVertexFetchConstant,
-  /** Texture fetch constant, storage_index in [0-31]. */
+  // Source is stored in a texture fetch constant indexed by storage_index
+  // [0-31].
   kTextureFetchConstant,
 };
 
-struct REX_GPU_XENOS_API InstructionOperand {
+struct InstructionOperand {
+  // Where the source comes from.
   InstructionStorageSource storage_source = InstructionStorageSource::kRegister;
+  // Index into the storage_target, if it is indexed.
   u32 storage_index = 0;
+  // How the storage index is dynamically addressed, if it is.
   InstructionStorageAddressingMode storage_addressing_mode =
       InstructionStorageAddressingMode::kAbsolute;
+  // True to negate the operand value.
   bool is_negated = false;
-  /** Applied before any negation. */
+  // True to take the absolute value of the source (before any negation).
   bool is_absolute_value = false;
+  // Number of components taken from the source operand.
   u32 component_count = 4;
+  // Defines the source for each component xyzw (up to the given
+  // component_count).
   SwizzleSource components[4] = {SwizzleSource::kX, SwizzleSource::kY, SwizzleSource::kZ,
                                  SwizzleSource::kW};
-  /**
-   * Returns the swizzle source for the component, replicating the rightmost component when there
-   * are fewer than 4, as the console shader compiler does.
-   */
+  // Returns the swizzle source for the component, replicating the rightmost
+  // component if there are less than 4 components (similar to what the Xbox 360
+  // shader compiler does as a general rule for unspecified components).
   SwizzleSource GetComponent(u32 index) const {
     return components[std::min(index, component_count - 1)];
   }
+  // True if the components are in their 'standard' swizzle arrangement (xyzw).
   bool IsStandardSwizzle() const {
-    if (component_count != 4) {
-      return false;
+    switch (component_count) {
+      case 4:
+        return components[0] == SwizzleSource::kX && components[1] == SwizzleSource::kY &&
+               components[2] == SwizzleSource::kZ && components[3] == SwizzleSource::kW;
     }
-    return components[0] == SwizzleSource::kX && components[1] == SwizzleSource::kY &&
-           components[2] == SwizzleSource::kZ && components[3] == SwizzleSource::kW;
+    return false;
   }
 
-  /**
-   * Returns which components of two operands are always bitwise equal, treating the rightmost
-   * component as replicated.
-   *
-   * Used to emulate the Shader Model 3 multiplication rule +-0 * x = +0 with IEEE multiplication,
-   * since -0 * |-0| or -0 * +0 is -0 while the result must be +0.
-   */
+  // Returns which components of two operands will always be bitwise equal
+  // (disregarding component_count for simplicity of usage with GetComponent,
+  // treating the rightmost component as replicated). This, strictly with all
+  // conditions, must be used when emulating Shader Model 3 +-0 * x = +0
+  // multiplication behavior with IEEE-compliant multiplication (because
+  // -0 * |-0|, or -0 * +0, is -0, while the result must be +0).
   u32 GetIdenticalComponents(const InstructionOperand& other) const {
     if (storage_source != other.storage_source || storage_index != other.storage_index ||
         storage_addressing_mode != other.storage_addressing_mode ||
@@ -220,154 +268,211 @@ struct REX_GPU_XENOS_API InstructionOperand {
     }
     u32 identical_components = 0;
     for (u32 i = 0; i < 4; ++i) {
-      identical_components |= static_cast<u32>(GetComponent(i) == other.GetComponent(i)) << i;
+      identical_components |= u32(GetComponent(i) == other.GetComponent(i)) << i;
     }
     return identical_components;
   }
 };
 
-struct REX_GPU_XENOS_API ParsedExecInstruction {
+struct ParsedExecInstruction {
+  // Index into the ucode dword source.
   u32 dword_index = 0;
 
+  // Opcode for the instruction.
   xenos::ucode::ControlFlowOpcode opcode;
+  // Friendly name of the instruction.
   const char* opcode_name = nullptr;
 
+  // Instruction address where ALU/fetch instructions reside.
   u32 instruction_address = 0;
+  // Number of instructions to execute.
   u32 instruction_count = 0;
 
-  enum class Type : u8 {
+  enum class Type {
+    // Block is always executed.
     kUnconditional,
+    // Execution is conditional on the value of the boolean constant.
     kConditional,
+    // Execution is predicated.
     kPredicated,
   };
+  // Condition required to execute the instructions.
   Type type = Type::kUnconditional;
+  // Constant index used as the conditional if kConditional.
   u32 bool_constant_index = 0;
+  // Required condition value of the comparision (true or false).
   bool condition = false;
 
+  // Whether this exec ends the shader.
   bool is_end = false;
-  /** True when the hardware does not wait for the predicate update after this exec. */
+  // Whether the hardware doesn't have to wait for the predicate to be updated
+  // after this exec.
   bool is_predicate_clean = true;
+  // ?
   bool is_yield = false;
 
-  /** 2 bits per instruction indicating ALU or fetch. */
+  // Sequence bits, 2 per instruction, indicating whether ALU or fetch.
   u32 sequence = 0;
 
+  // Disassembles the instruction into ucode assembly text.
   void Disassemble(string::StringBuffer* out) const;
 };
 
-struct REX_GPU_XENOS_API ParsedLoopStartInstruction {
+struct ParsedLoopStartInstruction {
+  // Index into the ucode dword source.
   u32 dword_index = 0;
 
-  /**
-   * Integer constant register with the loop parameters.
-   *
-   * Bits 0 to 7 are the uint8 loop count, 8 to 15 the uint8 start aL and 16 to 23 the int8 aL step.
-   */
+  // Integer constant register that holds the loop parameters.
+  // 0:7 - uint8 loop count, 8:15 - uint8 start aL, 16:23 - int8 aL step.
   u32 loop_constant_index = 0;
-  /** Reuses the current aL instead of resetting it to the loop start. */
+  // Whether to reuse the current aL instead of reset it to loop start.
   bool is_repeat = false;
 
+  // Target address to jump to when skipping the loop.
   u32 loop_skip_address = 0;
 
+  // Disassembles the instruction into ucode assembly text.
   void Disassemble(string::StringBuffer* out) const;
 };
 
-struct REX_GPU_XENOS_API ParsedLoopEndInstruction {
+struct ParsedLoopEndInstruction {
+  // Index into the ucode dword source.
   u32 dword_index = 0;
 
+  // Break from the loop if the predicate matches the expected value.
   bool is_predicated_break = false;
+  // Required condition value of the comparision (true or false).
   bool predicate_condition = false;
 
-  /**
-   * Integer constant register with the loop parameters.
-   *
-   * Bits 0 to 7 are the uint8 loop count, 8 to 15 the uint8 start aL and 16 to 23 the int8 aL step.
-   */
+  // Integer constant register that holds the loop parameters.
+  // 0:7 - uint8 loop count, 8:15 - uint8 start aL, 16:23 - int8 aL step.
   u32 loop_constant_index = 0;
 
+  // Target address of the start of the loop body.
   u32 loop_body_address = 0;
 
+  // Disassembles the instruction into ucode assembly text.
   void Disassemble(string::StringBuffer* out) const;
 };
 
 struct ParsedCallInstruction {
+  // Index into the ucode dword source.
   u32 dword_index = 0;
 
+  // Target address.
   u32 target_address = 0;
 
-  enum class Type : u8 {
+  enum class Type {
+    // Call is always made.
     kUnconditional,
+    // Call is conditional on the value of the boolean constant.
     kConditional,
+    // Call is predicated.
     kPredicated,
   };
+  // Condition required to make the call.
   Type type = Type::kUnconditional;
+  // Constant index used as the conditional if kConditional.
   u32 bool_constant_index = 0;
+  // Required condition value of the comparision (true or false).
   bool condition = false;
 
+  // Disassembles the instruction into ucode assembly text.
   void Disassemble(string::StringBuffer* out) const;
 };
 
 struct ParsedReturnInstruction {
+  // Index into the ucode dword source.
   u32 dword_index = 0;
 
+  // Disassembles the instruction into ucode assembly text.
   void Disassemble(string::StringBuffer* out) const;
 };
 
-struct REX_GPU_XENOS_API ParsedJumpInstruction {
+struct ParsedJumpInstruction {
+  // Index into the ucode dword source.
   u32 dword_index = 0;
 
+  // Target address.
   u32 target_address = 0;
 
-  enum class Type : u8 {
+  enum class Type {
+    // Jump is always taken.
     kUnconditional,
+    // Jump is conditional on the value of the boolean constant.
     kConditional,
+    // Jump is predicated.
     kPredicated,
   };
+  // Condition required to make the jump.
   Type type = Type::kUnconditional;
+  // Constant index used as the conditional if kConditional.
   u32 bool_constant_index = 0;
+  // Required condition value of the comparision (true or false).
   bool condition = false;
 
+  // Disassembles the instruction into ucode assembly text.
   void Disassemble(string::StringBuffer* out) const;
 };
 
-struct REX_GPU_XENOS_API ParsedAllocInstruction {
+struct ParsedAllocInstruction {
+  // Index into the ucode dword source.
   u32 dword_index = 0;
 
+  // The type of resource being allocated.
   xenos::ucode::AllocType type = xenos::ucode::AllocType::kNone;
+  // Total count associated with the allocation.
   int count = 0;
 
+  // True if this allocation is in a vertex shader.
   bool is_vertex_shader = false;
 
+  // Disassembles the instruction into ucode assembly text.
   void Disassemble(string::StringBuffer* out) const;
 };
 
-struct REX_GPU_XENOS_API ParsedVertexFetchInstruction {
+struct ParsedVertexFetchInstruction {
+  // Opcode for the instruction.
   xenos::ucode::FetchOpcode opcode;
+  // Friendly name of the instruction.
   const char* opcode_name = nullptr;
 
-  /** Reuses the previous full fetch, whose source and constant data are populated. */
+  // True if the fetch is reusing a previous full fetch.
+  // The previous fetch source and constant data will be populated.
   bool is_mini_fetch = false;
 
+  // True if the instruction is predicated on the specified
+  // predicate_condition.
   bool is_predicated = false;
+  // Expected predication condition value if predicated.
   bool predicate_condition = false;
 
-  /** A vfetch_full with no components to write still needs its address for a vfetch_mini. */
+  // Describes how the instruction result is stored.
+  // Note that if the result doesn't have any components to write the fetched
+  // value to, the address calculation in vfetch_full must still be performed
+  // because such a vfetch_full may be used to setup addressing for vfetch_mini
+  // (wires in the color pass of 5454082B do vfetch_full to r2.000_, and then a
+  // true vfetch_mini).
   InstructionResult result;
 
+  // Number of source operands.
   size_t operand_count = 0;
-  /**
-   * A vfetch_mini inherits the operands of its vfetch_full. The index register may be overwritten
-   * between them, so the vfetch_full must store a copy of the index. The base address, stride and
-   * rounding are the same for every vfetch_mini, so the vfetch_full may apply them to the index.
-   */
+  // Describes each source operand.
+  // Note that for vfetch_mini, which inherits the operands from vfetch_full,
+  // the index operand register may been overwritten between the vfetch_full and
+  // the vfetch_mini (happens in 4D530910 for wheels), but that should have no
+  // effect on the index actually used for fetching. A copy of the index
+  // therefore must be stored by vfetch_full (the base address, stride and
+  // rounding may be pre-applied to it since they will be the same in the
+  // vfetch_full and all its vfetch_mini instructions).
   InstructionOperand operands[2];
 
   struct Attributes {
     xenos::VertexFormat data_format = xenos::VertexFormat::kUndefined;
     i32 offset = 0;
-    u32 stride = 0; /**< Stride in dwords. */
+    u32 stride = 0;  // In dwords.
     i32 exp_adjust = 0;
-    /** Prefetch count minus 1. */
+    // Prefetch count minus 1.
     u32 prefetch_count = 0;
     xenos::SignedRepeatingFractionMode signed_rf_mode =
         xenos::SignedRepeatingFractionMode::kZeroClampMinusOne;
@@ -375,24 +480,35 @@ struct REX_GPU_XENOS_API ParsedVertexFetchInstruction {
     bool is_signed = false;
     bool is_integer = false;
   };
+  // Attributes describing the fetch operation.
   Attributes attributes;
 
+  // Disassembles the instruction into ucode assembly text.
   void Disassemble(string::StringBuffer* out) const;
 };
 
-struct REX_GPU_XENOS_API ParsedTextureFetchInstruction {
+struct ParsedTextureFetchInstruction {
+  // Opcode for the instruction.
   xenos::ucode::FetchOpcode opcode;
+  // Friendly name of the instruction.
   const char* opcode_name = nullptr;
-  /** Texture dimension for opcodes that have multiple dimension forms. */
+  // Texture dimension for opcodes that have multiple dimension forms.
   xenos::FetchOpDimension dimension = xenos::FetchOpDimension::k1D;
 
+  // True if the instruction is predicated on the specified
+  // predicate_condition.
   bool is_predicated = false;
+  // Expected predication condition value if predicated.
   bool predicate_condition = false;
 
-  bool HasResult() const { return result.storage_target != InstructionStorageTarget::kNone; }
+  // True if the instruction has a result.
+  bool has_result() const { return result.storage_target != InstructionStorageTarget::kNone; }
+  // Describes how the instruction result is stored.
   InstructionResult result;
 
+  // Number of source operands.
   size_t operand_count = 0;
+  // Describes each source operand.
   InstructionOperand operands[2];
 
   struct Attributes {
@@ -407,66 +523,121 @@ struct REX_GPU_XENOS_API ParsedTextureFetchInstruction {
     bool use_computed_lod = true;
     bool use_register_lod = false;
     bool use_register_gradients = false;
-    f32 lod_bias = 0.0f;
-    f32 offset_x = 0.0f;
-    f32 offset_y = 0.0f;
-    f32 offset_z = 0.0f;
+    float lod_bias = 0.0f;
+    float offset_x = 0.0f;
+    float offset_y = 0.0f;
+    float offset_z = 0.0f;
   };
+  // Attributes describing the fetch operation.
   Attributes attributes;
 
-  /** Returns which components of the result may be non zero, given the operation and filters. */
+  // Considering the operation, dimensions, filter overrides, and the result
+  // components, returns which components of the result will have a value that
+  // is not always zero.
   u32 GetNonZeroResultComponents() const;
 
+  // Whether the fetch can return a single texel with no instruction override to
+  // linear/anisotropic filtering.
+  bool AllowsPointSampling(bool use_computed_lod) const {
+    return attributes.mag_filter != xenos::TextureFilter::kLinear &&
+           attributes.min_filter != xenos::TextureFilter::kLinear &&
+           attributes.mip_filter != xenos::TextureFilter::kLinear &&
+           (!use_computed_lod || attributes.aniso_filter == xenos::AnisoFilter::kDisabled ||
+            attributes.aniso_filter == xenos::AnisoFilter::kUseFetchConst);
+  }
+
+  // Whether a tfetch snaps its coordinates to the texel center instead of
+  // adding kTextureCoordEpsilon. Only point sampled 2D fetches with normalized
+  // coordinates snap. The fetch constant side is bit 26 in GetIntegerScaleBits.
+  // The epsilon is there so host rounding picks the texel guest trunc would,
+  // but near an edge it can push the sample into the next texel. That shows up
+  // as texture seams in 425307EC's virtual texture tables.
+  bool CanSnapToTexelCenter(bool use_computed_lod) const {
+    return opcode == xenos::ucode::FetchOpcode::kTextureFetch &&
+           dimension == xenos::FetchOpDimension::k2D && !attributes.unnormalized_coordinates &&
+           AllowsPointSampling(use_computed_lod);
+  }
+
+  // Disassembles the instruction into ucode assembly text.
   void Disassemble(string::StringBuffer* out) const;
 };
 
-struct REX_GPU_XENOS_API ParsedALUInstruction {
+// Fixed point texture coordinate ULP (see ProcessTextureFetchInstruction).
+constexpr float kTextureCoordEpsilon = 1.5f / 1024.0f;
+
+struct ParsedALUInstruction {
+  // Opcode for the vector part of the instruction.
   xenos::ucode::AluVectorOpcode vector_opcode = xenos::ucode::AluVectorOpcode::kAdd;
+  // Opcode for the scalar part of the instruction.
   xenos::ucode::AluScalarOpcode scalar_opcode = xenos::ucode::AluScalarOpcode::kAdds;
+  // Friendly name of the vector instruction.
   const char* vector_opcode_name = nullptr;
+  // Friendly name of the scalar instruction.
   const char* scalar_opcode_name = nullptr;
 
+  // True if the instruction is predicated on the specified
+  // predicate_condition.
   bool is_predicated = false;
+  // Expected predication condition value if predicated.
   bool predicate_condition = false;
 
-  /**
-   * How the vector operation result and, for exports, the constant 0/1 writes are stored.
-   *
-   * The constant writes are part of the vector operation so the disassembly can express them even
-   * when only constants are exported. The XNA disassembler shows the whole vector operation when
-   * the scalar operation is a nop or the vector operation changes a0, p0 or kills pixels, and
-   * otherwise puts the constant mask in the scalar destination. The assembler accepts the
-   * mask in the vector operation, the scalar operation or both.
-   */
+  // Describes how the vector operation result and, for exports, constant 0/1
+  // are stored. For simplicity of translation and disassembly, treating
+  // constant 0/1 writes as a part of the vector operation - they need to be
+  // expressed somehow in the disassembly anyway with a properly disassembled
+  // instruction even if only constants are being exported. The XNA disassembler
+  // falls back to displaying the whole vector operation, even if only constant
+  // components are written, if the scalar operation is a nop or if the vector
+  // operation changes a0, p0 or kills pixels (but if the scalar operation isn't
+  // nop, it outputs the entire constant mask in the scalar operation
+  // destination). Normally the XNA disassembler outputs the constant mask in
+  // both vector and scalar operations, but that's not required by assembler, so
+  // it doesn't really matter whether it's specified in the vector operation, in
+  // the scalar operation, or in both.
   InstructionResult vector_and_constant_result;
+  // Describes how the scalar operation result is stored.
   InstructionResult scalar_result;
-  // Both paired ops run before any result is stored, so a result cannot feed the other's operand.
+  // Both operations must be executed before any result is stored if vector and
+  // scalar operations are paired. There are cases of vector result being used
+  // as scalar operand or vice versa (the ring on Avalanche in 4D5307E6, for
+  // example), in this case there must be no dependency between the two
+  // operations.
 
+  // Number of source operands of the vector operation.
   u32 vector_operand_count = 0;
+  // Describes each source operand of the vector operation.
   InstructionOperand vector_operands[3];
+  // Number of source operands of the scalar operation.
   u32 scalar_operand_count = 0;
+  // Describes each source operand of the scalar operation.
   InstructionOperand scalar_operands[2];
 
-  /**
-   * Reports whether the vector part matches what the assembler produces when it is omitted, so
-   * reassembling without it gives the same microcode.
-   *
-   * For disassembly only. Translators should use the write masks and the changed state bits of the
-   * opcode info to skip operations, since this covers one nop format.
-   */
+  // Whether the vector part of the instruction is the same as if it was omitted
+  // in the assembly (if compiled or assembled with the Xbox 360 shader
+  // compiler), and thus reassembling the shader with this instruction omitted
+  // will result in the same microcode (since instructions with just an empty
+  // write mask may have different values in other fields).
+  // This is for disassembly! Translators should use the write masks and
+  // the changed state bits in the opcode info to skip operations, as this only
+  // covers one very specific nop format!
   bool IsVectorOpDefaultNop() const;
-  /**
-   * Reports whether the scalar part matches what the assembler produces when it is omitted, so
-   * reassembling without it gives the same microcode.
-   */
+  // Whether the scalar part of the instruction is the same as if it was omitted
+  // in the assembly (if compiled or assembled with the Xbox 360 shader
+  // compiler), and thus reassembling the shader with this instruction omitted
+  // will result in the same microcode (since instructions with just an empty
+  // write mask may have different values in other fields).
   bool IsScalarOpDefaultNop() const;
 
-  /** Reports whether the instruction has no effect, for translation and not disassembly. */
+  // For translation (not disassembly) - whether this instruction has totally no
+  // effect.
   bool IsNop() const;
 
-  /** Returns the stream float constant index if this is a normal eA write, otherwise UINT32_MAX. */
+  // If this is a "normal" eA write recognized by Xenia (MAD with a stream
+  // constant), returns the index of the stream float constant, otherwise
+  // returns UINT32_MAX.
   u32 GetMemExportStreamConstant() const;
 
+  // Disassembles the instruction into ucode assembly text.
   void Disassemble(string::StringBuffer* out) const;
 };
 
@@ -489,11 +660,8 @@ void ParseControlFlowCondJmp(const xenos::ucode::ControlFlowCondJmpInstruction& 
 void ParseControlFlowAlloc(const xenos::ucode::ControlFlowAllocInstruction& cf, u32 cf_index,
                            bool is_vertex_shader, ParsedAllocInstruction& instr);
 
-/**
- * @param previous_full_op Previous full fetch inherited by a mini fetch.
- * @param instr Receives the parsed instruction.
- * @return True when the fetch is a full one, so the next mini fetch inherits its parameters.
- */
+// Returns whether the fetch is a full one, and the next parsed mini vertex
+// fetch should inherit most of its parameters.
 bool ParseVertexFetchInstruction(const xenos::ucode::VertexFetchInstruction& op,
                                  const xenos::ucode::VertexFetchInstruction& previous_full_op,
                                  ParsedVertexFetchInstruction& instr);
@@ -502,16 +670,13 @@ void ParseTextureFetchInstruction(const xenos::ucode::TextureFetchInstruction& o
 void ParseAluInstruction(const xenos::ucode::AluInstruction& op, xenos::ShaderType shader_type,
                          ParsedALUInstruction& instr);
 
-class REX_GPU_XENOS_API Shader : public rex::NonCopyable {
+class Shader {
  public:
-  /**
-   * Type of the vertex shader on the host.
-   *
-   * The shader interface depends on it, so it must be known at translation time. Changing the
-   * values requires increasing the shader storage version and checking the bit
-   * count where it is packed. The underlying type is u32 for packing in bit fields.
-   */
-  // NOLINTNEXTLINE(performance-enum-size): packed key bit field, MSVC packs per type
+  // Type of the vertex shader on the host - shader interface depends on in, so
+  // it must be known at translation time. If values are changed, INVALIDATE
+  // SHADER STORAGES (increase their version constexpr) where those are stored!
+  // And check bit count where this is packed. This is : uint32_t for simplicity
+  // of packing in bit fields.
   enum class HostVertexShaderType : u32 {
     kVertex,
 
@@ -524,14 +689,20 @@ class REX_GPU_XENOS_API Shader : public rex::NonCopyable {
     kQuadDomainPatchIndexed,
     kDomainEnd,
 
-    /** Vertex shader converted to a compute shader that only performs memory export. */
+    // For implementation without unconditional support for memory writes from
+    // vertex shaders, vertex shader converted to a compute shader doing only
+    // memory export.
     kMemExportCompute,
 
-    /** Four host vertices per guest vertex. */
+    // 4 host vertices for 1 guest vertex, for implementations without
+    // unconditional geometry shader support.
     kPointListAsTriangleStrip,
-    /** Three guest vertices processed per host shader invocation to choose the orientation. */
+    // 3 guest vertices processed by the host shader invocation to choose the
+    // strip orientation, for implementations without unconditional geometry
+    // shader support.
     kRectangleListAsTriangleStrip,
   };
+  // For packing HostVertexShaderType in bit fields.
   static constexpr u32 kHostVertexShaderTypeBitCount = 4;
 
   static constexpr bool IsHostVertexShaderTypeDomain(HostVertexShaderType host_vertex_shader_type) {
@@ -546,113 +717,142 @@ class REX_GPU_XENOS_API Shader : public rex::NonCopyable {
 
   struct VertexBinding {
     struct Attribute {
+      // Fetch instruction with all parameters.
       ParsedVertexFetchInstruction fetch_instr;
     };
 
+    // Index within the vertex binding listing.
     int binding_index;
-    /** Fetch constant index in [0-95]. */
+    // Fetch constant index [0-95].
     u32 fetch_constant;
-    /** Stride of the binding in words. */
+    // Stride of the entire binding, in words.
     u32 stride_words;
+    // Packed attributes within the binding buffer.
     std::vector<Attribute> attributes;
   };
 
-  struct TextureBinding {
+  struct TranslatedTextureBinding {
+    // Index within the texture binding listing.
     size_t binding_index;
-    /** Fetch constant index in [0-31]. */
+    // Fetch constant index [0-31].
     u32 fetch_constant;
+    // Fetch instruction with all parameters.
     ParsedTextureFetchInstruction fetch_instr;
   };
 
   struct ConstantRegisterMap {
-    /**
-     * Each shader reads up to 256 of the 512 float constants, based on the shader type and the
-     * SQ_VS/PS_CONST registers. Each bit is a storage index from that base.
-     */
+    // Bitmap of all kConstantFloat registers read by the shader.
+    // Any shader can only read up to 256 of the 512, and the base is dependent
+    // on the shader type and SQ_VS/PS_CONST registers. Each bit corresponds to
+    // a storage index from the type base.
     u64 float_bitmap[256 / 64];
-    /** Each bit is a storage index in [0-31]. */
+    // Bitmap of all loop constants read by the shader.
+    // Each bit corresponds to a storage index [0-31].
     u32 loop_bitmap;
-    /** Each bit is a storage index in [0-255]. */
+    // Bitmap of all bool constants read by the shader.
+    // Each bit corresponds to a storage index [0-255].
     u32 bool_bitmap[256 / 32];
-    /** Each bit is a storage index in [0-95]. */
+    // Bitmap of all vertex fetch constants read by the shader.
+    // Each bit corresponds to a storage index [0-95].
     u32 vertex_fetch_bitmap[96 / 32];
 
+    // Total number of kConstantFloat registers read by the shader.
     u32 float_count;
 
-    /** When set, float_bitmap is all 1 and tight packing must not be done. */
+    // Whether kConstantFloat registers are indexed dynamically - in this case,
+    // float_bitmap must be set to all 1, and tight packing must not be done.
     bool float_dynamic_addressing;
 
-    /**
-     * Returns the index of the float4 constant as if all referenced float4 constants were tightly
-     * packed in a buffer. It is UINT32_MAX if not found.
-     */
+    // Returns the index of the float4 constant as if all float4 constant
+    // registers actually referenced were tightly packed in a buffer, or
+    // UINT32_MAX if not found.
     u32 GetPackedFloatConstantIndex(u32 float_constant) const {
       if (float_constant >= 256) {
         return UINT32_MAX;
       }
       if (float_dynamic_addressing) {
+        // Any can potentially be read - not packing.
         return float_constant;
       }
       u32 block_index = float_constant / 64;
       u32 bit_index = float_constant % 64;
-      if (!(float_bitmap[block_index] & (static_cast<u64>(1) << bit_index))) {
+      if (!(float_bitmap[block_index] & (u64(1) << bit_index))) {
         return UINT32_MAX;
       }
       u32 offset = 0;
       for (u32 i = 0; i < block_index; ++i) {
         offset += rex::BitCount(float_bitmap[i]);
       }
-      return offset +
-             rex::BitCount(float_bitmap[block_index] & ((static_cast<u64>(1) << bit_index) - 1));
+      return offset + rex::BitCount(float_bitmap[block_index] & ((u64(1) << bit_index) - 1));
     }
   };
 
   struct ControlFlowMemExportState {
-    /**
-     * Which eM elements may have been written by earlier instructions since the last `alloc
-     * export`, regardless of conditionals, loop iteration counts and predication.
-     */
+    // Which eM elements have potentially (regardless of conditionals, loop
+    // iteration counts, predication) been written earlier in the predecessor
+    // graph of the instruction since an `alloc export`.
     u8 em_potentially_written_before = 0;
-    /**
-     * For exec sequences, which eM elements are potentially written by the instructions,
-     * regardless of predication. 0 for other control flow instructions.
-     */
-    u8 em_potentially_written_by_exec = 0;
+    // For exec sequences, which eM elements are potentially (regardless of
+    // predication) written by the instructions in the sequence. For other
+    // control flow instructions, it's 0.
+    u8 eM_potentially_written_by_exec = 0;
   };
 
-  class REX_GPU_XENOS_API Translation {
+  class Translation {
    public:
-    Translation(Shader& shader, u64 modification) : shader_(shader), modification_(modification) {}
     virtual ~Translation() {}
 
     Shader& GetShader() const { return shader_; }
 
+    // Translator-specific modification bits.
     u64 GetModification() const { return modification_; }
 
-    bool IsValid() const { return is_valid_; }
+    // True if the shader was translated and prepared without error.
+    bool IsValid() const { return is_valid_.load(std::memory_order_acquire); }
 
-    bool IsTranslated() const { return is_translated_; }
+    // True if the shader has already been translated. Acquire-paired with the
+    // release store at the end of translation, so once this reads true, the
+    // validity, the errors and the translated binary are all published.
+    bool IsTranslated() const { return is_translated_.load(std::memory_order_acquire); }
 
-    const std::vector<Error>& GetErrors() const { return errors_; }
+    // For background-thread translation: atomically claim the right to
+    // translate. Returns true if the caller should translate, false if another
+    // thread already claimed it (and is_translated() should be awaited).
+    bool TryClaimTranslation() {
+      return !translation_claimed_.test_and_set(std::memory_order_acq_rel);
+    }
 
+    // Errors that occurred during translation.
+    const std::vector<Error>& errors() const { return errors_; }
+
+    // Translated shader binary (or text).
     const std::vector<u8>& GetTranslatedBinary() const { return translated_binary_; }
 
-    /** Sets the host disassembly when it depends on the GPU driver. */
+    // Gets the translated shader binary as a string.
+    // This is only valid if it is actually text.
+    std::string GetTranslatedBinaryString() const;
+
+    // Disassembly of the translated from the host graphics layer.
+    // May be empty if the host does not support disassembly.
+    const std::string& host_disassembly() const { return host_disassembly_; }
+
+    // In case disassembly depends on the GPU backend, for setting it
+    // externally.
     void SetHostDisassembly(std::string disassembly) { host_disassembly_ = std::move(disassembly); }
 
-    /**
-     * Dumps the translated code and, if available, the disassembly to files in the directory named
-     * by the ucode hash.
-     *
-     * @param base_path Output directory.
-     * @param path_prefix Prefix of the file names.
-     * @return Binary path and disassembly path, the latter empty if not written.
-     */
+    // For dumping after translation. Dumps the shader's translated code, and,
+    // if available, translated disassembly, to files in the given directory
+    // based on ucode hash. Returns {binary path, disassembly path if written}.
     std::pair<std::filesystem::path, std::filesystem::path> DumpTranslation(
-        const std::filesystem::path& base_path, const char* path_prefix) const;
+        const std::filesystem::path& base_path, const char* path_label) const;
 
    protected:
-    void Invalidate() { is_valid_ = false; }
+    Translation(Shader& shader, u64 modification) : shader_(shader), modification_(modification) {}
+
+    // If there was some failure during preparation on the implementation side.
+    void Invalidate() { is_valid_.store(false, std::memory_order_release); }
+
+    std::vector<u8> translated_binary_;
 
    private:
     friend class Shader;
@@ -661,50 +861,52 @@ class REX_GPU_XENOS_API Shader : public rex::NonCopyable {
     Shader& shader_;
     u64 modification_;
 
-    bool is_valid_ = false;
-    bool is_translated_ = false;
+    std::atomic<bool> is_valid_{false};
+    std::atomic<bool> is_translated_{false};
+    std::atomic_flag translation_claimed_ = ATOMIC_FLAG_INIT;
     std::vector<Error> errors_;
-    std::vector<u8> translated_binary_;
     std::string host_disassembly_;
   };
 
-  /**
-   * Constructs the shader, storing the ucode in the native byte order.
-   *
-   * @param ucode_dwords Source ucode dwords.
-   * @param ucode_source_endian Endianness of ucode_dwords.
-   */
+  // ucode_source_endian specifies the endianness of the ucode_dwords argument -
+  // inside the Shader, the ucode will be stored with the native byte order.
   Shader(xenos::ShaderType shader_type, u64 ucode_data_hash, const u32* ucode_dwords,
          size_t ucode_dword_count, std::endian ucode_source_endian = std::endian::big);
   virtual ~Shader();
 
+  // Whether the shader is identified as a vertex or pixel shader.
   xenos::ShaderType GetType() const { return shader_type_; }
 
-  /** Microcode dwords in host endianness. */
+  // Microcode dwords in host endianness.
   const std::vector<u32>& GetUcodeData() const { return ucode_dwords_; }
   u64 GetUcodeDataHash() const { return ucode_data_hash_; }
-  const u32* GetUcodeDwords() const { return ucode_dwords_.data(); }
-  size_t GetUcodeDwordCount() const { return ucode_dwords_.size(); }
+  const u32* ucode_dwords() const { return ucode_dwords_.data(); }
+  size_t ucode_dword_count() const { return ucode_dwords_.size(); }
 
   bool IsUcodeAnalyzed() const { return is_ucode_analyzed_; }
-  /**
-   * Analyzes the microcode and gathers the information below.
-   *
-   * @param ucode_disasm_buffer Scratch storage for disassembly.
-   * @param dump_path Directory the microcode is dumped to, or empty to skip the dump.
-   */
+  // ucode_disasm_buffer is temporary storage for disassembly (provided
+  // externally so it won't need to be reallocated for every shader).
   void AnalyzeUcode(string::StringBuffer& ucode_disasm_buffer, const std::string& dump_path);
 
-  // The accessors below are valid only after AnalyzeUcode.
+  // The following parameters, until the translation, are valid if ucode
+  // information has been gathered.
 
-  /** Microcode disassembly in D3D format. */
-  const std::string& GetUcodeDisassembly() const { return ucode_disassembly_; }
+  // Microcode disassembly in D3D format.
+  const std::string& ucode_disassembly() const { return ucode_disassembly_; }
 
-  const std::vector<TextureBinding>& GetTextureBindings() const { return texture_bindings_; }
+  // All vertex bindings used in the shader.
+  const std::vector<VertexBinding>& vertex_bindings() const { return vertex_bindings_; }
 
+  // All texture bindings used in the shader.
+  const std::vector<TranslatedTextureBinding>& texture_bindings() const {
+    return translated_texture_bindings_;
+  }
+
+  // Bitmaps of all constant registers accessed by the shader.
   const ConstantRegisterMap& GetConstantRegisterMap() const { return constant_register_map_; }
 
-  /** Memory export state per control flow instruction, empty when there are no eM# writes. */
+  // Information about memory export state at each control flow instruction. May
+  // be empty if there are no eM# writes.
   const std::vector<ControlFlowMemExportState>& GetControlFlowMemExportState() const {
     return cf_memexport_info_;
   }
@@ -714,120 +916,193 @@ class REX_GPU_XENOS_API Shader : public rex::NonCopyable {
     return memexport_em_potentially_written_before_end_;
   }
 
-  /** The c# registers used as the addend in MAD operations to eA. */
+  // Whether the shader contains subroutine calls (cond_call).
+  bool uses_subroutine_calls() const { return uses_subroutine_calls_; }
+
+  // c# registers used as the addend in MAD operations to eA.
   const std::set<u32>& GetMemExportStreamConstants() const { return memexport_stream_constants_; }
 
+  // Labels that jumps (explicit or from loops) can be done to.
   const std::set<u32>& GetLabelAddresses() const { return label_addresses_; }
+  // Components of registers 0-15, 4 bits per register, that may be written
+  // after the label in the program and then reach it by jumping back or
+  // returning from a subroutine. Zero for labels only jumped to forward.
+  u64 GetRegisterComponentsWrittenBeforeReentering(u32 label) const {
+    return label < reentered_label_register_components_written_.size()
+               ? reentered_label_register_components_written_[label]
+               : 0;
+  }
+  // Registers 0-15 used with absolute addressing as coordinates of texture
+  // fetches that may snap to texel centers (see CanSnapToTexelCenter).
+  u32 point_fetch_coordinate_registers() const { return point_fetch_coordinate_registers_; }
+  // Whether the result of the vector or the scalar operation of the ALU
+  // instruction at the address may reach a vertex fetch index, the address
+  // register, a memory export, a floor, trunc or frc operand, or the position's
+  // Z or W, where rounding it differently may change the outcome by a whole
+  // unit or clip a whole primitive. Vertex shaders only.
+  bool IsAluVectorResultRoundingSensitive(u32 address) const {
+    return address < alu_rounding_sensitive_results_.size() &&
+           (alu_rounding_sensitive_results_[address] & 0b01);
+  }
+  bool IsAluScalarResultRoundingSensitive(u32 address) const {
+    return address < alu_rounding_sensitive_results_.size() &&
+           (alu_rounding_sensitive_results_[address] & 0b10);
+  }
 
-  /** Returns the exclusive upper bound of the indexes of paired control flow instructions. */
-  u32 GetCFPairIndexBound() const { return cf_pair_index_bound_; }
+  // Exclusive upper bound of the indexes of paired control flow instructions
+  // (each corresponds to 3 dwords).
+  u32 cf_pair_index_bound() const { return cf_pair_index_bound_; }
 
-  /**
-   * Returns the upper bound of statically addressed temporary registers, the highest address + 1 or
-   * 0 if none. SQ_PROGRAM_CNTL is not always reliable, so it should raise this count only if
-   * uses_register_dynamic_addressing is true.
-   */
+  // Upper bound of temporary registers addressed statically by the shader -
+  // highest static register address + 1, or 0 if no registers referenced this
+  // way. SQ_PROGRAM_CNTL is not always reliable - some draws (like single point
+  // draws with oPos = 0001 that are done by Xbox 360's Direct3D 9 sometimes;
+  // can be reproduced by launching the intro mission in 4D5307E6 from the
+  // campaign lobby) that aren't supposed to cover any pixels use an invalid
+  // (zero) SQ_PROGRAM_CNTL, but with an outdated pixel shader loaded, in this
+  // case SQ_PROGRAM_CNTL may contain a number smaller than actually needed by
+  // the pixel shader - SQ_PROGRAM_CNTL should be used to go above this count if
+  // uses_register_dynamic_addressing is true.
   u32 GetRegisterStaticAddressBound() const { return register_static_address_bound_; }
 
-  /** Reports whether temporary registers are addressed dynamically, so SQ_PROGRAM_CNTL matters. */
+  // Whether the shader addresses temporary registers dynamically, thus
+  // SQ_PROGRAM_CNTL should determine the number of registers to use, not only
+  // register_static_address_bound.
   bool HasRegisterDynamicAddressing() const { return uses_register_dynamic_addressing_; }
 
-  /**
-   * Returns the number of temporary registers to allocate, for building and normalizing shader
-   * modification bits. 0 without dynamic register addressing, where the translator uses
-   * register_static_address_bound as is.
-   *
-   * @param program_cntl_num_reg Register count field of SQ_PROGRAM_CNTL.
-   */
+  // For building shader modification bits (and also for normalization of them),
+  // returns the amount of temporary registers that need to be allocated
+  // explicitly - if not using register dynamic addressing, the shader
+  // translator will use register_static_address_bound directly.
   u32 GetDynamicAddressableRegisterCount(u32 program_cntl_num_reg) const {
     if (!HasRegisterDynamicAddressing()) {
       return 0;
     }
-    return std::max(program_cntl_num_reg + static_cast<u32>(1), GetRegisterStaticAddressBound());
+    return std::max(program_cntl_num_reg + u32(1), GetRegisterStaticAddressBound());
   }
 
+  // True if the current shader has any `kill` instructions.
   bool DoesKillPixels() const { return kills_pixels_; }
 
-  /** Reports whether any fetch other than vertex fetch writes non constant components. */
-  bool HasTextureFetchInstructionResults() const { return uses_texture_fetch_instruction_results_; }
+  // True if the shader has any texture-related instructions (any fetch
+  // instructions other than vertex fetch) writing any non-constant components.
+  bool uses_texture_fetch_instruction_results() const {
+    return uses_texture_fetch_instruction_results_;
+  }
 
-  /** Mask of interpolators written on any execution path. */
+  // Whether each interpolator is written on any execution path.
   u32 GetWritesInterpolators() const { return writes_interpolators_; }
 
-  /** Mask of system vertex shader exports written on any execution path. */
+  // Whether the system vertex shader exports are written on any execution path.
   u32 GetWritesPointSizeEdgeFlagKillVertex() const {
     return writes_point_size_edge_flag_kill_vertex_;
   }
 
-  /**
-   * Returns the mask of interpolators the pixel shader may require from the vertex shader.
-   *
-   * @param param_gen_pos_out Receives the PsParamGen register, or UINT32_MAX when unused.
-   */
+  // Returns the mask of the interpolators the pixel shader potentially requires
+  // from the vertex shader, and also the PsParamGen destination register, or
+  // UINT32_MAX if it's not needed.
   u32 GetInterpolatorInputMask(xenos::reg::SQ_PROGRAM_CNTL sq_program_cntl,
                                xenos::reg::SQ_CONTEXT_MISC sq_context_misc,
                                u32& param_gen_pos_out) const;
 
+  // True if the shader overrides the pixel depth.
   bool IsDepthWritten() const { return writes_depth_; }
 
-  /** Reports whether early depth and stencil writes are allowed absent alpha test and A2C. */
+  // Whether the shader can have early depth and stencil writing enabled, unless
+  // alpha test or alpha to coverage is enabled.
   bool IsImplicitEarlyZWriteAllowed() const {
+    // TODO(Triang3l): Investigate what happens to memexport when the pixel
+    // fails the depth/stencil test, but in Direct3D 11 UAV writes disable early
+    // depth/stencil.
     return !DoesKillPixels() && !IsDepthWritten() && !GetMemExportEMWritten();
   }
 
-  /** Mask of color render targets written on any execution path. */
+  // Whether each color render target is written to on any execution path.
   u32 GetWritesColorTargets() const { return writes_color_targets_; }
-  bool IsColorTargetWritten(u32 i) const {
-    return (GetWritesColorTargets() & (static_cast<u32>(1) << i)) != 0;
-  }
+  bool IsColorTargetWritten(u32 i) const { return (GetWritesColorTargets() & (u32(1) << i)) != 0; }
 
-  /** Host translations by modification bits. Not thread safe against creation and destruction. */
-  const std::unordered_map<u64, std::unique_ptr<Translation>>& GetTranslations() const {
-    return translations_;
-  }
+  // Host translations with the specified modification bits. Not thread-safe
+  // with respect to translation creation/destruction.
+  const std::unordered_map<u64, Translation*>& translations() const { return translations_; }
   Translation* GetTranslation(u64 modification) const {
     auto it = translations_.find(modification);
     if (it != translations_.cend()) {
-      return it->second.get();
+      return it->second;
     }
     return nullptr;
   }
   Translation* GetOrCreateTranslation(u64 modification, bool* is_new = nullptr);
-  /** Removes a modification after a translation failure while loading shader storage. */
+  // For shader storage loading, to remove a modification in case of translation
+  // failure. Not thread-safe.
   void DestroyTranslation(u64 modification);
 
-  /**
-   * Returns the externally managed identifier of the shader storage the microcode was last written
-   * to or loaded from, so it is written once, or UINT32_MAX by default.
-   */
-  u32 GetUcodeStorageIndex() const { return ucode_storage_index_; }
-  void SetUcodeStorageIndex(u32 storage_index) { ucode_storage_index_ = storage_index; }
+  // An externally managed identifier of the shader storage the microcode of the
+  // shader was last written to, or was loaded from, to only write the shader
+  // microcode to the storage once. UINT32_MAX by default.
+  u32 ucode_storage_index() const { return ucode_storage_index_.load(std::memory_order_relaxed); }
+  void SetUcodeStorageIndex(u32 storage_index) {
+    ucode_storage_index_.store(storage_index, std::memory_order_relaxed);
+  }
+  // Atomically set storage index if changed. Returns true if updated.
+  bool try_set_ucode_storage_index(u32 new_index) {
+    u32 expected = ucode_storage_index_.load(std::memory_order_relaxed);
+    if (expected == new_index) {
+      return false;
+    }
+    return ucode_storage_index_.compare_exchange_strong(expected, new_index,
+                                                        std::memory_order_relaxed);
+  }
 
-  /**
-   * Dumps the microcode binary and, if analyzed, the disassembly to files in the directory named by
-   * the ucode hash. Needs no translation.
-   *
-   * @return Binary path and disassembly path, the latter empty if not written.
-   */
+  // Whether a draw has used this vertex shader, or the storage warm-up builds a
+  // pipeline with it.
+  bool is_drawn() const { return is_drawn_; }
+  void set_drawn() { is_drawn_ = true; }
+
+  // Dumps the shader's microcode binary and, if analyzed, disassembly, to files
+  // in the given directory based on ucode hash. Returns the name of the written
+  // file. Can be called at any time, doesn't require the shader to be
+  // translated. Returns {binary path, disassembly path if written}.
   std::pair<std::filesystem::path, std::filesystem::path> DumpUcode(
       const std::filesystem::path& base_path) const;
 
  protected:
   friend class ShaderTranslator;
 
-  virtual std::unique_ptr<Translation> CreateTranslationInstance(u64 modification);
+  virtual Translation* CreateTranslationInstance(u64 modification);
 
   xenos::ShaderType shader_type_;
   std::vector<u32> ucode_dwords_;
   u64 ucode_data_hash_;
 
+  // Whether info needed before translating has been gathered already - may be
+  // needed to determine which modifications are actually needed and make sense
+  // (for instance, there may be draws not covering anything and not allocating
+  // any pixel shader registers in SQ_PROGRAM_CNTL, but still using the pixel
+  // shader from the previous draw - in this case, every shader that happens to
+  // be before such draw will need to be translated again with a different
+  // dynamically addressed register count, which may cause compilation of
+  // different random pipelines across many random frames, thus causing
+  // stuttering - normally host pipeline states are deterministically only
+  // compiled when a new material appears in the game, and having the order of
+  // draws also matter in such unpredictable way would break this rule; limit
+  // the effect to shaders with dynamic register addressing only, which are
+  // extremely rare; however care should be taken regarding depth format-related
+  // translation modifications in this case), also some info needed for drawing
+  // is collected during the ucode analysis.
   bool is_ucode_analyzed_ = false;
 
   std::string ucode_disassembly_;
   std::vector<VertexBinding> vertex_bindings_;
-  std::vector<TextureBinding> texture_bindings_;
+  std::vector<TranslatedTextureBinding> translated_texture_bindings_;
   ConstantRegisterMap constant_register_map_ = {};
   std::set<u32> label_addresses_;
+  // Per control flow instruction index.
+  std::vector<u64> cf_register_components_written_;
+  std::vector<u64> reentered_label_register_components_written_;
+  u32 point_fetch_coordinate_registers_ = 0;
+  // Per instruction address, bit 0 for the vector and bit 1 for the scalar
+  // operation (see IsAluVectorResultRoundingSensitive).
+  std::vector<u8> alu_rounding_sensitive_results_;
   u32 cf_pair_index_bound_ = 0;
   u32 register_static_address_bound_ = 0;
   u32 writes_interpolators_ = 0;
@@ -838,20 +1113,25 @@ class REX_GPU_XENOS_API Shader : public rex::NonCopyable {
   bool uses_texture_fetch_instruction_results_ = false;
   bool writes_depth_ = false;
 
-  /** Per control flow instruction memory export eM write info, if the shader has any eM writes. */
+  // Memory export eM write info for each control flow instruction, if there are
+  // any eM writes in the shader.
   std::vector<ControlFlowMemExportState> cf_memexport_info_;
-  /** Which memexport elements (eM#) are written by any memexport in the shader. */
+  // Which memexport elements (eM#) are written for any memexport in the shader.
   u8 memexport_em_written_ = 0;
-  /**
-   * Equivalent of ControlFlowMemExportState::em_potentially_written_before for the end of the
-   * shader, covering the last memory export or exports if the end has multiple predecessor chains.
-   */
+  // ControlFlowMemExportInfo::eM_potentially_written_before equivalent for the
+  // end of the shader, for the last memory export (or exports if the end has
+  // multiple predecessor chains exporting to memory).
   u8 memexport_em_potentially_written_before_end_ = 0;
   std::set<u32> memexport_stream_constants_;
+  // Set during analysis if the shader contains any cond_call.
+  bool uses_subroutine_calls_ = false;
 
-  std::unordered_map<u64, std::unique_ptr<Translation>> translations_;
+  // Modification bits -> translation.
+  std::unordered_map<u64, Translation*> translations_;
 
-  u32 ucode_storage_index_ = UINT32_MAX;
+  std::atomic<u32> ucode_storage_index_{UINT32_MAX};
+
+  bool is_drawn_ = false;
 
  private:
   void GatherExecInformation(const ParsedExecInstruction& instr,
@@ -859,16 +1139,19 @@ class REX_GPU_XENOS_API Shader : public rex::NonCopyable {
                              u32& unique_texture_bindings,
                              string::StringBuffer& ucode_disasm_buffer);
   void GatherVertexFetchInformation(const xenos::ucode::VertexFetchInstruction& op,
+                                    u32 exec_cf_index,
                                     xenos::ucode::VertexFetchInstruction& previous_vfetch_full,
                                     string::StringBuffer& ucode_disasm_buffer);
   void GatherTextureFetchInformation(const xenos::ucode::TextureFetchInstruction& op,
-                                     u32& unique_texture_bindings,
+                                     u32 exec_cf_index, u32& unique_texture_bindings,
                                      string::StringBuffer& ucode_disasm_buffer);
   void GatherALUInstructionInformation(const xenos::ucode::AluInstruction& op, u32 exec_cf_index,
                                        string::StringBuffer& ucode_disasm_buffer);
   void GatherOperandInformation(const InstructionOperand& operand);
-  void GatherFetchResultInformation(const InstructionResult& result);
+  void GatherFetchResultInformation(const InstructionResult& result, u32 exec_cf_index);
   void GatherAluResultInformation(const InstructionResult& result, u32 exec_cf_index);
+  void GatherRegisterWriteInformation(const InstructionResult& result, u32 exec_cf_index);
+  void GatherAluRoundingSensitivity();
 };
 
 }  // namespace rex::gpu

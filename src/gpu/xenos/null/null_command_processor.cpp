@@ -26,8 +26,8 @@ void NullCommandProcessor::ShutdownContext() {
   shaders_.clear();
 }
 
-Shader* NullCommandProcessor::LoadShader(xenos::ShaderType shader_type, u32,
-                                         const u32* host_address, u32 dword_count) {
+Shader* NullCommandProcessor::LoadShader(xenos::ShaderType shader_type, const u32* host_address,
+                                         u32 dword_count) {
   const u64 hash = XXH3_64bits(host_address, dword_count * sizeof(u32));
   auto [it, inserted] = shaders_.try_emplace(hash);
   if (inserted) {

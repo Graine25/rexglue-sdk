@@ -15,11 +15,13 @@
 #include <vector>
 
 #include "gpu/xenos/pipeline/shader/shader.h"
+#include <rex/xenos/state.h>
 #include "gpu/xenos/pipeline/shader/spirv_translator.h"
 #include <rex/xenos/fetch.h>
-#include <rex/xenos/state.h>
 
 namespace rex::gpu {
+
+class SPIRVShaderTranslator;
 
 class SPIRVShader : public Shader {
  public:
@@ -33,14 +35,19 @@ class SPIRVShader : public Shader {
                        size_t ucode_dword_count,
                        std::endian ucode_source_endian = std::endian::big);
 
+  // Resource bindings are gathered after the successful translation of any
+  // modification for simplicity of translation (and they don't depend on
+  // modification bits).
+
   struct TranslatedTextureBinding {
     u32 fetch_constant : 5;
+    // Stacked and 3D are separate TextureBindings.
     xenos::FetchOpDimension dimension : 2;
     u32 is_signed : 1;
   };
   // Safe to hash and compare with memcmp for layout hashing.
   const std::vector<TranslatedTextureBinding>& GetTextureBindingsAfterTranslation() const {
-    return translated_texture_bindings_;
+    return spirv_texture_bindings_;
   }
   u32 GetUsedTextureMaskAfterTranslation() const { return used_texture_mask_; }
 
@@ -55,14 +62,21 @@ class SPIRVShader : public Shader {
     return sampler_bindings_;
   }
 
+  // True once a translation has gathered the resource bindings above. Set with
+  // release ordering after the binding vectors are filled (which may happen on
+  // a pipeline creation thread), so a draw-thread reader that sees this true
+  // (acquire) is guaranteed the bindings are fully written and immutable.
+  bool bindings_ready() const { return bindings_ready_.load(std::memory_order_acquire); }
+
  protected:
-  std::unique_ptr<Translation> CreateTranslationInstance(u64 modification) override;
+  Translation* CreateTranslationInstance(u64 modification) override;
 
  private:
   friend class SPIRVShaderTranslator;
 
-  std::atomic_flag bindings_setup_entered_;
-  std::vector<TranslatedTextureBinding> translated_texture_bindings_;
+  std::atomic_flag bindings_setup_entered_ = ATOMIC_FLAG_INIT;
+  std::atomic<bool> bindings_ready_{false};
+  std::vector<TranslatedTextureBinding> spirv_texture_bindings_;
   std::vector<SamplerBinding> sampler_bindings_;
   u32 used_texture_mask_ = 0;
 };

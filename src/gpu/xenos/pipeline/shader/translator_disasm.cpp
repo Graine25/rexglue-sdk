@@ -9,12 +9,13 @@
  * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
  */
 
+#include "gpu/xenos/pipeline/shader/translator.h"
+
 #include <cstdarg>
+
+#include <rex/math.h>
 #include <set>
 #include <string>
-
-#include "gpu/xenos/pipeline/shader/translator.h"
-#include <rex/math.h>
 
 namespace rex::gpu {
 
@@ -67,7 +68,9 @@ void DisassembleResultOperand(const InstructionResult& result, string::StringBuf
         break;
     }
   }
-  // GetUsedWriteMask and IsStandardSwizzle discard microcode components with no runtime effect.
+  // Not using GetUsedWriteMask/IsStandardSwizzle because they filter out
+  // components not having any runtime effect, but those components are still
+  // present in the microcode.
   if (!result.original_write_mask) {
     out->Append("._");
   } else if (result.original_write_mask != 0b1111 || result.components[0] != SwizzleSource::kX ||
@@ -149,7 +152,8 @@ void ParsedExecInstruction::Disassemble(string::StringBuffer* out) const {
   }
   if (is_yield) {
     if (type == Type::kConditional) {
-      // The comma is for `cexec` only, `exec` and `(p0) exec` reject it with unexpected token ','.
+      // For `exec` or `(p0) exec` (but not `cexec`), "unexpected token ','" if
+      // preceded by a comma.
       out->Append(',');
     }
     out->Append(" Yield=true");
@@ -233,8 +237,7 @@ void ParsedAllocInstruction::Disassemble(string::StringBuffer* out) const {
     case AllocType::kVsPosition:
       out->Append("position");
       break;
-    // Same value as AllocType::kPsColors.
-    case AllocType::kVsInterpolators:
+    case AllocType::kVsInterpolators:  // or AllocType::kPsColors
       if (is_vertex_shader) {
         out->Append("interpolators");
       } else {
@@ -260,8 +263,8 @@ void ParsedVertexFetchInstruction::Disassemble(string::StringBuffer* out) const 
       {0},
       {0},
       {0},
-      REX_DISASM_TYPE(FMT_8_8_8_8),
-      REX_DISASM_TYPE(FMT_2_10_10_10),
+      REX_DISASM_TYPE(FMT_8_8_8_8),     // 6
+      REX_DISASM_TYPE(FMT_2_10_10_10),  // 7
       {0},
       {0},
       {0},
@@ -270,8 +273,8 @@ void ParsedVertexFetchInstruction::Disassemble(string::StringBuffer* out) const 
       {0},
       {0},
       {0},
-      REX_DISASM_TYPE(FMT_10_11_11),
-      REX_DISASM_TYPE(FMT_11_11_10),
+      REX_DISASM_TYPE(FMT_10_11_11),  // 16
+      REX_DISASM_TYPE(FMT_11_11_10),  // 17
       {0},
       {0},
       {0},
@@ -279,29 +282,20 @@ void ParsedVertexFetchInstruction::Disassemble(string::StringBuffer* out) const 
       {0},
       {0},
       {0},
-      REX_DISASM_TYPE(FMT_16_16),
-      REX_DISASM_TYPE(FMT_16_16_16_16),
+      REX_DISASM_TYPE(FMT_16_16),        // 25
+      REX_DISASM_TYPE(FMT_16_16_16_16),  // 26
       {0},
       {0},
       {0},
       {0},
-      REX_DISASM_TYPE(FMT_16_16_FLOAT),
-      REX_DISASM_TYPE(FMT_16_16_16_16_FLOAT),
-      REX_DISASM_TYPE(FMT_32),
-      REX_DISASM_TYPE(FMT_32_32),
-      REX_DISASM_TYPE(FMT_32_32_32_32),
-      REX_DISASM_TYPE(FMT_32_FLOAT),
-      REX_DISASM_TYPE(FMT_32_32_FLOAT),
-      REX_DISASM_TYPE(FMT_32_32_32_32_FLOAT),
-      {0},
-      {0},
-      {0},
-      {0},
-      {0},
-      {0},
-      {0},
-      {0},
-      {0},
+      REX_DISASM_TYPE(FMT_16_16_FLOAT),        // 31
+      REX_DISASM_TYPE(FMT_16_16_16_16_FLOAT),  // 32
+      REX_DISASM_TYPE(FMT_32),                 // 33
+      REX_DISASM_TYPE(FMT_32_32),              // 34
+      REX_DISASM_TYPE(FMT_32_32_32_32),        // 35
+      REX_DISASM_TYPE(FMT_32_FLOAT),           // 36
+      REX_DISASM_TYPE(FMT_32_32_FLOAT),        // 37
+      REX_DISASM_TYPE(FMT_32_32_32_32_FLOAT),  // 38
       {0},
       {0},
       {0},
@@ -311,7 +305,16 @@ void ParsedVertexFetchInstruction::Disassemble(string::StringBuffer* out) const 
       {0},
       {0},
       {0},
-      REX_DISASM_TYPE(FMT_32_32_32_FLOAT),
+      {0},
+      {0},
+      {0},
+      {0},
+      {0},
+      {0},
+      {0},
+      {0},
+      {0},
+      REX_DISASM_TYPE(FMT_32_32_32_FLOAT),  // 57
 #undef REX_DISASM_TYPE
   };
   out->Append("   ");
@@ -359,13 +362,13 @@ void ParsedVertexFetchInstruction::Disassemble(string::StringBuffer* out) const 
 }
 
 void ParsedTextureFetchInstruction::Disassemble(string::StringBuffer* out) const {
-  static constexpr const char* kTextureFilterNames[] = {
+  static const char* kTextureFilterNames[] = {
       "point",
       "linear",
       "basemap",
       "keep",
   };
-  static constexpr const char* kAnisoFilterNames[] = {
+  static const char* kAnisoFilterNames[] = {
       "disabled", "max1to1", "max2to1", "max4to1", "max8to1", "max16to1", "keep",
   };
 
@@ -378,7 +381,7 @@ void ParsedTextureFetchInstruction::Disassemble(string::StringBuffer* out) const
   out->Append(opcode_name);
   out->Append(' ');
   bool needs_comma = false;
-  if (HasResult()) {
+  if (has_result()) {
     DisassembleResultOperand(result, out);
     needs_comma = true;
   }

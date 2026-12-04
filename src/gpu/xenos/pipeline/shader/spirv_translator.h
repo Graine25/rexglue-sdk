@@ -18,233 +18,361 @@
 #include <utility>
 #include <vector>
 
-#include "gpu/xenos/pipeline/shader/spirv_builder.h"
+#include <rex/platform.h>
+
 #include "gpu/xenos/pipeline/shader/translator.h"
+#include "gpu/xenos/xenos_settings.h"
+#include "gpu/xenos/pipeline/shader/spirv_builder.h"
+#include <rex/xenos/state.h>
+#include "gpu/xenos/xenos_zpd_report.h"
 #include <rex/xenos/fetch.h>
 #include <rex/xenos/format.h>
-#include <rex/xenos/state.h>
 #include <rex/bit.h>
 #include "gpu/xenos/host/vulkan/vulkan_device.h"
+
+namespace rex::gpu::vulkan {
+class VulkanDevice;
+}  // namespace rex::gpu::vulkan
 
 namespace rex::gpu {
 
 class SPIRVShaderTranslator : public ShaderTranslator {
  public:
   union Modification {
-    /** Pipeline storage version, incremented when the layout changes incompatibly. */
-    static constexpr u32 kVersion = 14;
+    // If anything in this structure is changed in a way not compatible with
+    // the previous layout, invalidate the pipeline storages by increasing this
+    // version number! Backends add it to their dated
+    // PipelineDescription::kVersion, so bumping either one is enough. Only
+    // ever raise it, a reverted layout change needs another bump.
+    static constexpr u32 kVersion = 23;
 
-    // NOLINTNEXTLINE(performance-enum-size): packed key bit field, MSVC packs per type
     enum class DepthStencilMode : u32 {
       kNoModifiers,
-      /**
-       * Early fragment tests, enabled when alpha test and alpha to coverage are disabled.
-       * Ignored when the shader blocks early Z writes.
-       */
+      // Early fragment tests - enable if alpha test and alpha to coverage are
+      // disabled; ignored if anything in the shader blocks early Z writing.
       kEarlyHint,
-      /**
-       * Remaps the guest [0, 1] depth range to the host [0, 0.5] range, as in DXBC float24
-       * conversion.
-       */
+      // Converting the depth to the closest 32-bit float representable exactly
+      // as a 20e4 float, truncating towards zero, so SV_DepthLessEqual-style
+      // conservative depth output (ExecutionModeDepthLess) can still allow
+      // coarse early Z culling. MSAA depth must be per-sample, so the shader
+      // runs at sample frequency.
+      // Fixed-function viewport depth bounds must be snapped to float24 too.
       kFloat24Truncating,
+      // Similar to kFloat24Truncating, but rounding to the nearest even, so
+      // plain ExecutionModeDepthReplacing is used rather than DepthLess.
       kFloat24Rounding,
+      // Host RT shader polygon offset for suspected coplanar redraws with tiny
+      // biases. Writes the biased depth from the pixel shader and zeroes fixed
+      // function depth bias to avoid host slope/quantization quirks. This path
+      // is controlled by depth_bias_shader_offset.
+      kPolygonOffset,
+      kFloat24TruncatingPolygonOffset,
+      kFloat24RoundingPolygonOffset,
+      // TODO(Triang3l): Unorm24 (rounding) output mode.
     };
 
     struct {
+      // uint32_t 0.
+      // Interpolators written by the vertex shader and needed by the pixel
+      // shader.
       u32 interpolator_mask : xenos::kMaxInterpolators;
-      /**
-       * Outputs the point coordinates for kPointListAsTriangleStrip and the point size for other
-       * host vertex shader types.
-       */
+      // For HostVertexShaderType kPointListAsTriangleStrip, whether to output
+      // the point coordinates.
+      // For other HostVertexShaderTypes (though truly reachable only for
+      // kVertex), whether to output the point size.
       u32 output_point_parameters : 1;
-      /** From SQ_PROGRAM_CNTL. */
+      // Dynamically indexable register count from SQ_PROGRAM_CNTL.
       u32 dynamic_addressable_register_count : 8;
-      u32 user_clip_plane_count : 3;
-      u32 user_clip_plane_cull : 1;
-      u32 vertex_kill_and : 1;
-      /** PA_CL_CLIP_CNTL::ps_ucp_mode for point primitives. */
-      u32 point_ps_ucp_mode : 2;
+      // Pipeline stage and input configuration.
       Shader::HostVertexShaderType host_vertex_shader_type : Shader::kHostVertexShaderTypeBitCount;
-      /** Domain host vertex shader types only. */
-      u32 tessellation_mode : 2;
+      // User clip plane count, number of clip planes enabled (0-6).
+      u32 user_clip_plane_count : 3;
+      // If user_clip_plane_count is non-zero, whether they should be cull
+      // distances instead of clip distances.
+      u32 user_clip_plane_cull : 1;
+      // Vertex kill (oPts.z) with the "and" operator - the primitive is culled
+      // only when all of its vertices request the kill, emulated with an extra
+      // cull distance written after the user clip plane cull distances. The
+      // "or" operator sets the position to NaN instead and needs no bit here.
+      u32 vertex_kill_and : 1;
+      // For domain shaders - the tessellation mode, selecting the tessellation
+      // evaluation shader spacing (Direct3D 12 sets it in the hull shaders, but
+      // in SPIR-V the spacing lives in the domain shader). Discrete uses equal
+      // spacing, continuous and adaptive use fractional even.
+      xenos::TessellationMode tessellation_mode : 2;
+      // Clip at the near and far planes with 2 clip distances from the raw
+      // position, after the user clip plane clip distances (see
+      // draw_state::IsZClippedWithClipDistances).
+      u32 z_clip_distances : 1;
+      // With z_clip_distances, whether the near plane is at Z = -W (OpenGL
+      // clip space) rather than at Z = 0.
+      u32 z_clip_near_at_minus_w : 1;
+      // Clip X and Y at the guard band with 4 clip distances from the raw
+      // position, after the user clip plane and Z clip distances (see
+      // draw_state::IsGuardBandClippedWithClipDistances).
+      u32 guard_band_clip_distances : 1;
+      // Cull primitives wholly past the discard band with 4 cull distances
+      // from the raw position, after the user clip plane and vertex kill cull
+      // distances (see draw_state::IsDiscardBandCulledWithCullDistances).
+      u32 discard_band_cull_distances : 1;
     } vertex;
     struct PixelShaderModification {
+      // uint32_t 0.
+      // Interpolators written by the vertex shader and needed by the pixel
+      // shader.
       u32 interpolator_mask : xenos::kMaxInterpolators;
       u32 interpolators_centroid : xenos::kMaxInterpolators;
-      /** From SQ_PROGRAM_CNTL. */
-      u32 dynamic_addressable_register_count : 8;
+      // uint32_t 1.
+      // Dynamically indexable register count from SQ_PROGRAM_CNTL. Max 64.
+      u32 dynamic_addressable_register_count : 7;
       u32 param_gen_enable : 1;
       u32 param_gen_interpolator : 4;
-      /** Set for point primitives and clear for others when param_gen_enable is set. */
+      // If param_gen_enable is set, this must be set for point primitives, and
+      // must not be set for other primitive types - enables the point sprite
+      // coordinates input, and also effects the flag bits in PsParamGen.
       u32 param_gen_point : 1;
+      // For host render targets - depth / stencil output mode. The FSI path
+      // has no such state, so it aliases these bits as fsi_msaa_samples. The
+      // two paths are mutually exclusive per device.
       DepthStencilMode depth_stencil_mode : 3;
-      /** Interpolates the inputs in the shader from the values of the vertices. */
-      u32 precise_interpolation : 1;
+      // For host render targets with MIN/MAX blend op - the source blend factor
+      // to pre-multiply the shader output by (since Vulkan/D3D12 MIN/MAX
+      // ignores blend factors, but Xbox 360 applies them). kOne means no
+      // pre-multiply. Only RT0 is supported for now.
+      xenos::BlendFactor rt0_blend_rgb_factor_for_premult : 5;
+      xenos::BlendFactor rt0_blend_a_factor_for_premult : 5;
+      // For host render targets - which color render targets are actually
+      // bound.
+      u32 color_targets_used : xenos::kMaxColorRenderTargets;
+      // Shared bit, two meanings, one per render target path - a device is on
+      // one path or the other, and neither reads the other's meaning.
+      // FSI path - set when no render target the shader writes has blending
+      // enabled, so the EDRAM ROP skips emitting the blending path entirely.
+      // Host render target path - the draw is inside a hybrid occlusion query
+      // (occlusion_query_full_counters), so count the coverage before the
+      // depth/stencil test into the ZPD counter's Total lane.
+      u32 fsi_no_blending_or_zpd_total : 1;
+      // PsParamGen and the memexport dedup must act like there's no resolution
+      // scaling. Doesn't affect fetch offsets, those follow texture scale, not
+      // from the draw. This is only set when the draw is native because of a
+      // set scale threshold (FBO only).
+      u32 resolution_scale_native : 1;
+
+      // The host render target path's fields, assembled into one value so
+      // the FSI path can carve them up without its own uses colliding. Safe
+      // because GetPixelShaderModification only writes the fields themselves
+      // on the host path, and a device is on one path or the other.
+      static constexpr u32 kFsiBitCount = 18;
+      static constexpr u32 kFsiRtFormatsShift = xenos::kMSAASamplesBits;
+      static_assert(kFsiRtFormatsShift +
+                            xenos::kMaxColorRenderTargets * xenos::kColorRenderTargetFormatBits <=
+                        kFsiBitCount,
+                    "The FSI fields have to fit in the host render target bits");
+
+      // The shifts assume the widths declared above. Nothing in C++ can
+      // measure a bitfield, so set_fsi_bits round-trips as the guard.
+      u32 fsi_bits() const {
+        return u32(depth_stencil_mode) | (u32(rt0_blend_rgb_factor_for_premult) << 3) |
+               (u32(rt0_blend_a_factor_for_premult) << 8) | (color_targets_used << 13) |
+               (resolution_scale_native << 17);
+      }
+      void set_fsi_bits(u32 bits) {
+        REX_ASSERT(!(bits >> kFsiBitCount));
+        depth_stencil_mode = DepthStencilMode(bits & 0x7);
+        rt0_blend_rgb_factor_for_premult = xenos::BlendFactor((bits >> 3) & 0x1F);
+        rt0_blend_a_factor_for_premult = xenos::BlendFactor((bits >> 8) & 0x1F);
+        color_targets_used = (bits >> 13) & 0xF;
+        resolution_scale_native = (bits >> 17) & 1;
+        // Catches a field having been narrowed under the shifts above.
+        REX_ASSERT(fsi_bits() == bits);
+      }
+
+      xenos::MSAASamples fsi_msaa_samples() const {
+        return xenos::MSAASamples(fsi_bits() & ((u32(1) << xenos::kMSAASamplesBits) - 1));
+      }
+      void set_fsi_msaa_samples(xenos::MSAASamples msaa_samples) {
+        // The per-sample code is emitted for 1 << this many samples, and the
+        // render target cache rejects the draw above 4x before this is read.
+        REX_ASSERT(msaa_samples <= xenos::MSAASamples::k4X);
+        constexpr u32 kMask = (u32(1) << xenos::kMSAASamplesBits) - 1;
+        set_fsi_bits((fsi_bits() & ~kMask) | u32(msaa_samples));
+      }
+
+      // Only meaningful for render targets the shader writes, the rest stay
+      // at zero.
+      xenos::ColorRenderTargetFormat fsi_rt_format(u32 rt) const {
+        REX_ASSERT(rt < xenos::kMaxColorRenderTargets);
+        constexpr u32 kMask = (u32(1) << xenos::kColorRenderTargetFormatBits) - 1;
+        return xenos::ColorRenderTargetFormat(
+            (fsi_bits() >> (kFsiRtFormatsShift + rt * xenos::kColorRenderTargetFormatBits)) &
+            kMask);
+      }
+      bool fsi_no_blending() const { return fsi_no_blending_or_zpd_total != 0; }
+      void set_fsi_no_blending(bool no_blending) {
+        fsi_no_blending_or_zpd_total = u32(no_blending);
+      }
+      bool zpd_total() const { return fsi_no_blending_or_zpd_total != 0; }
+      void set_zpd_total(bool total) { fsi_no_blending_or_zpd_total = u32(total); }
+
+      void set_fsi_rt_format(u32 rt, xenos::ColorRenderTargetFormat format) {
+        REX_ASSERT(rt < xenos::kMaxColorRenderTargets);
+        REX_ASSERT(!(u32(format) >> xenos::kColorRenderTargetFormatBits));
+        u32 shift = kFsiRtFormatsShift + rt * xenos::kColorRenderTargetFormatBits;
+        u32 mask = ((u32(1) << xenos::kColorRenderTargetFormatBits) - 1) << shift;
+        set_fsi_bits((fsi_bits() & ~mask) | ((u32(format) << shift) & mask));
+      }
     } pixel;
     u64 value = 0;
 
     explicit Modification(u64 modification_value = 0) : value(modification_value) {
       REX_STATIC_ASSERT_SIZE(*this, sizeof(value));
     }
-
-    u32 GetVertexClipDistanceCount() const {
-      return vertex.user_clip_plane_cull ? 0 : vertex.user_clip_plane_count;
-    }
-    u32 GetVertexCullDistanceCount() const {
-      return (vertex.user_clip_plane_cull ? vertex.user_clip_plane_count : 0) +
-             vertex.vertex_kill_and;
-    }
   };
 
   enum : u32 {
-    kSysFlagVertexIndexLoadShift,
-    kSysFlagComputeOrPrimitiveVertexIndexLoadShift,
-    kSysFlagComputeOrPrimitiveVertexIndexLoad32BitShift,
-    kSysFlagComputeOrPrimitiveVertexIndexResetShift,
-    /** Memexport compute fallback only. */
-    kSysFlagComputeMemExportPatchIndexFromInvocationShift,
-    /** Memexport compute fallback only. */
-    kSysFlagComputeMemExportPatchIndexInRegister1Shift,
-    /** Memexport compute fallback only. */
-    kSysFlagComputeMemExportTriangleCPIndexedShift,
-    /** Memexport compute fallback only. */
-    kSysFlagComputeMemExportQuadCPIndexedShift,
-    kSysFlagXYDividedByWShift,
-    kSysFlagZDividedByWShift,
-    kSysFlagWNotReciprocalShift,
-    kSysFlagPrimitivePolygonalShift,
-    kSysFlagPrimitiveLineShift,
-    kSysFlagMSAASamplesShift,
-    kSysFlagDepthFloat24Shift = kSysFlagMSAASamplesShift + xenos::kMSAASamplesBits,
-    kSysFlagAlphaPassIfLessShift,
-    kSysFlagAlphaPassIfEqualShift,
-    kSysFlagAlphaPassIfGreaterShift,
-    kSysFlagConvertColor0ToGammaShift,
-    kSysFlagConvertColor1ToGammaShift,
-    kSysFlagConvertColor2ToGammaShift,
-    kSysFlagConvertColor3ToGammaShift,
+    kSysFlag_VertexIndexLoad_Shift,
+    kSysFlag_ComputeOrPrimitiveVertexIndexLoad_Shift,
+    kSysFlag_ComputeOrPrimitiveVertexIndexLoad32Bit_Shift,
+    kSysFlag_XYDividedByW_Shift,
+    kSysFlag_ZDividedByW_Shift,
+    kSysFlag_WNotReciprocal_Shift,
+    kSysFlag_PrimitivePolygonal_Shift,
+    kSysFlag_PrimitiveLine_Shift,
+    kSysFlag_MsaaSamples_Shift,
+    kSysFlag_DepthFloat24_Shift = kSysFlag_MsaaSamples_Shift + xenos::kMSAASamplesBits,
+    kSysFlag_AlphaPassIfLess_Shift,
+    kSysFlag_AlphaPassIfEqual_Shift,
+    kSysFlag_AlphaPassIfGreater_Shift,
+    kSysFlag_ConvertColor0ToGamma_Shift,
+    kSysFlag_ConvertColor1ToGamma_Shift,
+    kSysFlag_ConvertColor2ToGamma_Shift,
+    kSysFlag_ConvertColor3ToGamma_Shift,
 
-    kSysFlagFSIDepthStencilShift,
-    kSysFlagFSIDepthPassIfLessShift,
-    kSysFlagFSIDepthPassIfEqualShift,
-    kSysFlagFSIDepthPassIfGreaterShift,
-    /** 1 writes the new depth when the depth test passes, 0 keeps the old depth. */
-    kSysFlagFSIDepthWriteShift,
-    kSysFlagFSIStencilTestShift,
-    /**
-     * Writes a stencil value that differs from the depth buffer after a failed depth and stencil
-     * test, skipping the rest of the shader. Ignored by shaders with kill instructions or depth
-     * output.
-     */
-    kSysFlagFSIDepthStencilEarlyWriteShift,
+    kSysFlag_FSIDepthStencil_Shift,
+    kSysFlag_FSIDepthPassIfLess_Shift,
+    kSysFlag_FSIDepthPassIfEqual_Shift,
+    kSysFlag_FSIDepthPassIfGreater_Shift,
+    // 1 to write new depth to the depth buffer, 0 to keep the old one if the
+    // depth test passes.
+    kSysFlag_FSIDepthWrite_Shift,
+    kSysFlag_FSIStencilTest_Shift,
+    // If the depth / stencil test has failed, but resulted in a stencil value
+    // that is different than the one currently in the depth buffer, write it
+    // anyway and don't run the rest of the shader (to check if the sample may
+    // be discarded some way) - use when alpha test and alpha to coverage are
+    // disabled. Ignored by the shader if not applicable to it (like if it has
+    // kill instructions or writes the depth output).
+    // TODO(Triang3l): Investigate replacement with an alpha-to-mask flag,
+    // checking `(flags & (alpha test | alpha to mask)) == (always | disabled)`,
+    // taking into account the potential relation with occlusion queries (but
+    // should be safe at least temporarily).
+    kSysFlag_FSIDepthStencilEarlyWrite_Shift,
 
     kSysFlagCount,
 
-    /**
-     * kVertex only, when fullDrawIndexUint32 is unsupported. Fetches 32 bit indices manually,
-     * 16 bit indices always come from the Vulkan index buffer.
-     */
-    kSysFlagVertexIndexLoad = 1u << kSysFlagVertexIndexLoadShift,
-    /**
-     * kMemExportCompute, kPointListAsTriangleStrip and kRectangleListAsTriangleStrip. Loads the
-     * vertex index from the index buffer and flags whether it is 32 bit. Separate from
-     * kSysFlagVertexIndexLoad.
-     */
+    // For HostVertexShaderType kVertex, if fullDrawIndexUint32 is not
+    // supported (ignored otherwise), whether to fetch the index manually
+    // (32-bit only - 16-bit indices are always fetched via the Vulkan index
+    // buffer).
+    kSysFlagVertexIndexLoad = 1u << kSysFlag_VertexIndexLoad_Shift,
+    // For HostVertexShaderTypes kMemExportCompute, kPointListAsTriangleStrip,
+    // kRectangleListAsTriangleStrip, whether the vertex index needs to be
+    // loaded from the index buffer (rather than using autogenerated indices),
+    // and whether it's 32-bit. This is separate from kSysFlag_VertexIndexLoad
+    // because the same system constants may be used for the memexporting
+    // compute shader and the vertex shader for the same draw, but
+    // kSysFlag_VertexIndexLoad may be not needed.
     kSysFlagComputeOrPrimitiveVertexIndexLoad = 1u
-                                                << kSysFlagComputeOrPrimitiveVertexIndexLoadShift,
+                                                << kSysFlag_ComputeOrPrimitiveVertexIndexLoad_Shift,
     kSysFlagComputeOrPrimitiveVertexIndexLoad32Bit =
-        1u << kSysFlagComputeOrPrimitiveVertexIndexLoad32BitShift,
-    kSysFlagComputeOrPrimitiveVertexIndexReset = 1u
-                                                 << kSysFlagComputeOrPrimitiveVertexIndexResetShift,
-    kSysFlagComputeMemExportPatchIndexFromInvocation =
-        1u << kSysFlagComputeMemExportPatchIndexFromInvocationShift,
-    kSysFlagComputeMemExportPatchIndexInRegister1 =
-        1u << kSysFlagComputeMemExportPatchIndexInRegister1Shift,
-    kSysFlagComputeMemExportTriangleCPIndexed = 1u
-                                                << kSysFlagComputeMemExportTriangleCPIndexedShift,
-    kSysFlagComputeMemExportQuadCPIndexed = 1u << kSysFlagComputeMemExportQuadCPIndexedShift,
-    kSysFlagXYDividedByW = 1u << kSysFlagXYDividedByWShift,
-    kSysFlagZDividedByW = 1u << kSysFlagZDividedByWShift,
-    kSysFlagWNotReciprocal = 1u << kSysFlagWNotReciprocalShift,
-    kSysFlagPrimitivePolygonal = 1u << kSysFlagPrimitivePolygonalShift,
-    kSysFlagPrimitiveLine = 1u << kSysFlagPrimitiveLineShift,
-    kSysFlagDepthFloat24 = 1u << kSysFlagDepthFloat24Shift,
-    kSysFlagAlphaPassIfLess = 1u << kSysFlagAlphaPassIfLessShift,
-    kSysFlagAlphaPassIfEqual = 1u << kSysFlagAlphaPassIfEqualShift,
-    kSysFlagAlphaPassIfGreater = 1u << kSysFlagAlphaPassIfGreaterShift,
-    kSysFlagConvertColor0ToGamma = 1u << kSysFlagConvertColor0ToGammaShift,
-    kSysFlagConvertColor1ToGamma = 1u << kSysFlagConvertColor1ToGammaShift,
-    kSysFlagConvertColor2ToGamma = 1u << kSysFlagConvertColor2ToGammaShift,
-    kSysFlagConvertColor3ToGamma = 1u << kSysFlagConvertColor3ToGammaShift,
-    kSysFlagFSIDepthStencil = 1u << kSysFlagFSIDepthStencilShift,
-    kSysFlagFSIDepthPassIfLess = 1u << kSysFlagFSIDepthPassIfLessShift,
-    kSysFlagFSIDepthPassIfEqual = 1u << kSysFlagFSIDepthPassIfEqualShift,
-    kSysFlagFSIDepthPassIfGreater = 1u << kSysFlagFSIDepthPassIfGreaterShift,
-    kSysFlagFSIDepthWrite = 1u << kSysFlagFSIDepthWriteShift,
-    kSysFlagFSIStencilTest = 1u << kSysFlagFSIStencilTestShift,
-    kSysFlagFSIDepthStencilEarlyWrite = 1u << kSysFlagFSIDepthStencilEarlyWriteShift,
+        1u << kSysFlag_ComputeOrPrimitiveVertexIndexLoad32Bit_Shift,
+    kSysFlag_XYDividedByW = 1u << kSysFlag_XYDividedByW_Shift,
+    kSysFlag_ZDividedByW = 1u << kSysFlag_ZDividedByW_Shift,
+    kSysFlag_WNotReciprocal = 1u << kSysFlag_WNotReciprocal_Shift,
+    kSysFlag_PrimitivePolygonal = 1u << kSysFlag_PrimitivePolygonal_Shift,
+    kSysFlag_PrimitiveLine = 1u << kSysFlag_PrimitiveLine_Shift,
+    kSysFlag_DepthFloat24 = 1u << kSysFlag_DepthFloat24_Shift,
+    kSysFlag_AlphaPassIfLess = 1u << kSysFlag_AlphaPassIfLess_Shift,
+    kSysFlag_AlphaPassIfEqual = 1u << kSysFlag_AlphaPassIfEqual_Shift,
+    kSysFlag_AlphaPassIfGreater = 1u << kSysFlag_AlphaPassIfGreater_Shift,
+    kSysFlag_ConvertColor0ToGamma = 1u << kSysFlag_ConvertColor0ToGamma_Shift,
+    kSysFlag_ConvertColor1ToGamma = 1u << kSysFlag_ConvertColor1ToGamma_Shift,
+    kSysFlag_ConvertColor2ToGamma = 1u << kSysFlag_ConvertColor2ToGamma_Shift,
+    kSysFlag_ConvertColor3ToGamma = 1u << kSysFlag_ConvertColor3ToGamma_Shift,
+    kSysFlag_FSIDepthStencil = 1u << kSysFlag_FSIDepthStencil_Shift,
+    kSysFlag_FSIDepthPassIfLess = 1u << kSysFlag_FSIDepthPassIfLess_Shift,
+    kSysFlag_FSIDepthPassIfEqual = 1u << kSysFlag_FSIDepthPassIfEqual_Shift,
+    kSysFlag_FSIDepthPassIfGreater = 1u << kSysFlag_FSIDepthPassIfGreater_Shift,
+    kSysFlag_FSIDepthWrite = 1u << kSysFlag_FSIDepthWrite_Shift,
+    kSysFlag_FSIStencilTest = 1u << kSysFlag_FSIStencilTest_Shift,
+    kSysFlag_FSIDepthStencilEarlyWrite = 1u << kSysFlag_FSIDepthStencilEarlyWrite_Shift,
   };
   static_assert(kSysFlagCount <= 32, "Too many flags in the system constants");
 
-  /** Dispatch size for the Vulkan vertex memexport compute fallback. */
-  static constexpr u32 kMemExportComputeDispatchX = 65535;
-  static constexpr u32 kMemExportComputeDispatchY = 65535;
-
-  /**
-   * System constants in the std140 layout, vec2 aligned to 8 bytes and vec3 and vec4 to 16.
-   * SystemConstantIndex and the BeginTranslation members must match.
-   */
+  // IF SYSTEM CONSTANTS ARE CHANGED OR ADDED, THE FOLLOWING MUST BE UPDATED:
+  // - SystemConstantIndex enum.
+  // - Structure members in BeginTranslation.
+  //
+  // Using the std140 layout - vec2 must be aligned to 8 bytes, vec3 and vec4 to
+  // 16 bytes.
   struct SystemConstants {
     u32 flags;
     u32 vertex_index_load_address;
+    u32 vertex_index_count;
     xenos::Endian vertex_index_endian;
-    /** For non indexed line loop draws, the host vertex index that maps to guest vertex 0. */
-    u32 line_loop_closing_index;
     i32 vertex_base_index;
-    u32 vertex_index_reset;
-    u32 compute_memexport_vertex_count;
-    f32 user_clip_planes[6][4];
+    u32 padding_after_vertex_index;
+    // PA_CL_GB_HORZ_CLIP_ADJ and PA_CL_GB_VERT_CLIP_ADJ.
+    float guard_band_clip_adj[2];
 
-    f32 ndc_scale[3];
-    f32 point_vertex_diameter_min;
+    float ndc_scale[3];
+    float point_vertex_diameter_min;
 
-    f32 ndc_offset[3];
-    f32 point_vertex_diameter_max;
+    float ndc_offset[3];
+    float point_vertex_diameter_max;
 
-    f32 point_constant_diameter[2];
-    /** Diameter in guest screen coordinates to radius in NDC for the host viewport. */
-    f32 point_screen_diameter_to_ndc_radius[2];
-    /** 1 bit per texture fetch constant that references a draw resolution scaled texture. */
-    u32 textures_resolution_scaled;
+    float point_constant_diameter[2];
+    // Diameter in guest screen coordinates > radius (0.5 * diameter) in the NDC
+    // for the host viewport.
+    float point_screen_diameter_to_ndc_radius[2];
 
-    /**
-     * Post swizzle TextureSign per byte for each needed component of the 32 used texture
-     * fetch constants.
-     */
+    // Each byte contains post-swizzle TextureSign values for each of the needed
+    // components of each of the 32 used texture fetch constants.
     u32 texture_swizzled_signs[8];
 
-    /**
-     * Component swizzle applied in the shader when imageViewFormatSwizzle is unsupported,
-     * combining guest and host swizzles. 2 texture fetch constants per uint32_t in bits 0:11
-     * and 12:23.
-     */
+    // If the imageViewFormatSwizzle portability subset is not supported, the
+    // component swizzle (taking both guest and host swizzles into account) to
+    // apply to the result directly in the shader code. In each uint32_t,
+    // swizzles for 2 texture fetch constants (in bits 0:11 and 12:23).
     u32 texture_swizzles[16];
 
-    f32 alpha_test_reference;
-    /**
-     * Bits 0:7 are the alpha to coverage dither offsets from RB_COLORCONTROL bits 24:31, bit 8
-     * enables alpha to coverage.
-     */
+    // Whether the contents of each texture in fetch constants comes from a
+    // resolve operation (bit per texture, 32 textures max).
+    u32 textures_resolved;
+
+    float alpha_test_reference;
+    // If alpha to mask is disabled, the entire alpha_to_mask value must be 0.
+    // If alpha to mask is enabled, bits 0:7 are sample offsets, and bit 8 must
+    // be 1.
     u32 alpha_to_mask;
+
+    // UINT32_MAX when the draw is outside an active ZPD segment, which is used
+    // as a skip writing sentinel to the FSI counter buffer. Otherwise the
+    // slot index, with XenosZPDReport::kCounterIndexFirstCopyOnly to add to
+    // the slot's first copy only.
+    u32 zpd_fsi_counter_index;
+
     u32 edram_32bpp_tile_pitch_dwords_scaled;
     u32 edram_depth_base_dwords_scaled;
+    // PA_CL_GB_HORZ_DISC_ADJ and PA_CL_GB_VERT_DISC_ADJ.
+    float guard_band_discard_adj[2];
 
-    f32 color_exp_bias[4];
+    float color_exp_bias[4];
 
-    f32 edram_poly_offset_front_scale;
-    f32 edram_poly_offset_back_scale;
-    f32 edram_poly_offset_front_offset;
-    f32 edram_poly_offset_back_offset;
+    float edram_poly_offset_front_scale;
+    float edram_poly_offset_back_scale;
+    float edram_poly_offset_front_offset;
+    float edram_poly_offset_back_offset;
 
     union {
       struct {
@@ -262,43 +390,78 @@ class SPIRVShaderTranslator : public ShaderTranslator {
 
     u32 edram_rt_base_dwords_scaled[4];
 
-    /** RT format combined with RenderTargetCache::kPSIColorFormatFlag values. */
-    u32 edram_rt_format_flags[4];
+    // xenos_draw.glsli reads the tessellation fields below at fixed std140
+    // offsets, so these bytes can't be reclaimed.
+    u32 padding_after_rt_base_dwords_scaled[4];
 
-    /**
-     * RB_BLENDCONTROL factors and operations masked with 0x1FFF1FFF. 0x00010001
-     * (1 * src + 0 * dst) disables blending for the render target.
-     */
+    // Render target blending options - RB_BLENDCONTROL, with only the relevant
+    // options (factors and operations - AND 0x1FFF1FFF). If 0x00010001
+    // (1 * src + 0 * dst), blending is disabled for the render target.
     u32 edram_rt_blend_factors_ops[4];
 
-    /**
-     * Mask applied to the old packed RT data and, inverted, to the new packed data before
-     * storing. Zero without blending means the old EDRAM data need not be read.
-     */
+    // Format info - mask to apply to the old packed RT data, and to apply as
+    // inverted to the new packed data, before storing (more or less the inverse
+    // of the write mask packed like render target channels). This can be used
+    // to bypass unpacking if blending is not used. If 0 and not blending,
+    // reading the old data from the EDRAM buffer is not required.
     u32 edram_rt_keep_mask[4][2];
 
-    /**
-     * Color clamp bounds before blending or storing, ordered low color, low alpha, high color,
-     * high alpha.
-     */
-    f32 edram_rt_clamp[4][4];
+    // Format info - values to clamp the color to before blending or storing.
+    // Low color, low alpha, high color, high alpha.
+    float edram_rt_clamp[4][4];
 
-    f32 edram_blend_constant[4];
+    // The constant blend factor for the respective modes.
+    float edram_blend_constant[4];
 
-    u32 vertex_index_min;
-    u32 vertex_index_max;
-    f32 tessellation_factor_range_min;
-    f32 tessellation_factor_range_max;
+    // User clip planes. Also read by the GLSL tessellation helpers in
+    // xenos_draw.glsli at fixed std140 offsets, guarded by the static_assert
+    // below.
+    float user_clip_planes[6][4];
+    // Tessellation factor range: [0] = min, [1] = max. 1.0 is added on the CPU
+    // per Xbox 360 docs. fractional_even partitioning needs min >= 2.0.
+    float tessellation_factor_range[2];
+    float tessellation_padding0[2];
+    u32 tessellation_vertex_index_endian;
+    u32 tessellation_vertex_index_offset;
+    u32 tessellation_vertex_index_min_max[2];
 
-    /**
-     * Integer num_format on fixed-point textures, accessed as uint4[8] (std140). Each dword
-     * packs the scale that turns normalized host samples back into guest integer values,
-     * 5 bits per component: bits 0:3 = component bits - 1, bit 4 = signed. Zero means no scale.
-     */
-    alignas(16) u32 texture_integer_scale_bits[32];
+    // Ucode interpreter VS placeholder. Guest VS ucode location in shared
+    // memory as a dword address, and its control-flow instruction count. Zero
+    // unless the interpreter is bound for this draw. Appended after the
+    // tessellation tail so the static_assert offsets above are unaffected.
+    // Read as std140 uint4 [34].xy by ucode_interpreter.vs.slang.
+    u32 interpreter_ucode_base_dwords;
+    u32 interpreter_cf_instr_count;
+    u32 texture_integer_scale_pad[2];
+
+    // Packed fixed texture conversion (see GetIntegerScaleBits).
+    // Every component occupies 6 bits in bits 0:23
+    //   bits 0:3 = component_bits - 1
+    //   bits 4:5 = xenos::TextureSign
+    // bit 24 = normalized num_format
+    // bit 26 = point sampled fetch constant
+    // Zero means no conversion.
+    // Appended at the very tail (std140 uint4 [35]) so it disturbs neither the
+    // xenos_draw.glsli tessellation offsets nor the interpreter [34] slot.
+    u32 texture_integer_scale_bits[32];
+
+    // PA_SC_WINDOW_OFFSET the PsParamGen position needs added when the offset
+    // is carried in the EDRAM bases rather than the viewport.
+    // 0 when it's in the viewport.
+    float param_gen_window_offset[2];
+    u32 param_gen_window_offset_padding[2];
   };
 
-  enum ConstantBuffer : u8 {
+  // xenos_draw.glsli reads these tessellation fields from the system constants
+  // UBO at these fixed std140 offsets. Keep them in sync.
+  static_assert(offsetof(SystemConstants, tessellation_factor_range) == 512 &&
+                    offsetof(SystemConstants, tessellation_vertex_index_endian) == 528 &&
+                    offsetof(SystemConstants, tessellation_vertex_index_offset) == 532 &&
+                    offsetof(SystemConstants, tessellation_vertex_index_min_max) == 536,
+                "Keep xenos_draw.glsli tessellation offsets in sync with "
+                "SystemConstants");
+
+  enum ConstantBuffer : u32 {
     kConstantBufferSystem,
     kConstantBufferFloatVertex,
     kConstantBufferFloatPixel,
@@ -308,20 +471,45 @@ class SPIRVShaderTranslator : public ShaderTranslator {
     kConstantBufferCount,
   };
 
-  /**
-   * maxPerStageDescriptorStorageBuffers has a minimum of 4 and maxStorageBufferRange a minimum
-   * of 128 MB, so SSBOs hold only shared memory and all other storage resources are images or
-   * texel buffers. Sets with an immutable layout come first, in reverse frequency of change,
-   * followed by sets that vary per pipeline state.
-   */
-  enum DescriptorSet : u8 {
+  // The minimum limit for maxPerStageDescriptorStorageBuffers is 4, and for
+  // maxStorageBufferRange it's 128 MB. These are the values of those limits on
+  // Arm Mali as of November 2020. Xenia needs 512 MB shared memory to be bound,
+  // therefore SSBOs must only be used for shared memory - all other storage
+  // resources must be images or texel buffers.
+  enum DescriptorSet : u32 {
+    // According to the "Pipeline Layout Compatibility" section of the Vulkan
+    // specification:
+    // "Two pipeline layouts are defined to be "compatible for set N" if they
+    //  were created with identically defined descriptor set layouts for sets
+    //  zero through N, and if they were created with identical push constant
+    //  ranges."
+    // "Place the least frequently changing descriptor sets near the start of
+    //  the pipeline layout, and place the descriptor sets representing the most
+    //  frequently changing resources near the end. When pipelines are switched,
+    //  only the descriptor set bindings that have been invalidated will need to
+    //  be updated and the remainder of the descriptor set bindings will remain
+    //  in place."
+    // This is partially the reverse of the Direct3D 12's rule of placing the
+    // most frequently changed descriptor sets in the beginning. Here all
+    // descriptor sets with an immutable layout are placed first, in reverse
+    // frequency of changing, and sets that may be different for different
+    // pipeline states last.
 
+    // Always the same descriptor set layouts for all pipeline layouts:
+
+    // Never changed.
     kDescriptorSetSharedMemoryAndEDRAM,
+    // Changed in case of changes in the data.
     kDescriptorSetConstants,
 
+    // Mutable part of the pipeline layout:
     kDescriptorSetMutableLayoutsStart,
 
+    // Rarely used at all, but may be changed at an unpredictable rate when
+    // vertex textures are used (for example, for bones of an object, which may
+    // consist of multiple draw commands with different materials).
     kDescriptorSetTexturesVertex = kDescriptorSetMutableLayoutsStart,
+    // Per-material textures.
     kDescriptorSetTexturesPixel,
 
     kDescriptorSetCount,
@@ -333,11 +521,12 @@ class SPIRVShaderTranslator : public ShaderTranslator {
                 "PowerVR, Qualcomm Adreno 6xx and older, as well as on old PC Nvidia "
                 "drivers");
 
-  /** SPIR-V generator magic tool ID of the ReXGlue Emulator Microcode Translator. */
+  // "Xenia Emulator Microcode Translator".
+  // https://github.com/KhronosGroup/SPIRV-Headers/blob/c43a43c7cc3af55910b9bec2a71e3e8a622443cf/include/spirv/spir-v.xml#L79
   static constexpr u32 kSPIRVMagicToolID = 26;
 
   struct Features {
-    explicit Features(const gpu::vulkan::VulkanDevice* vulkan_device);
+    explicit Features(const vulkan::VulkanDevice* vulkan_device, const XenosSettings& settings);
     explicit Features(bool all = false);
 
     unsigned int spirv_version;
@@ -357,37 +546,41 @@ class SPIRVShaderTranslator : public ShaderTranslator {
     bool signed_zero_inf_nan_preserve_float32;
     bool denorm_flush_to_zero_float32;
     bool rounding_mode_rte_float32;
+    bool rounding_mode_rtz_float32 = false;
 
     bool fragment_shader_sample_interlock;
 
     bool demote_to_helper_invocation;
-    bool sample_rate_shading;
 
     bool fragment_shader_barycentric;
+
+    bool allow_float_contraction = false;
   };
 
-  /**
-   * @param precise_interpolation Interpolate pixel shader inputs in the shader from the values of
-   *        the vertices where the device has fragment shader barycentrics. Hardware interpolation
-   *        on some GPUs, such as Nvidia's, varies slightly even when every vertex has the same
-   *        value, which breaks titles that compare interpolated values for equality.
-   */
-  SPIRVShaderTranslator(const Features& features, bool native_2x_msaa_with_attachments,
-                        bool native_2x_msaa_no_attachments, bool edram_fragment_shader_interlock,
-                        u32 draw_resolution_scale_x = 1, u32 draw_resolution_scale_y = 1,
-                        bool precise_interpolation = false)
-      : features_(features),
+  SPIRVShaderTranslator(const XenosSettings& settings, const Features& features,
+                        bool native_2x_msaa_with_attachments, bool native_2x_msaa_no_attachments,
+                        bool edram_fragment_shader_interlock, bool precise_interpolation,
+                        // No defaults - a missing argument would shift the
+                        // ones after it and silently take a wrong scale.
+                        u32 draw_resolution_scale_x, u32 draw_resolution_scale_y)
+      : settings_(settings),
+        features_(features),
         native_2x_msaa_with_attachments_(native_2x_msaa_with_attachments),
         native_2x_msaa_no_attachments_(native_2x_msaa_no_attachments),
+        draw_resolution_scale_x_(draw_resolution_scale_x),
+        draw_resolution_scale_y_(draw_resolution_scale_y),
         edram_fragment_shader_interlock_(edram_fragment_shader_interlock),
-        draw_resolution_scale_x_(draw_resolution_scale_x ? draw_resolution_scale_x : 1),
-        draw_resolution_scale_y_(draw_resolution_scale_y ? draw_resolution_scale_y : 1),
-        precise_interpolation_(precise_interpolation) {}
+        precise_interpolation_(precise_interpolation),
+        zpd_full_counters_(settings.occlusion_query_full_counters.Get()) {}
 
   u64 GetDefaultVertexShaderModification(u32 dynamic_addressable_register_count,
                                          Shader::HostVertexShaderType host_vertex_shader_type =
                                              Shader::HostVertexShaderType::kVertex) const override;
   u64 GetDefaultPixelShaderModification(u32 dynamic_addressable_register_count) const override;
+
+  // Feature set the translator emits for, so host helper shaders (e.g. the
+  // built-in geometry shader) can match the SPIR-V version and float controls.
+  const Features& features() const { return features_; }
 
   static constexpr u32 GetSharedMemoryStorageBufferCountLog2(u32 max_storage_buffer_range) {
     if (max_storage_buffer_range >= 512 * 1024 * 1024) {
@@ -402,66 +595,61 @@ class SPIRVShaderTranslator : public ShaderTranslator {
     return GetSharedMemoryStorageBufferCountLog2(features_.max_storage_buffer_range);
   }
 
-  /** Creates a fragment shader without color outputs and resets the translator state. */
+  // Creates a special fragment shader without color outputs - this resets the
+  // state of the translator.
+  // Creates a synthetic depth-only fragment shader. When depth_stencil_mode is
+  // a float24 mode, the shader reads gl_FragCoord.z, converts to float24, and
+  // writes the result to gl_FragDepth - matching the substitute pixel shader
+  // the DXBC backend uses when a guest draw has no pixel shader.
+  // input_modification is the modification of the pixel shader stood in for.
+  // Its inputs are declared without being read so the signature links with
+  // the stage before it.
   std::vector<u8> CreateDepthOnlyFragmentShader(Modification::DepthStencilMode depth_stencil_mode =
-                                                    Modification::DepthStencilMode::kNoModifiers);
+                                                    Modification::DepthStencilMode::kNoModifiers,
+                                                bool zpd_total = false, bool viz_survey = false,
+                                                u64 input_modification = 0);
+  // FSI variant - specialized for one guest sample count instead of a host
+  // depth / stencil mode.
+  std::vector<u8> CreateDepthOnlyFragmentShader(xenos::MSAASamples fsi_msaa_samples,
+                                                bool viz_survey = false,
+                                                u64 input_modification = 0);
+  // The part of a pixel shader modification that decides its input signature,
+  // the interpolator count and point coordinates, in a canonical form.
+  static u64 GetPixelShaderInputModification(u64 modification);
 
-  /**
-   * Converts a color value clamped to [0, 31.875] to 7e3 float with zeros in bits 10:31,
-   * rounding to nearest even.
-   *
-   * @param f32_scalar Clamped 32 bit float scalar.
-   * @param ext_inst_glsl_std_450 ID of the imported GLSL.std.450 instruction set.
-   * @return ID of the 7e3 value as a uint.
-   */
+  // Common functions useful not only for the translator, but also for EDRAM
+  // emulation via conventional render targets.
+
+  // Converts the color value externally clamped to [0, 31.875] to 7e3 floating
+  // point, with zeros in bits 10:31, rounding to the nearest even.
   static spv::Id PreClampedFloat32To7e3(SPIRVBuilder& builder, spv::Id f32_scalar,
                                         spv::Id ext_inst_glsl_std_450);
-  /**
-   * As PreClampedFloat32To7e3, but clamps the input to [0, 31.875].
-   *
-   * @param f32_scalar 32 bit float scalar.
-   * @param ext_inst_glsl_std_450 ID of the imported GLSL.std.450 instruction set.
-   * @return ID of the 7e3 value as a uint.
-   */
+  // Same as PreClampedFloat32To7e3, but clamps the input to [0, 31.875].
   static spv::Id UnclampedFloat32To7e3(SPIRVBuilder& builder, spv::Id f32_scalar,
                                        spv::Id ext_inst_glsl_std_450);
-  /**
-   * Converts the 7e3 number in bits [f10_shift, f10_shift + 10) to a 32 bit float.
-   *
-   * @param f10_uint_scalar Uint scalar holding the 7e3 number.
-   * @param f10_shift Bit offset of the 7e3 number.
-   * @param result_as_uint True to return the float bits as a uint.
-   * @param ext_inst_glsl_std_450 ID of the imported GLSL.std.450 instruction set.
-   * @return ID of the converted value.
-   */
+  // Converts the 7e3 number in bits [f10_shift, f10_shift + 10) to a 32-bit
+  // float.
   static spv::Id Float7e3To32(SPIRVBuilder& builder, spv::Id f10_uint_scalar, u32 f10_shift,
                               bool result_as_uint, spv::Id ext_inst_glsl_std_450);
-  /**
-   * Converts a depth value clamped to [0, 2) to 20e4 float with zeros in bits 24:31, rounding to
-   * nearest even or towards zero.
-   *
-   * @param f32_scalar Clamped 32 bit float scalar.
-   * @param round_to_nearest_even True to round to nearest even, false to round towards zero.
-   * @param remap_from_0_to_0_5 True when the input range 0...1 is pre remapped to 0...0.5.
-   * @param ext_inst_glsl_std_450 ID of the imported GLSL.std.450 instruction set.
-   * @return ID of the 20e4 value as a uint.
-   */
+  // Converts the depth value externally clamped to the representable [0, 2)
+  // range to 20e4 floating point, with zeros in bits 24:31, rounding to the
+  // nearest even or towards zero. If remap_from_0_to_0_5 is true, it's assumed
+  // that 0...1 is pre-remapped to 0...0.5 in the input.
   static spv::Id PreClampedDepthTo20e4(SPIRVBuilder& builder, spv::Id f32_scalar,
                                        bool round_to_nearest_even, bool remap_from_0_to_0_5,
                                        spv::Id ext_inst_glsl_std_450);
-  /**
-   * Converts the 20e4 number in bits [f24_shift, f24_shift + 24) to a 32 bit float.
-   *
-   * @param f24_uint_scalar Uint scalar holding the 20e4 number.
-   * @param f24_shift Bit offset of the 20e4 number.
-   * @param remap_to_0_to_0_5 True to remap the result range 0...1 to 0...0.5.
-   * @param result_as_uint True to return the float bits as a uint.
-   * @param ext_inst_glsl_std_450 ID of the imported GLSL.std.450 instruction set.
-   * @return ID of the converted value.
-   */
+  // Converts the 20e4 number in bits [f24_shift, f24_shift + 24) to a 32-bit
+  // float.
   static spv::Id Depth20e4To32(SPIRVBuilder& builder, spv::Id f24_uint_scalar, u32 f24_shift,
                                bool remap_to_0_to_0_5, bool result_as_uint,
                                spv::Id ext_inst_glsl_std_450);
+  // Piecewise-linear gamma conversions for k_8_8_8_8_GAMMA values stored as
+  // linear UNORM16. Values may be scalars or vectors of up to 3 components.
+  // Unless pre_saturated is true, inputs are clamped to [0, 1] (NaN to 0).
+  static spv::Id PWLGammaToLinear(SPIRVBuilder* builder_, spv::Id value, bool pre_saturated,
+                                  spv::Id ext_inst_glsl_std_450);
+  static spv::Id LinearToPWLGamma(SPIRVBuilder* builder_, spv::Id value, bool pre_saturated,
+                                  spv::Id ext_inst_glsl_std_450);
 
  protected:
   void Reset() override;
@@ -470,12 +658,6 @@ class SPIRVShaderTranslator : public ShaderTranslator {
 
   void StartTranslation() override;
 
-  /**
-   * The rectangle list fallback without geometry shaders runs the guest vertex shader three times,
-   * once per source vertex, for each host strip vertex. Denormals flush to zero like the hardware.
-   * Signed zero is preserved as it yields VFACE from ps_param_gen, and infinity as logarithm,
-   * reciprocal and muls_prev2 treat it specially.
-   */
   std::vector<u8> CompleteTranslation() override;
 
   void PostTranslation() override;
@@ -484,41 +666,20 @@ class SPIRVShaderTranslator : public ShaderTranslator {
 
   void ProcessExecInstructionBegin(const ParsedExecInstruction& instr) override;
   void ProcessExecInstructionEnd(const ParsedExecInstruction& instr) override;
-  /**
-   * The loop constant holds the count in bits 0:7 and the initial aL in bits 8:15, both unsigned.
-   * The loop is skipped when the count is 0.
-   */
   void ProcessLoopStartInstruction(const ParsedLoopStartInstruction& instr) override;
-  /**
-   * The signed value added to aL is in bits 16:23 of the loop constant. A predicated break is a
-   * break if (loop_count == 0 || [!]p0).
-   */
   void ProcessLoopEndInstruction(const ParsedLoopEndInstruction& instr) override;
   void ProcessJumpInstruction(const ParsedJumpInstruction& instr) override;
   void ProcessAllocInstruction(const ParsedAllocInstruction& instr, u8 export_em) override;
 
-  /**
-   * Vfetch_full computes `base + index * stride` in dwords for the following vfetch_mini. The base
-   * is bits 2:31 of fetch constant word 0 and the endianness is bits 0:1 of word 1. The index is
-   * converted as floor(index + 0.5). Words outside the buffer are not bound checked. The extended
-   * range Xenos float16 is converted as GLSL float16. Signed normalized values map both -(2^(n-1))
-   * and -(2^(n-1)-1) to -1.
-   */
   void ProcessVertexFetchInstruction(const ParsedVertexFetchInstruction& instr) override;
   void ProcessTextureFetchInstruction(const ParsedTextureFetchInstruction& instr) override;
-  /**
-   * Floating point arithmetic carries the NoContraction decoration (glslang does not apply it to
-   * OpDot) and outputs the Invariant one, so results are identical across shaders for multipass
-   * rendering.
-   *
-   * @param memexport_em_potentially_written_before Bit mask of eM# elements possibly written.
-   */
   void ProcessALUInstruction(const ParsedALUInstruction& instr,
                              u8 memexport_em_potentially_written_before) override;
 
  private:
-  struct TextureBinding {
+  struct TranslatedTextureBinding {
     u32 fetch_constant;
+    // Stacked and 3D are separate TextureBindings.
     xenos::FetchOpDimension dimension;
     bool is_signed;
 
@@ -535,60 +696,80 @@ class SPIRVShaderTranslator : public ShaderTranslator {
     spv::Id variable;
   };
 
+  // Builder helpers.
   spv::Id SPIRVSmearScalarResultOrConstant(spv::Id scalar, spv::Id vector_type);
 
   Modification GetSPIRVShaderModification() const {
     return Modification(GetCurrentTranslation().GetModification());
   }
 
-  bool IsSPIRVVertexShader() const {
+  bool IsSpirvVertexShader() const {
     return IsVertexShader() && !Shader::IsHostVertexShaderTypeDomain(
                                    GetSPIRVShaderModification().vertex.host_vertex_shader_type);
   }
-  bool IsSPIRVTessEvalShader() const {
+  bool IsSpirvTessEvalShader() const {
     return IsVertexShader() && Shader::IsHostVertexShaderTypeDomain(
                                    GetSPIRVShaderModification().vertex.host_vertex_shader_type);
   }
-  bool IsSPIRVComputeShader() const {
+  bool IsSpirvComputeShader() const {
     return IsVertexShader() && GetSPIRVShaderModification().vertex.host_vertex_shader_type ==
                                    Shader::HostVertexShaderType::kMemExportCompute;
   }
-  bool IsSPIRVRectangleListVertexLoopEnabled() const {
-    return IsSPIRVVertexShader() && GetSPIRVShaderModification().vertex.host_vertex_shader_type ==
+  bool IsSpirvRectListAsTriangleStrip() const {
+    return IsSpirvVertexShader() && GetSPIRVShaderModification().vertex.host_vertex_shader_type ==
                                         Shader::HostVertexShaderType::kRectangleListAsTriangleStrip;
   }
 
-  bool IsExecutionModeEarlyFragmentTests() const {
-    return IsPixelShader() &&
-           GetSPIRVShaderModification().pixel.depth_stencil_mode ==
-               Modification::DepthStencilMode::kEarlyHint &&
-           !edram_fragment_shader_interlock_ && GetCurrentShader().IsImplicitEarlyZWriteAllowed();
+  // The host render target path's fields of the pixel modification. The FSI
+  // path keeps the EDRAM ROP's specialization in those same bits, so reading
+  // them there is a bug - assert rather than leave it to review.
+  Modification GetHostRtShaderModification() const {
+    REX_ASSERT(!(edram_fragment_shader_interlock_));
+    return GetSPIRVShaderModification();
   }
-  bool IsWritingFloat24Depth() const {
-    REX_ASSERT(IsPixelShader());
+
+  // The modification bit is shared with fsi_no_blending, so it only means
+  // zpd_total on the host render target path.
+  bool IsZpdTotal() const {
+    return !edram_fragment_shader_interlock_ && GetSPIRVShaderModification().pixel.zpd_total();
+  }
+
+  bool IsExecutionModeEarlyFragmentTests() const {
+    return !edram_fragment_shader_interlock_ && IsPixelShader() &&
+           GetHostRtShaderModification().pixel.depth_stencil_mode ==
+               Modification::DepthStencilMode::kEarlyHint &&
+           !IsZpdTotal() && GetCurrentShader().IsImplicitEarlyZWriteAllowed();
+  }
+
+  // Whether the current non-FSI pixel shader should convert the depth to 20e4.
+  bool DSV_IsWritingFloat24Depth() const {
     if (edram_fragment_shader_interlock_) {
       return false;
     }
     Modification::DepthStencilMode depth_stencil_mode =
-        GetSPIRVShaderModification().pixel.depth_stencil_mode;
+        GetHostRtShaderModification().pixel.depth_stencil_mode;
     return depth_stencil_mode == Modification::DepthStencilMode::kFloat24Truncating ||
-           depth_stencil_mode == Modification::DepthStencilMode::kFloat24Rounding;
+           depth_stencil_mode == Modification::DepthStencilMode::kFloat24TruncatingPolygonOffset ||
+           depth_stencil_mode == Modification::DepthStencilMode::kFloat24Rounding ||
+           depth_stencil_mode == Modification::DepthStencilMode::kFloat24RoundingPolygonOffset;
   }
-  bool IsSampleRate() const {
-    REX_ASSERT(IsPixelShader());
-    return IsWritingFloat24Depth() && !GetCurrentShader().IsDepthWritten();
-  }
-  /**
-   * Reports whether the pixel shader interpolates its inputs from the values of the vertices.
-   * Points have no barycentric coordinates.
-   */
-  bool UsesPreciseInterpolation() const {
-    if (!IsPixelShader() || is_depth_only_fragment_shader_ ||
-        !features_.fragment_shader_barycentric) {
+  // Whether the current non-FSI pixel shader applies polygon offset via shader
+  // depth output instead of fixed function bias.
+  bool DSV_IsApplyingPolygonOffset() const {
+    if (edram_fragment_shader_interlock_) {
       return false;
     }
-    Modification modification = GetSPIRVShaderModification();
-    return modification.pixel.precise_interpolation && !modification.pixel.param_gen_point;
+    Modification::DepthStencilMode depth_stencil_mode =
+        GetHostRtShaderModification().pixel.depth_stencil_mode;
+    return depth_stencil_mode == Modification::DepthStencilMode::kPolygonOffset ||
+           depth_stencil_mode == Modification::DepthStencilMode::kFloat24TruncatingPolygonOffset ||
+           depth_stencil_mode == Modification::DepthStencilMode::kFloat24RoundingPolygonOffset;
+  }
+  // Whether the shader runs at sample frequency - when converting depth to
+  // float24 from the rasterizer's own depth (not guest oDepth), each sample
+  // needs its own depth value for intersections to be antialiased.
+  bool IsSampleRate() const {
+    return IsPixelShader() && DSV_IsWritingFloat24Depth() && !GetCurrentShader().IsDepthWritten();
   }
 
   u32 GetModificationInterpolatorMask() const {
@@ -597,95 +778,59 @@ class SPIRVShaderTranslator : public ShaderTranslator {
                             : modification.pixel.interpolator_mask;
   }
 
-  /**
-   * Returns the index of the interpolator that PsParamGen is written to, or UINT32_MAX when
-   * PsParamGen need not be written.
-   */
-  u32 GetPSParamGenInterpolator() const;
+  // Returns UINT32_MAX if PsParamGen doesn't need to be written.
+  u32 GetPsParamGenInterpolator() const;
 
-  /** Starts a new block when the last instruction, such as OpBranch, terminated the current one. */
+  // Must be called before emitting any SPIR-V operations that must be in a
+  // block in translator callbacks to ensure that if the last instruction added
+  // was something like OpBranch - in this case, an unreachable block is
+  // created.
   void StartNewBlockIfTerminated();
 
-  /**
-   * For the memexport fallback each invocation processes one guest vertex index. The point size
-   * output is a separate variable, as gl_PointSize depends on the
-   * shaderTessellationAndGeometryPointSize feature and must be written greater than zero.
-   */
   void StartVertexOrTessEvalShaderBeforeMain();
-  /**
-   * Initializes the point size negative so point sprite expansion uses the default size unless the
-   * vertex shader overrides it, and the kill bits 0:30 to zero. General purpose registers are
-   * zeroed as titles read registers they initialized only conditionally. Memory export is allowed
-   * from only one host vertex per guest vertex, host vertex 0 for points and the rectangle loop
-   * mode, and every host vertex except the synthetic fourth one otherwise. Rectangle lists consume
-   * three guest vertices per primitive and the synthetic fourth host vertex is clamped to guest
-   * vertex 2.
-   */
   void StartVertexOrTessEvalShaderInMain();
-  /**
-   * Vertex killing in the AND mode uses a cull distance so the primitive is culled only if all
-   * vertices request it, and in the OR mode sets W to NaN. Point sprite corners are emitted as top
-   * left, bottom left, top right, bottom right.
-   */
   void CompleteVertexOrTessEvalShaderInMain();
+  void ResetUcodeInvocationStateInMain();
+  void ResetVertexShaderInvocationStateInMain();
+  void WriteVertexIndexToRegister0(spv::Id vertex_index);
 
   void StartFragmentShaderBeforeMain();
-  /**
-   * Pixel killing does not affect control flow, unlike OpKill, as on the Xenos, and keeps a single
-   * critical section exit and return with fragment shader interlock. The rest of the shader is
-   * skipped when the whole quad failed the depth and stencil test with no late writes pending,
-   * detected from zero derivatives of the covered flag. gl_SampleMaskIn on Vulkan may omit the
-   * coverage bits of other sample invocations, unlike Direct3D SV_Coverage, so the sample closest
-   * to the half pixel offset is used.
-   */
   void StartFragmentShaderInMain();
-  /**
-   * Without oDepth the guest [0, 1] depth is rebuilt from the host [0, 0.5] range by doubling
-   * gl_FragCoord.z and saturating, and written depth is converted to float24 and back to host
-   * [0, 0.5]. The alpha test comparison "always" passes even for NaN and "not equal" is true for
-   * NaN. The exponent bias is applied after the alpha test and alpha to coverage, which need the
-   * unbiased alpha. Guest MSAA samples map to Vulkan samples with 2x top and bottom as 1 and 0
-   * (0 and 3 in the 4x fallback) and 4x TL, BL, TR, BR as TL, TR, BL, BR. Gamma conversion in the
-   * host render target path happens before blending, while the Xenos converts after blending.
-   */
   void CompleteFragmentShaderInMain();
 
-  /**
-   * Updates the current flow control condition at the start of exec and in jumps, closing the
-   * previous conditionals when needed. Does not close the instruction level predicate conditional
-   * when the condition is unchanged, so callers such as jumps must check separately.
-   *
-   * @param bool_constant_index Index of the bool constant for a bool conditional.
-   * @param condition Condition the exec requires.
-   */
+  // Writes gl_FragDepth for FBO shaders that need explicit depth: guest oDepth,
+  // float24 conversion, or the host RT decal bias path.
+  void CompleteFragmentShader_DSV_DepthTo24Bit();
+
+  // Updates the current flow control condition (to be called in the beginning
+  // of exec and in jumps), closing the previous conditionals if needed.
+  // However, if the condition is not different, the instruction-level predicate
+  // conditional also won't be closed - this must be checked separately if
+  // needed (for example, in jumps).
   void UpdateExecConditionals(ParsedExecInstruction::Type type, u32 bool_constant_index,
                               bool condition);
-  /**
-   * Opens or reopens the predicate check conditional that a non control flow instruction is
-   * emitted in.
-   *
-   * @param condition Predicate value the instruction requires.
-   */
+  // Opens or reopens the predicate check conditional for the instruction.
+  // Should be called before processing a non-control-flow instruction.
   void UpdateInstructionPredication(bool predicated, bool condition);
-  /** Closes the instruction level predicate conditional so control flow code is not predicated. */
+  // Closes the instruction-level predicate conditional if it's open, useful if
+  // a control flow instruction needs to do some code which needs to respect the
+  // current exec conditional, but can't itself be predicated.
   void CloseInstructionPredication();
-  /** Closes conditionals opened by exec and the instructions within it, but not by labels. */
+  // Closes conditionals opened by exec and instructions within them (but not by
+  // labels) and updates the state accordingly.
   void CloseExecConditionals();
 
   spv::Id GetStorageAddressingIndex(InstructionStorageAddressingMode addressing_mode,
                                     u32 storage_index, bool is_float_constant = false);
-  /** Loads the unswizzled operand without sign modifiers as float4. */
+  // Loads unswizzled operand without sign modifiers as float4.
   spv::Id LoadOperandStorage(const InstructionOperand& operand);
   spv::Id ApplyOperandModifiers(spv::Id operand_value, const InstructionOperand& original_operand,
                                 bool invert_negate = false, bool force_absolute = false);
-  /**
-   * Returns the requested components with the operand swizzle applied and without negation or
-   * absolute value. The storage is float4 whatever the component count.
-   *
-   * @param operand_storage ID of the loaded float4 operand.
-   * @param original_operand Operand providing the swizzle.
-   * @param components Number of components to return.
-   */
+  // Returns the requested components, with the operand's swizzle applied, in a
+  // condensed form, but without negation / absolute value modifiers. The
+  // storage is float4, no matter what the component count of original_operand
+  // is (the storage will be either r# or c#, but the instruction may be
+  // scalar).
   spv::Id GetUnmodifiedOperandComponents(spv::Id operand_storage,
                                          const InstructionOperand& original_operand,
                                          u32 components);
@@ -696,117 +841,79 @@ class SPIRVShaderTranslator : public ShaderTranslator {
         GetUnmodifiedOperandComponents(operand_storage, original_operand, components),
         original_operand, invert_negate, force_absolute);
   }
-  /**
-   * Writes the same ID to both outputs when the components are identical.
-   *
-   * @param operand_storage ID of the loaded float4 operand.
-   * @param original_operand Operand providing the swizzle.
-   * @param a_out Receives the first component.
-   * @param b_out Receives the second component.
-   * @param invert_negate True to invert the operand negation.
-   * @param force_absolute True to apply the absolute value.
-   */
+  // If components are identical, the same Id will be written to both outputs.
   void GetOperandScalarXY(spv::Id operand_storage, const InstructionOperand& original_operand,
                           spv::Id& a_out, spv::Id& b_out, bool invert_negate = false,
                           bool force_absolute = false);
-  /**
-   * Returns the absolute value of the loaded operand, or the operand itself when absolute.
-   *
-   * @param operand_storage ID of the loaded float4 operand.
-   * @param original_operand Operand providing the modifiers.
-   */
+  // Gets the absolute value of the loaded operand if it's not absolute already.
   spv::Id GetAbsoluteOperand(spv::Id operand_storage, const InstructionOperand& original_operand);
-  /**
-   * Stores a value to the result. A point size is made non negative, since negative selects the
-   * default size, and clamped like the R400 hardware, as a signed 32 bit integer with -NaN and
-   * -Infinity...-0 mapping to the minimum and +NaN to the maximum.
-   *
-   * @param value Float vector or scalar for the used components, or spv::NoResult for no store.
-   * @param can_store_memexport_address Allows only a MAD with a stream constant to write eA.
-   */
-  void StoreResult(const InstructionResult& result, spv::Id value,
-                   bool can_store_memexport_address = false);
+  // The type of the value must be a float vector consisting of
+  // rex::bit_count(result.GetUsedResultComponents()) elements, or (to replicate
+  // a scalar into all used components) float, or the value can be spv::NoResult
+  // if there's no result to store (like constants only).
+  void StoreResult(const InstructionResult& result, spv::Id value);
 
-  /**
-   * Shader Model 3 multiplication yields +0 for +-0 or denormal times anything. Replaces the value
-   * with +0 when the minimum of the operands is 0.
-   *
-   * @param value Product to replace when needed.
-   * @param operand_0_abs Absolute value of the first operand, see GetAbsoluteOperand.
-   * @param operand_1_abs Absolute value of the second operand.
-   * @return ID of the product, or +0 when an operand is 0.
-   */
+  // For Shader Model 3 multiplication (+-0 or denormal * anything = +0),
+  // replaces the value with +0 if the minimum of the two operands is 0. This
+  // must be called with absolute values of operands - use GetAbsoluteOperand!
   spv::Id ZeroIfAnyOperandIsZero(spv::Id value, spv::Id operand_0_abs, spv::Id operand_1_abs);
-  /**
-   * Conditionally discards the current fragment and changes the build point. Outstanding memory
-   * exports are performed first.
-   *
-   * @param condition Bool ID that is true when the fragment is discarded.
-   * @param memexport_em_potentially_written_before Bit mask of eM# elements possibly written.
-   */
+  enum class ScalarEstimateOp : u32 {
+    kRcp,
+    kRsq,
+    kSqrt,
+    kExp,
+    kLog,
+  };
+  // The scalar op of a float, the same as xenos::Rcp, Rsq, Sqrt, Exp or Log for
+  // rounding-sensitive vertex shader results, and the host's elsewhere where
+  // the extra instructions cost too much.
+  spv::Id ScalarEstimate(ScalarEstimateOp op, spv::Id value);
+  // Whether alu_round_toward_zero applies to the ALU operation being
+  // translated. Only in vertex shaders since the extra instructions per
+  // operation are too slow per pixel, and unless the rounding mode does it,
+  // only to rounding-sensitive results since they're too slow for all.
+  bool RoundsTowardZero() const;
+  // Whether the shader's rounding mode does it for the whole vertex shader,
+  // with no extra instructions.
+  bool RoundsTowardZeroInHardware() const;
+  // Guest ALU sums and products of floats or float vectors, rounded toward
+  // zero if RoundsTowardZero.
+  spv::Id AluAdd(spv::Id a, spv::Id b);
+  spv::Id AluSubtract(spv::Id a, spv::Id b);
+  spv::Id AluMultiply(spv::Id a, spv::Id b);
+  // Steps a sum or product of a and b rounded to nearest toward zero if its
+  // exact error shows it rounded away, and saturates overflow.
+  spv::Id RoundTowardZero(spv::Id rounded, spv::Id error, spv::Id a, spv::Id b);
+  // Pack/unpack two floats as Xbox 360 extended-range float16, where exponent
+  // 31 is a large finite value (up to +-131008), not Inf/NaN.
+  spv::Id PackFloat16x2ExtendedRange(spv::Id float2_value);
+  spv::Id UnpackFloat16x2ExtendedRange(spv::Id packed_uint);
+  // Conditionally discard the current fragment. Changes the build point.
   void KillPixel(spv::Id condition, u8 memexport_em_potentially_written_before);
-  /**
-   * Returns a float vector of rex::BitCount(result.GetUsedResultComponents()) components or a
-   * single float for a reduction instruction, or spv::NoResult when there is nothing to store. The
-   * result is a SPIR-V ID.
-   *
-   * Max and min follow Shader Model 3 NaN behavior (`a op b ? a : b`), unlike SPIR-V FMax and FMin
-   * that are undefined for NaN and NMax and NMin that return the non NaN operand. Max4 uses NMax.
-   * Cube takes operands[0] as .z_xy and returns the T coordinate, S coordinate, 2 * major axis and
-   * face ID. For major axis Z, tc = -y, `sc = z < 0 ? -x : x` and `id = z < 0 ? 5 : 4`. For Y,
-   * sc = x, `tc = y < 0 ? -z : z` and `id = y < 0 ? 3 : 2`. For X, tc = -y,
-   * `sc = x < 0 ? z : -z` and `id = x < 0 ? 1 : 0`. The setp push opcodes set
-   * p0 = src0.w == 0 && src1.w op 0 and return `(src0.x == 0 && src1.x op 0) ? 0 : src0.x + 1`.
-   * Dst returns x = 1, y = src0.y * src1.y, z = src0.z and w = src1.w. Maxa sets
-   * a0 = (int)clamp(floor(src0.w + 0.5), -256, 255).
-   *
-   * @param memexport_em_potentially_written_before Bit mask of eM# elements possibly written.
-   * @param predicate_written Set when the operation writes the predicate.
-   */
+  // Return type is a rex::bit_count(result.GetUsedResultComponents())-component
+  // float vector or a single float, depending on whether it's a reduction
+  // instruction (check getTypeId of the result), or returns spv::NoResult if
+  // nothing to store.
   spv::Id ProcessVectorALUOperation(const ParsedALUInstruction& instr,
                                     u8 memexport_em_potentially_written_before,
                                     bool& predicate_written);
-  /**
-   * Rounds a finite result of a host approximation to fewer mantissa bits. The exact precision
-   * and midpoint rounding of Xenos are not known.
-   *
-   * @param value The float result.
-   * @param mantissa_bits The mantissa bits to keep, 1 to 22.
-   * @return The rounded result. Infinity, NaN and signed zero are unchanged.
-   */
-  spv::Id ReduceFloatPrecision(spv::Id value, u32 mantissa_bits);
-  /**
-   * Returns the float to write to the previous scalar register and the destination, or
-   * spv::NoResult when it is ps itself in the retain_prev case. The result is a SPIR-V ID.
-   *
-   * Max and min use the Shader Model 3 NaN behavior as in the vector operations. Maxas sets
-   * a0 = (int)clamp(floor(src0.a + 0.5), -256, 255) and maxasf uses floor(src0.a). Muls_prev2
-   * multiplies src0.a by ps only when ps is finite and not -FLT_MAX, src0.b is finite and
-   * src0.b > 0, otherwise it returns -FLT_MAX.
-   *
-   * @param memexport_em_potentially_written_before Bit mask of eM# elements possibly written.
-   * @param predicate_written Set when the operation writes the predicate.
-   */
+  // Returns a float value to write to the previous scalar register and to the
+  // destination. If the return value is ps itself (in the retain_prev case),
+  // returns spv::NoResult (handled as a special case, so if it's retain_prev,
+  // but don't need to write to anywhere, no OpLoad(ps) will be done).
   spv::Id ProcessScalarALUOperation(const ParsedALUInstruction& instr,
                                     u8 memexport_em_potentially_written_before,
                                     bool& predicate_written);
 
+  // Perform endian swap of a uint scalar or vector.
   spv::Id EndianSwap32Uint(spv::Id value, spv::Id endian);
+  // Perform endian swap of a uint4 vector.
   spv::Id EndianSwap128Uint4(spv::Id value, spv::Id endian);
 
-  /**
-   * Loads a uint32 from shared memory, zero when out of bounds. With multiple bindings the binding
-   * is chosen without indexing the array by a variable, as that needs non uniform storage buffer
-   * indexing. The binding split is by log2(512 MB) = 29 in bytes, addressing in dwords.
-   *
-   * @param address_dwords_int Signed int address in dwords.
-   */
   spv::Id LoadUint32FromSharedMemory(spv::Id address_dwords_int);
-  /**
-   * @param address_dwords_int Signed int address in dwords.
-   * @param replace_mask Bits to replace via OpAtomicAnd and OpAtomicOr, other bits of value are
-   * ignored.
-   */
+  // If `replace_mask` is provided, the bits specified in the mask will be
+  // replaced with those from the value via OpAtomicAnd/Or.
+  // Bits of `value` not in `replace_mask` will be ignored.
   void StoreUint32ToSharedMemory(spv::Id value, spv::Id address_dwords_int,
                                  spv::Id replace_mask = spv::NoResult);
 
@@ -814,207 +921,210 @@ class SPIRVShaderTranslator : public ShaderTranslator {
     if (IsPixelShader()) {
       return features_.fragment_stores_and_atomics;
     }
-    return features_.vertex_pipeline_stores_and_atomics || IsSPIRVComputeShader();
+    return features_.vertex_pipeline_stores_and_atomics || IsSpirvComputeShader();
   }
 
   bool IsMemoryExportUsed() const {
     return GetCurrentShader().GetMemExportEMWritten() && IsMemExportSupported();
   }
 
-  /**
-   * Emits the memory export writes for the written eM# elements. Writes only when the address in
-   * eA has sign and exponent bits 0x1 and 0x96 (an index within the mantissa bits) and the index
-   * stays inside the 23 bit limited stream. The stream base is converted from dwords to bytes by a
-   * left shift of 2 that discards the upper bits. Color format packing follows the Direct3D
-   * conversion rules, rounding by adding plus or minus 0.5 before truncation, and requires widths
-   * without holes that add up to the texel size of 8, 16 or 32 bits and are at most 23 bits so
-   * max + 0.5 is exact.
-   */
   void ExportToMemory(u8 export_em);
 
-  /**
-   * Converts piecewise linear gamma to linear. The source may be a float scalar or vector.
-   *
-   * @param gamma_pre_saturated True when the gamma value is already saturated.
-   */
-  spv::Id PWLGammaToLinear(spv::Id gamma, bool gamma_pre_saturated);
-  spv::Id LinearToPWLGamma(spv::Id linear, bool linear_pre_saturated);
-
-  /**
-   * Binds 1D and 2D textures, including stacked ones, as 2D arrays.
-   *
-   * @param is_signed True for the signed texture version.
-   */
   size_t FindOrAddTextureBinding(u32 fetch_constant, xenos::FetchOpDimension dimension,
                                  bool is_signed);
-  /**
-   * Sampler binding indices are assigned after all textures are added, as samplers follow images in
-   * the descriptor set.
-   */
   size_t FindOrAddSamplerBinding(u32 fetch_constant, xenos::TextureFilter mag_filter,
                                  xenos::TextureFilter min_filter, xenos::TextureFilter mip_filter,
                                  xenos::AnisoFilter aniso_filter);
-  /**
-   * Samples with texture_parameters set up except for sampler.
-   *
-   * @param texture_parameters Sampling parameters, with the sampler left unset.
-   * @param image_unsigned Unsigned texture ID.
-   * @param image_signed Signed texture ID.
-   * @param sampler Sampler ID.
-   * @param is_any_unsigned Bool ID that is true when any component is unsigned.
-   * @param is_any_signed Bool ID that is true when any component is signed.
-   * @param result_unsigned_out Receives the unsigned sample.
-   * @param result_signed_out Receives the signed sample.
-   */
+  // `texture_parameters` need to be set up except for `sampler`, which will be
+  // set internally.
   void SampleTexture(spv::Builder::TextureParameters& texture_parameters,
                      spv::ImageOperandsMask image_operands_mask, spv::Id image_unsigned,
                      spv::Id image_signed, spv::Id sampler, spv::Id is_any_unsigned,
                      spv::Id is_any_signed, spv::Id& result_unsigned_out,
                      spv::Id& result_signed_out);
-  /**
-   * Returns the LOD queried with texture_parameters set up except for the sampler. The result is a
-   * SPIR-V ID.
-   *
-   * @param texture_parameters Sampling parameters, with the sampler left unset.
-   * @param image_unsigned Unsigned texture ID.
-   * @param image_signed Signed texture ID.
-   * @param sampler Sampler ID.
-   * @param is_all_signed Bool ID that is true when all components are signed.
-   */
+  // `texture_parameters` need to be set up except for `sampler`, which will be
+  // set internally.
   spv::Id QueryTextureLOD(spv::Builder::TextureParameters& texture_parameters,
                           spv::Id image_unsigned, spv::Id image_signed, spv::Id sampler,
                           spv::Id is_all_signed);
+  // The explicit LOD, or the bias of a computed one: the fetch constant's, the
+  // register's and the instruction's.
+  spv::Id TextureFetchLod(const ParsedTextureFetchInstruction& instr,
+                          spv::Id fetch_constant_word_4_signed);
+  // getBCF's lane 0 and lanes 1 to 3.
+  void TextureBorderColorFrac(const ParsedTextureFetchInstruction& instr, spv::Id& lane_0_out,
+                              spv::Id& lanes_1_3_out);
 
   spv::Id LoadMSAASamplesFromFlags();
-  /** Reports whether the depth and stencil test runs early. */
+  // The guest sample count baked into the modification, so the MSAA dependent
+  // code is emitted for that count alone rather than selected at runtime.
+  xenos::MSAASamples FSI_GetMsaaSamples() const {
+    REX_ASSERT(edram_fragment_shader_interlock_);
+    return GetSPIRVShaderModification().pixel.fsi_msaa_samples();
+  }
+  // Set when nothing the shader writes blends, so the blending path can be
+  // left out entirely.
+  bool FSI_GetNoBlending() const {
+    REX_ASSERT(edram_fragment_shader_interlock_);
+    return GetSPIRVShaderModification().pixel.fsi_no_blending();
+  }
+  // Only call for render targets the shader writes.
+  xenos::ColorRenderTargetFormat FSI_GetRtFormat(u32 rt) const {
+    REX_ASSERT(edram_fragment_shader_interlock_);
+    return GetSPIRVShaderModification().pixel.fsi_rt_format(rt);
+  }
+  // Guest samples per pixel - how many of main_fsi_sample_mask_'s per-sample
+  // bits and of the EDRAM ROP code are meaningful.
+  u32 FSI_GetSampleCount() const { return u32(1) << u32(FSI_GetMsaaSamples()); }
+  // Whether it's possible and worth skipping running the translated shader for
+  // 2x2 quads.
   bool FSIIsDepthStencilEarly() const {
     REX_ASSERT(edram_fragment_shader_interlock_);
     return !is_depth_only_fragment_shader_ && !GetCurrentShader().IsDepthWritten() &&
            !GetCurrentShader().GetMemExportEMWritten();
   }
-  /**
-   * On the Xenos 2x MSAA doubles the storage height and 4x MSAA doubles the storage width. Vulkan
-   * 2x samples are bottom, top and 4x samples are TL, TR, BL, BR, remapped to T, B for 2x and to
-   * TL, BL, TR, BR for 4x. 2x corresponds to Vulkan samples 1, 0 with native 2x MSAA and 0, 3 with
-   * 2x as 4x, and 4x corresponds to 0, 2, 1, 3.
-   */
-  void FSILoadSampleMask(spv::Id msaa_samples);
-  /**
-   * A 32bpp tile is 80x16 samples in 2 half tiles of 40x16 and a 64bpp tile is 40x16. Depth and
-   * stencil place samples 40...79 in the first half tile and 0...39 in the second, flipped
-   * compared to color. Addresses wrap modulo the EDRAM size.
-   */
-  void FSILoadEDRAMOffsets(spv::Id msaa_samples);
-  /**
-   * The address must be a signed int.
-   *
-   * @param sample_0_address Signed int address of sample 0.
-   * @param is_64bpp Bool for a 64bpp render target, or spv::NoResult for 32bpp.
-   */
+  void FSILoadSampleMask();
+  void FSILoadEDRAMOffsets();
+  // The address must be a signed int. Whether the render target is 64bpp, if
+  // present at all, must be a bool (if it's NoResult, 32bpp will be assumed).
   spv::Id FSIAddSampleOffset(spv::Id sample_0_address, u32 sample_index,
                              spv::Id is_64bpp = spv::NoResult);
-  /**
-   * Updates main_fsi_sample_mask_. Takes derivatives of the fragment depth, so it needs uniform
-   * control flow.
-   *
-   * Per sample depths are computed manually since interpolateAtSample(gl_FragCoord) is invalid in
-   * GLSL. The polygon offset is applied at the center without clamping so that derivatives scaled
-   * by the sample locations added afterwards stay linear. The new depth is converted to 24 bit
-   * rounding to nearest even. Stencil increment and decrement with wrap ignore the upper old
-   * depth bits. Sample positions are the center for no MSAA, top left for native 2x, 2x as 4x and
-   * 4x, and for guest 2x the bottom right, for guest 4x the bottom left.
-   *
-   * @param msaa_samples Uint ID of the MSAA sample count.
-   * @param sample_mask_potentially_narrowed_previously True when the sample mask may be narrowed.
-   */
-  void FSIDepthStencilTest(spv::Id msaa_samples, bool sample_mask_potentially_narrowed_previously);
-  /**
-   * Returns the first and second 32 bits as two uints. NaN is flushed to 0 rather than the minimum
-   * value, and the extended range Xenos float16 is unsupported.
-   *
-   * @param format_with_flags Uint ID of the color format with flags.
-   */
-  std::array<spv::Id, 2> FSIClampAndPackColor(spv::Id color_float4, spv::Id format_with_flags);
+  // Updates main_fsi_sample_mask_. Unless the shader writes oDepth, tests the
+  // depth and derivatives taken at the start of the shader.
+  void FSIDepthStencilTest(bool sample_mask_potentially_narrowed_previouly);
+  // Adds the selected depth/stencil outcomes to the active ZPD counter slot.
+  // Deferred ones are kept until FSI_AddDeferredSamplesToZPD.
+  void FSI_AddMSAASamplesToZPD(bool count_passed, bool count_failed, bool deferred);
+  // Called after the critical section so overlapping fragments don't wait on
+  // the contended counter atomics.
+  void FSI_AddDeferredSamplesToZPD();
+  // Per ZPD counter lane, NoResult for lanes not counted.
+  using ZPDSampleCounts = std::array<spv::Id, XenosZPDReport::kCount>;
+  void FSI_AddSampleCountsToZPD(const ZPDSampleCounts& sample_counts);
+  // Adds the coverage before the depth/stencil test to the Total lane of the
+  // active ZPD counter slot.
+  void FBO_AddMSAASamplesToZPDTotal();
+
+  // Alpha to coverage helper - tests one sample.
+  // coverage_out is modified to include this sample if it passes.
+  void FSI_AlphaToMaskSample(bool initialize, u32 sample_index, float threshold_base,
+                             spv::Id threshold_offset, float threshold_offset_scale, spv::Id alpha,
+                             spv::Id& coverage_out);
+
+  // Alpha to coverage main function.
+  void FSI_AlphaToMask();
+  // Returns the first and the second 32 bits as two uints.
+  // Both are specialized for the render target's format through the
+  // modification - only that format's path is emitted.
+  std::array<spv::Id, 2> FSIClampAndPackColor(spv::Id color_float4,
+                                              xenos::ColorRenderTargetFormat format);
   std::array<spv::Id, 4> FSIUnpackColor(std::array<spv::Id, 2> color_packed,
-                                        spv::Id format_with_flags);
-  /**
-   * The bounds must have the same component count as the color or alpha.
-   *
-   * @param is_fixed_point Bool ID that is true for a fixed point format.
-   * @param min_value Lower bound.
-   * @param max_value Upper bound.
-   * @return ID of the flushed and clamped value.
-   */
+                                        xenos::ColorRenderTargetFormat format);
+  // The bounds must have the same number of components as the color or alpha.
   spv::Id FSIFlushNaNAndClampForBlending(spv::Id color_or_alpha, spv::Id is_fixed_point,
                                          spv::Id min_value, spv::Id max_value);
-  /**
-   * A zero factor is excluded from the multiplication so infinity and NaN do not take part.
-   *
-   * @param value Color to scale.
-   * @param is_fixed_point Bool ID that is true for a fixed point format.
-   * @param clamp_min_value Lower clamp bound.
-   * @param clamp_max_value Upper clamp bound.
-   * @param factor Blend factor.
-   * @param constant_color Blend constant color.
-   * @param constant_alpha Blend constant alpha.
-   * @return ID of the scaled color.
-   */
   spv::Id FSIApplyColorBlendFactor(spv::Id value, spv::Id is_fixed_point, spv::Id clamp_min_value,
                                    spv::Id clamp_max_value, spv::Id factor, spv::Id source_color,
                                    spv::Id source_alpha, spv::Id dest_color, spv::Id dest_alpha,
                                    spv::Id constant_color, spv::Id constant_alpha);
-  /**
-   * A zero factor is excluded from the multiplication so infinity and NaN do not take part.
-   *
-   * @param value Alpha to scale.
-   * @param is_fixed_point Bool ID that is true for a fixed point format.
-   * @param clamp_min_value Lower clamp bound.
-   * @param clamp_max_value Upper clamp bound.
-   * @param factor Blend factor.
-   * @param constant_alpha Blend constant alpha.
-   * @return ID of the scaled alpha.
-   */
   spv::Id FSIApplyAlphaBlendFactor(spv::Id value, spv::Id is_fixed_point, spv::Id clamp_min_value,
                                    spv::Id clamp_max_value, spv::Id factor, spv::Id source_alpha,
                                    spv::Id dest_alpha, spv::Id constant_alpha);
-  /**
-   * Blends the alpha when source_color_clamped, dest_color and constant_color_clamped are
-   * spv::NoResult, otherwise the color. The result is unclamped, color packing clamps it.
-   *
-   * @param is_fixed_point Bool ID that is true for a fixed point format.
-   * @param clamp_min_value Lower clamp bound.
-   * @param clamp_max_value Upper clamp bound.
-   * @param constant_color_clamped Clamped blend constant color.
-   * @param constant_alpha_clamped Clamped blend constant alpha.
-   * @param equation Blend equation.
-   * @param source_factor Source blend factor.
-   * @param dest_factor Destination blend factor.
-   * @return ID of the unclamped blend result.
-   */
+  // If source_color_clamped, dest_color, constant_color_clamped are
+  // spv::NoResult, will blend the alpha. Otherwise, will blend the color.
+  // The result will be unclamped (color packing is supposed to clamp it).
   spv::Id FSIBlendColorOrAlphaWithUnclampedResult(
       spv::Id is_fixed_point, spv::Id clamp_min_value, spv::Id clamp_max_value,
       spv::Id source_color_clamped, spv::Id source_alpha_clamped, spv::Id dest_color,
       spv::Id dest_alpha, spv::Id constant_color_clamped, spv::Id constant_alpha_clamped,
       spv::Id equation, spv::Id source_factor, spv::Id dest_factor);
 
+  // 8_8_8_8, 8_8_8_8_GAMMA, 2_10_10_10 and 2_10_10_10_AS_10_10_10_10 blend in
+  // the render backend's 10-bit fixed point (FSI_BlendFixed10), the other
+  // formats in floats.
+  static bool FSI_BlendsInFixed10(xenos::ColorRenderTargetFormat format);
+  // Of those, the formats with 8-bit fields rather than 10:10:10:2.
+  static bool FSI_Fixed10Is8bpc(xenos::ColorRenderTargetFormat format);
+  // A float scalar or vector to n-bit unorm (uint) the way the render backend
+  // converts it: clamped, truncated to 23 fraction bits, then rounded half up.
+  // NaN converts by its sign like infinity.
+  spv::Id FSI_FloatToUnorm(spv::Id value, u32 bits);
+  // A uint or uint3 8-bit unorm widened to 10 bits by bit replication.
+  spv::Id FSI_Widen8To10(spv::Id value);
+  // uint3 10-bit linear to 8-bit gamma, the render target's curve.
+  spv::Id FSI_LinearToGamma8(spv::Id linear);
+  // uint3 8-bit gamma to 10-bit linear, the exact inverse of the curve.
+  spv::Id FSI_Gamma8ToLinear10(spv::Id gamma);
+  // The blending operands (uint4, 10 bits) of the exported color, quantized
+  // to what the format stores first.
+  spv::Id FSI_SourceToFixed10(spv::Id color, xenos::ColorRenderTargetFormat format);
+  // The blending operands (uint4, 10 bits) of a stored pixel.
+  spv::Id FSI_UnpackToFixed10(spv::Id packed, xenos::ColorRenderTargetFormat format);
+  // A blend factor of 10-bit operands before widening, for the color (uint3)
+  // or the alpha (uint).
+  spv::Id FSI_BlendFactorFixed10(spv::Id factor, bool is_alpha, spv::Id source, spv::Id dest,
+                                 spv::Id constant);
+  // Packs uint3 color and uint alpha fields, at the widths the format stores,
+  // into one of the FSI_BlendsInFixed10 formats.
+  spv::Id FSI_PackUnitFields(spv::Id rgb, spv::Id alpha, xenos::ColorRenderTargetFormat format);
+  // Converts and packs a color into one of the FSI_BlendsInFixed10 formats.
+  spv::Id FSI_PackUnitColor(spv::Id color, xenos::ColorRenderTargetFormat format);
+  // Blends 10-bit operands and packs the result into the format.
+  spv::Id FSI_BlendFixed10(xenos::ColorRenderTargetFormat format, spv::Id source, spv::Id dest,
+                           spv::Id constant, spv::Id color_equation, spv::Id color_source_factor,
+                           spv::Id color_dest_factor, spv::Id alpha_equation,
+                           spv::Id alpha_source_factor, spv::Id alpha_dest_factor);
+
+  const XenosSettings& settings_;
+
   Features features_;
   bool native_2x_msaa_with_attachments_;
   bool native_2x_msaa_no_attachments_;
-
-  /**
-   * Interlock begin and end must be called only on the outermost control flow level of main, with
-   * no return before either, matching the OpenGL fragment shader interlock limits.
-   */
-  bool edram_fragment_shader_interlock_;
   u32 draw_resolution_scale_x_;
   u32 draw_resolution_scale_y_;
-  bool precise_interpolation_;
 
+  // Scale of the draw being translated. All position-dependent paths use
+  // these. Only fetch offset scaling uses draw_resolution_scale_x_/y_ directly.
+  // The scale threshold is host render target state - the FSI path has no
+  // host targets and stores RT formats in that bit, so it always scales.
+  bool IsCurrentDrawScaleNative() const {
+    return !edram_fragment_shader_interlock_ && IsPixelShader() &&
+           GetHostRtShaderModification().pixel.resolution_scale_native;
+  }
+  u32 GetCurrentDrawResolutionScaleX() const {
+    return IsCurrentDrawScaleNative() ? 1 : draw_resolution_scale_x_;
+  }
+  u32 GetCurrentDrawResolutionScaleY() const {
+    return IsCurrentDrawScaleNative() ? 1 : draw_resolution_scale_y_;
+  }
+  // Whether point sampled fetches at an interpolated coordinate pick the guest
+  // texel sampled at the guest pixel center, rather than at the host pixel.
+  bool IsGuestPixelCenterFetchNeeded() const;
+
+  // For safety with different drivers (even though fragment shader interlock in
+  // SPIR-V only has one control flow requirement - that both begin and end must
+  // be dynamically executed exactly once in this order), adhering to the more
+  // strict control flow limitations of OpenGL (GLSL) fragment shader interlock,
+  // that begin and end are called only on the outermost level of the control
+  // flow of the main function, and that there are no returns before either
+  // (there's a single return from the shader).
+  bool edram_fragment_shader_interlock_;
+  // A device and cvar constant, not draw state.
+  bool precise_interpolation_;
+  // occlusion_query_full_counters - FSI shaders also count ZFail and
+  // StencilFail. Part of the pipeline storage key.
+  bool zpd_full_counters_;
+
+  // Is currently writing the empty depth-only pixel shader, such as for depth
+  // and stencil testing with fragment shader interlock.
   bool is_depth_only_fragment_shader_ = false;
+  bool is_viz_survey_fragment_shader_ = false;
 
   std::unique_ptr<SPIRVBuilder> builder_;
 
   std::vector<spv::Id> id_vector_temp_;
+  // For helper functions like operand loading, so they don't conflict with
+  // id_vector_temp_ usage in bigger callbacks.
   std::vector<spv::Id> id_vector_inner_temp_;
   std::vector<unsigned int> uint_vector_temp_;
   std::vector<unsigned int> uint_vector_inner_temp_;
@@ -1027,16 +1137,17 @@ class SPIRVShaderTranslator : public ShaderTranslator {
     struct {
       spv::Id type_bool;
       spv::Id type_bool2;
-      spv::Id type_bool3;
+      spv::Id type_bool3_;
       spv::Id type_bool4;
     };
+    // Index = component count - 1.
     spv::Id type_bool_vectors[4];
   };
   union {
     struct {
       spv::Id type_int;
-      spv::Id type_int2;
-      spv::Id type_int3;
+      spv::Id type_int2_;
+      spv::Id type_int3_;
       spv::Id type_int4;
     };
     spv::Id type_int_vectors[4];
@@ -1045,7 +1156,7 @@ class SPIRVShaderTranslator : public ShaderTranslator {
     struct {
       spv::Id type_uint;
       spv::Id type_uint2;
-      spv::Id type_uint3;
+      spv::Id type_uint3_;
       spv::Id type_uint4;
     };
     spv::Id type_uint_vectors[4];
@@ -1077,52 +1188,60 @@ class SPIRVShaderTranslator : public ShaderTranslator {
     struct {
       spv::Id const_float_1;
       spv::Id const_float2_1;
-      spv::Id const_float3_1;
+      spv::Id const_float3_1_;
       spv::Id const_float4_1;
     };
     spv::Id const_float_vectors_1[4];
   };
+  // vec2(0.0, 1.0), to arbitrarily VectorShuffle non-constant and constant
+  // components.
   spv::Id const_float2_0_1_;
 
-  enum SystemConstantIndex : u8 {
+  enum SystemConstantIndex : unsigned int {
     kSystemConstantFlags,
     kSystemConstantVertexIndexLoadAddress,
+    kSystemConstantVertexIndexCount,
     kSystemConstantVertexIndexEndian,
-    kSystemConstantLineLoopClosingIndex,
     kSystemConstantVertexBaseIndex,
-    kSystemConstantVertexIndexReset,
-    kSystemConstantComputeMemExportVertexCount,
-    kSystemConstantUserClipPlanes,
-    kSystemConstantVertexIndexMin,
-    kSystemConstantVertexIndexMax,
-    kSystemConstantNDCScale,
+    kSystemConstantGuardBandClipAdj,
+    kSystemConstantNdcScale,
     kSystemConstantPointVertexDiameterMin,
-    kSystemConstantNDCOffset,
+    kSystemConstantNdcOffset,
     kSystemConstantPointVertexDiameterMax,
     kSystemConstantPointConstantDiameter,
-    kSystemConstantPointScreenDiameterToNDCRadius,
-    kSystemConstantTexturesResolutionScaled,
+    kSystemConstantPointScreenDiameterToNdcRadius,
     kSystemConstantTextureSwizzledSigns,
     kSystemConstantTextureSwizzles,
+    kSystemConstantTexturesResolved,
     kSystemConstantAlphaTestReference,
     kSystemConstantAlphaToMask,
-    kSystemConstantEDRAM32bppTilePitchDwordsScaled,
-    kSystemConstantEDRAMDepthBaseDwordsScaled,
+    kSystemConstantZpdFsiCounterIndex,
+    kSystemConstantEdram32bppTilePitchDwordsScaled,
+    kSystemConstantEdramDepthBaseDwordsScaled,
+    kSystemConstantGuardBandDiscardAdj,
     kSystemConstantColorExpBias,
-    kSystemConstantEDRAMPolyOffsetFrontScale,
-    kSystemConstantEDRAMPolyOffsetBackScale,
-    kSystemConstantEDRAMPolyOffsetFrontOffset,
-    kSystemConstantEDRAMPolyOffsetBackOffset,
-    kSystemConstantEDRAMStencilFront,
-    kSystemConstantEDRAMStencilBack,
-    kSystemConstantEDRAMRTBaseDwordsScaled,
-    kSystemConstantEDRAMRTFormatFlags,
-    kSystemConstantEDRAMRTBlendFactorsOps,
-    // Accessed as float4[2], not float2[4], due to std140 array stride alignment.
-    kSystemConstantEDRAMRTKeepMask,
-    kSystemConstantEDRAMRTClamp,
-    kSystemConstantEDRAMBlendConstant,
+    kSystemConstantEdramPolyOffsetFrontScale,
+    kSystemConstantEdramPolyOffsetBackScale,
+    kSystemConstantEdramPolyOffsetFrontOffset,
+    kSystemConstantEdramPolyOffsetBackOffset,
+    kSystemConstantEdramStencilFront,
+    kSystemConstantEdramStencilBack,
+    kSystemConstantEdramRTBaseDwordsScaled,
+    kSystemConstantEdramRTBlendFactorsOps,
+    // Accessed as float4[2], not float2[4], due to std140 array stride
+    // alignment.
+    kSystemConstantEdramRTKeepMask,
+    kSystemConstantEdramRTClamp,
+    kSystemConstantEdramBlendConstant,
+    kSystemConstantUserClipPlanes,
+    kSystemConstantTessellationFactorRange,
+    kSystemConstantTessellationVertexIndexEndian,
+    kSystemConstantTessellationVertexIndexOffset,
+    kSystemConstantTessellationVertexIndexMinMax,
+    kSystemConstantInterpreterUcodeBaseDwords,
+    kSystemConstantInterpreterCfInstrCount,
     kSystemConstantTextureIntegerScaleBits,
+    kSystemConstantParamGenWindowOffset,
   };
   spv::Id uniform_system_constants_;
   spv::Id uniform_float_constants_;
@@ -1131,185 +1250,260 @@ class SPIRVShaderTranslator : public ShaderTranslator {
 
   spv::Id buffers_shared_memory_;
   spv::Id buffer_edram_;
+  spv::Id buffer_zpd_counter_;
 
-  /**
-   * Separate images and samplers, as maxPerStageDescriptorSamplers is often lower than
-   * maxPerStageDescriptorSampledImages.
-   */
-  std::vector<TextureBinding> texture_bindings_;
+  // Not using combined images and samplers because
+  // maxPerStageDescriptorSamplers is often lower than
+  // maxPerStageDescriptorSampledImages, and for every fetch constant, there
+  // are, for regular fetches, two bindings (unsigned and signed).
+  std::vector<TranslatedTextureBinding> translated_texture_bindings_;
   std::vector<SamplerBinding> sampler_bindings_;
 
-  /** int for VS as VS, uint3 for VS as compute (kMemExportCompute). */
+  // VS as VS only - int.
   spv::Id input_vertex_index_;
-  /** int, VS as TES only. */
-  spv::Id input_primitive_id_;
-  /** float3, VS as TES only. */
+  // VS as TES only - per-control-point float array carrying the patch/control
+  // point index computed by the host vertex and hull shaders.
+  spv::Id input_control_point_index_;
+  // VS as TES only - float3 (barycentric coordinates).
   spv::Id input_tess_coord_;
-  /** patch float4, VS as TES only. */
-  spv::Id input_patch_control_point_indices_;
-  /** float2, PS only when needed. */
+  // PS, only when needed - float2.
   spv::Id input_point_coordinates_;
-  /** float4, PS only when needed. */
+  // PS, only when needed - float4.
   spv::Id input_fragment_coordinates_;
-  /** bool, PS only when needed. */
+  // PS, only when needed - bool.
   spv::Id input_front_facing_;
-  /** int, PS only when needed. */
-  spv::Id input_sample_id_;
-  /** int[1], PS only when needed. */
+  // PS, only when needed - int[1].
   spv::Id input_sample_mask_;
 
-  /** PS with precise interpolation, gl_BaryCoordKHR - float3. */
+  // PS, barycentric coordinate inputs (when fragment_shader_barycentric is
+  // enabled) - float3.
   spv::Id input_barycentric_coord_;
-  /**
-   * PS with precise interpolation, the values of each needed interpolator at the three vertices,
-   * indexed by the guest interpolator index - float4[3].
-   */
+  spv::Id input_barycentric_coord_no_persp_;
+
+  // PS, per-vertex interpolator arrays for barycentric interpolation (when
+  // fragment_shader_barycentric is enabled). Stores the array variable
+  // (float4[3]) for each interpolator.
   std::array<spv::Id, xenos::kMaxInterpolators> input_interpolators_per_vertex_;
 
-  /**
-   * float4 indexed by the guest interpolator index, spv::NoResult for unneeded ones. Adreno
-   * requires separate variables in both stages, including the geometry shader, because it does not
-   * link consecutive locations as array elements.
-   */
+  // VS output or PS input, only the ones that are needed (spv::NoResult for the
+  // unneeded interpolators), indexed by the guest interpolator index - float4.
+  // The Qualcomm Adreno driver has strict requirements for stage linkage - as
+  // Xenia uses separate variables, not an array (so the interpolation
+  // qualifiers can be applied to each element separately), the interpolators
+  // must also be separate variables in the other stage, including the geometry
+  // shader (not just an array assuming that consecutive locations will be
+  // linked as consecutive array elements, on Qualcomm, they won't be linked at
+  // all).
   std::array<spv::Id, xenos::kMaxInterpolators> input_output_interpolators_;
 
-  /** float2, VS kPointListAsTriangleStrip only when the PS needs it. */
+  // VS, only for HostVertexShaderType::kPointListAsTriangleStrip when needed
+  // for the PS - float2.
   spv::Id output_point_coordinates_;
-  /** float, VS only when needed. */
+  // VS, only when needed - float.
   spv::Id output_point_size_;
 
-  enum OutputPerVertexMember : u8 {
+  enum OutputPerVertexMember : unsigned int {
     kOutputPerVertexMemberPosition,
-    kOutputPerVertexMemberClipDistance,
-    kOutputPerVertexMemberCullDistance,
-    kOutputPerVertexMemberCountMax,
+    kOutputPerVertexMemberCount,
   };
-  u32 output_per_vertex_member_count_;
-  u32 output_per_vertex_member_clip_distance_;
-  u32 output_per_vertex_member_cull_distance_;
-  spv::Id type_output_per_vertex_;
   spv::Id output_per_vertex_;
+  unsigned int output_per_vertex_clip_distance_member_index_ = 0;
+  unsigned int output_per_vertex_cull_distance_member_index_ = 0;
 
-  /**
-   * Variables in main that the colors are written to on both render target paths, so the alpha
-   * tests can read them back.
-   */
+  // VS, only for HostVertexShaderType::kRectangleListAsTriangleStrip.
+  bool main_vertex_rect_list_as_triangle_strip_ = false;
+  // uint (lower 2 bits of the expanded host vertex index).
+  spv::Id var_main_rect_list_strip_vertex_;
+  // int3 (guest indices for the 3 rectangle vertices after base addition).
+  spv::Id var_main_rect_list_guest_vertex_indices_;
+  // float4[3] (guest clip-space positions for the 3 rectangle vertices).
+  spv::Id var_main_rect_list_guest_positions_;
+  // For used interpolators only: float4[3].
+  std::array<spv::Id, xenos::kMaxInterpolators> var_main_rect_list_guest_interpolators_;
+
+  // Function-scoped variables for fragment color data.
+  // Used by both FSI and FBO paths so that color values can be read back
+  // (e.g., for alpha test). For FBO, these are copied to output_fragment_data_
+  // at the end of the shader.
   std::array<spv::Id, xenos::kMaxColorRenderTargets> output_or_var_fragment_data_;
-  /** Without fragment shader interlock, the framebuffer color attachment outputs. */
+
+  // FBO only: Actual framebuffer color attachment outputs (Output storage).
+  // These are write-only and populated at the end of the shader from
+  // output_or_var_fragment_data_.
   std::array<spv::Id, xenos::kMaxColorRenderTargets> output_fragment_data_;
-  /** float, host render targets only when needed. */
+
+  // Function-scoped staging variable for guest oDepth writes. Used by both
+  // FSI (which writes the value to the EDRAM buffer inside the interlock)
+  // and FBO (copied to output_fragment_depth_ at the end of the shader,
+  // remapping guest 0...1 to host 0...0.5 when the depth format is float24).
+  spv::Id output_or_var_fragment_depth_;
+
+  // FBO only: actual gl_FragDepth Output.
+  // Written at the end of the pixel shader from output_or_var_fragment_depth_.
   spv::Id output_fragment_depth_;
-  /** int[1], host render targets only when needed. */
+  // Raster depth and derivatives taken at the start of the shader for the host
+  // RT decal path and the FSI depth / stencil test.
+  spv::Id main_fbo_depth_unbiased_;
+  std::array<spv::Id, 2> main_fbo_depth_derivatives_;
+
+  // Fragment shader sample mask output (gl_SampleMask).
+  // Only used for alpha-to-coverage in non-FSI mode.
+  // For FSI mode, sample mask is handled via main_fsi_sample_mask_.
   spv::Id output_fragment_sample_mask_;
 
   std::vector<spv::Id> main_interface_;
   spv::Function* function_main_;
   spv::Id main_system_constant_flags_;
+  // bool.
   spv::Id var_main_predicate_;
+  // uint4.
   spv::Id var_main_loop_count_;
+  // int4.
   spv::Id var_main_loop_address_;
+  // int.
   spv::Id var_main_address_register_;
+  // float.
   spv::Id var_main_previous_scalar_;
-  /** int, `base + index * stride` in dwords from the last vfetch_full, needed by vfetch_mini. */
+  // `base + index * stride` in dwords from the last vfetch_full as it may be
+  // needed by vfetch_mini - int.
   spv::Id var_main_vfetch_address_;
+  // Exclusive end (base + size) in dwords of the last vfetch_full's buffer, for
+  // clamping out-of-bounds words to 0 in both it and its vfetch_mini - int.
+  spv::Id var_main_vfetch_bound_;
+  // float.
   spv::Id var_main_tfetch_lod_;
+  // float3.
   spv::Id var_main_tfetch_gradients_h_;
   spv::Id var_main_tfetch_gradients_v_;
+  // uint4[32] coefficients for ScalarEstimate, created on first use.
+  std::array<spv::Id, size_t(ScalarEstimateOp::kLog) + 1> var_main_estimate_coefficients_;
+  // float4[register_count()].
   spv::Id var_main_registers_;
+  // Components of registers 0-15, 4 bits per register, that still hold the
+  // interpolant they were initialized with.
+  u64 main_interpolators_unmodified_;
+  // float4 each, the interpolant at the guest pixel center minus at the host
+  // pixel, for IsGuestPixelCenterFetchNeeded.
+  std::array<spv::Id, xenos::kMaxInterpolators> var_main_interpolator_guest_center_deltas_;
+
+  // Guest instruction bisect, snapshotting a register to color 0.
+  bool BisectTargetsCurrentShader() const;
+  bool BisectSkipsInstruction();
+  void BisectSnapshotAfterInstruction();
+  void BisectStoreSnapshot();
+  void BisectOverrideColorOutput();
+  u32 bisect_instruction_index_;
+  u32 bisect_current_instruction_;
+  bool bisect_snapshot_emitted_;
+  // float4 holding the watched register at the chosen instruction.
+  spv::Id var_main_bisect_snapshot_;
+  // Memory export variables are created only when needed.
+  // float4.
   spv::Id var_main_memexport_address_;
+  // Each is float4.
   spv::Id var_main_memexport_data_[xenos::ucode::kMaxMemExportElementCount];
-  /** uint bit field of the eM# elements written by the invocation since the last memory write. */
+  // Bit field of which eM# elements have been written so far by the invocation
+  // since the last memory write - uint.
   spv::Id var_main_memexport_data_written_;
-  /**
-   * bool, whether memory export is allowed in the current execution of the translated code. It is
-   * disabled in some invocations when the shader runs several times for the same guest vertex or
-   * pixel.
-   */
+  // If memory export is disabled in certain invocations or (if emulating some
+  // primitive types without a geometry shader) at specific guest vertex loop
+  // iterations because the translated shader is executed multiple times for the
+  // same guest vertex or pixel, this contains whether memory export is allowed
+  // in the current execution of the translated code.
+  // bool.
   spv::Id main_memexport_allowed_;
-  /** uint, VS rectangle list fallback only. */
-  spv::Id var_main_rectangle_guest_vertex_index_;
-  /**
-   * float4[3] gl_Position, VS rectangle list fallback only. Not the gl_PerVertex block type, whose
-   * BuiltIn member decorations are valid only for Input and Output variables.
-   */
-  spv::Id var_main_rectangle_per_vertex_;
-  /** One per user clip plane plus one cull distance for vertex killing. */
-  static constexpr size_t kMaxRectanglePerVertexDistances = 8;
-  /**
-   * float[3] per clip and cull distance, VS rectangle list fallback only. Kept separate from
-   * float[3][count] so the ArrayStride decorated gl_PerVertex member type stays out of Function
-   * storage.
-   */
-  std::array<spv::Id, kMaxRectanglePerVertexDistances> var_main_rectangle_clip_distances_;
-  std::array<spv::Id, kMaxRectanglePerVertexDistances> var_main_rectangle_cull_distances_;
-  /** float4[3] per used interpolator, VS rectangle list fallback only. */
-  std::array<spv::Id, xenos::kMaxInterpolators> var_main_rectangle_interpolators_;
-  /** float3 special exports, VS only. */
+  // VS only - float3 (special exports).
   spv::Id var_main_point_size_edge_flag_kill_vertex_;
-  /** bool, PS only when needed. */
+  // PS, only when needed - bool.
   spv::Id var_main_kill_pixel_;
-  /** float, PS with fragment shader interlock and depth export. */
-  spv::Id var_main_fragment_depth_;
-  /**
-   * uint, PS writing color render targets. Tracks which color buffers were written, since
-   * Direct3D 9 exports no unwritten color register and skips the alpha tests without render target
-   * 0.
-   */
+  // PS, when writing to color render targets - uint.
+  // Whether color buffers have been written to, if not written on the taken
+  // execution path, don't export according to Direct3D 9 register documentation
+  // (some games rely on this behavior).
+  // Used by both FSI and FBO paths for proper alpha test / alpha-to-coverage
+  // behavior.
   spv::Id var_main_fsi_color_written_;
-  /**
-   * Loaded by FSILoadSampleMask, modifiable only on the outermost control flow level of main.
-   * Bits 0:3 are the per sample coverage at the current stage, affected by gl_SampleMaskIn, early
-   * or late depth and stencil, and alpha to coverage. Bits 4:7 are the depth write deferred mask
-   * for samples whose early depth and stencil result must be written after the shader. Early
-   * rejection of the pixel is possible when bits 0:3 and 4:7 are both zero.
-   */
+  // Hybrid ZPD query coverage before the depth/stencil test, from
+  // SampleMaskIn, narrowed by alpha to coverage.
+  spv::Id var_main_zpd_coverage_;
+  // Loaded by FSI_LoadSampleMask.
+  // Can be modified on the outermost control flow level in the main function.
+  // 0:3 - Per-sample coverage at the current stage of the shader's execution.
+  //       Affected by things like gl_SampleMaskIn, early or late depth /
+  //       stencil (always resets bits for failing, no matter if need to defer
+  //       writing), alpha to coverage.
+  // 4:7 - Depth write deferred mask - when early depth / stencil resulted in a
+  //       different value for the sample (like different stencil if the test
+  //       failed), but can't write it before running the shader because it's
+  //       not known if the sample will be discarded by the shader, alphatest or
+  //       AtoC.
+  // Early depth / stencil rejection of the pixel is possible when both 0:3 and
+  // 4:7 are zero.
   spv::Id main_fsi_sample_mask_;
-  /** Loaded by FSILoadEDRAMOffsets, including the depth render target base. */
+  // Per-sample depth/stencil test failures from FSI_DepthStencilTest, zero
+  // unless occlusion_query_full_counters is enabled. A sample is in at most one
+  // of these, stencil failure taking precedence.
+  spv::Id main_fsi_z_fail_sample_mask_;
+  spv::Id main_fsi_stencil_fail_sample_mask_;
+  // Deferred ZPD sample counts, created on first use.
+  ZPDSampleCounts var_main_fsi_zpd_samples_;
+  // Loaded by FSI_LoadEdramOffsets.
+  // Including the depth render target base.
   spv::Id main_fsi_address_depth_;
-  /** Excludes the render target base. */
+  // Not including the render target base.
   spv::Id main_fsi_offset_32bpp_;
   spv::Id main_fsi_offset_64bpp_;
-  /**
-   * Loaded by FSIDepthStencilTest for early depth and stencil, the values to write at the end of
-   * the shader for samples in main_fsi_sample_mask_ not discarded after the early test.
-   */
+  // Loaded by FSI_DepthStencilTest for early depth / stencil, the depth /
+  // stencil values to write at the end of the shader if the specified in
+  // main_fsi_sample_mask_ and if the samples were not discarded later after the
+  // early test.
   std::array<spv::Id, 4> main_fsi_late_write_depth_stencil_;
   spv::Block* main_fsi_early_depth_stencil_execute_quad_merge_;
   spv::Block* main_loop_header_;
   spv::Block* main_loop_continue_;
-  /**
-   * Block where loop body exits converge before per iteration finalization in the rectangle list
-   * vertex fallback, otherwise the loop merge too.
-   */
   spv::Block* main_loop_merge_;
-  /** Loop merge for the rectangle list vertex fallback, otherwise the same as main_loop_merge_. */
-  spv::Block* main_loop_exit_;
   spv::Id main_loop_pc_next_;
+  // VS only, for HostVertexShaderType::kRectangleListAsTriangleStrip.
+  spv::Block* main_rect_list_loop_header_;
+  spv::Block* main_rect_list_loop_continue_;
+  spv::Block* main_rect_list_loop_merge_;
+  // int (0..2), OpPhi in main_rect_list_loop_header_.
+  spv::Id main_rect_list_loop_vertex_index_;
+  // int, produced in main_rect_list_loop_continue_ and consumed by the OpPhi in
+  // main_rect_list_loop_header_.
+  spv::Id main_rect_list_loop_vertex_index_next_;
   spv::Block* main_switch_header_;
   std::unique_ptr<spv::Instruction> main_switch_op_;
   spv::Block* main_switch_merge_;
   std::vector<spv::Id> main_switch_next_pc_phi_operands_;
 
-  /** Block after the open exec conditional, not yet added to the function. */
+  // If the exec bool constant / predicate conditional is open, block after it
+  // (not added to the function yet).
   spv::Block* cf_exec_conditional_merge_;
-  /** Block after the open instruction predicate conditional, not yet added to the function. */
+  // If the instruction-level predicate conditional is open, block after it (not
+  // added to the function yet).
   spv::Block* cf_instruction_predicate_merge_;
-  /**
-   * With cf_exec_conditional_merge_ set, the bool constant number or kCFExecBoolConstantPredicate
-   * when based on the predicate value.
-   */
+  // When cf_exec_conditional_merge_ is not null:
+  // If the current exec conditional is based on a bool constant: the number of
+  // the bool constant.
+  // If it's based on the predicate value: kCfExecBoolConstantPredicate.
   u32 cf_exec_bool_constant_or_predicate_;
   static constexpr u32 kCFExecBoolConstantPredicate = UINT32_MAX;
-  /** With cf_exec_conditional_merge_ set, the expected bool constant or predicate value. */
+  // When cf_exec_conditional_merge_ is not null, the expected bool constant or
+  // predicate value for the current exec conditional.
   bool cf_exec_condition_;
-  /** With cf_instruction_predicate_merge_ set, the expected predicate value. */
+  // When cf_instruction_predicate_merge_ is not null, the expected predicate
+  // value for the current or the last instruction.
   bool cf_instruction_predicate_condition_;
-  /**
-   * True when a `setp` occurred in the current exec before the current instruction, so the
-   * instruction level predicate can differ from the exec level one and two execs with the same
-   * predicate condition cannot merge.
-   */
+  // Whether there was a `setp` in the current exec before the current
+  // instruction, thus instruction-level predicate value can be different than
+  // the exec-level predicate value, and can't merge two execs with the same
+  // predicate condition anymore.
   bool cf_exec_predicate_written_;
+
+  // Whether the result of the ALU operation being translated is
+  // rounding-sensitive (see Shader::IsAluVectorResultRoundingSensitive).
+  bool alu_op_result_rounding_sensitive_ = false;
 };
 
 }  // namespace rex::gpu

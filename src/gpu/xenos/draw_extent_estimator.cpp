@@ -9,28 +9,32 @@
  * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
  */
 
+#include "gpu/xenos/draw_extent_estimator.h"
+
+#include <cfloat>
+
+#include <rex/assert.h>
+
+#include <rex/memory.h>
+
+#include "gpu/xenos/draw_state.h"
+#include <rex/xenos/register.h>
+#include <rex/xenos/ucode.h>
+#include <rex/xenos/state.h>
+#include "gpu/xenos/host/fixed_point.h"
 #include <algorithm>
 #include <bit>
-#include <cfloat>
 #include <cstdint>
-
 #include <rex/bit.h>
-#include <rex/assert.h>
 #include <rex/platform/perf.h>
-#include <rex/xenos/ucode.h>
-#include <rex/xenos/register.h>
-#include "gpu/xenos/draw_extent_estimator.h"
 #include "gpu/xenos/physical_memory.h"
 #include <rex/xenos/fetch.h>
 #include <rex/xenos/format.h>
-#include <rex/xenos/state.h>
-#include <rex/memory.h>
-#include "gpu/xenos/host/fixed_point.h"
 
 namespace rex::gpu {
 
 void DrawExtentEstimator::PositionYExportSink::Export(xenos::ucode::ExportRegister export_register,
-                                                      const f32* value, u32 value_mask) {
+                                                      const float* value, u32 value_mask) {
   if (export_register == xenos::ucode::ExportRegister::kVSPosition) {
     if (value_mask & 0b0010) {
       position_y_ = value[1];
@@ -43,12 +47,13 @@ void DrawExtentEstimator::PositionYExportSink::Export(xenos::ucode::ExportRegist
       point_size_ = value[0];
     }
     if (value_mask & 0b0100) {
-      vertex_kill_ = std::bit_cast<u32>(value[2]);
+      vertex_kill_ = rex::Reinterpret<u32>(value[2]);
     }
   }
 }
 
-u32 DrawExtentEstimator::EstimateVertexMaxY(const Shader& vertex_shader) {
+u32 DrawExtentEstimator::EstimateVertexMaxY(const Shader& vertex_shader,
+                                            bool window_offset_in_edram) {
   REX_PROFILE_SCOPE("gpu");
 
   const xenos::RegisterFile& regs = register_file_;
@@ -59,9 +64,11 @@ u32 DrawExtentEstimator::EstimateVertexMaxY(const Shader& vertex_shader) {
   }
   if (vgt_draw_initiator.source_select != xenos::SourceSelect::kDMA &&
       vgt_draw_initiator.source_select != xenos::SourceSelect::kAutoIndex) {
+    // TODO(Triang3l): Support immediate indices.
     return xenos::kTexture2DCubeMaxWidthHeight;
   }
 
+  // Not reproducing tessellation.
   if (xenos::IsMajorModeExplicit(vgt_draw_initiator.major_mode, vgt_draw_initiator.prim_type) &&
       regs.Get<xenos::reg::VGT_OUTPUT_PATH_CNTL>().path_select ==
           xenos::VGTOutputPath::kTessellationEnable) {
@@ -82,24 +89,23 @@ u32 DrawExtentEstimator::EstimateVertexMaxY(const Shader& vertex_shader) {
   };
   xenos::Endian index_endian = vgt_dma_size.swap_mode;
   if (vgt_draw_initiator.source_select == xenos::SourceSelect::kDMA) {
-    xenos::IndexFormat index_format = vgt_draw_initiator.index_size;
-    u32 index_buffer_base = regs[std::to_underlying(xenos::Register::VGT_DMA_BASE)];
-    if (index_format == xenos::IndexFormat::kInt16) {
-      // Index endianness is handled as in the PrimitiveProcessor.
+    // Mask to physical like the PrimitiveProcessor - the guest may use a
+    // mirror window, and TranslatePhysical only covers 512 MB.
+    u32 index_buffer_base =
+        xenos::CPUToGPU(regs[std::to_underlying(xenos::Register::VGT_DMA_BASE)]);
+    if (vgt_draw_initiator.index_size == xenos::IndexFormat::kInt16) {
+      // Handle the index endianness to same way as the PrimitiveProcessor.
       if (index_endian == xenos::Endian::k8in32) {
         index_endian = xenos::Endian::k8in16;
       } else if (index_endian == xenos::Endian::k16in32) {
         index_endian = xenos::Endian::kNone;
       }
-      index_buffer_base &= ~static_cast<u32>(sizeof(u16) - 1);
+      index_buffer_base &= ~u32(sizeof(u16) - 1);
     } else {
-      REX_ASSERT(index_format == xenos::IndexFormat::kInt32);
-      index_buffer_base &= ~static_cast<u32>(sizeof(u32) - 1);
+      REX_ASSERT(vgt_draw_initiator.index_size == xenos::IndexFormat::kInt32);
+      index_buffer_base &= ~u32(sizeof(u32) - 1);
     }
-    index_buffer = GetPhysicalToEndForRead(physical_memory_, index_buffer_base);
-    if (!index_buffer) {
-      return xenos::kTexture2DCubeMaxWidthHeight;
-    }
+    index_buffer = GetPhysicalToEndForRead<u8>(memory_, index_buffer_base);
   }
   auto pa_su_sc_mode_cntl = regs.Get<xenos::reg::PA_SU_SC_MODE_CNTL>();
   u32 reset_index = regs.Get<xenos::reg::VGT_MULTI_PRIM_IB_RESET_INDX>().reset_indx;
@@ -108,26 +114,29 @@ u32 DrawExtentEstimator::EstimateVertexMaxY(const Shader& vertex_shader) {
   u32 max_index = regs.Get<xenos::reg::VGT_MAX_VTX_INDX>().max_indx;
 
   auto pa_cl_vte_cntl = regs.Get<xenos::reg::PA_CL_VTE_CNTL>();
-  f32 viewport_y_scale =
-      pa_cl_vte_cntl.vport_y_scale_ena ? regs.Get<f32>(xenos::Register::PA_CL_VPORT_YSCALE) : 1.0f;
-  f32 viewport_y_offset = pa_cl_vte_cntl.vport_y_offset_ena
-                              ? regs.Get<f32>(xenos::Register::PA_CL_VPORT_YOFFSET)
-                              : 0.0f;
+  float viewport_y_scale =
+      pa_cl_vte_cntl.vport_y_scale_ena
+          ? regs.Get<float>(std::to_underlying(xenos::Register::PA_CL_VPORT_YSCALE))
+          : 1.0f;
+  float viewport_y_offset =
+      pa_cl_vte_cntl.vport_y_offset_ena
+          ? regs.Get<float>(std::to_underlying(xenos::Register::PA_CL_VPORT_YOFFSET))
+          : 0.0f;
 
   i32 point_vertex_min_diameter_float = 0;
   i32 point_vertex_max_diameter_float = 0;
-  f32 point_constant_radius_y = 0.0f;
+  float point_constant_radius_y = 0.0f;
   if (vgt_draw_initiator.prim_type == xenos::PrimitiveType::kPointList) {
     auto pa_su_point_minmax = regs.Get<xenos::reg::PA_SU_POINT_MINMAX>();
     point_vertex_min_diameter_float =
-        std::bit_cast<i32>(static_cast<f32>(pa_su_point_minmax.min_size) * (2.0f / 16.0f));
+        rex::Reinterpret<i32>(float(pa_su_point_minmax.min_size) * (2.0f / 16.0f));
     point_vertex_max_diameter_float =
-        std::bit_cast<i32>(static_cast<f32>(pa_su_point_minmax.max_size) * (2.0f / 16.0f));
+        rex::Reinterpret<i32>(float(pa_su_point_minmax.max_size) * (2.0f / 16.0f));
     point_constant_radius_y =
-        static_cast<f32>(regs.Get<xenos::reg::PA_SU_POINT_SIZE>().height) * (1.0f / 16.0f);
+        float(regs.Get<xenos::reg::PA_SU_POINT_SIZE>().height) * (1.0f / 16.0f);
   }
 
-  f32 max_y = -FLT_MAX;
+  float max_y = -FLT_MAX;
 
   shader_interpreter_.SetShader(vertex_shader);
 
@@ -142,7 +151,7 @@ u32 DrawExtentEstimator::EstimateVertexMaxY(const Shader& vertex_shader) {
         } else {
           vertex_index = index_buffer_32[i];
         }
-        // The Xenos uses 24 bits of the index, as reset_indx is 24 bit.
+        // The Xenos only uses 24 bits of the index (reset_indx is 24-bit).
         vertex_index = xenos::GPUSwap(vertex_index, index_endian) & 0xFFFFFF;
       } else {
         vertex_index = 0;
@@ -159,61 +168,73 @@ u32 DrawExtentEstimator::EstimateVertexMaxY(const Shader& vertex_shader) {
 
     position_y_export_sink.Reset();
 
-    shader_interpreter_.GetTempRegisters()[0] = static_cast<f32>(vertex_index);
+    shader_interpreter_.GetTempRegisters()[0] = float(vertex_index);
     shader_interpreter_.Execute();
 
-    if (position_y_export_sink.GetVertexKill().has_value() &&
-        (position_y_export_sink.GetVertexKill().value() & ~(UINT32_C(1) << 31))) {
+    if (position_y_export_sink.vertex_kill().has_value() &&
+        (position_y_export_sink.vertex_kill().value() & ~(UINT32_C(1) << 31))) {
       continue;
     }
-    if (!position_y_export_sink.GetPositionY().has_value()) {
+    if (!position_y_export_sink.position_y().has_value()) {
       continue;
     }
-    f32 vertex_y = position_y_export_sink.GetPositionY().value();
+    float vertex_y = position_y_export_sink.position_y().value();
     if (!pa_cl_vte_cntl.vtx_xy_fmt) {
-      if (!position_y_export_sink.GetPositionW().has_value()) {
+      if (!position_y_export_sink.position_w().has_value()) {
         continue;
       }
-      vertex_y /= position_y_export_sink.GetPositionW().value();
+      vertex_y /= position_y_export_sink.position_w().value();
     }
 
     vertex_y = vertex_y * viewport_y_scale + viewport_y_offset;
 
     if (vgt_draw_initiator.prim_type == xenos::PrimitiveType::kPointList) {
-      f32 point_radius_y;
-      if (position_y_export_sink.GetPointSize().has_value()) {
+      float point_radius_y;
+      if (position_y_export_sink.point_size().has_value()) {
+        // Vertex-specified diameter. Clamped effectively as a signed integer in
+        // the hardware, -NaN, -Infinity ... -0 to the minimum, +Infinity, +NaN
+        // to the maximum.
         point_radius_y =
             0.5f *
-            std::bit_cast<f32>(std::min(
+            rex::Reinterpret<float>(std::min(
                 point_vertex_max_diameter_float,
                 std::max(point_vertex_min_diameter_float,
-                         std::bit_cast<i32>(position_y_export_sink.GetPointSize().value()))));
+                         rex::Reinterpret<i32>(position_y_export_sink.point_size().value()))));
       } else {
+        // Constant radius.
         point_radius_y = point_constant_radius_y;
       }
       vertex_y += point_radius_y;
     }
 
+    // std::max is `a < b ? b : a`, thus in case of NaN, the first argument is
+    // always returned - max_y, which is initialized to a normalized value.
     max_y = std::max(max_y, vertex_y);
   }
   shader_interpreter_.SetExportSink(nullptr);
 
-  i32 max_y_24p8 = gpu::FloatToD3D11Fixed16p8(max_y);
+  i32 max_y_24p8 = FloatToD3D11Fixed16p8(max_y);
+  // 16p8 range is -32768 to 32767+255/256, but it's stored as uint32_t here,
+  // as 24p8, so overflowing up to -8388608 to 8388608+255/256 is safe. The
+  // range of the window offset plus the half-pixel offset is -16384 to 16384.5,
+  // so it's safe to add both - adding it will neither move the 16p8 clamping
+  // bounds -32768 and 32767+255/256 into the 0...8192 screen space range, nor
+  // cause 24p8 overflow.
   if (regs.Get<xenos::reg::PA_SU_VTX_CNTL>().pix_center == xenos::PixelCenter::kD3DZero) {
     max_y_24p8 += 128;
   }
-  if (pa_su_sc_mode_cntl.vtx_window_offset_enable) {
+  if (pa_su_sc_mode_cntl.vtx_window_offset_enable && !window_offset_in_edram) {
     max_y_24p8 += regs.Get<xenos::reg::PA_SC_WINDOW_OFFSET>().window_y_offset * 256;
   }
-  // Top left rule, so the 0.5 sample is exclusive without MSAA and the 1.0 sample with MSAA.
+  // Top-left rule - .5 exclusive without MSAA, 1. exclusive with MSAA.
   auto rb_surface_info = regs.Get<xenos::reg::RB_SURFACE_INFO>();
-  return (static_cast<u32>(std::max(static_cast<i32>(0), max_y_24p8)) +
+  return (u32(std::max(i32(0), max_y_24p8)) +
           ((rb_surface_info.msaa_samples == xenos::MSAASamples::k1X) ? 127 : 255)) >>
          8;
 }
 
 u32 DrawExtentEstimator::EstimateMaxY(bool try_to_estimate_vertex_max_y,
-                                      const Shader& vertex_shader) {
+                                      const Shader& vertex_shader, bool window_offset_in_edram) {
   REX_PROFILE_SCOPE("gpu");
 
   const xenos::RegisterFile& regs = register_file_;
@@ -221,55 +242,86 @@ u32 DrawExtentEstimator::EstimateMaxY(bool try_to_estimate_vertex_max_y,
   auto pa_sc_window_offset = regs.Get<xenos::reg::PA_SC_WINDOW_OFFSET>();
   i32 window_y_offset = pa_sc_window_offset.window_y_offset;
 
+  // Scissor.
   auto pa_sc_window_scissor_br = regs.Get<xenos::reg::PA_SC_WINDOW_SCISSOR_BR>();
-  i32 scissor_bottom = static_cast<i32>(pa_sc_window_scissor_br.br_y);
+  i32 scissor_bottom = i32(pa_sc_window_scissor_br.br_y);
   bool scissor_window_offset =
-      !regs.Get<xenos::reg::PA_SC_WINDOW_SCISSOR_TL>().window_offset_disable;
+      !regs.Get<xenos::reg::PA_SC_WINDOW_SCISSOR_TL>().window_offset_disable &&
+      !window_offset_in_edram;
+  auto pa_sc_screen_scissor_br = regs.Get<xenos::reg::PA_SC_SCREEN_SCISSOR_BR>();
+  i32 screen_scissor_bottom = i32(pa_sc_screen_scissor_br.br_y);
   if (scissor_window_offset) {
     scissor_bottom += window_y_offset;
+  } else if (window_offset_in_edram) {
+    screen_scissor_bottom -= window_y_offset;
   }
-  auto pa_sc_screen_scissor_br = regs.Get<xenos::reg::PA_SC_SCREEN_SCISSOR_BR>();
-  scissor_bottom = std::min(scissor_bottom, static_cast<i32>(pa_sc_screen_scissor_br.br_y));
-  u32 max_y = static_cast<u32>(std::max(scissor_bottom, static_cast<i32>(0)));
+  scissor_bottom = std::min(scissor_bottom, screen_scissor_bottom);
+  u32 max_y = u32(std::max(scissor_bottom, i32(0)));
 
-  if (regs.Get<xenos::reg::PA_CL_CLIP_CNTL>().clip_disable) {
+  if (!draw_state::ArePrimitivesClipped(regs)) {
+    // Actual extent from the vertices.
     if (try_to_estimate_vertex_max_y && settings_.execute_unclipped_draw_vs_on_cpu.Get()) {
       bool estimate_vertex_max_y;
       if (settings_.execute_unclipped_draw_vs_on_cpu_with_scissor.Get()) {
         estimate_vertex_max_y = true;
       } else {
         estimate_vertex_max_y = false;
-        if (scissor_bottom >= static_cast<i32>(xenos::kTexture2DCubeMaxWidthHeight)) {
-          i32 scissor_right = static_cast<i32>(pa_sc_window_scissor_br.br_x);
+        if (scissor_bottom >= i32(xenos::kTexture2DCubeMaxWidthHeight)) {
+          // Handle just the usual special 8192x8192 case in Direct3D 9 - 8192
+          // may be a normal render target height (80x8192 is well within the
+          // EDRAM size, for instance), no need to process the vertices on the
+          // CPU in this case.
+          i32 scissor_right = i32(pa_sc_window_scissor_br.br_x);
+          i32 screen_scissor_right = i32(pa_sc_screen_scissor_br.br_x);
           if (scissor_window_offset) {
             scissor_right += pa_sc_window_offset.window_x_offset;
+          } else if (window_offset_in_edram) {
+            screen_scissor_right -= pa_sc_window_offset.window_x_offset;
           }
-          scissor_right = std::min(scissor_right, static_cast<i32>(pa_sc_screen_scissor_br.br_x));
-          if (scissor_right >= static_cast<i32>(xenos::kTexture2DCubeMaxWidthHeight)) {
+          scissor_right = std::min(scissor_right, screen_scissor_right);
+          if (scissor_right >= i32(xenos::kTexture2DCubeMaxWidthHeight)) {
             estimate_vertex_max_y = true;
           }
         }
       }
       if (estimate_vertex_max_y) {
-        max_y = std::min(max_y, EstimateVertexMaxY(vertex_shader));
+        max_y = std::min(max_y, EstimateVertexMaxY(vertex_shader, window_offset_in_edram));
       }
     }
-  } else {
+  } else if (!regs.Get<xenos::reg::PA_CL_VTE_CNTL>().vtx_xy_fmt &&
+             regs.Get<xenos::reg::PA_CL_VTE_CNTL>().vtx_w0_fmt) {
+    // X and Y are clipped to the guard band rather than to the viewport, like
+    // in draw_state::GetHostViewportInfo. With XY given as XY/W or W as 1/W the
+    // guard band doesn't bound the window position, keeping only the scissor
+    // bound.
     auto pa_cl_vte_cntl = regs.Get<xenos::reg::PA_CL_VTE_CNTL>();
-    f32 viewport_bottom = 0.0f;
-    if (regs.Get<xenos::reg::PA_SU_SC_MODE_CNTL>().vtx_window_offset_enable) {
-      viewport_bottom += static_cast<f32>(window_y_offset);
+    float guard_band_bottom = 0.0f;
+    // First calculate all the integer.0 or integer.5 offsetting exactly at full
+    // precision.
+    if (regs.Get<xenos::reg::PA_SU_SC_MODE_CNTL>().vtx_window_offset_enable &&
+        !window_offset_in_edram) {
+      guard_band_bottom += float(window_y_offset);
     }
     if (regs.Get<xenos::reg::PA_SU_VTX_CNTL>().pix_center == xenos::PixelCenter::kD3DZero) {
-      viewport_bottom += 0.5f;
+      guard_band_bottom += 0.5f;
     }
+    // Then apply the floating-point viewport offset and the guard band.
     if (pa_cl_vte_cntl.vport_y_offset_ena) {
-      viewport_bottom += regs.Get<f32>(xenos::Register::PA_CL_VPORT_YOFFSET);
+      guard_band_bottom +=
+          regs.Get<float>(std::to_underlying(xenos::Register::PA_CL_VPORT_YOFFSET));
     }
-    viewport_bottom += pa_cl_vte_cntl.vport_y_scale_ena
-                           ? std::abs(regs.Get<f32>(xenos::Register::PA_CL_VPORT_YSCALE))
-                           : 1.0f;
-    max_y = static_cast<u32>(std::min(static_cast<f32>(max_y), std::max(0.0f, viewport_bottom)));
+    float scale_y_abs =
+        pa_cl_vte_cntl.vport_y_scale_ena
+            ? std::abs(regs.Get<float>(std::to_underlying(xenos::Register::PA_CL_VPORT_YSCALE)))
+            : 1.0f;
+    guard_band_bottom += rex::clamp_float(
+        scale_y_abs * regs.Get<float>(std::to_underlying(xenos::Register::PA_CL_GB_VERT_CLIP_ADJ)),
+        0.0f, float(xenos::kTexture2DCubeMaxWidthHeight));
+    // The rows with their centers above the edge, like in
+    // draw_state::GetHostViewportInfo. max(0.0f, ...) to drop NaN and < 0 - max
+    // picks the first argument in the !(a < b) case (always for NaN), min as
+    // float (max_y is well below 2^24) to safely drop very large values.
+    max_y = u32(std::min(float(max_y), std::ceil(std::max(0.0f, guard_band_bottom - 0.5f))));
   }
 
   return max_y;

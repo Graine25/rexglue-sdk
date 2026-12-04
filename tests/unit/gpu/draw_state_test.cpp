@@ -12,10 +12,12 @@
 
 #include <memory>
 
+#include <rex/settings_registry.h>
 #include <rex/xenos/register.h>
 #include <rex/xenos/state.h>
 
 #include "gpu/xenos/draw_state.h"
+#include "gpu/xenos/xenos_settings.h"
 
 namespace {
 
@@ -28,6 +30,11 @@ template <typename T>
 void Write(RegisterFile& regs, const T& value) {
   regs[T::kRegisterIndex] = value.value;
 }
+
+struct XenosOwner : rex::gpu::XenosSettings {
+  XenosOwner() { REQUIRE(REX_SETTINGS().Register(*this)); }
+  ~XenosOwner() { REX_SETTINGS().Unregister(*this); }
+};
 
 std::unique_ptr<RegisterFile> MakeDraw(CompareFunction zfunc, bool z_enable, bool stencil_enable) {
   auto regs = std::make_unique<RegisterFile>();
@@ -49,58 +56,66 @@ std::unique_ptr<RegisterFile> MakeDraw(CompareFunction zfunc, bool z_enable, boo
 
 REX_TEST_CASE("A depth test that never passes ends rasterization without a pixel shader memexport",
               "[gpu][draw_state]") {
+  XenosOwner settings;
   auto regs = MakeDraw(CompareFunction::kNever, true, false);
-  CHECK(rex::gpu::draw_state::IsRasterizationPotentiallyDone(*regs, true));
-  CHECK_FALSE(rex::gpu::draw_state::IsRasterizationDone(*regs, true, false));
+  CHECK(rex::gpu::draw_state::IsRasterizationPotentiallyDone(settings, *regs, true));
+  CHECK_FALSE(rex::gpu::draw_state::IsRasterizationDone(settings, *regs, true, false));
 }
 
 REX_TEST_CASE("A stencil test keeps rasterization after a depth test that never passes",
               "[gpu][draw_state]") {
+  XenosOwner settings;
   auto regs = MakeDraw(CompareFunction::kNever, true, true);
-  CHECK(rex::gpu::draw_state::IsRasterizationDone(*regs, true, false));
+  CHECK(rex::gpu::draw_state::IsRasterizationDone(settings, *regs, true, false));
 }
 
 REX_TEST_CASE("A pixel shader memexport keeps rasterization after a depth test that never passes",
               "[gpu][draw_state]") {
+  XenosOwner settings;
   auto regs = MakeDraw(CompareFunction::kNever, true, false);
-  CHECK(rex::gpu::draw_state::IsRasterizationDone(*regs, true, true));
+  CHECK(rex::gpu::draw_state::IsRasterizationDone(settings, *regs, true, true));
 }
 
 REX_TEST_CASE("Other depth functions keep rasterization", "[gpu][draw_state]") {
+  XenosOwner settings;
   auto regs = MakeDraw(CompareFunction::kLess, true, false);
-  CHECK(rex::gpu::draw_state::IsRasterizationDone(*regs, true, false));
+  CHECK(rex::gpu::draw_state::IsRasterizationDone(settings, *regs, true, false));
 }
 
 REX_TEST_CASE("The depth function is ignored without the depth test", "[gpu][draw_state]") {
+  XenosOwner settings;
   auto regs = MakeDraw(CompareFunction::kNever, false, false);
-  CHECK(rex::gpu::draw_state::IsRasterizationDone(*regs, true, false));
+  CHECK(rex::gpu::draw_state::IsRasterizationDone(settings, *regs, true, false));
 }
 
 REX_TEST_CASE("The reasons to skip rasterization apply", "[gpu][draw_state]") {
+  XenosOwner settings;
   auto regs = MakeDraw(CompareFunction::kLess, true, false);
   reg::RB_SURFACE_INFO surface{};
   Write(*regs, surface);
-  CHECK_FALSE(rex::gpu::draw_state::IsRasterizationDone(*regs, true, true));
+  CHECK_FALSE(rex::gpu::draw_state::IsRasterizationDone(settings, *regs, true, true));
 
   regs = MakeDraw(CompareFunction::kLess, true, false);
   reg::SQ_PROGRAM_CNTL program{};
   program.vs_export_mode = rex::xenos::VertexShaderExportMode::kMultipass;
   Write(*regs, program);
-  CHECK_FALSE(rex::gpu::draw_state::IsRasterizationDone(*regs, true, true));
+  CHECK_FALSE(rex::gpu::draw_state::IsRasterizationDone(settings, *regs, true, true));
 
   regs = MakeDraw(CompareFunction::kLess, true, false);
   reg::PA_SU_SC_MODE_CNTL culling{};
   culling.cull_front = 1;
   culling.cull_back = 1;
   Write(*regs, culling);
-  CHECK_FALSE(rex::gpu::draw_state::IsRasterizationDone(*regs, true, true));
-  CHECK(rex::gpu::draw_state::IsRasterizationDone(*regs, false, true));
+  CHECK_FALSE(rex::gpu::draw_state::IsRasterizationDone(settings, *regs, true, true));
+  CHECK(rex::gpu::draw_state::IsRasterizationDone(settings, *regs, false, true));
 }
 
 REX_TEST_CASE("The normalized depth control of a never passing test is unchanged",
               "[gpu][draw_state]") {
+  XenosOwner settings;
   auto regs = MakeDraw(CompareFunction::kNever, true, false);
-  const reg::RB_DEPTHCONTROL normalized = rex::gpu::draw_state::GetNormalizedDepthControl(*regs);
+  const reg::RB_DEPTHCONTROL normalized =
+      rex::gpu::draw_state::GetNormalizedDepthControl(settings, *regs);
   CHECK(normalized.z_enable == 1);
   CHECK(normalized.zfunc == CompareFunction::kNever);
 }

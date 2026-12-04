@@ -27,11 +27,6 @@ namespace {
 class AnalyzedShader final : public rex::gpu::Shader {
  public:
   using Shader::Shader;
-
- protected:
-  std::unique_ptr<Translation> CreateTranslationInstance(rex::u64 modification) override {
-    return std::make_unique<Translation>(*this, modification);
-  }
 };
 
 struct XenosOwner : rex::gpu::XenosSettings {

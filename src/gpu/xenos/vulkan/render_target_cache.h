@@ -11,27 +11,29 @@
 
 #pragma once
 
-#ifndef XXH_INLINE_ALL
-#define XXH_INLINE_ALL
-#endif
-#include <xxhash.h>
-
 #include <array>
 #include <cstdint>
 #include <cstring>
 #include <functional>
 #include <memory>
-#include <type_traits>
 #include <unordered_map>
 
+#ifndef XXH_INLINE_ALL
+#define XXH_INLINE_ALL
+#endif
+#include <xxhash.h>
+
+#include <rex/hash.h>
+#include "gpu/xenos/pipeline/render_target/edram_dump_shader.h"
+#include "gpu/xenos/pipeline/render_target/edram_transfer_shader.h"
 #include "gpu/xenos/pipeline/render_target/cache.h"
 #include "gpu/xenos/vulkan/shared_memory.h"
 #include "gpu/xenos/vulkan/texture_cache.h"
-#include <rex/xenos/format.h>
 #include <rex/xenos/state.h>
-#include <rex/hash.h>
 #include "gpu/xenos/host/vulkan/single_layout_descriptor_set_pool.h"
 #include "gpu/xenos/host/vulkan/vulkan_upload_buffer_pool.h"
+#include <type_traits>
+#include <rex/xenos/format.h>
 
 namespace rex::gpu::vulkan {
 
@@ -41,22 +43,36 @@ class VulkanRenderTargetCache final : public RenderTargetCache {
  public:
   union RenderPassKey {
     struct {
-      /** Guest sample count, kept at 2x when 2x is emulated as 4x. */
-      xenos::MSAASamples msaa_samples : xenos::kMSAASamplesBits;
-      /** Bit 0 is depth, bits 1 to 4 are color. */
-      u32 depth_and_color_used : 1 + xenos::kMaxColorRenderTargets;
-      /**
-       * 0 for unused attachments. Must be kD24FS8 even for kD24S8 when
-       * VK_FORMAT_D24_UNORM_S8_UINT is not supported.
-       */
-      xenos::DepthRenderTargetFormat depth_format : xenos::kDepthRenderTargetFormatBits;
-      /** Linear or sRGB format, chosen by whether host sRGB is used. */
-      xenos::ColorRenderTargetFormat color_0_view_format : xenos::kColorRenderTargetFormatBits;
-      xenos::ColorRenderTargetFormat color_1_view_format : xenos::kColorRenderTargetFormatBits;
-      xenos::ColorRenderTargetFormat color_2_view_format : xenos::kColorRenderTargetFormatBits;
-      xenos::ColorRenderTargetFormat color_3_view_format : xenos::kColorRenderTargetFormatBits;
-      u32 color_rts_use_transfer_formats : 1;
-      u32 padding : 7;
+      // If emulating 2x as 4x, this is still 2x for simplicity of using this
+      // field to make guest-related decisions. Render pass objects are not very
+      // expensive, and their dependencies can't be shared between 2x-as-4x and
+      // true 4x MSAA passes (framebuffers because render target cache render
+      // targets are different for 2x and 4x guest MSAA, pipelines because the
+      // sample mask will have 2 samples excluded for 2x-as-4x).
+      // This has effect only on the attachments, but even in cases when there
+      // are no attachments, it can be used to pass the sample count between
+      // subsystems, for instance, to specify the desired number of samples to
+      // use when there are no attachments in pipelines.
+      // Also, without attachments, using separate render passes for different
+      // sample counts ensures that if the variableMultisampleRate feature is
+      // not supported, no draws with different rasterization sample counts end
+      // up in one render pass.
+      xenos::MSAASamples msaa_samples : xenos::kMSAASamplesBits;  // 2
+      // << 0 is depth, << 1...4 is color.
+      u32 depth_and_color_used : 1 + xenos::kMaxColorRenderTargets;  // 7
+      // 0 for unused attachments.
+      // If VK_FORMAT_D24_UNORM_S8_UINT is not supported, this must be kD24FS8
+      // even for kD24S8.
+      xenos::DepthRenderTargetFormat depth_format : xenos::kDepthRenderTargetFormatBits;  // 8
+      xenos::ColorRenderTargetFormat color_0_view_format
+          : xenos::kColorRenderTargetFormatBits;  // 12
+      xenos::ColorRenderTargetFormat color_1_view_format
+          : xenos::kColorRenderTargetFormatBits;  // 16
+      xenos::ColorRenderTargetFormat color_2_view_format
+          : xenos::kColorRenderTargetFormatBits;  // 20
+      xenos::ColorRenderTargetFormat color_3_view_format
+          : xenos::kColorRenderTargetFormatBits;  // 24
+      u32 color_rts_use_transfer_formats : 1;     // 25
     };
     u32 key = 0;
     using Hasher = rex::KeyHasher<RenderPassKey>;
@@ -64,26 +80,25 @@ class VulkanRenderTargetCache final : public RenderTargetCache {
     bool operator!=(const RenderPassKey& other_key) const { return !(*this == other_key); }
     bool operator<(const RenderPassKey& other_key) const { return key < other_key.key; }
   };
-  static_assert(std::is_trivially_copyable_v<RenderPassKey> &&
-                std::has_unique_object_representations_v<RenderPassKey>);
   REX_STATIC_ASSERT_SIZE(RenderPassKey, sizeof(u32));
 
   struct Framebuffer {
     VkFramebuffer framebuffer = VK_NULL_HANDLE;
     VkExtent2D host_extent{};
+    RenderPassKey render_pass_key;
     Framebuffer() = default;
-    Framebuffer(VkFramebuffer framebuffer, const VkExtent2D& host_extent)
-        : framebuffer(framebuffer), host_extent(host_extent) {}
+    Framebuffer(VkFramebuffer framebuffer, const VkExtent2D& host_extent,
+                RenderPassKey render_pass_key)
+        : framebuffer(framebuffer), host_extent(host_extent), render_pass_key(render_pass_key) {}
   };
 
-  VulkanRenderTargetCache(const xenos::RegisterFile& register_file, const XenosSettings& settings,
-                          IPhysicalMemory& memory, u32 draw_resolution_scale_x,
-                          u32 draw_resolution_scale_y, VulkanCommandProcessor& command_processor);
+  VulkanRenderTargetCache(const xenos::RegisterFile& register_file, IPhysicalMemory& memory,
+                          u32 draw_resolution_scale_x, u32 draw_resolution_scale_y,
+                          VulkanCommandProcessor& command_processor);
   ~VulkanRenderTargetCache();
 
-  /**
-   * @param shared_memory_binding_count Count checked against the storage buffer limit.
-   */
+  // Transient descriptor set layouts must be initialized in the command
+  // processor.
   bool Initialize(u32 shared_memory_binding_count);
   void Shutdown(bool from_destructor = false);
   void ClearCache() override;
@@ -93,126 +108,154 @@ class VulkanRenderTargetCache final : public RenderTargetCache {
 
   Path GetPath() const override { return path_; }
 
-  VkBuffer GetEDRAMBuffer() const { return edram_buffer_; }
+  VkBuffer edram_buffer() const { return edram_buffer_; }
 
-  /**
-   * Performs the resolve to a shared memory area according to the current register values and
-   * clears the render targets if needed. Must be in a frame.
-   *
-   * @param written_address_out Receives the written address, 0 when nothing was written.
-   * @param written_length_out Receives the written length, 0 when nothing was written.
-   * @return True on success.
-   */
+  // Performs the resolve to a shared memory area according to the current
+  // register values, and also clears the render targets if needed. Must be in a
+  // frame for calling. copy_dest_info_out, if not null, receives the
+  // destination info with the format normalized to the xenos::TextureFormat
+  // the copy was actually performed with (only meaningful when a nonzero
+  // length was written).
+  // written_scaled_out: whether the data went to the scaled resolve address
+  // space rather than shared memory (native resolves don't).
   bool Resolve(IPhysicalMemory& memory, VulkanSharedMemory& shared_memory,
-               VulkanTextureCache& texture_cache, u32& written_address_out,
-               u32& written_length_out);
+               VulkanTextureCache& texture_cache, u32& written_address_out, u32& written_length_out,
+               xenos::reg::RB_COPY_DEST_INFO* copy_dest_info_out = nullptr,
+               bool* written_scaled_out = nullptr);
 
   bool Update(bool is_rasterization_done, xenos::reg::RB_DEPTHCONTROL normalized_depth_control,
-              u32 normalized_color_mask, const Shader& vertex_shader) override;
-  RenderPassKey GetLastUpdateRenderPassKey() const { return last_update_render_pass_key_; }
-  VkRenderPass GetLastUpdateRenderPass() const { return last_update_render_pass_; }
-  const Framebuffer* GetLastUpdateFramebuffer() const { return last_update_framebuffer_; }
+              u32 normalized_color_mask, const Shader& vertex_shader,
+              i32 window_offset_tiles) override;
+  // Binding information for the last successful update.
+  RenderPassKey last_update_render_pass_key() const { return last_update_render_pass_key_; }
+  VkRenderPass last_update_render_pass() const { return last_update_render_pass_; }
+  const Framebuffer* last_update_framebuffer() const { return last_update_framebuffer_; }
+
+  // For VK_KHR_dynamic_rendering: fills in attachment info structures.
+  // Returns the number of color attachments (may be less than max if trailing
+  // slots are unused). depth_attachment and stencil_attachment are filled if
+  // depth is used (check key.depth_and_color_used & 0b1).
   void GetLastUpdateRenderingAttachments(VkRenderingAttachmentInfo* color_attachments,
                                          u32* color_attachment_count_out,
                                          VkRenderingAttachmentInfo* depth_attachment,
                                          VkRenderingAttachmentInfo* stencil_attachment) const;
 
-  /**
-   * Reports whether R16G16_SNORM is used, which covers -1 to 1 rather than the needed -32 to 32.
-   * Persistent data does not depend on it, so per project configuration may override it.
-   */
-  bool IsFixedRG16TruncatedToMinus1To1() const;
-  /**
-   * Reports whether R16G16B16A16_SNORM is used, which covers -1 to 1 rather than the needed -32 to
-   * 32. Persistent data does not depend on it, so per project configuration may override it.
-   */
-  bool IsFixedRGBA16TruncatedToMinus1To1() const;
-  bool IsGammaRenderTargetAsUnorm16() const { return gamma_render_target_as_unorm16_; }
+  // Using R16G16[B16A16]_SNORM, which are -1...1, not the needed -32...32.
+  // Persistent data doesn't depend on this, so can be overriden by per-game
+  // configuration.
+  bool IsFixedRG16TruncatedToMinus1To1() const {
+    // TODO(Triang3l): Not float16 condition.
+    return GetPath() == Path::kHostRenderTargets &&
+           !GetXenosSettings().snorm16_render_target_full_range.Get();
+  }
+  bool IsFixedRGBA16TruncatedToMinus1To1() const {
+    // TODO(Triang3l): Not float16 condition.
+    return GetPath() == Path::kHostRenderTargets &&
+           !GetXenosSettings().snorm16_render_target_full_range.Get();
+  }
 
-  bool IsDepthUnorm24VulkanFormatSupported() const {
+  bool depth_unorm24_vulkan_format_supported() const {
     return depth_unorm24_vulkan_format_supported_;
   }
   bool IsDepthFloat24Rounded() const { return depth_float24_round_; }
-  bool IsDepthFloat24ConvertedInPixelShader() const {
+  bool depth_float24_convert_in_pixel_shader() const {
     return depth_float24_convert_in_pixel_shader_;
   }
+  bool gamma_render_target_as_unorm16() const { return gamma_render_target_as_unorm16_; }
 
-  bool IsMSAA2xAttachmentsSupported() const { return msaa_2x_attachments_supported_; }
-  bool IsMSAA2xNoAttachmentsSupported() const { return msaa_2x_no_attachments_supported_; }
+  bool msaa_2x_attachments_supported() const { return msaa_2x_attachments_supported_; }
+  bool msaa_2x_no_attachments_supported() const { return msaa_2x_no_attachments_supported_; }
   bool IsMSAA2xSupported(bool subpass_has_attachments) const {
     return subpass_has_attachments ? msaa_2x_attachments_supported_
                                    : msaa_2x_no_attachments_supported_;
   }
 
-  /**
-   * A render pass managed by the render target cache may be ended and resumed at any time, to allow
-   * copying and texture loading.
-   *
-   * @param key Selects the sample count, attachments and formats of the pass.
-   * @return The render pass, or VK_NULL_HANDLE if failed to create.
-   */
+  // Xenos sample locations for pipelines at the guest sample count.
+  // nullptr for the default locations.
+  const VkSampleLocationsInfoEXT* GetSampleLocationsInfo(xenos::MSAASamples msaa_samples,
+                                                         bool subpass_has_attachments) const {
+    if (msaa_samples != xenos::MSAASamples::k2X && msaa_samples != xenos::MSAASamples::k4X) {
+      return nullptr;
+    }
+    const VkSampleLocationsInfoEXT& info =
+        sample_locations_info_[subpass_has_attachments][msaa_samples == xenos::MSAASamples::k4X];
+    return info.sampleLocationsCount ? &info : nullptr;
+  }
+
+  // Returns the render pass object, or VK_NULL_HANDLE if failed to create.
+  // A render pass managed by the render target cache may be ended and resumed
+  // at any time (to allow for things like copying and texture loading).
   VkRenderPass GetHostRenderTargetsRenderPass(RenderPassKey key);
-  VkRenderPass GetPixelShaderInterlockRenderPass() const {
+  VkRenderPass GetFragmentShaderInterlockRenderPass() const {
     REX_ASSERT(GetPath() == Path::kPixelShaderInterlock);
     return fsi_render_pass_;
   }
 
   VkFormat GetDepthVulkanFormat(xenos::DepthRenderTargetFormat format) const;
   VkFormat GetColorVulkanFormat(xenos::ColorRenderTargetFormat format) const;
-  /**
-   * Returns the format used for ownership transfers. Integer formats are preferred because
-   * floating point NaNs must be propagated without changing the bit representation and SNORM has
-   * two representations of -1.
-   *
-   * @param format Color render target format.
-   * @param msaa_samples Guest MSAA sample count.
-   * @param is_integer_out Receives whether the returned format is an integer one.
-   */
-  VkFormat GetColorOwnershipTransferVulkanFormat(
-      xenos::ColorRenderTargetFormat format,
-      xenos::MSAASamples msaa_samples = xenos::MSAASamples::k1X,
-      bool* is_integer_out = nullptr) const;
+  VkFormat GetColorOwnershipTransferVulkanFormat(xenos::ColorRenderTargetFormat format,
+                                                 bool* is_integer_out = nullptr) const;
 
  protected:
+  bool IsGammaFormatHostStorageSeparate() const override;
+
   u32 GetMaxRenderTargetWidth() const override;
   u32 GetMaxRenderTargetHeight() const override;
 
-  std::unique_ptr<RenderTarget> CreateRenderTarget(RenderTargetKey key) override;
+  RenderTarget* CreateRenderTarget(RenderTargetKey key) override;
+  void RenderTargetReused(RenderTarget& render_target, RenderTargetKey old_key) override;
 
   bool IsHostDepthEncodingDifferent(xenos::DepthRenderTargetFormat format) const override;
-
-  bool IsGammaFormatHostStorageSeparate() const override;
 
   void RequestPixelShaderInterlockBarrier() override;
 
  private:
-  /** Fragment and compute usages are never combined. */
-  enum class EDRAMBufferUsage : u8 {
-    /** Fragment reads while storing the host depth copy. */
+  enum class EDRAMBufferUsage {
+    // There's no need for combined fragment and compute usages.
+    // With host render targets, the usual usage sequence is as follows:
+    // - Optionally compute writes - host depth copy storing for EDRAM range
+    //   ownership transfers.
+    // - Optionally fragment reads - host depth copy storing for EDRAM range
+    //   ownership transfers.
+    // - Compute writes - copying from host render targets during resolving.
+    // - Compute reads - writing to the shared memory during resolving.
+    // With the render backend implementation based on fragment shader
+    // interlocks, it's:
+    // - Fragment reads and writes - depth / stencil and color operations.
+    // - Compute reads - writing to the shared memory during resolving.
+    // So, fragment reads and compute reads normally don't follow each other,
+    // and there's no need to amortize the cost of a read > read barrier in an
+    // exceptional situation by using a wider barrier in the normal scenario.
+
+    // Host depth copy storing.
     kFragmentRead,
-    /** Fragment shader interlock depth, stencil and color operations. */
+    // Fragment shader interlock depth / stencil and color operations.
     kFragmentReadWrite,
-    /** Resolve copying to the shared memory. */
+    // Resolve - copying to the shared memory.
     kComputeRead,
-    /** Resolve copying from host render targets. */
+    // Resolve - copying from host render targets.
     kComputeWrite,
+    // Trace recording.
     kTransferRead,
+    // Trace playback.
     kTransferWrite,
   };
 
-  /** Values are ordered by how strong the barrier conditions are. */
-  enum class EDRAMBufferModificationStatus : u8 {
+  enum class EDRAMBufferModificationStatus {
+    // The values are ordered by how strong the barrier conditions are.
+    // No uncommitted shader writes.
     kUnmodified,
-    /** Must commit before the next fragment shader interlock usage with overlap. */
+    // Need to commit before the next fragment shader interlock usage with
+    // overlap.
     kViaFragmentShaderInterlock,
-    /** Must commit before any next fragment shader interlock usage. */
+    // Need to commit before any next fragment shader interlock usage.
     kViaUnordered,
   };
 
-  enum ResolveCopyDescriptorSet : u8 {
-    /** Never changes. */
-    kResolveCopyDescriptorSetEDRAM,
-    /** Shared memory or a region in it. */
+  enum ResolveCopyDescriptorSet : u32 {
+    // Never changes.
+    kResolveCopyDescriptorSetEdram,
+    // Shared memory or a region in it.
     kResolveCopyDescriptorSetDest,
 
     kResolveCopyDescriptorSetCount,
@@ -227,7 +270,6 @@ class VulkanRenderTargetCache final : public RenderTargetCache {
 
   static void GetEDRAMBufferUsageMasks(EDRAMBufferUsage usage, VkPipelineStageFlags& stage_mask_out,
                                        VkAccessFlags& access_mask_out);
-  bool IsColor16FormatFloatLike(xenos::ColorRenderTargetFormat format) const;
   void UseEDRAMBuffer(EDRAMBufferUsage new_usage);
   void MarkEDRAMBufferModified(EDRAMBufferModificationStatus modification_status =
                                    EDRAMBufferModificationStatus::kViaUnordered);
@@ -239,17 +281,27 @@ class VulkanRenderTargetCache final : public RenderTargetCache {
 
   Path path_ = Path::kHostRenderTargets;
 
+  // Cached SPIR-V version based on device capabilities.
+  unsigned int spirv_version_;
+
   // Accessible in fragment and compute shaders.
   VkDescriptorSetLayout descriptor_set_layout_storage_buffer_ = VK_NULL_HANDLE;
   VkDescriptorSetLayout descriptor_set_layout_sampled_image_ = VK_NULL_HANDLE;
   VkDescriptorSetLayout descriptor_set_layout_sampled_image_x2_ = VK_NULL_HANDLE;
 
-  std::unique_ptr<gpu::vulkan::SingleLayoutDescriptorSetPool> descriptor_set_pool_sampled_image_;
-  std::unique_ptr<gpu::vulkan::SingleLayoutDescriptorSetPool> descriptor_set_pool_sampled_image_x2_;
+  std::unique_ptr<vulkan::SingleLayoutDescriptorSetPool> descriptor_set_pool_sampled_image_;
+  std::unique_ptr<vulkan::SingleLayoutDescriptorSetPool> descriptor_set_pool_sampled_image_x2_;
 
   VkDeviceMemory edram_buffer_memory_ = VK_NULL_HANDLE;
   VkBuffer edram_buffer_ = VK_NULL_HANDLE;
   EDRAMBufferUsage edram_buffer_usage_;
+  VkBuffer edram_snapshot_download_buffer_ = VK_NULL_HANDLE;
+  VkDeviceMemory edram_snapshot_download_buffer_memory_ = VK_NULL_HANDLE;
+  bool edram_snapshot_download_mapped_ = false;
+  // Kept until shutdown so it outlives the copy it feeds - trace restore
+  // happens once per replay.
+  VkBuffer edram_snapshot_restore_buffer_ = VK_NULL_HANDLE;
+  VkDeviceMemory edram_snapshot_restore_buffer_memory_ = VK_NULL_HANDLE;
   EDRAMBufferModificationStatus edram_buffer_modification_status_ =
       EDRAMBufferModificationStatus::kUnmodified;
   VkDescriptorPool edram_storage_buffer_descriptor_pool_ = VK_NULL_HANDLE;
@@ -257,20 +309,32 @@ class VulkanRenderTargetCache final : public RenderTargetCache {
 
   VkPipelineLayout resolve_copy_pipeline_layout_ = VK_NULL_HANDLE;
   static const ResolveCopyShaderCode
-      kResolveCopyShaders[static_cast<size_t>(draw_state::ResolveCopyShaderIndex::kCount)];
-  std::array<VkPipeline, static_cast<size_t>(draw_state::ResolveCopyShaderIndex::kCount)>
+      kResolveCopyShaders[size_t(draw_state::ResolveCopyShaderIndex::kCount)];
+  std::array<VkPipeline, size_t(draw_state::ResolveCopyShaderIndex::kCount)>
       resolve_copy_pipelines_{};
+  // Unscaled variants for fully native resolves. Only created with resolution
+  // scaling, otherwise the main set is already unscaled. A separate set
+  // because the scaled shaders can't just run at 1x1, their push constants
+  // and destination address space assume the scaled resolve buffer.
+  VkPipelineLayout resolve_copy_native_pipeline_layout_ = VK_NULL_HANDLE;
+  std::array<VkPipeline, size_t(draw_state::ResolveCopyShaderIndex::kCount)>
+      resolve_copy_native_pipelines_{};
 
-  /** On the fragment shader interlock path it only passes parameters to pipeline setup. */
+  // On the fragment shader interlock path, the render pass key is used purely
+  // for passing parameters to pipeline setup - there's always only one render
+  // pass.
   RenderPassKey last_update_render_pass_key_;
   VkRenderPass last_update_render_pass_ = VK_NULL_HANDLE;
-  /** Not used on the fragment shader interlock path. */
+  // The pitch is not used on the fragment shader interlock path.
   u32 last_update_framebuffer_pitch_tiles_at_32bpp_ = 0;
-  /** Not used on the fragment shader interlock path. */
-  const RenderTarget* last_update_framebuffer_attachments_[1 + xenos::kMaxColorRenderTargets] = {};
+  // The attachments are not used on the fragment shader interlock path.
+  const RenderTarget* const*
+      last_update_framebuffer_attachments_[1 + xenos::kMaxColorRenderTargets] = {};
   const Framebuffer* last_update_framebuffer_ = VK_NULL_HANDLE;
 
-  /** Must outlive the framebuffers referencing it. */
+  // For host render targets.
+
+  // Can only be destroyed when framebuffers referencing it are destroyed!
   class VulkanRenderTarget final : public RenderTarget {
    public:
     static constexpr VkPipelineStageFlags kColorDrawStageMask =
@@ -285,11 +349,11 @@ class VulkanRenderTargetCache final : public RenderTargetCache {
     static constexpr VkImageLayout kDepthDrawLayout =
         VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
 
-    /** Takes ownership of the Vulkan objects passed to the constructor. */
+    // Takes ownership of the Vulkan objects passed to the constructor.
     VulkanRenderTarget(RenderTargetKey key, VulkanRenderTargetCache& render_target_cache,
                        VkImage image, VkDeviceMemory memory, VkImageView view_depth_color,
                        VkImageView view_depth_stencil, VkImageView view_stencil,
-                       VkImageView view_srgb, VkImageView view_color_transfer_separate,
+                       VkImageView view_color_transfer_separate,
                        size_t descriptor_set_index_transfer_source)
         : RenderTarget(key),
           render_target_cache_(render_target_cache),
@@ -298,7 +362,6 @@ class VulkanRenderTargetCache final : public RenderTargetCache {
           view_depth_color_(view_depth_color),
           view_depth_stencil_(view_depth_stencil),
           view_stencil_(view_stencil),
-          view_srgb_(view_srgb),
           view_color_transfer_separate_(view_color_transfer_separate),
           descriptor_set_index_transfer_source_(descriptor_set_index_transfer_source) {}
     ~VulkanRenderTarget();
@@ -313,7 +376,7 @@ class VulkanRenderTargetCache final : public RenderTargetCache {
                                                              : view_depth_color_;
     }
     VkDescriptorSet GetDescriptorSetTransferSource() const {
-      gpu::vulkan::SingleLayoutDescriptorSetPool& descriptor_set_pool =
+      vulkan::SingleLayoutDescriptorSetPool& descriptor_set_pool =
           GetKey().is_depth ? *render_target_cache_.descriptor_set_pool_sampled_image_x2_
                             : *render_target_cache_.descriptor_set_pool_sampled_image_;
       return descriptor_set_pool.GetDescriptorSet(descriptor_set_index_transfer_source_);
@@ -354,189 +417,65 @@ class VulkanRenderTargetCache final : public RenderTargetCache {
     VkImage image_;
     VkDeviceMemory memory_;
 
+    // TODO(Triang3l): Per-format drawing views for mutable formats with EDRAM
+    // aliasing without transfers.
     VkImageView view_depth_color_;
-    /** Optional views. */
+    // Optional views.
     VkImageView view_depth_stencil_;
     VkImageView view_stencil_;
-    VkImageView view_srgb_;
     VkImageView view_color_transfer_separate_;
 
-    /** Two sampled images for depth and stencil, one for color. */
+    // 2 sampled images for depth / stencil, 1 sampled image for color.
     size_t descriptor_set_index_transfer_source_;
 
     VkPipelineStageFlags current_stage_mask_ = 0;
     VkAccessFlags current_access_mask_ = 0;
     VkImageLayout current_layout_ = VK_IMAGE_LAYOUT_UNDEFINED;
 
+    // Temporary storage for indices in operations like transfers and dumps.
     u32 temporary_sort_index_ = 0;
   };
+
+  // Pushes the barrier to the new usage and records it.
+  void TransitionRenderTarget(VulkanRenderTarget& render_target,
+                              VkPipelineStageFlags dst_stage_mask, VkAccessFlags dst_access_mask,
+                              VkImageLayout new_layout);
 
   struct FramebufferKey {
     RenderPassKey render_pass_key;
 
-    /** Same as RenderTargetKey::pitch_tiles_at_32bpp. */
-    u32 pitch_tiles_at_32bpp : 8;
-    /** Range is [0, 2047]. */
-    u32 depth_base_tiles : xenos::kEDRAMBaseTilesBits;
-    u32 color_0_base_tiles : xenos::kEDRAMBaseTilesBits;
-    u32 padding_0 : 2;
+    // Same as RenderTargetKey::pitch_tiles_at_32bpp.
+    u32 pitch_tiles_at_32bpp : 8;  // 8
+    // [0, 2047].
+    u32 depth_base_tiles : xenos::kEDRAMBaseTilesBits;    // 19
+    u32 color_0_base_tiles : xenos::kEDRAMBaseTilesBits;  // 30
 
-    u32 color_1_base_tiles : xenos::kEDRAMBaseTilesBits;
-    u32 color_2_base_tiles : xenos::kEDRAMBaseTilesBits;
-    u32 padding_1 : 10;
+    u32 color_1_base_tiles : xenos::kEDRAMBaseTilesBits;  // 43
+    u32 color_2_base_tiles : xenos::kEDRAMBaseTilesBits;  // 54
 
-    u32 color_3_base_tiles : xenos::kEDRAMBaseTilesBits;
-    u32 padding_2 : 21;
+    u32 color_3_base_tiles : xenos::kEDRAMBaseTilesBits;  // 75
 
+    // Including all the padding, for a stable hash.
     FramebufferKey() { Reset(); }
+    FramebufferKey(const FramebufferKey& key) {
+      std::memcpy(static_cast<void*>(this), &key, sizeof(*this));
+    }
+    FramebufferKey& operator=(const FramebufferKey& key) {
+      std::memcpy(static_cast<void*>(this), &key, sizeof(*this));
+      return *this;
+    }
     bool operator==(const FramebufferKey& key) const {
       return std::memcmp(this, &key, sizeof(*this)) == 0;
     }
     using Hasher = rex::XXHasher<FramebufferKey>;
-    void Reset() { std::memset(this, 0, sizeof(*this)); }
-  };
-  static_assert(std::is_trivially_copyable_v<FramebufferKey> &&
-                std::has_unique_object_representations_v<FramebufferKey>);
-
-  /** Ordered from the least to the most frequently changed. */
-  enum TransferUsedDescriptorSet : u8 {
-    kTransferUsedDescriptorSetHostDepthBuffer,
-    kTransferUsedDescriptorSetHostDepthStencilTextures,
-    kTransferUsedDescriptorSetDepthStencilTextures,
-    /** Mutually exclusive with kTransferUsedDescriptorSetDepthStencilTextures. */
-    kTransferUsedDescriptorSetColorTexture,
-
-    kTransferUsedDescriptorSetCount,
-
-    kTransferUsedDescriptorSetHostDepthBufferBit = static_cast<u32>(1)
-                                                   << kTransferUsedDescriptorSetHostDepthBuffer,
-    kTransferUsedDescriptorSetHostDepthStencilTexturesBit =
-        static_cast<u32>(1) << kTransferUsedDescriptorSetHostDepthStencilTextures,
-    kTransferUsedDescriptorSetDepthStencilTexturesBit =
-        static_cast<u32>(1) << kTransferUsedDescriptorSetDepthStencilTextures,
-    kTransferUsedDescriptorSetColorTextureBit = static_cast<u32>(1)
-                                                << kTransferUsedDescriptorSetColorTexture,
-  };
-
-  /** 32 bit push constants keep size calculation simple and avoid std140 packing issues. */
-  enum TransferUsedPushConstantDword : u8 {
-    kTransferUsedPushConstantDwordHostDepthAddress,
-    kTransferUsedPushConstantDwordAddress,
-    /** Changed eight times per transfer. */
-    kTransferUsedPushConstantDwordStencilMask,
-
-    kTransferUsedPushConstantDwordCount,
-
-    kTransferUsedPushConstantDwordHostDepthAddressBit =
-        static_cast<u32>(1) << kTransferUsedPushConstantDwordHostDepthAddress,
-    kTransferUsedPushConstantDwordAddressBit = static_cast<u32>(1)
-                                               << kTransferUsedPushConstantDwordAddress,
-    kTransferUsedPushConstantDwordStencilMaskBit = static_cast<u32>(1)
-                                                   << kTransferUsedPushConstantDwordStencilMask,
-  };
-
-  enum class TransferPipelineLayoutIndex : u8 {
-    kColor,
-    kDepth,
-    kColorToStencilBit,
-    kDepthToStencilBit,
-    kColorAndHostDepthTexture,
-    kColorAndHostDepthBuffer,
-    kDepthAndHostDepthTexture,
-    kDepthAndHostDepthBuffer,
-
-    kCount,
-  };
-
-  struct TransferPipelineLayoutInfo {
-    u32 used_descriptor_sets;
-    u32 used_push_constant_dwords;
-  };
-
-  static const TransferPipelineLayoutInfo
-      kTransferPipelineLayoutInfos[static_cast<size_t>(TransferPipelineLayoutIndex::kCount)];
-
-  // NOLINTNEXTLINE(performance-enum-size): packed key bit field, MSVC packs per type
-  enum class TransferMode : u32 {
-    kColorToDepth,
-    kColorToColor,
-
-    kDepthToDepth,
-    kDepthToColor,
-
-    kColorToStencilBit,
-    kDepthToStencilBit,
-
-    /**
-     * Two source mode. Uses the host depth when, converted to the guest format, it matches the
-     * owner source, which keeps the host precision. Otherwise it uses the guest data, which was
-     * significantly modified or possibly cleared. Stencil for FragStencilRef always comes from the
-     * guest source.
-     */
-    kColorAndHostDepthToDepth,
-    /** Two source mode for different source and destination depth formats. */
-    kDepthAndHostDepthToDepth,
-
-    /**
-     * Fetches the host depth from a copy in the EDRAM buffer when it is the same image as the
-     * destination. The copy is a scratch buffer with tiles laid out linearly at the pitch of the
-     * original render target, and 40 sample columns are not swapped, which only the color source
-     * does.
-     */
-    kColorAndHostDepthCopyToDepth,
-    kDepthAndHostDepthCopyToDepth,
-
-    kCount,
-  };
-
-  enum class TransferOutput : u8 {
-    kColor,
-    kDepth,
-    kStencilBit,
-  };
-
-  struct TransferModeInfo {
-    TransferOutput output;
-    TransferPipelineLayoutIndex pipeline_layout;
-  };
-
-  static const TransferModeInfo kTransferModes[static_cast<size_t>(TransferMode::kCount)];
-
-  union TransferShaderKey {
-    u32 key;
-    struct {
-      xenos::MSAASamples dest_msaa_samples : xenos::kMSAASamplesBits;
-      u32 dest_color_rt_index : xenos::kColorRenderTargetIndexBits;
-      u32 dest_resource_format : xenos::kRenderTargetFormatBits;
-      xenos::MSAASamples source_msaa_samples : xenos::kMSAASamplesBits;
-      /**
-       * Always 1x when the host depth is a copy from a buffer rather than an image, so the same
-       * pipeline is not created for different sample counts.
-       */
-      xenos::MSAASamples host_depth_source_msaa_samples : xenos::kMSAASamplesBits;
-      u32 source_resource_format : xenos::kRenderTargetFormatBits;
-
-      static_assert(static_cast<size_t>(TransferMode::kCount) <= (static_cast<size_t>(1) << 4));
-      /**
-       * Last bits because this affects the pipeline layout, so after sorting it changes as few
-       * times as possible. Depth buffers have an additional stencil texture.
-       */
-      TransferMode mode : 4;
-    };
-
-    TransferShaderKey() : key(0) { REX_STATIC_ASSERT_SIZE(*this, sizeof(key)); }
-
-    using Hasher = rex::KeyHasher<TransferShaderKey>;
-    bool operator==(const TransferShaderKey& other_key) const { return key == other_key.key; }
-    bool operator!=(const TransferShaderKey& other_key) const { return !(*this == other_key); }
-    bool operator<(const TransferShaderKey& other_key) const { return key < other_key.key; }
+    void Reset() { std::memset(static_cast<void*>(this), 0, sizeof(*this)); }
   };
 
   struct TransferPipelineKey {
     RenderPassKey render_pass_key;
-    TransferShaderKey shader_key;
+    EdramTransferShaderKey shader_key;
 
-    TransferPipelineKey(RenderPassKey render_pass_key, TransferShaderKey shader_key)
+    TransferPipelineKey(RenderPassKey render_pass_key, EdramTransferShaderKey shader_key)
         : render_pass_key(render_pass_key), shader_key(shader_key) {}
 
     struct Hasher {
@@ -560,40 +499,25 @@ class VulkanRenderTargetCache final : public RenderTargetCache {
     }
   };
 
-  union TransferAddressConstant {
-    u32 constant;
-    struct {
-      /** Pitches and bases are in tiles. */
-      u32 dest_pitch : xenos::kEDRAMPitchTilesBits;
-      u32 source_pitch : xenos::kEDRAMPitchTilesBits;
-      /**
-       * Destination base minus source base, not vice versa, because this transforms the
-       * coordinate system rather than addresses. Has one extra bit as a signed difference
-       * between two EDRAM bases. 0 for host_depth_source_is_copy, where it is ignored as
-       * destination equals source.
-       */
-      i32 source_to_dest : xenos::kEDRAMBaseTilesBits + 1;
-    };
-    TransferAddressConstant() : constant(0) { REX_STATIC_ASSERT_SIZE(*this, sizeof(constant)); }
-    bool operator==(const TransferAddressConstant& other_constant) const {
-      return constant == other_constant.constant;
-    }
-    bool operator!=(const TransferAddressConstant& other_constant) const {
-      return !(*this == other_constant);
-    }
-  };
-
   struct TransferInvocation {
     Transfer transfer;
-    TransferShaderKey shader_key;
-    TransferInvocation(const Transfer& transfer, const TransferShaderKey& shader_key)
+    EdramTransferShaderKey shader_key;
+    TransferInvocation(const Transfer& transfer, const EdramTransferShaderKey& shader_key)
         : transfer(transfer), shader_key(shader_key) {}
     bool operator<(const TransferInvocation& other_invocation) const {
+      // TODO(Triang3l): See if it may be better to sort by the source in the
+      // first place, especially when reading the same data multiple times (like
+      // to write the stencil bits after depth) for better read locality.
+      // Sort by the shader key primarily to reduce pipeline state (context)
+      // switches.
       if (shader_key != other_invocation.shader_key) {
         return shader_key < other_invocation.shader_key;
       }
-      REX_ASSERT(transfer.source != nullptr);
-      REX_ASSERT(other_invocation.transfer.source != nullptr);
+      // Host depth render targets are changed rarely if they exist, won't save
+      // many binding changes, ignore them for simplicity (their existence is
+      // caught by the shader key change).
+      REX_ASSERT(transfer.source);
+      REX_ASSERT(other_invocation.transfer.source);
       u32 source_index =
           static_cast<const VulkanRenderTarget*>(transfer.source)->GetTemporarySortIndex();
       u32 other_source_index =
@@ -610,97 +534,30 @@ class VulkanRenderTargetCache final : public RenderTargetCache {
     }
   };
 
-  union DumpPipelineKey {
-    u32 key;
-    struct {
-      xenos::MSAASamples msaa_samples : 2;
-      u32 resource_format : 4;
-      /**
-       * Last bit because this affects the pipeline, so after sorting it changes at most once.
-       * Depth buffers have an additional stencil SRV.
-       */
-      u32 is_depth : 1;
-    };
-
-    DumpPipelineKey() : key(0) { REX_STATIC_ASSERT_SIZE(*this, sizeof(key)); }
-
-    using Hasher = rex::KeyHasher<DumpPipelineKey>;
-    bool operator==(const DumpPipelineKey& other_key) const { return key == other_key.key; }
-    bool operator!=(const DumpPipelineKey& other_key) const { return !(*this == other_key); }
-    bool operator<(const DumpPipelineKey& other_key) const { return key < other_key.key; }
-
-    xenos::ColorRenderTargetFormat GetColorFormat() const {
-      REX_ASSERT(!is_depth);
-      return static_cast<xenos::ColorRenderTargetFormat>(resource_format);
-    }
-    xenos::DepthRenderTargetFormat GetDepthFormat() const {
-      REX_ASSERT(is_depth);
-      return static_cast<xenos::DepthRenderTargetFormat>(resource_format);
-    }
-  };
-
-  static constexpr u32 kDumpSamplesPerGroupX = 8;
-  static constexpr u32 kDumpSamplesPerGroupY = 16;
-
-  union DumpPitches {
-    u32 pitches;
-    struct {
-      /** Both in tiles. */
-      u32 dest_pitch : xenos::kEDRAMPitchTilesBits;
-      u32 source_pitch : xenos::kEDRAMPitchTilesBits;
-    };
-    DumpPitches() : pitches(0) { REX_STATIC_ASSERT_SIZE(*this, sizeof(pitches)); }
-    bool operator==(const DumpPitches& other_pitches) const {
-      return pitches == other_pitches.pitches;
-    }
-    bool operator!=(const DumpPitches& other_pitches) const { return !(*this == other_pitches); }
-  };
-
-  union DumpOffsets {
-    u32 offsets;
-    struct {
-      /** May be beyond the EDRAM tile count when EDRAM addressing wraps, hence 1 extra bit. */
-      u32 dispatch_first_tile : xenos::kEDRAMBaseTilesBits + 1;
-      u32 source_base_tiles : xenos::kEDRAMBaseTilesBits;
-    };
-    DumpOffsets() : offsets(0) { REX_STATIC_ASSERT_SIZE(*this, sizeof(offsets)); }
-    bool operator==(const DumpOffsets& other_offsets) const {
-      return offsets == other_offsets.offsets;
-    }
-    bool operator!=(const DumpOffsets& other_offsets) const { return !(*this == other_offsets); }
-  };
-
-  enum DumpDescriptorSet : u8 {
-    /**
-     * Never changes. Same in both color and depth pipeline layouts and kept first for pipeline
-     * layout compatibility, so it is set once.
-     */
+  enum DumpDescriptorSet : u32 {
+    // Never changes. Same in both color and depth pipeline layouts, keep the
+    // first for pipeline layout compatibility, to only have to set it once.
     kDumpDescriptorSetEDRAM,
-    /** One resolve may need multiple sources. Layouts differ for color and depth. */
+    // One resolve may need multiple sources. Different descriptor set layouts
+    // for color and depth.
     kDumpDescriptorSetSource,
 
     kDumpDescriptorSetCount,
   };
 
-  enum DumpPushConstant : u8 {
-    /** May be different for different sources. */
-    kDumpPushConstantPitches,
-    /** May be changed multiple times for the same source. */
-    kDumpPushConstantOffsets,
-
-    kDumpPushConstantCount,
-  };
-
   struct DumpInvocation {
     ResolveCopyDumpRectangle rectangle;
-    DumpPipelineKey pipeline_key;
-    DumpInvocation(const ResolveCopyDumpRectangle& rectangle, const DumpPipelineKey& pipeline_key)
+    EdramDumpShaderKey pipeline_key;
+    DumpInvocation(const ResolveCopyDumpRectangle& rectangle,
+                   const EdramDumpShaderKey& pipeline_key)
         : rectangle(rectangle), pipeline_key(pipeline_key) {}
     bool operator<(const DumpInvocation& other_invocation) const {
+      // Sort by the pipeline key primarily to reduce pipeline state (context)
+      // switches.
       if (pipeline_key != other_invocation.pipeline_key) {
         return pipeline_key < other_invocation.pipeline_key;
       }
-      REX_ASSERT(rectangle.render_target != nullptr);
+      REX_ASSERT(rectangle.render_target);
       u32 render_target_index =
           static_cast<const VulkanRenderTarget*>(rectangle.render_target)->GetTemporarySortIndex();
       const ResolveCopyDumpRectangle& other_rectangle = other_invocation.rectangle;
@@ -717,92 +574,54 @@ class VulkanRenderTargetCache final : public RenderTargetCache {
     }
   };
 
-  struct DirectResolvePushConstants {
-    draw_state::ResolveCopyShaderConstants resolve;
-    u32 source_base_tiles;
-    u32 source_pitch_tiles;
-    u32 dispatch_first_tile;
-  };
-
-  struct DirectResolvePipelineKey {
-    DumpPipelineKey dump_pipeline_key;
-    draw_state::ResolveCopyShaderIndex copy_shader;
-    bool draw_resolution_scaled;
-    u64 GetPacked() const {
-      return static_cast<u64>(dump_pipeline_key.key) |
-             (static_cast<u64>(static_cast<size_t>(copy_shader)) << 32) |
-             (static_cast<u64>(draw_resolution_scaled ? 1 : 0) << 40);
-    }
-    struct Hasher {
-      size_t operator()(const DirectResolvePipelineKey& key) const {
-        return std::hash<u64>{}(key.GetPacked());
-      }
-    };
-    bool operator==(const DirectResolvePipelineKey& other_key) const {
-      return GetPacked() == other_key.GetPacked();
-    }
-  };
-
-  /**
-   * Returns the framebuffer for the render pass, or null if failed to create, or null if failed to
-   * create.
-   */
+  // Returns the framebuffer object, or VK_NULL_HANDLE if failed to create.
   const Framebuffer* GetHostRenderTargetsFramebuffer(
       RenderPassKey render_pass_key, u32 pitch_tiles_at_32bpp,
       const RenderTarget* const* depth_and_color_render_targets);
 
-  /**
-   * Returns the fragment shader module for an ownership transfer, caching it per key, or
-   * VK_NULL_HANDLE if failed to create.
-   *
-   * @param key Selects the transfer mode and the sample counts and formats of both sides.
-   */
-  VkShaderModule GetTransferShader(TransferShaderKey key);
-  /**
-   * With sample rate shading there is one pipeline, without it as many pipelines as there are
-   * samples.
-   *
-   * @param key Selects the render pass and the transfer shader.
-   * @return Pointer to the pipelines, or null if failed to create a pipeline.
-   */
+  VkShaderModule GetTransferShader(EdramTransferShaderKey key);
+  // With sample-rate shading, returns a pointer to one pipeline. Without
+  // sample-rate shading, returns a pointer to as many pipelines as there are
+  // samples. If there was a failure to create a pipeline, returns nullptr.
   VkPipeline const* GetTransferPipelines(TransferPipelineKey key);
 
-  /**
-   * Performs ownership transfers for render targets. Each render target and vector may be null
-   * or empty when there is nothing to do. resolve_clear_rectangle is expected from
-   * PrepareHostRenderTargetsResolveClear, which does all the needed size bound checks.
-   *
-   * @param render_target_count Length of the render_targets and render_target_transfers arrays.
-   * @param render_targets Render target pointers, each of which may be null.
-   */
+  // Do ownership transfers for render targets - each render target / vector may
+  // be null / empty in case there's nothing to do for them.
+  // resolve_clear_rectangle is expected to be provided by
+  // PrepareHostRenderTargetsResolveClear which should do all the needed size
+  // bound checks.
   void PerformTransfersAndResolveClears(
       u32 render_target_count, RenderTarget* const* render_targets,
       const std::vector<Transfer>* render_target_transfers,
       const u64* render_target_resolve_clear_values = nullptr,
       const Transfer::Rectangle* resolve_clear_rectangle = nullptr);
 
-  /**
-   * Returns the compute pipeline copying a host render target to the EDRAM buffer, or
-   * VK_NULL_HANDLE if failed to create.
-   *
-   * @param key Selects the sample count, format and depth flag of the dumped render target.
-   */
-  VkPipeline GetDumpPipeline(DumpPipelineKey key);
-  VkPipeline GetDirectResolvePipeline(DirectResolvePipelineKey key);
-  bool TryDirectResolve(const draw_state::ResolveRequest& resolve_info,
-                        draw_state::ResolveCopyShaderIndex copy_shader,
-                        bool draw_resolution_scaled);
+  VkPipeline GetDumpPipeline(EdramDumpShaderKey key);
 
-  /**
-   * Writes the host render target contents inside the dump rectangles to edram_buffer_.
-   *
-   * @param dump_base First EDRAM tile to dump.
-   * @param dump_row_length_used Used row length in tiles.
-   * @param dump_pitch Row pitch in tiles.
-   * @return True on success.
-   */
-  bool DumpRenderTargets(u32 dump_base, u32 dump_row_length_used, u32 dump_rows, u32 dump_pitch);
+  // Writes contents of the host render targets within those same rectangles
+  // straight into shared memory in the destination's guest texture layout,
+  // skipping edram_buffer_ and the resolve copy that would read it back again.
+  // Returns false without encoding anything if it can't, leaving the caller to
+  // fall back to the round trip.
+  bool DirectResolveRenderTargets(
+      const draw_state::ResolveRequest& resolve_info,
+      const draw_state::ResolveCopyShaderConstants& copy_shader_constants, u32 dump_base,
+      u32 dump_row_length_used, u32 dump_rows, u32 dump_pitch, bool copy_dest_scaled,
+      VulkanSharedMemory& shared_memory, VulkanTextureCache& texture_cache);
 
+  // Writes contents of host render targets within rectangles from
+  // ResolveInfo::GetCopyEdramTileSpan to edram_buffer_ - with the plain 1x1
+  // tile layout if native_layout is set.
+  void DumpRenderTargets(u32 dump_base, u32 dump_row_length_used, u32 dump_rows, u32 dump_pitch,
+                         bool native_layout);
+
+  void DumpAllRenderTargetsToEdram() override;
+  bool BeginEdramSnapshotReadback() override;
+  const void* MapEdramSnapshotReadback() override;
+  void EndEdramSnapshotReadback() override;
+
+ public:
+ private:
   bool gamma_render_target_as_unorm16_ = false;
 
   bool depth_unorm24_vulkan_format_supported_ = false;
@@ -811,59 +630,53 @@ class VulkanRenderTargetCache final : public RenderTargetCache {
 
   bool msaa_2x_attachments_supported_ = false;
   bool msaa_2x_no_attachments_supported_ = false;
-  bool color_16bit_transfer_uint_formats_supported_ = true;
-  bool color_32bit_transfer_uint_formats_supported_ = true;
-  bool color_rg16_draw_format_fallback_to_float_ = false;
-  bool color_rgba16_draw_format_fallback_to_float_ = false;
 
-  /** VK_NULL_HANDLE if failed to create. */
+  // Indexed by subpass_has_attachments, then whether MSAA is 4x.
+  // sampleLocationsCount is 0 when using the default sample locations.
+  VkSampleLocationsInfoEXT sample_locations_info_[2][2] = {};
+  VkSampleLocationEXT sample_locations_[2][2][4];
+
+  // VK_NULL_HANDLE if failed to create.
   std::unordered_map<RenderPassKey, VkRenderPass, RenderPassKey::Hasher> render_passes_;
 
   std::unordered_map<FramebufferKey, Framebuffer, FramebufferKey::Hasher> framebuffers_;
 
-  /**
-   * Set 0 is the EDRAM storage buffer, set 1 is the source depth sampled image (and unused
-   * stencil from the transfer descriptor set). HostDepthStoreConstants go via push constants.
-   */
+  // Set 0 - EDRAM storage buffer, set 1 - source depth sampled image (and
+  // unused stencil from the transfer descriptor set), HostDepthStoreConstants
+  // passed via push constants.
   VkPipelineLayout host_depth_store_pipeline_layout_ = VK_NULL_HANDLE;
-  VkPipeline host_depth_store_pipelines_[static_cast<size_t>(xenos::MSAASamples::k4X) + 1] = {};
+  VkPipeline host_depth_store_pipelines_[size_t(xenos::MSAASamples::k4X) + 1] = {};
 
-  std::unique_ptr<gpu::vulkan::VulkanUploadBufferPool> transfer_vertex_buffer_pool_;
+  std::unique_ptr<vulkan::VulkanUploadBufferPool> transfer_vertex_buffer_pool_;
   VkShaderModule transfer_passthrough_vertex_shader_ = VK_NULL_HANDLE;
-  VkPipelineLayout
-      transfer_pipeline_layouts_[static_cast<size_t>(TransferPipelineLayoutIndex::kCount)] = {};
-  /** VK_NULL_HANDLE if failed to create. */
-  std::unordered_map<TransferShaderKey, VkShaderModule, TransferShaderKey::Hasher>
+  VkPipelineLayout transfer_pipeline_layouts_[size_t(EdramTransferPipelineLayoutIndex::kCount)] =
+      {};
+  // VK_NULL_HANDLE if failed to create.
+  std::unordered_map<EdramTransferShaderKey, VkShaderModule, EdramTransferShaderKey::Hasher>
       transfer_shaders_;
-  /**
-   * With sample rate shading, one pipeline per entry, without it one pipeline per sample per entry.
-   * VK_NULL_HANDLE if failed to create.
-   */
+  // With sample-rate shading, one pipeline per entry. Without sample-rate
+  // shading, one pipeline per sample per entry. VK_NULL_HANDLE if failed to
+  // create.
   std::unordered_map<TransferPipelineKey, std::array<VkPipeline, 4>, TransferPipelineKey::Hasher>
       transfer_pipelines_;
 
   VkPipelineLayout dump_pipeline_layout_color_ = VK_NULL_HANDLE;
   VkPipelineLayout dump_pipeline_layout_depth_ = VK_NULL_HANDLE;
-  /** Compute pipelines copying host render targets to EDRAM. VK_NULL_HANDLE if failed. */
-  std::unordered_map<DumpPipelineKey, VkPipeline, DumpPipelineKey::Hasher> dump_pipelines_;
-  VkPipelineLayout direct_resolve_pipeline_layout_color_ = VK_NULL_HANDLE;
-  VkPipelineLayout direct_resolve_pipeline_layout_depth_ = VK_NULL_HANDLE;
-  std::unordered_map<DirectResolvePipelineKey, VkPipeline, DirectResolvePipelineKey::Hasher>
-      direct_resolve_pipelines_;
+  // Compute pipelines for copying host render target contents to the EDRAM
+  // buffer. VK_NULL_HANDLE if failed to create.
+  std::unordered_map<EdramDumpShaderKey, VkPipeline, EdramDumpShaderKey::Hasher> dump_pipelines_;
 
-  /** Temporary storage for Resolve. */
+  // Temporary storage for Resolve.
   std::vector<Transfer> clear_transfers_[2];
 
-  /** Temporary storage for PerformTransfersAndResolveClears. */
+  // Temporary storage for PerformTransfersAndResolveClears.
   std::vector<TransferInvocation> current_transfer_invocations_;
 
-  /** Temporary storage for DumpRenderTargets. */
+  // Temporary storage for DumpRenderTargets.
   std::vector<ResolveCopyDumpRectangle> dump_rectangles_;
   std::vector<DumpInvocation> dump_invocations_;
-  std::vector<ResolveCopyDispatch> direct_resolve_dispatches_;
-  u64 direct_resolve_attempt_count_ = 0;
-  u64 direct_resolve_success_count_ = 0;
-  u64 direct_resolve_fallback_count_ = 0;
+
+  // For pixel (fragment) shader interlock.
 
   VkRenderPass fsi_render_pass_ = VK_NULL_HANDLE;
   Framebuffer fsi_framebuffer_;

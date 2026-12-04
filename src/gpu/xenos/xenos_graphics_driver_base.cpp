@@ -61,6 +61,11 @@ void XenosGraphicsDriverBase::SetGraphicsSettings(GraphicsSettings* settings) {
   provided_settings = settings;
 }
 
+const GraphicsSettings& XenosGraphicsDriverBase::GetGraphicsSettings() const {
+  static const GraphicsSettings defaults;
+  return graphics_settings_ != nullptr ? *graphics_settings_ : defaults;
+}
+
 Result<void> XenosGraphicsDriverBase::Initialize(IDriverContext& context) {
   if (settings_ != nullptr) {
     return Ok();

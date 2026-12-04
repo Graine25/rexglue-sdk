@@ -20,16 +20,22 @@ set(REXGPU_XENOS_BASE_SOURCES
     pipeline/shader/translator_disasm.cpp
 )
 
-# SPIR-V shader translation
+# SPIR-V shader translation and the SPIR-V the drivers build at runtime, shared by all drivers
 set(REXGPU_XENOS_SPIRV_SOURCES
     pipeline/shader/spirv_builder.cpp
+    pipeline/shader/spirv_builtin_geometry_shader.cpp
+    pipeline/shader/spirv_fsi_system_constants.cpp
     pipeline/shader/spirv.cpp
     pipeline/shader/spirv_translator.cpp
     pipeline/shader/spirv_translator_alu.cpp
     pipeline/shader/spirv_translator_fetch.cpp
     pipeline/shader/spirv_translator_memexport.cpp
     pipeline/shader/spirv_translator_rb.cpp
+    pipeline/shader/guest_spirv_shader_cache.cpp
+    pipeline/render_target/edram_dump_shader.cpp
+    pipeline/render_target/edram_transfer_shader.cpp
 )
+list(APPEND REXGPU_XENOS_BASE_SOURCES ${REXGPU_XENOS_SPIRV_SOURCES})
 
 # Vulkan driver
 set(REXGPU_XENOS_VULKAN_SOURCES
@@ -39,10 +45,10 @@ set(REXGPU_XENOS_VULKAN_SOURCES
     vulkan/command_processor.cpp
     vulkan/pipeline_cache.cpp
     vulkan/primitive_processor.cpp
+    vulkan/query_pool.cpp
     vulkan/render_target_cache.cpp
     vulkan/shader.cpp
     vulkan/shared_memory.cpp
-    vulkan/tessellation_glsl.cpp
     vulkan/texture_cache.cpp
 )
 
@@ -94,9 +100,7 @@ set(REXGPU_XENOS_HOST_VULKAN_SOURCES
 
 list(APPEND REXGPU_XENOS_BASE_SOURCES ${REXGPU_XENOS_HOST_SOURCES})
 
-set(REXGPU_XENOS_VULKAN_ALL ${REXGPU_XENOS_VULKAN_SOURCES} ${REXGPU_XENOS_SPIRV_SOURCES}
-                            ${REXGPU_XENOS_HOST_VULKAN_SOURCES}
-)
+set(REXGPU_XENOS_VULKAN_ALL ${REXGPU_XENOS_VULKAN_SOURCES} ${REXGPU_XENOS_HOST_VULKAN_SOURCES})
 
 if (REXGLUE_GPU_D3D12)
   set(REXGPU_XENOS_HOST_D3D12_SOURCES
@@ -166,7 +170,16 @@ set_target_properties(
 target_compile_definitions(rexgpu-xenos-base PRIVATE REX_BUILDING_GPU_XENOS)
 target_include_directories(rexgpu-xenos-base PRIVATE ${REXGPU_XENOS_INCLUDE_DIRS})
 rex_target_pch(rexgpu-xenos-base ${REXGPU_XENOS_PCH_HEADERS})
-target_link_libraries(rexgpu-xenos-base PUBLIC rexbase rexxenos rexgpu renderdoc xxHash::xxhash)
+target_link_libraries(
+  rexgpu-xenos-base
+  PUBLIC rexbase
+         rexxenos
+         rexgpu
+         renderdoc
+         xxHash::xxhash
+         glslang
+         rex-vulkan-headers
+)
 if (WIN32)
   target_link_libraries(rexgpu-xenos-base PUBLIC dxgi)
 endif ()
@@ -189,12 +202,7 @@ target_link_libraries(
           rexgpu
           renderdoc
           xxHash::xxhash
-          glslang::SPIRV
           glslang
-          MachineIndependent
-          GenericCodeGen
-          OSDependent
-          OGLCompiler
           rex-vma
           rex-vulkan-headers
 )

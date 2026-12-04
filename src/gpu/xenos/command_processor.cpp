@@ -9,26 +9,36 @@
  * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
  */
 
-#include <bit>
-#include <bitset>
+#include "gpu/xenos/command_processor.h"
+#include <rex/gpu/graphics_system.h>
+
 #include <algorithm>
 #include <chrono>
+#include <fstream>
+
+#include <format>
+#include <rex/chrono.h>
+
+#include <rex/logging/log_category.h>
+
+#include <rex/platform/thread.h>
+
+#include "gpu/xenos/xenos_graphics_driver_base.h"
+
+#include "gpu/xenos/sampler_info.h"
+#include <rex/xenos/texture.h>
+#include "gpu/xenos/xenos_zpd_report.h"
+
+#include "gpu/xenos/host/presenter.h"
+#include <bit>
+#include <bitset>
 #include <cinttypes>
 #include <cmath>
 #include <cstring>
 #include <string_view>
-
-#include <format>
-
 #include <rex/bit.h>
 #include <rex/platform/perf.h>
-#include <rex/logging/log_category.h>
-#include <rex/chrono.h>
-#include "gpu/xenos/command_processor.h"
-#include "gpu/xenos/xenos_graphics_driver_base.h"
 #include "gpu/xenos/physical_memory.h"
-#include <rex/xenos/texture.h>
-#include "gpu/xenos/sampler_info.h"
 #include <rex/xenos/fetch.h>
 #include <rex/xenos/format.h>
 #include <rex/xenos/packet.h>
@@ -42,55 +52,52 @@
 
 namespace rex::gpu {
 
+bool CommandProcessor::IsMemexportAwaited(bool used_vertex, bool used_pixel) const {
+  return (used_pixel && GetXenosSettings().memexport_await_pixel_exports.Get()) ||
+         (used_vertex && GetXenosSettings().memexport_await_vertex_exports.Get());
+}
+
+static ZPDMode ParseZPDMode(const XenosSettings& settings) {
+  const std::string& mode = settings.occlusion_query.Get();
+  if (mode == "strict") {
+    return ZPDMode::kStrict;
+  } else if (mode == "fast") {
+    return ZPDMode::kFast;
+  } else if (mode == "fast-alt") {
+    return ZPDMode::kFastAlt;
+  } else {
+    // Default to "fake" for any unrecognized value.
+    return ZPDMode::kFake;
+  }
+}
+
 using namespace rex::xenos;
-
-namespace {
-
-ReadbackResolveMode ParseReadbackResolveMode(std::string_view value) {
-  if (value == "fast") {
-    return ReadbackResolveMode::kFast;
-  }
-  if (value == "some") {
-    return ReadbackResolveMode::kSome;
-  }
-  if (value == "full") {
-    return ReadbackResolveMode::kFull;
-  }
-  return ReadbackResolveMode::kDisabled;
-}
-
-// GetRegisterInfo is a switch over every register; this is one bit per register.
-bool IsKnownRegister(u32 index) {
-  static const std::bitset<xenos::RegisterFile::kRegisterCount> kKnown = [] {
-    std::bitset<xenos::RegisterFile::kRegisterCount> bits;
-    for (u32 i = 0; i < xenos::RegisterFile::kRegisterCount; ++i) {
-      bits[i] = xenos::RegisterFile::GetRegisterInfo(i) != nullptr;
-    }
-    return bits;
-  }();
-  return kKnown[index];
-}
-
-}  // namespace
 
 CommandProcessor::CommandProcessor(XenosGraphicsDriverBase* graphics_system, const TitleInfo& info,
                                    IPhysicalMemory& memory, IPhysicalWriteWatch& watch,
                                    IGuestInterrupts& interrupts)
-    : title_info_(info),
-      physical_memory_(memory),
+    : reader_(nullptr, 0),
+      title_info_(info),
+      memory_(&memory),
       write_watch_(watch),
       guest_interrupts_(interrupts),
       graphics_system_(graphics_system),
       register_file_(graphics_system_->GetRegisterFile()),
+      physical_membase_(GetPhysicalForWrite<u8>(memory, 0, kPhysicalAddressMask + 1)),
       worker_running_(true),
       write_ptr_index_event_(rex::platform::Event::CreateAutoResetEvent(false)),
       write_ptr_index_(0) {
-  REX_ASSERT(write_ptr_index_event_ != nullptr);
+  REX_ASSERT(write_ptr_index_event_);
+  // Parse and cache ZPD mode once.
+  cached_zpd_mode_ = ParseZPDMode(GetXenosSettings());
 }
 
 CommandProcessor::~CommandProcessor() = default;
 
 bool CommandProcessor::Initialize() {
+  // Initialize the gamma ramps to their default (linear) values - taken from
+  // what games set when starting with the sRGB (return value 1)
+  // VdGetCurrentDisplayGamma.
   for (u32 i = 0; i < 256; ++i) {
     u32 value = i * 0x3FF / 0xFF;
     xenos::reg::DC_LUT_30_COLOR& gamma_ramp_entry = gamma_ramp_256_entry_table_[i];
@@ -122,6 +129,8 @@ bool CommandProcessor::Initialize() {
 }
 
 void CommandProcessor::Shutdown() {
+  // Already stopped if drained early during relaunch (stopped again at
+  // teardown).
   worker_running_ = false;
   write_ptr_index_event_->Set();
   worker_thread_ = ScopeGuard();
@@ -129,79 +138,26 @@ void CommandProcessor::Shutdown() {
 
 void CommandProcessor::InitializeShaderStorage(
     [[maybe_unused]] const std::filesystem::path& cache_root, [[maybe_unused]] u32 title_id,
-    [[maybe_unused]] bool blocking) {}
-
-bool CommandProcessor::AcquireOcclusionQueryIndex(u32& host_index_out) {
-  if (occlusion_query_cursor_ >= kMaxOcclusionQueries) {
-    occlusion_query_cursor_ = 0;
-  }
-  host_index_out = occlusion_query_cursor_++;
-  return true;
-}
-
-void CommandProcessor::InvalidateAllVertexBufferResidency() {
-  vertex_buffers_in_sync_[0] = 0;
-  vertex_buffers_in_sync_[1] = 0;
-}
-
-void CommandProcessor::InvalidateVertexBufferResidency(u32 vfetch_index) {
-  if (vfetch_index >= kVertexFetchCount) {
-    return;
-  }
-  vertex_buffers_in_sync_[vfetch_index >> 6] &= ~(static_cast<u64>(1) << (vfetch_index & 63));
-}
-
-void CommandProcessor::InvalidateVertexBufferResidencyRange(u32 first_vfetch, u32 last_vfetch) {
-  if (first_vfetch > last_vfetch) {
-    std::swap(first_vfetch, last_vfetch);
-  }
-  if (first_vfetch >= kVertexFetchCount) {
-    return;
-  }
-  last_vfetch = std::min(last_vfetch, static_cast<u32>(kVertexFetchCount - 1));
-  for (u32 vfetch_index = first_vfetch; vfetch_index <= last_vfetch; ++vfetch_index) {
-    InvalidateVertexBufferResidency(vfetch_index);
+    [[maybe_unused]] bool blocking, std::function<void()> completion_callback) {
+  if (completion_callback) {
+    completion_callback();
   }
 }
 
-bool CommandProcessor::IsWorkerThread() {
-  return worker_thread_id_.load() == std::this_thread::get_id();
-}
-
-bool CommandProcessor::HasPendingFns() {
-  std::lock_guard lock(pending_mutex_);
-  return !pending_fns_.empty();
-}
-
-void CommandProcessor::RunPendingFns() {
-  while (true) {
-    rex::MoveOnlyFunction<void()> fn;
-    {
-      std::lock_guard lock(pending_mutex_);
-      if (pending_fns_.empty()) {
-        return;
-      }
-      fn = std::move(pending_fns_.front());
-      pending_fns_.pop();
-    }
-    fn();
-  }
-}
-
-void CommandProcessor::CallInThread(rex::MoveOnlyFunction<void()> fn) {
-  if (!HasPendingFns() && IsWorkerThread()) {
-    fn();
-    return;
-  }
+void CommandProcessor::CallInThread(std::function<void()> fn) {
   {
-    std::lock_guard lock(pending_mutex_);
-    pending_fns_.push(std::move(fn));
+    std::lock_guard<std::mutex> lock(pending_fns_mutex_);
+    if (!pending_fns_.empty() || worker_thread_id_.load() != std::this_thread::get_id()) {
+      pending_fns_.push(std::move(fn));
+      return;
+    }
   }
-  write_ptr_index_event_->Set();
+  // Outside the lock, fn may call in the thread again.
+  fn();
 }
 
-void CommandProcessor::CallInThreadAndWait(rex::MoveOnlyFunction<void()> fn) {
-  if (!worker_running_ || IsWorkerThread()) {
+void CommandProcessor::CallInThreadAndWait(std::function<void()> fn) {
+  if (!worker_running_ || worker_thread_id_.load() == std::this_thread::get_id()) {
     fn();
     return;
   }
@@ -213,42 +169,60 @@ void CommandProcessor::CallInThreadAndWait(rex::MoveOnlyFunction<void()> fn) {
   fence.Wait();
 }
 
-void CommandProcessor::CallInThreadNoWait(rex::MoveOnlyFunction<void()> fn) {
-  if (!worker_running_ || IsWorkerThread()) {
+const XenosSettings& CommandProcessor::GetXenosSettings() const {
+  return *graphics_system_;
+}
+
+const GraphicsSettings& CommandProcessor::GetGraphicsSettings() const {
+  return graphics_system_->GetGraphicsSettings();
+}
+
+bool CommandProcessor::HasPendingFunctions() const {
+  std::lock_guard<std::mutex> lock(pending_fns_mutex_);
+  return !pending_fns_.empty();
+}
+
+void CommandProcessor::RunPendingFunctions() {
+  while (true) {
+    std::function<void()> fn;
+    {
+      std::lock_guard<std::mutex> lock(pending_fns_mutex_);
+      if (pending_fns_.empty()) {
+        return;
+      }
+      fn = std::move(pending_fns_.front());
+      pending_fns_.pop();
+    }
     fn();
-    return;
   }
-  CallInThread(std::move(fn));
 }
 
 void CommandProcessor::ClearCaches() {}
 
 void CommandProcessor::InvalidateGPUMemory() {}
 
-ReadbackResolveMode CommandProcessor::GetReadbackResolveMode(
-    bool legacy_readback_resolve_enabled) const {
-  const XenosSettings& xenos_settings = GetXenosSettings();
-  ReadbackResolveMode shared_mode = ParseReadbackResolveMode(xenos_settings.readback_resolve.Get());
-  bool shared_mode_overrides_legacy =
-      shared_mode != ReadbackResolveMode::kDisabled ||
-      xenos_settings.readback_resolve.GetLayer() != SettingLayer::kDefault;
-  if (shared_mode_overrides_legacy) {
-    return shared_mode;
-  }
-  return legacy_readback_resolve_enabled ? ReadbackResolveMode::kFast
-                                         : ReadbackResolveMode::kDisabled;
-}
+void CommandProcessor::ClearReadbackBuffers() {}
 
-bool CommandProcessor::IsReadbackMemexportEnabled() const {
-  if (driver_readback_memexport_ != nullptr &&
-      driver_readback_memexport_->GetLayer() != SettingLayer::kDefault) {
-    return driver_readback_memexport_->Get();
+void CommandProcessor::SetZPDMode(ZPDMode mode) {
+  if (cached_zpd_mode_ == mode) {
+    return;
   }
-  return GetXenosSettings().readback_memexport.Get();
-}
-
-const XenosSettings& CommandProcessor::GetXenosSettings() const {
-  return *graphics_system_;
+  cached_zpd_mode_ = mode;
+  // The query state and the command list it records into belong to the
+  // command processor thread, while this is called from the UI.
+  CallInThread([this, mode]() {
+    if (zpd_mode_ == mode) {
+      return;
+    }
+    // Close any active query segment before the mode changes so that a
+    // BeginQuery recorded under the old mode gets a matching EndQuery.
+    // Without this, switching to kFake mid-frame would make Metal's
+    // EndRenderEncoder skip CloseQuerySegment, leaving the query dangling.
+    if (active_segment_.segment_active) {
+      CloseQuerySegment();
+    }
+    zpd_mode_ = mode;
+  });
 }
 
 void CommandProcessor::SetDesiredSwapPostEffect(SwapPostEffect swap_post_effect) {
@@ -259,65 +233,126 @@ void CommandProcessor::SetDesiredSwapPostEffect(SwapPostEffect swap_post_effect)
   CallInThread([this, swap_post_effect]() { swap_post_effect_actual_ = swap_post_effect; });
 }
 
+std::string CommandProcessor::GetTitleStateSuffix() const {
+  std::lock_guard<std::mutex> lock(title_state_suffix_mutex_);
+  return title_state_suffix_;
+}
+
+void CommandProcessor::SetTitleStateSuffix(std::string suffix) {
+  std::lock_guard<std::mutex> lock(title_state_suffix_mutex_);
+  title_state_suffix_ = std::move(suffix);
+}
+
 void CommandProcessor::WorkerThreadMain() {
   if (!SetupContext()) {
     REXGPU_FATAL("Unable to setup command processor internal state");
+    return;
   }
+  SetTitleStateSuffix(MakeTitleStateSuffix());
 
   while (worker_running_) {
-    RunPendingFns();
+    RunPendingFunctions();
 
     u32 write_ptr_index = write_ptr_index_.load();
     if (write_ptr_index == 0xBAADF00D || read_ptr_index_ == write_ptr_index) {
-      REX_PROFILE_SCOPE_TEXT("gpu", "rex::gpu::CommandProcessor::Stall");
+      REX_PROFILE_SCOPE("rex::gpu::CommandProcessor::Stall");
+      // We've run out of commands to execute.
+      // We spin here waiting for new ones, as the overhead of waiting on our
+      // event is too high.
       PrepareForWait();
+      u32 loop_count = 0;
       do {
-        const int wait_time_ms = 5;
-        rex::platform::Wait(write_ptr_index_event_.get(), true,
-                            std::chrono::milliseconds(wait_time_ms));
+        // If we spin around too much, revert to a "low-power" state.
+        if (loop_count > 500) {
+          constexpr int wait_time_ms = 2;
+          rex::platform::Wait(write_ptr_index_event_.get(), false,
+                              std::chrono::milliseconds(wait_time_ms));
+          // Strict ZPD may still owe the guest a report it's spinning on with
+          // nothing left in the ring.
+          if (zpd_mode_ == ZPDMode::kStrict && zpd_awaited_report_count_) {
+            PrepareForWait();
+          }
+        } else {
+          rex::platform::MaybeYield();
+        }
+        loop_count++;
+        // The guest may be spinning on a held-back signal.
+        SubmitHeldSignals();
         write_ptr_index = write_ptr_index_.load();
-      } while (worker_running_ && !HasPendingFns() &&
+      } while (worker_running_ && !HasPendingFunctions() &&
                (write_ptr_index == 0xBAADF00D || read_ptr_index_ == write_ptr_index));
       ReturnFromWait();
-      if (!worker_running_ || HasPendingFns()) {
+      if (!worker_running_ || HasPendingFunctions()) {
         continue;
       }
     }
     REX_ASSERT(read_ptr_index_ != write_ptr_index);
 
+    // Execute. Note that we handle wraparound transparently.
     read_ptr_index_ = ExecutePrimaryBuffer(read_ptr_index_, write_ptr_index);
+    PerformCompletedHeldSignals();
 
+    // ExecutePrimaryBuffer republishes this every read_ptr_update_freq_ dwords
+    // as it drains, this is the final position for the burst.
+    // Keep in mind that the gpu also updates the cpu-side copy if the write
+    // pointer and read pointer would be equal
     if (read_ptr_writeback_ptr_) {
-      StoreReleaseHost(physical_memory_, read_ptr_writeback_ptr_, read_ptr_index_);
+      StoreReleaseHost(*memory_, read_ptr_writeback_ptr_, read_ptr_index_);
     }
+
+    // FIXME: We're supposed to process the WAIT_UNTIL register at this point,
+    // but no games seem to actually use it.
   }
 
-  RunPendingFns();
+  SetTitleStateSuffix({});
+  // The guest they are for is going away.
+  held_guest_signals_.clear();
   ShutdownContext();
 }
 
 bool CommandProcessor::SetupContext() {
+  ResetVIZState();
+  viz_enabled_ = GetXenosSettings().occlusion_query_viz.Get();
+  ResetZPDState();
   return true;
 }
 
-void CommandProcessor::ShutdownContext() {}
+void CommandProcessor::ShutdownContext() {
+  ResetVIZState();
+  ResetZPDState();
+}
+
+u32 CommandProcessor::GuestReadPtrOffset(i32 offset) const {
+  return u32(reader_.GetReadPtr() - reinterpret_cast<uintptr_t>(physical_membase_) + offset);
+}
 
 void CommandProcessor::InitializeRingBuffer(u32 ptr, u32 size_log2) {
-  CallInThreadNoWait([this, ptr, size_log2]() {
+  // Applied by the worker before it reads the next packet. The ring keeps its contents, so packets
+  // the title wrote before setting it up still run.
+  CallInThread([this, ptr, size_log2]() {
     read_ptr_index_ = 0;
     primary_buffer_ptr_ = ptr;
-    primary_buffer_size_ = static_cast<u32>(1) << (size_log2 + 3);
+    primary_buffer_size_ = u32(1) << (size_log2 + 3);
   });
 }
 
 void CommandProcessor::EnableReadPointerWriteBack(u32 ptr, u32 block_size_log2) {
-  CallInThreadNoWait([this, ptr, block_size_log2]() {
-    read_ptr_writeback_ptr_ = ptr;
-    read_ptr_update_freq_ = static_cast<u32>(1) << block_size_log2 >> 2;
-    if (read_ptr_writeback_ptr_) {
-      StoreReleaseHost(physical_memory_, read_ptr_writeback_ptr_, read_ptr_index_);
-    }
-  });
+  CallInThread([this, ptr, block_size_log2]() { ApplyReadPointerWriteBack(ptr, block_size_log2); });
+}
+
+void CommandProcessor::ApplyReadPointerWriteBack(u32 ptr, u32 block_size_log2) {
+  // CP_RB_RPTR_ADDR Ring Buffer Read Pointer Address 0x70C
+  // ptr = RB_RPTR_ADDR, pointer to write back the address to.
+  read_ptr_writeback_ptr_ = ptr;
+  // CP_RB_CNTL Ring Buffer Control 0x704
+  // block_size = RB_BLKSZ, log2 of the number of quadwords read between
+  // updates of the read pointer. Kept in dwords, the unit read_ptr_index_ and
+  // the write-back use. Usually 6, so 128 dwords.
+  read_ptr_update_freq_ = (u32(1) << std::min(block_size_log2, 19u)) * 2;
+  // The title may poll the write-back before the first packet.
+  if (read_ptr_writeback_ptr_) {
+    StoreReleaseHost(*memory_, read_ptr_writeback_ptr_, read_ptr_index_);
+  }
 }
 
 void CommandProcessor::UpdateWritePointer(u32 value) {
@@ -325,55 +360,163 @@ void CommandProcessor::UpdateWritePointer(u32 value) {
   write_ptr_index_event_->Set();
 }
 
-u32 CommandProcessor::ReadRegisterValue(u32 index) const {
-  if (index < xenos::RegisterFile::kRegisterCount) {
-    return register_file_->values[index];
-  }
-  auto it = extended_register_values_.find(index);
-  return it != extended_register_values_.end() ? it->second : 0;
-}
-
-void CommandProcessor::WriteRegister(u32 index, u32 value) {
-  xenos::RegisterFile& regs = *register_file_;
-  if (index >= xenos::RegisterFile::kRegisterCount) {
-    auto [it, inserted] = extended_register_values_.insert_or_assign(index, value);
-    (void)it;
-    if (inserted) {
-      REXGPU_WARN("register index {} is out of bounds and stored as an extended register", index);
-    }
+void CommandProcessor::LogRegisterSet(u32 register_index, u32 value) {
+  if (!GetXenosSettings().log_guest_driven_gpu_register_written_values.Get()) {
     return;
   }
-
-  // Volatile for the WAIT_REG_MEM loop.
-  const_cast<volatile u32&>(regs.values[index]) = value;
-  if (!IsKnownRegister(index)) [[unlikely]] {
-    REXGPU_WARN_ONCE(unknown_write_once_, index, "GPU: Write to unknown register ({:04X} = {:08X})",
-                     index, value);
+  const xenos::RegisterInfo* reginfo = xenos::RegisterFile::GetRegisterInfo(register_index);
+  if (!reginfo) {
+    REXGPU_DEBUG("Unknown_Reg{:04X} <- {:08X}", register_index, value);
+  } else {
+    REXGPU_DEBUG("{} <- {:08X}", reginfo->name, value);
   }
+}
 
+void CommandProcessor::LogRegisterSets(u32 base_register_index, const u32* values, u32 n_values) {
+  if (!GetXenosSettings().log_guest_driven_gpu_register_written_values.Get()) {
+    return;
+  }
+  for (u32 i = 0; i < n_values; ++i) {
+    LogRegisterSet(base_register_index + i, memory::load_and_swap<u32>(&values[i]));
+  }
+}
+
+void CommandProcessor::WriteGuestFence(u8* destination, u32 physical_address, u32 value) {
+  HeldGuestSignal signal;
+  signal.destination = destination;
+  signal.physical_address = physical_address;
+  signal.value = value;
+  HoldOrPerformGuestSignal(signal);
+}
+
+void CommandProcessor::DispatchGuestInterrupt(u32 cpu_mask) {
+  HeldGuestSignal signal;
+  signal.value = cpu_mask;
+  HoldOrPerformGuestSignal(signal);
+}
+
+void CommandProcessor::HoldOrPerformGuestSignal(const HeldGuestSignal& signal) {
+  u64 submission = TakeMemexportSignalSubmission();
+  PerformCompletedHeldSignals();
+  if (held_guest_signals_.empty() && submission <= GetCompletedSubmission()) {
+    PerformGuestSignal(signal);
+    return;
+  }
+  HeldGuestSignal& held = held_guest_signals_.emplace_back(signal);
+  held.submission = submission;
+  held.held_since = std::chrono::steady_clock::now();
+  held_guest_signals_submission_ = std::max(held_guest_signals_submission_, submission);
+  // A trace records the write right after and has to see it.
+}
+
+void CommandProcessor::PerformGuestSignal(const HeldGuestSignal& signal) {
+  if (signal.destination) {
+    StoreRelease(*memory_, signal.physical_address, signal.value);
+    return;
+  }
+  for (int n = 0; n < 6; n++) {
+    if (signal.value & (1 << n)) {
+      graphics_system_->DispatchInterruptCallback(1, n);
+    }
+  }
+}
+
+void CommandProcessor::PerformCompletedHeldSignals() {
+  if (!held_guest_signals_.empty()) {
+    PerformHeldSignals(0);
+  }
+}
+
+void CommandProcessor::SubmitHeldSignals() {
+  if (!held_guest_signals_.empty()) {
+    EndSubmissionForHeldSignals(held_guest_signals_submission_);
+    PerformHeldSignals(0);
+  }
+}
+
+void CommandProcessor::AwaitHeldSignalsWriting(u32 physical_address) {
+  size_t await_count = held_guest_signals_.size();
+  for (; await_count; --await_count) {
+    const HeldGuestSignal& signal = held_guest_signals_[await_count - 1];
+    // Masked as TranslatePhysical does.
+    if (signal.destination && !((signal.physical_address ^ physical_address) & 0x1FFFFFFF)) {
+      break;
+    }
+  }
+  PerformHeldSignals(await_count);
+}
+
+void CommandProcessor::AwaitHeldSignalsAndMemexport() {
+  u64 submission = TakeMemexportSignalSubmission();
+  if (submission) {
+    AwaitSubmissionForHeldSignals(submission);
+  }
+  PerformHeldSignals(held_guest_signals_.size());
+}
+
+void CommandProcessor::PerformHeldSignals(size_t await_count) {
+  // A held-back signal is awaited after this long so a lost device that stops
+  // anything from completing doesn't leave the guest waiting for it forever.
+  constexpr auto kMaxHold = std::chrono::seconds(1);
+  while (!held_guest_signals_.empty()) {
+    const HeldGuestSignal& signal = held_guest_signals_.front();
+    if (signal.submission > GetCompletedSubmission()) {
+      PollCompletedSubmission();
+      if (signal.submission > GetCompletedSubmission()) {
+        if (!await_count && std::chrono::steady_clock::now() - signal.held_since < kMaxHold) {
+          return;
+        }
+        AwaitSubmissionForHeldSignals(signal.submission);
+        if (signal.submission > GetCompletedSubmission()) {
+          REXGPU_ERROR(
+              "A guest signal was held back for submission {}, which didn't "
+              "complete",
+              signal.submission);
+        }
+      }
+    }
+    PerformGuestSignal(signal);
+    held_guest_signals_.pop_front();
+    if (await_count) {
+      --await_count;
+    }
+  }
+}
+
+void CommandProcessor::HandleSpecialRegisterWrite(u32 index, u32 value) {
+  RegisterFile& regs = *register_file_;
+  // Scratch register writeback.
   if (index >= std::to_underlying(xenos::Register::SCRATCH_REG0) &&
       index <= std::to_underlying(xenos::Register::SCRATCH_REG7)) {
     u32 scratch_reg = index - std::to_underlying(xenos::Register::SCRATCH_REG0);
     if ((1 << scratch_reg) & regs.values[std::to_underlying(xenos::Register::SCRATCH_UMSK)]) {
+      // Enabled - write to address.
+      SubmitResolvesForGuestSync();
       u32 scratch_addr = regs.values[std::to_underlying(xenos::Register::SCRATCH_ADDR)];
       u32 mem_addr = scratch_addr + (scratch_reg * 4);
-      StoreReleaseHost(physical_memory_, mem_addr, value);
+      StoreReleaseHost(*memory_, mem_addr, value);
     }
   } else {
     switch (index) {
-      // A COHER write sets the dirty flag so the next WAIT_REG_MEM blocks until memory syncs.
+      // If this is a COHER register, set the dirty flag.
+      // This will block the command processor the next time it WAIT_MEM_REGs
+      // and allow us to synchronize the memory.
       case std::to_underlying(xenos::Register::COHER_STATUS_HOST): {
-        const_cast<volatile u32&>(regs.values[index]) |= UINT32_C(0x80000000);
+        regs.values[index] |= UINT32_C(0x80000000);
       } break;
 
       case std::to_underlying(xenos::Register::DC_LUT_RW_INDEX): {
+        // Reset the sequential read / write component index (see the M56
+        // DC_LUT_SEQ_COLOR documentation).
         gamma_ramp_rw_component_ = 0;
       } break;
 
       case std::to_underlying(xenos::Register::DC_LUT_SEQ_COLOR): {
-        REX_ASSERT((regs[std::to_underlying(xenos::Register::DC_LUT_RW_MODE)] & 0b1) == 0);
+        // Should be in the 256-entry table writing mode.
+        REX_ASSERT(!(regs[std::to_underlying(xenos::Register::DC_LUT_RW_MODE)] & 0b1));
         auto gamma_ramp_rw_index = regs.Get<xenos::reg::DC_LUT_RW_INDEX>();
-        // DC_LUT_SEQ_COLOR is ordered red, green, blue but the write enable mask blue, green, red.
+        // DC_LUT_SEQ_COLOR is in the red, green, blue order, but the write
+        // enable mask is blue, green, red.
         bool write_gamma_ramp_component =
             (regs[std::to_underlying(xenos::Register::DC_LUT_WRITE_EN_MASK)] &
              (UINT32_C(1) << (2 - gamma_ramp_rw_component_))) != 0;
@@ -392,9 +535,6 @@ void CommandProcessor::WriteRegister(u32 index, u32 value) {
             case 2:
               gamma_ramp_entry.color_10_blue = gamma_ramp_seq_color;
               break;
-            default:
-              REX_UNHANDLED_CASE(gamma_ramp_rw_component_);
-              break;
           }
         }
         if (++gamma_ramp_rw_component_ >= 3) {
@@ -402,7 +542,7 @@ void CommandProcessor::WriteRegister(u32 index, u32 value) {
           xenos::reg::DC_LUT_RW_INDEX new_gamma_ramp_rw_index = gamma_ramp_rw_index;
           ++new_gamma_ramp_rw_index.rw_index;
           WriteRegister(std::to_underlying(xenos::Register::DC_LUT_RW_INDEX),
-                        std::bit_cast<u32>(new_gamma_ramp_rw_index));
+                        rex::Reinterpret<u32>(new_gamma_ramp_rw_index));
         }
         if (write_gamma_ramp_component) {
           OnGammaRamp256EntryTableValueWritten();
@@ -410,10 +550,13 @@ void CommandProcessor::WriteRegister(u32 index, u32 value) {
       } break;
 
       case std::to_underlying(xenos::Register::DC_LUT_PWL_DATA): {
-        REX_ASSERT((regs[std::to_underlying(xenos::Register::DC_LUT_RW_MODE)] & 0b1) != 0);
+        // Should be in the PWL writing mode.
+        REX_ASSERT(regs[std::to_underlying(xenos::Register::DC_LUT_RW_MODE)] & 0b1);
         auto gamma_ramp_rw_index = regs.Get<xenos::reg::DC_LUT_RW_INDEX>();
         // Bit 7 of the index is ignored for PWL.
         u32 gamma_ramp_rw_index_pwl = gamma_ramp_rw_index.rw_index & 0x7F;
+        // DC_LUT_PWL_DATA is likely in the red, green, blue order because
+        // DC_LUT_SEQ_COLOR is, but the write enable mask is blue, green, red.
         bool write_gamma_ramp_component =
             (regs[std::to_underlying(xenos::Register::DC_LUT_WRITE_EN_MASK)] &
              (UINT32_C(1) << (2 - gamma_ramp_rw_component_))) != 0;
@@ -428,10 +571,14 @@ void CommandProcessor::WriteRegister(u32 index, u32 value) {
         if (++gamma_ramp_rw_component_ >= 3) {
           gamma_ramp_rw_component_ = 0;
           xenos::reg::DC_LUT_RW_INDEX new_gamma_ramp_rw_index = gamma_ramp_rw_index;
+          // TODO(Triang3l): Should this increase beyond 7 bits for PWL?
+          // Direct3D 9 explicitly sets rw_index to 0x80 after writing the last
+          // PWL entry. However, the DC_LUT_RW_INDEX documentation says that for
+          // PWL, the bit 7 is ignored.
           new_gamma_ramp_rw_index.rw_index = (gamma_ramp_rw_index.rw_index & ~UINT32_C(0x7F)) |
                                              ((gamma_ramp_rw_index_pwl + 1) & 0x7F);
           WriteRegister(std::to_underlying(xenos::Register::DC_LUT_RW_INDEX),
-                        std::bit_cast<u32>(new_gamma_ramp_rw_index));
+                        rex::Reinterpret<u32>(new_gamma_ramp_rw_index));
         }
         if (write_gamma_ramp_component) {
           OnGammaRampPWLValueWritten();
@@ -439,7 +586,8 @@ void CommandProcessor::WriteRegister(u32 index, u32 value) {
       } break;
 
       case std::to_underlying(xenos::Register::DC_LUT_30_COLOR): {
-        REX_ASSERT((regs[std::to_underlying(xenos::Register::DC_LUT_RW_MODE)] & 0b1) == 0);
+        // Should be in the 256-entry table writing mode.
+        REX_ASSERT(!(regs[std::to_underlying(xenos::Register::DC_LUT_RW_MODE)] & 0b1));
         auto gamma_ramp_rw_index = regs.Get<xenos::reg::DC_LUT_RW_INDEX>();
         u32 gamma_ramp_write_enable_mask =
             regs[std::to_underlying(xenos::Register::DC_LUT_WRITE_EN_MASK)] & 0b111;
@@ -457,46 +605,76 @@ void CommandProcessor::WriteRegister(u32 index, u32 value) {
             gamma_ramp_entry.color_10_red = gamma_ramp_value.color_10_red;
           }
         }
+        // TODO(Triang3l): Should this reset the component write index? If this
+        // increase is assumed to behave like a full DC_LUT_RW_INDEX write, it
+        // probably should. Currently this also calls WriteRegister for
+        // DC_LUT_RW_INDEX, which resets gamma_ramp_rw_component_ as well.
         gamma_ramp_rw_component_ = 0;
         xenos::reg::DC_LUT_RW_INDEX new_gamma_ramp_rw_index = gamma_ramp_rw_index;
         ++new_gamma_ramp_rw_index.rw_index;
         WriteRegister(std::to_underlying(xenos::Register::DC_LUT_RW_INDEX),
-                      std::bit_cast<u32>(new_gamma_ramp_rw_index));
+                      rex::Reinterpret<u32>(new_gamma_ramp_rw_index));
         if (gamma_ramp_write_enable_mask) {
           OnGammaRamp256EntryTableValueWritten();
         }
       } break;
+    }
+  }
+}
+void CommandProcessor::WriteRegister(u32 index, u32 value) {
+  // chrispy: rearrange check order, place set after checks
 
-      default:
-        break;
+  if (REX_LIKELY(index < RegisterFile::kRegisterCount)) {
+    register_file_->values[index] = value;
+
+    // quick pre-test
+    // todo: figure out just how unlikely this is. if very (it ought to be,
+    // theres a ton of registers other than these) make this predicate
+    // branchless and mark with unlikely, then make HandleSpecialRegisterWrite
+    // noinline yep, its very unlikely. these ORS here are meant to be bitwise
+    // ors, so that we do not do branching evaluation of the conditions (we will
+    // almost always take all of the branches)
+
+    unsigned expr = unsigned(index - std::to_underlying(xenos::Register::SCRATCH_REG0) < 8) |
+                    unsigned(index == std::to_underlying(xenos::Register::COHER_STATUS_HOST)) |
+                    unsigned((index - std::to_underlying(xenos::Register::DC_LUT_RW_INDEX)) <=
+                             (std::to_underlying(xenos::Register::DC_LUT_30_COLOR) -
+                              std::to_underlying(xenos::Register::DC_LUT_RW_INDEX)));
+    // chrispy: reordered for msvc branch probability (assumes if is taken and
+    // else is not)
+    if (REX_LIKELY(expr == 0)) {
+    } else {
+      HandleSpecialRegisterWrite(index, value);
+    }
+  } else {
+    auto [it, inserted] = extended_register_values_.insert_or_assign(index, value);
+    (void)it;
+    if (inserted) {
+      REXGPU_WARN("register index {} is out of bounds and stored as an extended register", index);
     }
   }
 }
 
+u32 CommandProcessor::ReadRegisterValue(u32 index) const {
+  if (index < xenos::RegisterFile::kRegisterCount) {
+    return register_file_->values[index];
+  }
+  auto it = extended_register_values_.find(index);
+  return it != extended_register_values_.end() ? it->second : 0;
+}
 void CommandProcessor::WriteRegistersFromMem(u32 start_index, u32* base, u32 num_registers) {
   for (u32 i = 0; i < num_registers; ++i) {
-    u32 data = memory::load<be_u32>(base + i);
-    WriteRegister(start_index + i, data);
+    u32 data = memory::load_and_swap<u32>(base + i);
+    this->WriteRegister(start_index + i, data);
   }
 }
 
 void CommandProcessor::WriteRegisterRangeFromRing(memory::RingBuffer* ring, u32 base,
                                                   u32 num_registers) {
-  if (!num_registers) {
-    return;
+  for (u32 i = 0; i < num_registers; ++i) {
+    u32 data = ring->ReadAndSwap<u32>();
+    WriteRegister(base + i, data);
   }
-  memory::RingBuffer::ReadRange range =
-      ring->BeginRead(static_cast<size_t>(num_registers) * sizeof(u32));
-  if (range.first_length != 0) {
-    u32 first_count = static_cast<u32>(range.first_length / sizeof(u32));
-    WriteRegistersFromMem(base, reinterpret_cast<u32*>(const_cast<u8*>(range.first)), first_count);
-    base += first_count;
-  }
-  if (range.second_length != 0) {
-    WriteRegistersFromMem(base, reinterpret_cast<u32*>(const_cast<u8*>(range.second)),
-                          static_cast<u32>(range.second_length / sizeof(u32)));
-  }
-  ring->EndRead(range);
 }
 
 void CommandProcessor::WriteALURangeFromRing(memory::RingBuffer* ring, u32 base,
@@ -519,8 +697,8 @@ void CommandProcessor::WriteLoopRangeFromRing(memory::RingBuffer* ring, u32 base
   WriteRegisterRangeFromRing(ring, base + 0x4908, num_registers);
 }
 
-void CommandProcessor::WriteRegisterBlockRangeFromRing(memory::RingBuffer* ring, u32 base,
-                                                       u32 num_registers) {
+void CommandProcessor::WriteREGISTERSRangeFromRing(memory::RingBuffer* ring, u32 base,
+                                                   u32 num_registers) {
   WriteRegisterRangeFromRing(ring, base + 0x2000, num_registers);
 }
 
@@ -540,18 +718,32 @@ void CommandProcessor::WriteLoopRangeFromMem(u32 start_index, u32* base, u32 num
   WriteRegistersFromMem(start_index + 0x4908, base, num_registers);
 }
 
-void CommandProcessor::WriteRegisterBlockRangeFromMem(u32 start_index, u32* base,
-                                                      u32 num_registers) {
+void CommandProcessor::WriteREGISTERSRangeFromMem(u32 start_index, u32* base, u32 num_registers) {
   WriteRegistersFromMem(start_index + 0x2000, base, num_registers);
 }
-
-void CommandProcessor::SyncCoherency() {
+REX_NOINLINE
+void CommandProcessor::WriteOneRegisterFromRing(u32 base, u32 num_registers) {
+  for (u32 m = 0; m < num_registers; m++) {
+    u32 reg_data = reader_.ReadAndSwap<u32>();
+    u32 target_index = base;
+    WriteRegister(target_index, reg_data);
+  }
+}
+void CommandProcessor::MakeCoherent() {
   REX_PROFILE_SCOPE("gpu");
 
-  // Volatile because this may be called from the WAIT_REG_MEM loop.
+  // Status host often has 0x01000000 or 0x03000000.
+  // This is likely toggling VC (vertex cache) or TC (texture cache).
+  // Or, it also has a direction in here maybe - there is probably
+  // some way to check for dest coherency (what all the COHER_DEST_BASE_*
+  // registers are for).
+  // Best docs I've found on this are here:
+  // https://web.archive.org/web/20160711162346/https://amd-dev.wpengine.netdna-cdn.com/wordpress/media/2013/10/R6xx_R7xx_3D.pdf
+  // https://cgit.freedesktop.org/xorg/driver/xf86-video-radeonhd/tree/src/r6xx_accel.c?id=3f8b6eccd9dba116cc4801e7f80ce21a879c67d2#n454
+
   volatile u32* regs_volatile = register_file_->values;
-  auto status_host = std::bit_cast<xenos::reg::COHER_STATUS_HOST>(
-      static_cast<u32>(regs_volatile[std::to_underlying(xenos::Register::COHER_STATUS_HOST)]));
+  auto status_host = rex::Reinterpret<xenos::reg::COHER_STATUS_HOST>(
+      u32(regs_volatile[std::to_underlying(xenos::Register::COHER_STATUS_HOST)]));
   u32 base_host = regs_volatile[std::to_underlying(xenos::Register::COHER_BASE_HOST)];
   u32 size_host = regs_volatile[std::to_underlying(xenos::Register::COHER_SIZE_HOST)];
 
@@ -568,966 +760,526 @@ void CommandProcessor::SyncCoherency() {
     action = "VC";
   }
 
-  REXGPU_TRACE("Make {:08X} -> {:08X} ({}b) coherent, action = {}", base_host,
+  // TODO(benvanik): notify resource cache of base->size and type.
+  REXGPU_DEBUG("Make {:08X} -> {:08X} ({}b) coherent, action = {}", base_host,
                base_host + size_host, size_host, action);
 
+  // Mark coherent.
   regs_volatile[std::to_underlying(xenos::Register::COHER_STATUS_HOST)] = 0;
 }
 
-void CommandProcessor::PrepareForWait(bool /*is_memory*/, u32 /*address*/, u32 /*attempt*/) {}
-
-void CommandProcessor::ReturnFromWait(bool /*is_memory*/, u32 /*address*/, u32 /*attempt*/) {}
-
-u32 CommandProcessor::ExecutePrimaryBuffer(u32 read_index, u32 write_index) {
-  REX_PROFILE_SCOPE("gpu");
-
-  u8* primary_buffer =
-      GetPhysicalForWrite(physical_memory_, primary_buffer_ptr_, primary_buffer_size_);
-  if (!primary_buffer) {
-    REXGPU_ERROR("primary ring buffer is outside physical memory");
-    return write_index;
+void CommandProcessor::PrepareForWait([[maybe_unused]] bool is_memory, [[maybe_unused]] u32 address,
+                                      [[maybe_unused]] u32 attempt) {
+  if (zpd_mode_ == ZPDMode::kStrict && zpd_awaited_report_count_) {
+    PrepareZPDForWait();
   }
-  memory::RingBuffer reader(primary_buffer, primary_buffer_size_);
-  reader.SetReadOffset(read_index * sizeof(u32));
-  reader.SetWriteOffset(write_index * sizeof(u32));
-  do {
-    if (!ExecutePacket(&reader)) {
-      REXGPU_ERROR("primary ring buffer failed to execute a packet");
-      REX_ASSERT_ALWAYS();
-      break;
-    }
-  } while (reader.GetReadCount());
-
-  OnPrimaryBufferEnd();
-
-  return write_index;
+  if (viz_pending_resolves_) {
+    PollCompletedSubmission();
+  }
 }
 
-void CommandProcessor::ExecuteIndirectBuffer(u32 ptr, u32 count) {
-  REX_PROFILE_SCOPE("gpu");
+void CommandProcessor::ReturnFromWait([[maybe_unused]] bool is_memory, [[maybe_unused]] u32 address,
+                                      [[maybe_unused]] u32 attempt) {}
 
-  u8* indirect_buffer = GetPhysicalForWrite(physical_memory_, ptr, count * sizeof(u32));
-  if (!indirect_buffer) {
-    REXGPU_ERROR("indirect buffer is outside physical memory");
+void CommandProcessor::BeginVIZQuery(u32 id) {
+  if (active_segment_.viz.generation != kInvalidVIZGeneration) {
+    CloseQuerySegment();
+    active_segment_.viz = {};
+  }
+
+  VIZQuery& query = viz_queries_[id];
+
+  const u64 generation = query.generation + 1;
+  query = {};
+  query.generation = generation;
+  query.resolved = false;
+  query.active = true;
+}
+
+void CommandProcessor::EndVIZQuery(u32 id) {
+  VIZQuery& query = viz_queries_[id];
+
+  if (active_segment_.viz.id == id && active_segment_.viz.generation == query.generation) {
+    CloseQuerySegment();
+    active_segment_.viz = {};
+  }
+  query.active = false;
+
+  if (query.resolved) {
     return;
   }
-  memory::RingBuffer reader(indirect_buffer, count * sizeof(u32));
-  reader.SetWriteOffset(count * sizeof(u32));
-  do {
-    if (!ExecutePacket(&reader)) {
-      REXGPU_ERROR("indirect buffer failed to execute a packet");
-      REX_ASSERT_ALWAYS();
-      break;
-    }
-  } while (reader.GetReadCount());
+
+  if (!query.surveyed) {
+    // No survey draw ever reached the backend, a real not-visible.
+    query.resolved = true;
+    query.visible = false;
+  } else if (query.fallback || !query.pending_segments) {
+    // Fallbacks are visible, no matter what pending segments say.
+    query.resolved = true;
+    query.visible = query.fallback || query.accumulated_visible;
+  }
 }
 
-void CommandProcessor::ExecutePacket(u32 ptr, u32 count) {
-  u8* packet_buffer = GetPhysicalForWrite(physical_memory_, ptr, count * sizeof(u32));
-  if (!packet_buffer) {
-    REXGPU_ERROR("ExecutePacket buffer is outside physical memory");
+void CommandProcessor::OnVIZSurveyDraw(bool measured) {
+  const xenos::reg::PA_SC_VIZ_QUERY viz_query = register_file_->Get<xenos::reg::PA_SC_VIZ_QUERY>();
+  if (!viz_query.viz_query_ena) {
     return;
   }
-  memory::RingBuffer reader(packet_buffer, count * sizeof(u32));
-  reader.SetWriteOffset(count * sizeof(u32));
-  do {
-    if (!ExecutePacket(&reader)) {
-      REXGPU_ERROR("ExecutePacket failed to execute a packet");
-      REX_ASSERT_ALWAYS();
-      break;
-    }
-  } while (reader.GetReadCount());
+  VIZQuery& query = viz_queries_[viz_query.viz_query_id];
+  if (!query.active) {
+    return;
+  }
+  query.surveyed = true;
+  if (measured && active_segment_.segment_active &&
+      active_segment_.viz.id == viz_query.viz_query_id &&
+      active_segment_.viz.generation == query.generation) {
+    return;
+  }
+  query.fallback = true;
 }
 
-bool CommandProcessor::ExecutePacket(memory::RingBuffer* reader) {
-  const u32 packet = reader->ReadAndSwap<u32>();
-  const u32 packet_type = packet >> 30;
-  if (packet == 0) {
+void CommandProcessor::OnVIZQueryResolved(u32 id, u64 generation, bool visible) {
+  if (viz_pending_resolves_) {
+    --viz_pending_resolves_;
+  }
+
+  VIZQuery& query = viz_queries_[id];
+  if (query.generation != generation) {
+    return;
+  }
+
+  if (query.pending_segments) {
+    --query.pending_segments;
+  }
+
+  query.accumulated_visible |= visible;
+  // Retire the answer once the query is closed and all segments have resolved.
+  if (!query.resolved && !query.active && !query.pending_segments) {
+    query.resolved = true;
+    query.visible = query.fallback || query.accumulated_visible;
+  }
+}
+
+void CommandProcessor::SyncVIZEnabled() {
+  if (viz_enabled_ == GetXenosSettings().occlusion_query_viz.Get()) {
+    return;
+  }
+  viz_enabled_ = GetXenosSettings().occlusion_query_viz.Get();
+  if (active_segment_.viz.generation != kInvalidVIZGeneration) {
+    CloseQuerySegment();
+    active_segment_.viz = {};
+  }
+  viz_draw_predicate_ = {};
+  // Generations carry on, so resolves still in flight don't match anything.
+  for (VIZQuery& query : viz_queries_) {
+    const u64 generation = query.generation;
+    query = {};
+    query.generation = generation;
+  }
+}
+
+bool CommandProcessor::PrepareVIZDraw(u32 token) {
+  viz_draw_predicate_ = {};
+  SyncVIZEnabled();
+  if (!viz_enabled_ || !(token & 0x100)) {
     return true;
   }
 
-  if (packet == 0xCDCDCDCD) {
-    REXGPU_WARN("GPU packet is CDCDCDCD, which probably means uninitialized memory was read");
+  const u32 id = token & 0x3F;
+  VIZQuery& query = viz_queries_[id];
+
+  if (!query.resolved) {
+    // Pick up resolves that already completed.
+    PumpQueryResolves();
   }
 
-  switch (packet_type) {
-    case 0x00:
-      return ExecutePacketType0(reader, packet);
-    case 0x01:
-      return ExecutePacketType1(reader, packet);
-    case 0x02:
-      return ExecutePacketType2(reader, packet);
-    case 0x03:
-      return ExecutePacketType3(reader, packet);
-    default:
-      REX_UNHANDLED_CASE(packet_type);
-      return false;
-  }
-}
-
-bool CommandProcessor::ExecutePacketType0(memory::RingBuffer* reader, u32 packet) {
-  u32 count = ((packet >> 16) & 0x3FFF) + 1;
-  if (reader->GetReadCount() < count * sizeof(u32)) {
-    REXGPU_FAIL(false, "ExecutePacketType0 overflow (read count {:08X}, packet count {:08X})",
-                reader->GetReadCount(), count * sizeof(u32));
-  }
-
-  u32 base_index = (packet & 0x7FFF);
-  u32 write_one_reg = (packet >> 15) & 0x1;
-  if (write_one_reg || count == 1) {
-    // One register: a range would cost more than the single write.
-    for (u32 m = 0; m < count; m++) {
-      WriteRegister(base_index, reader->ReadAndSwap<u32>());
-    }
-  } else {
-    // As a range, so that a backend can take a block of shader constants at once.
-    WriteRegisterRangeFromRing(reader, base_index, count);
-  }
-
-  return true;
-}
-
-bool CommandProcessor::ExecutePacketType1(memory::RingBuffer* reader, u32 packet) {
-  u32 reg_index_1 = packet & 0x7FF;
-  u32 reg_index_2 = (packet >> 11) & 0x7FF;
-  u32 reg_data_1 = reader->ReadAndSwap<u32>();
-  u32 reg_data_2 = reader->ReadAndSwap<u32>();
-  WriteRegister(reg_index_1, reg_data_1);
-  WriteRegister(reg_index_2, reg_data_2);
-  return true;
-}
-
-bool CommandProcessor::ExecutePacketType2([[maybe_unused]] memory::RingBuffer* reader,
-                                          [[maybe_unused]] u32 packet) {
-  return true;
-}
-
-bool CommandProcessor::ExecutePacketType3(memory::RingBuffer* reader, u32 packet) {
-  u32 opcode = (packet >> 8) & 0x7F;
-  u32 count = ((packet >> 16) & 0x3FFF) + 1;
-  auto data_start_offset = reader->GetReadOffset();
-
-  if (reader->GetReadCount() < count * sizeof(u32)) {
-    REXGPU_FAIL(false, "ExecutePacketType3 overflow (read count {:08X}, packet count {:08X})",
-                reader->GetReadCount(), count * sizeof(u32));
-  }
-
-  if (packet & 1) {
-    bool any_pass = (bin_select_ & bin_mask_) != 0;
-    if (!any_pass || opcode == PM4_XE_SWAP) {
-      reader->AdvanceRead(count * sizeof(u32));
-      return true;
+  if (!query.resolved && query.pending_segments) {
+    // The predicate stands in for the answer only while it covers the whole
+    // query, so not after a fallback or with a segment still open on the ID.
+    if (query.predicate_armed && !query.fallback &&
+        !(active_segment_.viz.generation != kInvalidVIZGeneration &&
+          active_segment_.viz.id == id)) {
+      viz_draw_predicate_.id = id;
+      viz_draw_predicate_.generation = query.generation;
+      // Don't wait on an open query.
+    } else if (!query.active) {
+      // Segments resolve in submission order, so the newest is the answer.
+      AwaitVIZQueryResolve(query.last_segment_end_submission);
     }
   }
 
-  bool result = false;
-  switch (opcode) {
-    case PM4_ME_INIT:
-      result = ExecutePacketType3_ME_INIT(reader, packet, count);
-      break;
-    case PM4_NOP:
-      result = ExecutePacketType3_NOP(reader, packet, count);
-      break;
-    case PM4_INTERRUPT:
-      result = ExecutePacketType3_INTERRUPT(reader, packet, count);
-      break;
-    case PM4_XE_SWAP:
-      result = ExecutePacketType3_XE_SWAP(reader, packet, count);
-      break;
-    case PM4_INDIRECT_BUFFER:
-    case PM4_INDIRECT_BUFFER_PFD:
-      result = ExecutePacketType3_INDIRECT_BUFFER(reader, packet, count);
-      break;
-    case PM4_WAIT_REG_MEM:
-      result = ExecutePacketType3_WAIT_REG_MEM(reader, packet, count);
-      break;
-    case PM4_REG_RMW:
-      result = ExecutePacketType3_REG_RMW(reader, packet, count);
-      break;
-    case PM4_REG_TO_MEM:
-      result = ExecutePacketType3_REG_TO_MEM(reader, packet, count);
-      break;
-    case PM4_MEM_WRITE:
-      result = ExecutePacketType3_MEM_WRITE(reader, packet, count);
-      break;
-    case PM4_COND_WRITE:
-      result = ExecutePacketType3_COND_WRITE(reader, packet, count);
-      break;
-    case PM4_EVENT_WRITE:
-      result = ExecutePacketType3_EVENT_WRITE(reader, packet, count);
-      break;
-    case PM4_EVENT_WRITE_SHD:
-      result = ExecutePacketType3_EVENT_WRITE_SHD(reader, packet, count);
-      break;
-    case PM4_EVENT_WRITE_EXT:
-      result = ExecutePacketType3_EVENT_WRITE_EXT(reader, packet, count);
-      break;
-    case PM4_EVENT_WRITE_ZPD:
-      result = ExecutePacketType3_EVENT_WRITE_ZPD(reader, packet, count);
-      break;
-    case PM4_DRAW_INDX:
-      result = ExecutePacketType3_DRAW_INDX(reader, packet, count);
-      break;
-    case PM4_DRAW_INDX_2:
-      result = ExecutePacketType3_DRAW_INDX_2(reader, packet, count);
-      break;
-    case PM4_SET_CONSTANT:
-      result = ExecutePacketType3_SET_CONSTANT(reader, packet, count);
-      break;
-    case PM4_SET_CONSTANT2:
-      result = ExecutePacketType3_SET_CONSTANT2(reader, packet, count);
-      break;
-    case PM4_LOAD_ALU_CONSTANT:
-      result = ExecutePacketType3_LOAD_ALU_CONSTANT(reader, packet, count);
-      break;
-    case PM4_SET_SHADER_CONSTANTS:
-      result = ExecutePacketType3_SET_SHADER_CONSTANTS(reader, packet, count);
-      break;
-    case PM4_IM_LOAD:
-      result = ExecutePacketType3_IM_LOAD(reader, packet, count);
-      break;
-    case PM4_IM_LOAD_IMMEDIATE:
-      result = ExecutePacketType3_IM_LOAD_IMMEDIATE(reader, packet, count);
-      break;
-    case PM4_INVALIDATE_STATE:
-      result = ExecutePacketType3_INVALIDATE_STATE(reader, packet, count);
-      break;
-    case PM4_VIZ_QUERY:
-      result = ExecutePacketType3_VIZ_QUERY(reader, packet, count);
-      break;
-
-    case PM4_SET_BIN_MASK_LO: {
-      u32 value = reader->ReadAndSwap<u32>();
-      bin_mask_ = (bin_mask_ & 0xFFFFFFFF00000000ull) | value;
-      result = true;
-    } break;
-    case PM4_SET_BIN_MASK_HI: {
-      u32 value = reader->ReadAndSwap<u32>();
-      bin_mask_ = (bin_mask_ & 0xFFFFFFFFull) | (static_cast<u64>(value) << 32);
-      result = true;
-    } break;
-    case PM4_SET_BIN_SELECT_LO: {
-      u32 value = reader->ReadAndSwap<u32>();
-      bin_select_ = (bin_select_ & 0xFFFFFFFF00000000ull) | value;
-      result = true;
-    } break;
-    case PM4_SET_BIN_SELECT_HI: {
-      u32 value = reader->ReadAndSwap<u32>();
-      bin_select_ = (bin_select_ & 0xFFFFFFFFull) | (static_cast<u64>(value) << 32);
-      result = true;
-    } break;
-    case PM4_SET_BIN_MASK: {
-      REX_ASSERT(count == 2);
-      u64 val_hi = reader->ReadAndSwap<u32>();
-      u64 val_lo = reader->ReadAndSwap<u32>();
-      bin_mask_ = (val_hi << 32) | val_lo;
-      result = true;
-    } break;
-    case PM4_SET_BIN_SELECT: {
-      REX_ASSERT(count == 2);
-      u64 val_hi = reader->ReadAndSwap<u32>();
-      u64 val_lo = reader->ReadAndSwap<u32>();
-      bin_select_ = (val_hi << 32) | val_lo;
-      result = true;
-    } break;
-    case PM4_CONTEXT_UPDATE: {
-      REX_ASSERT(count == 1);
-      u32 value = reader->ReadAndSwap<u32>();
-      REXGPU_TRACE("GPU context update = {:08X}", value);
-      REX_ASSERT(value == 0);
-      result = true;
-      break;
-    }
-    case PM4_WAIT_FOR_IDLE: {
-      REX_ASSERT(count == 1);
-      u32 value = reader->ReadAndSwap<u32>();
-      REXGPU_TRACE("GPU wait for idle = {:08X}", value);
-      result = true;
-      break;
-    }
-
-    default:
-      REXGPU_DEV("Unimplemented GPU opcode 0x{:02X} with count {}\n", opcode, count);
-      REX_ASSERT_ALWAYS();
-      reader->AdvanceRead(count * sizeof(u32));
-      break;
-  }
-
-  REX_ASSERT(reader->GetReadOffset() ==
-             (data_start_offset + (count * sizeof(u32))) % reader->GetCapacity());
-  return result;
-}
-
-bool CommandProcessor::ExecutePacketType3_ME_INIT(memory::RingBuffer* reader,
-                                                  [[maybe_unused]] u32 packet, u32 count) {
-  me_bin_.clear();
-  for (u32 i = 0; i < count; i++) {
-    me_bin_.push_back(reader->ReadAndSwap<u32>());
-  }
-
-  return true;
-}
-
-bool CommandProcessor::ExecutePacketType3_NOP(memory::RingBuffer* reader,
-                                              [[maybe_unused]] u32 packet, u32 count) {
-  reader->AdvanceRead(count * sizeof(u32));
-  return true;
-}
-
-bool CommandProcessor::ExecutePacketType3_INTERRUPT(memory::RingBuffer* reader,
-                                                    [[maybe_unused]] u32 packet,
-                                                    [[maybe_unused]] u32 count) {
-  REX_PROFILE_SCOPE("gpu");
-
-  u32 cpu_mask = reader->ReadAndSwap<u32>();
-  for (int n = 0; n < 6; n++) {
-    if (cpu_mask & (1 << n)) {
-      if (graphics_system_) {
-        graphics_system_->DispatchInterruptCallback(1, n);
-      }
-    }
-  }
-  return true;
-}
-
-bool CommandProcessor::ExecutePacketType3_XE_SWAP(memory::RingBuffer* reader,
-                                                  [[maybe_unused]] u32 packet, u32 count) {
-  REX_PROFILE_SCOPE("gpu");
-
-#ifdef REXGLUE_ENABLE_PERF_COUNTERS
-  {
-    static u64 last_frame_tick = 0;
-    u64 now = rex::Clock::GetHostTickCount();
-    if (last_frame_tick) {
-      u64 freq = rex::Clock::GetHostTickFrequency();
-      i64 dt_us = static_cast<i64>((now - last_frame_tick) * 1000000 / freq);
-      REX_PERF_SET("frame_time_us", dt_us);
-      REX_PERF_SET("fps", freq / (now - last_frame_tick));
-    }
-    last_frame_tick = now;
-  }
-#endif
-  rex::platform::Profiler::EndFrame();
-
-  u32 magic = reader->ReadAndSwap<memory::FourCCT>();
-  REX_ASSERT(magic == kSwapSignature);
-
-  u32 frontbuffer_ptr = reader->ReadAndSwap<u32>();
-  u32 frontbuffer_width = reader->ReadAndSwap<u32>();
-  u32 frontbuffer_height = reader->ReadAndSwap<u32>();
-  reader->AdvanceRead((count - 4) * sizeof(u32));
-
-  IssueSwap(frontbuffer_ptr, frontbuffer_width, frontbuffer_height);
-  if (graphics_system_) {
-    graphics_system_->NotifySwap();
-  }
-
-  ++counter_;
-  return true;
-}
-
-bool CommandProcessor::ExecutePacketType3_INDIRECT_BUFFER(memory::RingBuffer* reader,
-                                                          [[maybe_unused]] u32 packet,
-                                                          [[maybe_unused]] u32 count) {
-  u32 list_ptr = CPUToGPU(reader->ReadAndSwap<u32>());
-  u32 list_length = reader->ReadAndSwap<u32>();
-  REX_ASSERT((list_length & ~0xFFFFF) == 0);
-  list_length &= 0xFFFFF;
-  ExecuteIndirectBuffer(GPUToCPU(list_ptr), list_length);
-  return true;
-}
-
-bool CommandProcessor::ExecutePacketType3_WAIT_REG_MEM(memory::RingBuffer* reader,
-                                                       [[maybe_unused]] u32 packet,
-                                                       [[maybe_unused]] u32 count) {
-  REX_PROFILE_SCOPE("gpu");
-
-  u32 wait_info = reader->ReadAndSwap<u32>();
-  u32 poll_reg_addr = reader->ReadAndSwap<u32>();
-  u32 ref = reader->ReadAndSwap<u32>();
-  u32 mask = reader->ReadAndSwap<u32>();
-  u32 wait = reader->ReadAndSwap<u32>();
-
-  bool is_memory = (wait_info & 0x10) != 0;
-
-  bool matched = false;
-  u32 attempts = 0;
-  const auto back_off = [&attempts] {
-    constexpr u32 kYields = 16;
-    constexpr u32 kLongestSleepMicroseconds = 1000;
-    if (attempts < kYields) {
-      rex::platform::MaybeYield();
-    } else {
-      const u32 doublings = std::min<u32>(attempts - kYields, 5);
-      rex::platform::SleepFor(
-          std::chrono::microseconds(std::min<u32>(kLongestSleepMicroseconds, 50u << doublings)));
-    }
-    ++attempts;
-  };
-  do {
-    u32 value = 0;
-    if (is_memory) {
-      value = LoadAcquire(physical_memory_, poll_reg_addr & ~static_cast<u32>(0x3));
-      value = xenos::GPUSwap(value, static_cast<xenos::Endian>(poll_reg_addr & 0x3));
-    } else {
-      value = ReadRegisterValue(poll_reg_addr);
-      if (poll_reg_addr == std::to_underlying(xenos::Register::COHER_STATUS_HOST)) {
-        SyncCoherency();
-        value = ReadRegisterValue(poll_reg_addr);
-      }
-    }
-    const u32 wait_function = wait_info & 0x7;
-    switch (wait_function) {
-      case 0x0:
-        matched = false;
-        break;
-      case 0x1:
-        matched = (value & mask) < ref;
-        break;
-      case 0x2:
-        matched = (value & mask) <= ref;
-        break;
-      case 0x3:
-        matched = (value & mask) == ref;
-        break;
-      case 0x4:
-        matched = (value & mask) != ref;
-        break;
-      case 0x5:
-        matched = (value & mask) >= ref;
-        break;
-      case 0x6:
-        matched = (value & mask) > ref;
-        break;
-      case 0x7:
-        matched = true;
-        break;
-      default:
-        REX_UNHANDLED_CASE(wait_function);
-        break;
-    }
-    if (!matched) {
-      PrepareForWait(is_memory, poll_reg_addr, attempts);
-      back_off();
-      if (wait >= 0x100) {
-        rex::platform::SyncMemory();
-      }
-      ReturnFromWait(is_memory, poll_reg_addr, attempts);
-      if (!worker_running_) {
-        return false;
-      }
-    }
-  } while (!matched);
-
-  return true;
-}
-
-bool CommandProcessor::ExecutePacketType3_REG_RMW(memory::RingBuffer* reader,
-                                                  [[maybe_unused]] u32 packet,
-                                                  [[maybe_unused]] u32 count) {
-  u32 rmw_info = reader->ReadAndSwap<u32>();
-  u32 and_mask = reader->ReadAndSwap<u32>();
-  u32 or_mask = reader->ReadAndSwap<u32>();
-  u32 value = register_file_->values[rmw_info & 0x1FFF];
-  if ((rmw_info >> 31) & 0x1) {
-    value &= register_file_->values[and_mask & 0x1FFF];
-  } else {
-    value &= and_mask;
-  }
-  if ((rmw_info >> 30) & 0x1) {
-    value |= register_file_->values[or_mask & 0x1FFF];
-  } else {
-    value |= or_mask;
-  }
-  WriteRegister(rmw_info & 0x1FFF, value);
-  return true;
-}
-
-bool CommandProcessor::ExecutePacketType3_REG_TO_MEM(memory::RingBuffer* reader,
-                                                     [[maybe_unused]] u32 packet,
-                                                     [[maybe_unused]] u32 count) {
-  u32 reg_addr = reader->ReadAndSwap<u32>();
-  u32 mem_addr = reader->ReadAndSwap<u32>();
-
-  u32 reg_val = ReadRegisterValue(reg_addr);
-
-  auto endianness = static_cast<xenos::Endian>(mem_addr & 0x3);
-  mem_addr &= ~0x3;
-  reg_val = GPUSwap(reg_val, endianness);
-  StoreRelease(physical_memory_, mem_addr, reg_val);
-
-  return true;
-}
-
-bool CommandProcessor::ExecutePacketType3_MEM_WRITE(memory::RingBuffer* reader,
-                                                    [[maybe_unused]] u32 packet, u32 count) {
-  u32 write_addr = reader->ReadAndSwap<u32>();
-  for (u32 i = 0; i < count - 1; i++) {
-    u32 write_data = reader->ReadAndSwap<u32>();
-
-    auto endianness = static_cast<xenos::Endian>(write_addr & 0x3);
-    auto addr = write_addr & ~0x3;
-    write_data = GPUSwap(write_data, endianness);
-    StoreRelease(physical_memory_, addr, write_data);
-    write_addr += 4;
-  }
-
-  return true;
-}
-
-bool CommandProcessor::ExecutePacketType3_COND_WRITE(memory::RingBuffer* reader,
-                                                     [[maybe_unused]] u32 packet,
-                                                     [[maybe_unused]] u32 count) {
-  u32 wait_info = reader->ReadAndSwap<u32>();
-  u32 poll_reg_addr = reader->ReadAndSwap<u32>();
-  u32 ref = reader->ReadAndSwap<u32>();
-  u32 mask = reader->ReadAndSwap<u32>();
-  u32 write_reg_addr = reader->ReadAndSwap<u32>();
-  u32 write_data = reader->ReadAndSwap<u32>();
-  u32 value;
-  if (wait_info & 0x10) {
-    auto endianness = static_cast<xenos::Endian>(poll_reg_addr & 0x3);
-    poll_reg_addr &= ~0x3;
-    value = LoadAcquire(physical_memory_, poll_reg_addr);
-    value = GPUSwap(value, endianness);
-  } else {
-    value = ReadRegisterValue(poll_reg_addr);
-  }
-  bool matched = false;
-  const u32 wait_function = wait_info & 0x7;
-  switch (wait_function) {
-    case 0x0:
-      matched = false;
-      break;
-    case 0x1:
-      matched = (value & mask) < ref;
-      break;
-    case 0x2:
-      matched = (value & mask) <= ref;
-      break;
-    case 0x3:
-      matched = (value & mask) == ref;
-      break;
-    case 0x4:
-      matched = (value & mask) != ref;
-      break;
-    case 0x5:
-      matched = (value & mask) >= ref;
-      break;
-    case 0x6:
-      matched = (value & mask) > ref;
-      break;
-    case 0x7:
-      matched = true;
-      break;
-    default:
-      REX_UNHANDLED_CASE(wait_function);
-      break;
-  }
-  if (matched) {
-    if (wait_info & 0x100) {
-      auto endianness = static_cast<xenos::Endian>(write_reg_addr & 0x3);
-      write_reg_addr &= ~0x3;
-      write_data = GPUSwap(write_data, endianness);
-      StoreRelease(physical_memory_, write_reg_addr, write_data);
-    } else {
-      WriteRegister(write_reg_addr, write_data);
-    }
-  }
-  return true;
-}
-
-bool CommandProcessor::ExecutePacketType3_EVENT_WRITE(memory::RingBuffer* reader,
-                                                      [[maybe_unused]] u32 packet, u32 count) {
-  u32 initiator = reader->ReadAndSwap<u32>();
-  WriteRegister(std::to_underlying(xenos::Register::VGT_EVENT_INITIATOR), initiator & 0x3F);
-  if (count == 1) {
-  } else {
-    REX_ASSERT_ALWAYS();
-    reader->AdvanceRead((count - 1) * sizeof(u32));
-  }
-  return true;
-}
-
-bool CommandProcessor::ExecutePacketType3_EVENT_WRITE_SHD(memory::RingBuffer* reader,
-                                                          [[maybe_unused]] u32 packet,
-                                                          [[maybe_unused]] u32 count) {
-  u32 initiator = reader->ReadAndSwap<u32>();
-  u32 address = reader->ReadAndSwap<u32>();
-  u32 value = reader->ReadAndSwap<u32>();
-
-  WriteRegister(std::to_underlying(xenos::Register::VGT_EVENT_INITIATOR), initiator & 0x3F);
-  u32 data_value;
-  if ((initiator >> 31) & 0x1) {
-    data_value = counter_;
-  } else {
-    data_value = value;
-  }
-  auto endianness = static_cast<xenos::Endian>(address & 0x3);
-  address &= ~0x3;
-  data_value = GPUSwap(data_value, endianness);
-  StoreRelease(physical_memory_, address, data_value);
-  return true;
-}
-
-bool CommandProcessor::ExecutePacketType3_EVENT_WRITE_EXT(memory::RingBuffer* reader,
-                                                          [[maybe_unused]] u32 packet,
-                                                          [[maybe_unused]] u32 count) {
-  u32 initiator = reader->ReadAndSwap<u32>();
-  u32 address = reader->ReadAndSwap<u32>();
-  WriteRegister(std::to_underlying(xenos::Register::VGT_EVENT_INITIATOR), initiator & 0x3F);
-  auto endianness = static_cast<xenos::Endian>(address & 0x3);
-  address &= ~0x3;
-
-  u16 extents[] = {
-      0 >> 3,                                    // min x
-      xenos::kTexture2DCubeMaxWidthHeight >> 3,  // max x
-      0 >> 3,                                    // min y
-      xenos::kTexture2DCubeMaxWidthHeight >> 3,  // max y
-      0,                                         // min z
-      1,                                         // max z
-  };
-  REX_ASSERT(endianness == xenos::Endian::k8in16);
-  u8* extents_destination = GetPhysicalForWrite(physical_memory_, address, sizeof(extents));
-  if (!extents_destination) {
+  const bool draw =
+      viz_draw_predicate_.generation != kInvalidVIZGeneration || !query.resolved || query.visible;
+  if (draw && viz_draw_predicate_.generation == kInvalidVIZGeneration) {
     return true;
   }
-  memory::copy_and_swap_16_unaligned(extents_destination, extents, rex::CountOf(extents));
+
+  // Only culled or predicated draws pay for the memexport and copy checks.
+  // Any unanalyzed memexport shader might export.
+  const bool memexport_used_vertex =
+      active_vertex_shader_ &&
+      (!active_vertex_shader_->IsUcodeAnalyzed() || active_vertex_shader_->GetMemExportEMWritten());
+  const bool memexport_used_pixel =
+      active_pixel_shader_ &&
+      (!active_pixel_shader_->IsUcodeAnalyzed() || active_pixel_shader_->GetMemExportEMWritten());
+  if (!memexport_used_vertex && !memexport_used_pixel &&
+      register_file_->Get<xenos::reg::RB_MODECONTROL>().edram_mode != xenos::EDRAMMode::kCopy) {
+    return draw;
+  }
+
+  viz_draw_predicate_ = {};
   return true;
 }
 
-void CommandProcessor::WriteSampleCounts(xenos::DepthSampleCounts& counts, u32 samples) {
-  counts.Total_A = samples;
-  counts.Total_B = 0;
-  counts.StencilFail_A = 0;
-  counts.StencilFail_B = 0;
-  counts.ZFail_B.Store(0, std::memory_order_release);
-  counts.ZFail_A.Store(0, std::memory_order_release);
-  counts.ZPass_B.Store(0, std::memory_order_release);
-  counts.ZPass_A.Store(samples, std::memory_order_release);
-}
-
-bool CommandProcessor::ExecutePacketType3_EVENT_WRITE_ZPD(memory::RingBuffer* reader,
-                                                          [[maybe_unused]] u32 packet, u32 count) {
-  REX_ASSERT(count == 1);
-  u32 initiator = reader->ReadAndSwap<u32>();
-  WriteRegister(std::to_underlying(xenos::Register::VGT_EVENT_INITIATOR), initiator & 0x3F);
-
-  auto fake_sample_count = GetXenosSettings().query_occlusion_fake_sample_count.Get();
-  if (fake_sample_count >= 0) {
-    auto* sample_counts = GetPhysicalForWrite<DepthSampleCounts>(
-        physical_memory_,
-        register_file_->values[std::to_underlying(xenos::Register::RB_SAMPLE_COUNT_ADDR)],
-        sizeof(DepthSampleCounts));
-    if (!sample_counts) {
-      return true;
-    }
-    // D3D writes 0xFFFFFEED to these locations only on D3DISSUE_END to mark a finished query.
-    bool is_end_via_z_pass =
-        sample_counts->ZPass_A == kQueryFinished || sample_counts->ZPass_B == kQueryFinished;
-    // Older D3D versions check ZFail.
-    bool is_end_via_z_fail =
-        sample_counts->ZFail_A == kQueryFinished || sample_counts->ZFail_B == kQueryFinished;
-    WriteSampleCounts(*sample_counts, is_end_via_z_pass || is_end_via_z_fail
-                                          ? static_cast<u32>(fake_sample_count)
-                                          : 0);
+// Only called by EVENT_WRITE_ZPD. This closes the report's segment since the
+// last event and queues its counter snapshot.
+void CommandProcessor::QueueZPDReport(u32 report_address) {
+  if (active_segment_.report) {
+    CloseQuerySegment();
   }
 
-  return true;
-}
-
-bool CommandProcessor::ExecutePacketType3Draw(memory::RingBuffer* reader,
-                                              [[maybe_unused]] u32 packet, const char* opcode_name,
-                                              [[maybe_unused]] u32 viz_query_condition,
-                                              u32 count_remaining) {
-  REX_ASSERT(count_remaining != 0);
-  if (!count_remaining) {
-    REXGPU_FAIL(false, "{} packet is too small to read VGT_DRAW_INITIATOR", opcode_name);
-  }
-  xenos::reg::VGT_DRAW_INITIATOR vgt_draw_initiator;
-  vgt_draw_initiator.value = reader->ReadAndSwap<u32>();
-  --count_remaining;
-  WriteRegister(std::to_underlying(xenos::Register::VGT_DRAW_INITIATOR), vgt_draw_initiator.value);
-
-  bool draw_succeeded = true;
-  bool is_indexed = false;
-  IndexBuffer index_buffer_info;
-  switch (vgt_draw_initiator.source_select) {
-    case xenos::SourceSelect::kDMA: {
-      is_indexed = true;
-
-      // Check bounds separately so a single missing value skips 1 word, not 2.
-      REX_ASSERT(count_remaining != 0);
-      if (!count_remaining) {
-        REXGPU_FAIL(false, "{} packet is too small to read VGT_DMA_BASE", opcode_name);
-      }
-      u32 vgt_dma_base = reader->ReadAndSwap<u32>();
-      --count_remaining;
-      WriteRegister(std::to_underlying(xenos::Register::VGT_DMA_BASE), vgt_dma_base);
-      xenos::reg::VGT_DMA_SIZE vgt_dma_size;
-      REX_ASSERT(count_remaining != 0);
-      if (!count_remaining) {
-        REXGPU_FAIL(false, "{} packet is too small to read VGT_DMA_SIZE", opcode_name);
-      }
-      vgt_dma_size.value = reader->ReadAndSwap<u32>();
-      --count_remaining;
-      WriteRegister(std::to_underlying(xenos::Register::VGT_DMA_SIZE), vgt_dma_size.value);
-
-      u32 index_size_bytes =
-          vgt_draw_initiator.index_size == xenos::IndexFormat::kInt16 ? sizeof(u16) : sizeof(u32);
-      index_buffer_info.guest_base = vgt_dma_base & ~(index_size_bytes - 1);
-      index_buffer_info.endianness = vgt_dma_size.swap_mode;
-      index_buffer_info.format = vgt_draw_initiator.index_size;
-      index_buffer_info.length = static_cast<size_t>(vgt_dma_size.num_words) * index_size_bytes;
-      index_buffer_info.count = vgt_draw_initiator.num_indices;
-    } break;
-    case xenos::SourceSelect::kImmediate: {
-      REXGPU_ERROR(
-          "{}: Using immediate vertex indices, which are not supported yet. "
-          "Report the title to ReXGlue developers!",
-          opcode_name, static_cast<u32>(vgt_draw_initiator.source_select));
-      draw_succeeded = false;
-      REX_ASSERT_ALWAYS();
-    } break;
-    case xenos::SourceSelect::kAutoIndex: {
-      index_buffer_info.guest_base = 0;
-      index_buffer_info.length = 0;
-    } break;
-    default: {
-      draw_succeeded = false;
-      REX_UNHANDLED_CASE(vgt_draw_initiator.source_select);
-    } break;
-  }
-
-  reader->AdvanceRead(count_remaining * sizeof(u32));
-
-  if (draw_succeeded) {
-    auto viz_query = register_file_->Get<xenos::reg::PA_SC_VIZ_QUERY>();
-    if (!(viz_query.viz_query_ena && viz_query.kill_pix_post_hi_z)) {
-      bool major_mode_explicit =
-          xenos::IsMajorModeExplicit(vgt_draw_initiator.major_mode, vgt_draw_initiator.prim_type);
-      draw_succeeded = IssueDraw(vgt_draw_initiator.prim_type, vgt_draw_initiator.num_indices,
-                                 is_indexed ? &index_buffer_info : nullptr, major_mode_explicit);
-      if (!draw_succeeded) {
-        auto vgt_output_path_cntl = register_file_->Get<xenos::reg::VGT_OUTPUT_PATH_CNTL>();
-        auto vgt_hos_cntl = register_file_->Get<xenos::reg::VGT_HOS_CNTL>();
-        auto rb_modecontrol = register_file_->Get<xenos::reg::RB_MODECONTROL>();
-        REXGPU_ERROR(
-            "{}({}, {}, {}) failed in the driver "
-            "(major_mode={}, explicit_major={}, path_select={}, tess_mode={}, edram_mode={})",
-            opcode_name, static_cast<u32>(vgt_draw_initiator.num_indices),
-            static_cast<u32>(vgt_draw_initiator.prim_type),
-            static_cast<u32>(vgt_draw_initiator.source_select),
-            static_cast<u32>(vgt_draw_initiator.major_mode), static_cast<u32>(major_mode_explicit),
-            static_cast<u32>(vgt_output_path_cntl.path_select),
-            static_cast<u32>(vgt_hos_cntl.tess_mode), static_cast<u32>(rb_modecontrol.edram_mode));
-      }
-    }
-  }
-
-  // Keep processing after a skipped draw, as ending the buffer early breaks the title more often.
-  return true;
-}
-
-bool CommandProcessor::ExecutePacketType3_DRAW_INDX(memory::RingBuffer* reader, u32 packet,
-                                                    u32 count) {
-  u32 count_remaining = count;
-  REX_ASSERT(count_remaining != 0);
-  if (!count_remaining) {
-    REXGPU_FAIL(false, "PM4_DRAW_INDX packet is too small to read the viz query token");
-  }
-  u32 viz_query_condition = reader->ReadAndSwap<u32>();
-  --count_remaining;
-  return ExecutePacketType3Draw(reader, packet, "PM4_DRAW_INDX", viz_query_condition,
-                                count_remaining);
-}
-
-bool CommandProcessor::ExecutePacketType3_DRAW_INDX_2(memory::RingBuffer* reader, u32 packet,
-                                                      u32 count) {
-  return ExecutePacketType3Draw(reader, packet, "PM4_DRAW_INDX_2", 0, count);
-}
-
-bool CommandProcessor::ExecutePacketType3_SET_CONSTANT(memory::RingBuffer* reader,
-                                                       [[maybe_unused]] u32 packet, u32 count) {
-  u32 offset_type = reader->ReadAndSwap<u32>();
-  u32 index = offset_type & 0x7FF;
-  u32 type = (offset_type >> 16) & 0xFF;
-  u32 count_registers = count - 1;
-  switch (type) {
-    case 0:
-      WriteALURangeFromRing(reader, index, count_registers);
-      break;
-    case 1:
-      WriteFetchRangeFromRing(reader, index, count_registers);
-      break;
-    case 2:
-      WriteBoolRangeFromRing(reader, index, count_registers);
-      break;
-    case 3:
-      WriteLoopRangeFromRing(reader, index, count_registers);
-      break;
-    case 4:
-      WriteRegisterBlockRangeFromRing(reader, index, count_registers);
-      break;
-    default:
-      REX_ASSERT_ALWAYS();
-      reader->AdvanceRead((count - 1) * sizeof(u32));
-      return true;
-  }
-  return true;
-}
-
-bool CommandProcessor::ExecutePacketType3_SET_CONSTANT2(memory::RingBuffer* reader,
-                                                        [[maybe_unused]] u32 packet, u32 count) {
-  u32 offset_type = reader->ReadAndSwap<u32>();
-  u32 index = offset_type & 0xFFFF;
-  WriteRegisterRangeFromRing(reader, index, count - 1);
-  return true;
-}
-
-bool CommandProcessor::ExecutePacketType3_LOAD_ALU_CONSTANT(memory::RingBuffer* reader,
-                                                            [[maybe_unused]] u32 packet,
-                                                            [[maybe_unused]] u32 count) {
-  u32 address = reader->ReadAndSwap<u32>();
-  address &= 0x3FFFFFFF;
-  u32 offset_type = reader->ReadAndSwap<u32>();
-  u32 index = offset_type & 0x7FF;
-  u32 size_dwords = reader->ReadAndSwap<u32>();
-  size_dwords &= 0xFFF;
-  u32 type = (offset_type >> 16) & 0xFF;
-  u32* xlat_address =
-      GetPhysicalForWrite<u32>(physical_memory_, address, size_dwords * sizeof(u32));
-  if (!xlat_address) {
-    return true;
-  }
-  switch (type) {
-    case 0:
-      WriteALURangeFromMem(index, xlat_address, size_dwords);
-      break;
-    case 1:
-      WriteFetchRangeFromMem(index, xlat_address, size_dwords);
-      break;
-    case 2:
-      WriteBoolRangeFromMem(index, xlat_address, size_dwords);
-      break;
-    case 3:
-      WriteLoopRangeFromMem(index, xlat_address, size_dwords);
-      break;
-    case 4:
-      WriteRegisterBlockRangeFromMem(index, xlat_address, size_dwords);
-      break;
-    default:
-      REX_ASSERT_ALWAYS();
-      return true;
-  }
-  return true;
-}
-
-bool CommandProcessor::ExecutePacketType3_SET_SHADER_CONSTANTS(memory::RingBuffer* reader,
-                                                               [[maybe_unused]] u32 packet,
-                                                               u32 count) {
-  u32 offset_type = reader->ReadAndSwap<u32>();
-  u32 index = offset_type & 0xFFFF;
-  WriteRegisterRangeFromRing(reader, index, count - 1);
-  return true;
-}
-
-bool CommandProcessor::ExecutePacketType3_IM_LOAD(memory::RingBuffer* reader,
-                                                  [[maybe_unused]] u32 packet,
-                                                  [[maybe_unused]] u32 count) {
-  REX_PROFILE_SCOPE("gpu");
-
-  u32 addr_type = reader->ReadAndSwap<u32>();
-  auto shader_type = static_cast<xenos::ShaderType>(addr_type & 0x3);
-  u32 addr = addr_type & ~0x3;
-  u32 start_size = reader->ReadAndSwap<u32>();
-  u32 start = start_size >> 16;
-  u32 size_dwords = start_size & 0xFFFF;
-  REX_ASSERT(start == 0);
-
-  const u32* shader_ucode =
-      GetPhysicalForRead<u32>(physical_memory_, addr, size_dwords * sizeof(u32));
-  if (!shader_ucode) {
-    return true;
-  }
-  auto shader = LoadShader(shader_type, addr, shader_ucode, size_dwords);
-  switch (shader_type) {
-    case xenos::ShaderType::kVertex:
-      active_vertex_shader_ = shader;
-      break;
-    case xenos::ShaderType::kPixel:
-      active_pixel_shader_ = shader;
-      break;
-    default:
-      REX_UNHANDLED_CASE(shader_type);
-      return false;
-  }
-  return true;
-}
-
-bool CommandProcessor::ExecutePacketType3_IM_LOAD_IMMEDIATE(memory::RingBuffer* reader,
-                                                            [[maybe_unused]] u32 packet,
-                                                            u32 count) {
-  REX_PROFILE_SCOPE("gpu");
-
-  u32 dword0 = reader->ReadAndSwap<u32>();
-  u32 dword1 = reader->ReadAndSwap<u32>();
-  auto shader_type = static_cast<xenos::ShaderType>(dword0);
-  u32 start_size = dword1;
-  u32 start = start_size >> 16;
-  u32 size_dwords = start_size & 0xFFFF;
-  REX_ASSERT(start == 0);
-  REX_ASSERT(reader->GetReadCount() >= size_dwords * 4);
-  REX_ASSERT(count - 2 >= size_dwords);
-  auto shader = LoadShader(shader_type, static_cast<u32>(reader->GetReadPtr()),
-                           reinterpret_cast<u32*>(reader->GetBuffer() + reader->GetReadOffset()),
-                           size_dwords);
-  switch (shader_type) {
-    case xenos::ShaderType::kVertex:
-      active_vertex_shader_ = shader;
-      break;
-    case xenos::ShaderType::kPixel:
-      active_pixel_shader_ = shader;
-      break;
-    default:
-      REX_UNHANDLED_CASE(shader_type);
-      return false;
-  }
-  reader->AdvanceRead(size_dwords * sizeof(u32));
-  return true;
-}
-
-bool CommandProcessor::ExecutePacketType3_INVALIDATE_STATE(memory::RingBuffer* reader,
-                                                           [[maybe_unused]] u32 packet,
-                                                           [[maybe_unused]] u32 count) {
-  reader->ReadAndSwap<u32>();
-  return true;
-}
-
-bool CommandProcessor::ExecutePacketType3_VIZ_QUERY(memory::RingBuffer* reader,
-                                                    [[maybe_unused]] u32 packet, u32 count) {
-  REX_ASSERT(count == 1);
-
-  u32 dword0 = reader->ReadAndSwap<u32>();
-
-  u32 id = dword0 & 0x3F;
-  u32 end = dword0 & 0x100;
-  if (!end) {
-    WriteRegister(std::to_underlying(xenos::Register::VGT_EVENT_INITIATOR), VIZQUERY_START);
-    REXGPU_TRACE("Begin viz query ID {:02X}", id);
+  ZPDReport& report = zpd_current_report_;
+  report.address = report_address;
+  if (zpd_mode_ == ZPDMode::kStrict) {
+    // See EVENT_WRITE_ZPD for additional information on the pending sentinel.
+    const u32 kPendingSentinel = rex::byte_swap(0xFFFFFEEDu);
+    const auto* guest = GetPhysicalForWrite<xenos::DepthSampleCounts>(
+        *memory_, report_address, sizeof(xenos::DepthSampleCounts));
+    report.awaited = guest->ZPass_A == kPendingSentinel || guest->ZFail_A == kPendingSentinel;
   } else {
-    WriteRegister(std::to_underlying(xenos::Register::VGT_EVENT_INITIATOR), VIZQUERY_END);
-    REXGPU_TRACE("End viz query ID {:02X}", id);
-    if (id < 32) {
-      register_file_->values[std::to_underlying(xenos::Register::PA_SC_VIZ_QUERY_STATUS_0)] |=
-          static_cast<u32>(1) << id;
+    // Fast modes write a guess now and correct it when the real delta lands.
+    // Unknown still means visible. Replaying the last real delta for the same
+    // report is usually a better guess than one fake sample. fast-alt is the
+    // same as fast, but can replay zeroes, which often improves correctness
+    // (545107FC, 454108D4, 4D5307D2), but stale zeroes tend to break occlusion
+    // culling tests, resulting in popping primitives (4D5308AB, 4D530805).
+    auto cache_it = fast_zpd_report_cached_deltas_.find(report_address);
+    if (cache_it != fast_zpd_report_cached_deltas_.end() &&
+        (cache_it->second.z_pass || zpd_mode_ == ZPDMode::kFastAlt)) {
+      report.speculative_delta = cache_it->second;
     } else {
-      register_file_->values[std::to_underlying(xenos::Register::PA_SC_VIZ_QUERY_STATUS_1)] |=
-          static_cast<u32>(1) << (id - 32);
+      report.speculative_delta = XenosZPDReport::FromNativeQuery(1);
     }
+    zpd_speculative_sample_counter_ += report.speculative_delta;
+    report.speculative_value = zpd_speculative_sample_counter_;
+    report.speculative = true;
+    WriteZPDReport(report_address, report.speculative_value);
   }
+  zpd_awaited_report_count_ += report.awaited;
+  zpd_reports_.push_back(report);
+  zpd_stats_.reports_queued++;
 
-  return true;
+  // The next report's segment opens at its first draw.
+  // Report runs without draws between them never use any pool slots.
+  zpd_current_report_ = {};
+  zpd_current_report_.handle = zpd_next_report_handle_++;
+  active_segment_.segment_pending_begin = true;
 }
 
+void CommandProcessor::OpenQuerySegment(bool can_close_submission) {
+  ActiveQuerySegment& segment = active_segment_;
+  if (segment.segment_active || query_segment_opening_ || !CanOpenQuery()) {
+    return;
+  }
+  const bool report = zpd_current_report_.handle != kInvalidReportHandle &&
+                      segment.segment_pending_begin && !segment.survey;
+  const bool viz = segment.viz.generation != kInvalidVIZGeneration;
+  if (!report && !viz) {
+    return;
+  }
+
+  EnsureQueryResources();
+  if (!IsQueryPoolReady()) {
+    if (viz) {
+      viz_queries_[segment.viz.id].fallback = true;
+    }
+    if (report) {
+      // Fall back to fake results for the rest of the session.
+      zpd_stats_.failed++;
+      zpd_force_fake_fallback_ = true;
+      zpd_current_report_ = {};
+      segment = {};
+    } else {
+      segment.viz = {};
+    }
+    return;
+  }
+
+  // Frees any slots from completed submissions before asking for new ones.
+  PumpQueryResolves();
+
+  segment.report = report;
+  query_segment_opening_ = true;
+  QueryOpenResult result = OpenQuery(can_close_submission);
+  query_segment_opening_ = false;
+  if (result == QueryOpenResult::kPoolExhausted) {
+    zpd_stats_.pool_exhausted++;
+  }
+  if (result == QueryOpenResult::kPoolExhausted && zpd_mode_ != ZPDMode::kStrict) {
+    // Fast modes favor forward progress over accuracy. Report at least one
+    // passing sample instead of waiting for a slot to become available.
+    if (report) {
+      zpd_current_report_.delta.z_pass = std::max<u64>(zpd_current_report_.delta.z_pass, 1);
+      segment.segment_pending_begin = false;
+    }
+    if (viz) {
+      viz_queries_[segment.viz.id].fallback = true;
+    }
+    segment.report = false;
+    segment.viz = {};
+    return;
+  }
+  if (result != QueryOpenResult::kOpened) {
+    segment.report = false;
+    if (result != QueryOpenResult::kDeferred) {
+      zpd_stats_.failed++;
+      if (viz) {
+        viz_queries_[segment.viz.id].fallback = true;
+        segment.viz = {};
+      }
+    }
+    // A deferred segment opens at the next opportunity with these consumers.
+    return;
+  }
+  segment.segment_active = true;
+  if (report) {
+    segment.segment_pending_begin = false;
+  }
+  zpd_stats_.segments_begun++;
+}
+
+// Closes the active host segment without ending the report.
+// BeginQuery/EndQuery can't cross D3D12 command list or Vulkan render pass
+// boundaries. The result accumulates across all pieces.
+void CommandProcessor::CloseQuerySegment() {
+  ActiveQuerySegment& segment = active_segment_;
+  if (!segment.segment_active) {
+    return;
+  }
+  u64 submission = 0;
+  const bool closed = CloseQuery(segment.report ? zpd_current_report_.handle : kInvalidReportHandle,
+                                 segment.viz, submission);
+  if (closed) {
+    zpd_stats_.segments_ended++;
+  } else {
+    zpd_stats_.failed++;
+  }
+  if (segment.report && closed) {
+    zpd_current_report_.pending_segments++;
+    zpd_current_report_.last_segment_end_submission = submission;
+  }
+  if (segment.viz.generation != kInvalidVIZGeneration) {
+    VIZQuery& query = viz_queries_[segment.viz.id];
+    if (closed) {
+      ++query.pending_segments;
+      query.last_segment_end_submission = submission;
+      ++viz_pending_resolves_;
+    } else {
+      // The segment is lost but its draws ran, so the query stays visible.
+      query.fallback = true;
+    }
+  }
+  // The report resumes at the next opportunity if this segment counted for
+  // it, or if it was still waiting for one around a survey.
+  const bool pending_begin = segment.report || segment.segment_pending_begin;
+  segment = {};
+  segment.segment_pending_begin = pending_begin;
+}
+
+void CommandProcessor::UpdateQuerySegment(u32 scale_area, bool count_total, bool survey) {
+  ActiveQuerySegment& segment = active_segment_;
+  const xenos::reg::PA_SC_VIZ_QUERY viz_query = register_file_->Get<xenos::reg::PA_SC_VIZ_QUERY>();
+  const VIZQuery& viz_active = viz_queries_[viz_query.viz_query_id];
+  const bool viz =
+      GetXenosSettings().occlusion_query_viz.Get() && viz_query.viz_query_ena && viz_active.active;
+  // Surveys are killed after hi-Z on hardware, so no report counts them.
+  const bool report = !survey && segment.report_measuring();
+  if (!segment.report && !report && !viz) {
+    return;
+  }
+  count_total &= report;
+
+  // Close the segment and start a fresh one for this draw when the draw scale
+  // or hybrid Total counting changed in the middle of a report, when a report
+  // would share a segment with surveys, or when a new ID would inherit earlier
+  // draws. Later draws without the ID only err towards visible.
+  if (segment.segment_active &&
+      ((segment.report && ((segment.scale_area && segment.scale_area != scale_area) ||
+                           segment.count_total != count_total)) ||
+       segment.report != report ||
+       (viz && !(segment.viz.id == viz_query.viz_query_id &&
+                 segment.viz.generation == viz_active.generation)))) {
+    CloseQuerySegment();
+  }
+
+  segment.scale_area = scale_area;
+  segment.count_total = count_total;
+
+  if (segment.segment_active) {
+    return;
+  }
+  segment.survey = survey;
+  segment.viz = {};
+  if (viz) {
+    segment.viz.id = viz_query.viz_query_id;
+    segment.viz.generation = viz_active.generation;
+  }
+  OpenQuerySegment(false);
+}
+
+void CommandProcessor::OnZPDQueryResolved(ReportHandle report_handle,
+                                          const XenosZPDReport& raw_counts, u32 scale_area) {
+  ZPDReport* report = FindZPDReport(report_handle);
+  if (!report) {
+    return;
+  }
+  REX_ASSERT(report->pending_segments);
+  --report->pending_segments;
+  report->delta += raw_counts.Normalized(scale_area);
+}
+
+CommandProcessor::ZPDReport* CommandProcessor::FindZPDReport(ReportHandle report_handle) {
+  if (report_handle == kInvalidReportHandle) {
+    return nullptr;
+  }
+  if (zpd_current_report_.handle == report_handle) {
+    return &zpd_current_report_;
+  }
+  if (!zpd_reports_.empty() && report_handle >= zpd_reports_.front().handle) {
+    size_t index = size_t(report_handle - zpd_reports_.front().handle);
+    if (index < zpd_reports_.size()) {
+      REX_ASSERT(zpd_reports_[index].handle == report_handle);
+      return &zpd_reports_[index];
+    }
+  }
+  return nullptr;
+}
+
+void CommandProcessor::PrepareZPDForWait() {
+  ReportHandle awaited_handle = kInvalidReportHandle;
+  for (const ZPDReport& report : zpd_reports_) {
+    if (report.awaited) {
+      awaited_handle = report.handle;
+      break;
+    }
+  }
+  if (awaited_handle == kInvalidReportHandle) {
+    return;
+  }
+
+  PollCompletedSubmission();
+  PumpPendingRetire();
+
+  // Draw-less queries still can't be written until the reports ahead resolve.
+  ZPDReport* wait_report = FindZPDReport(awaited_handle);
+  if (wait_report && !wait_report->pending_segments && zpd_reports_.front().pending_segments) {
+    wait_report = &zpd_reports_.front();
+  }
+  if (!wait_report || !wait_report->pending_segments) {
+    return;
+  }
+  // Only a GPU wait on an empty ring can hold back commands the guest writes
+  // during it. Waits from WAIT_REG_MEM are mid-buffer and excluded.
+  const u32 write_ptr_index = write_ptr_index_.load();
+  const bool log_wait = GetXenosSettings().occlusion_query_log.Get() &&
+                        write_ptr_index == read_ptr_index_ &&
+                        wait_report->last_segment_end_submission > GetCompletedSubmission();
+  std::chrono::steady_clock::time_point wait_start;
+  if (log_wait) {
+    wait_start = std::chrono::steady_clock::now();
+  }
+  const bool resolved =
+      AwaitQueryResolve(wait_report->handle, wait_report->last_segment_end_submission);
+  if (log_wait && write_ptr_index_.load() != write_ptr_index) {
+    zpd_stats_.strict_waits_delaying++;
+    zpd_stats_.strict_waits_delaying_us += std::chrono::duration_cast<std::chrono::microseconds>(
+                                               std::chrono::steady_clock::now() - wait_start)
+                                               .count();
+  }
+  if (resolved) {
+    PumpPendingRetire();
+    return;
+  }
+
+  u64 now_ms = Clock::QueryHostUptimeMillis();
+  if (!zpd_pending_retire_start_ms_) {
+    zpd_pending_retire_start_ms_ = now_ms;
+    return;
+  }
+  if (now_ms - zpd_pending_retire_start_ms_ < kStrictZPDRetireDeadlineMs) {
+    return;
+  }
+
+  ZPDReport& front = zpd_reports_.front();
+  // Keep what resolved, with a floor of one so culling doesn't flash occluded.
+  front.delta.z_pass = std::max<u64>(front.delta.z_pass, 1);
+  front.pending_segments = 0;
+  zpd_stats_.retires_abandoned++;
+  PumpPendingRetire();
+}
+
+void CommandProcessor::PumpPendingRetire() {
+  bool rebase_needed = false;
+  while (!zpd_reports_.empty()) {
+    ZPDReport& front = zpd_reports_.front();
+    if (front.pending_segments) {
+      if (zpd_mode_ == ZPDMode::kStrict) {
+        break;
+      }
+      // A stuck front report would block everything behind it.
+      u64 now_ms = Clock::QueryHostUptimeMillis();
+      if (!zpd_pending_retire_start_ms_) {
+        zpd_pending_retire_start_ms_ = now_ms;
+        break;
+      }
+      if (now_ms - zpd_pending_retire_start_ms_ < kFastZPDRetireDeadlineMs) {
+        break;
+      }
+      front.delta.z_pass = std::max<u64>(front.delta.z_pass, 1);
+      front.pending_segments = 0;
+      zpd_stats_.retires_abandoned++;
+    }
+    zpd_pending_retire_start_ms_ = 0;
+
+    zpd_sample_counter_ += front.delta;
+    if (front.speculative) {
+      if (fast_zpd_report_cached_deltas_.size() >= kFastZPDCacheMaxEntries &&
+          !fast_zpd_report_cached_deltas_.count(front.address)) {
+        fast_zpd_report_cached_deltas_.clear();
+      }
+      fast_zpd_report_cached_deltas_[front.address] = front.delta;
+    }
+    if (!front.speculative) {
+      WriteZPDReport(front.address, zpd_sample_counter_);
+    } else if (front.speculative_value != zpd_sample_counter_) {
+      WriteZPDReport(front.address, zpd_sample_counter_);
+      zpd_stats_.speculative_corrections++;
+      rebase_needed = true;
+    }
+    if (front.awaited) {
+      REX_ASSERT(zpd_awaited_report_count_);
+      --zpd_awaited_report_count_;
+    }
+    zpd_reports_.pop_front();
+    zpd_stats_.reports_retired++;
+  }
+
+  if (rebase_needed) {
+    XenosZPDReport running = zpd_sample_counter_;
+    for (ZPDReport& report : zpd_reports_) {
+      REX_ASSERT(report.speculative);
+      running += report.speculative_delta;
+      if (report.speculative_value != running) {
+        WriteZPDReport(report.address, running);
+        report.speculative_value = running;
+      }
+    }
+    zpd_speculative_sample_counter_ = running;
+  } else if (zpd_reports_.empty()) {
+    zpd_speculative_sample_counter_ = zpd_sample_counter_;
+  }
+}
+
+#define COMMAND_PROCESSOR CommandProcessor
+#include "pm4_command_processor_implement.h"
 }  // namespace rex::gpu

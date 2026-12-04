@@ -241,7 +241,7 @@ void SharedMemory::FireWatchesLocked(u32 page_first, u32 page_last, bool invalid
   }
 }
 
-void SharedMemory::RangeWrittenByGPU(u32 start, u32 length) {
+void SharedMemory::RangeWrittenByGPU(u32 start, u32 length, bool written_to_buffer) {
   if (length == 0 || start >= kBufferSize) {
     return;
   }
@@ -250,9 +250,15 @@ void SharedMemory::RangeWrittenByGPU(u32 start, u32 length) {
   u32 page_first = start >> page_size_log2_;
   u32 page_last = end >> page_size_log2_;
 
+  if (!submission_used_pages_.empty()) {
+    MarkSubmissionPagesUsed(page_first, page_last);
+  }
+
   FireWatches(page_first, page_last, true);
 
-  MarkRangeValid(start, length, true);
+  // A write that went to guest RAM instead of the buffer must not mark the range as GPU written,
+  // or the stale copy in the buffer would survive cache clears.
+  MarkRangeValid(start, length, written_to_buffer);
 }
 
 bool SharedMemory::IsRangeValid(const ScopeGuard&, u32 start, u32 length) const {
@@ -461,6 +467,21 @@ bool SharedMemory::UploadMergedRanges(const std::pair<u32, u32>* merged, size_t 
     }
   }
 
+  if (!submission_used_pages_.empty()) {
+    upload_pages_used_in_submission_ = false;
+    for (const std::pair<u32, u32>& upload_range : upload_ranges_) {
+      if (AnySubmissionPageUsed(upload_range.first, upload_range.first + upload_range.second - 1)) {
+        upload_pages_used_in_submission_ = true;
+        break;
+      }
+    }
+    for (size_t merged_index = 0; merged_index < merged_count; ++merged_index) {
+      const std::pair<u32, u32>& range = merged[merged_index];
+      MarkSubmissionPagesUsed(range.first >> page_size_log2_,
+                              (range.first + range.second - 1) >> page_size_log2_);
+    }
+  }
+
   REX_PROFILE_PLOT("gpu/shared_memory/request_ranges_count", static_cast<u32>(request_count));
   REX_PROFILE_PLOT("gpu/shared_memory/request_ranges_merged_count", static_cast<u32>(merged_count));
   REX_PROFILE_PLOT("gpu/shared_memory/request_ranges_upload_count",
@@ -471,6 +492,47 @@ bool SharedMemory::UploadMergedRanges(const std::pair<u32, u32>* merged, size_t 
   }
 
   return UploadRanges(upload_ranges_);
+}
+
+void SharedMemory::TrackSubmissionUsedPages() {
+  submission_used_pages_.assign(((kBufferSize >> page_size_log2_) + 63) / 64, 0);
+}
+
+void SharedMemory::ClearSubmissionUsedPages() {
+  std::fill(submission_used_pages_.begin(), submission_used_pages_.end(), u64(0));
+}
+
+bool SharedMemory::AnySubmissionPageUsed(u32 page_first, u32 page_last) const {
+  u32 block_first = page_first >> 6;
+  u32 block_last = page_last >> 6;
+  for (u32 i = block_first; i <= block_last; ++i) {
+    u64 mask = UINT64_MAX;
+    if (i == block_first) {
+      mask &= ~((u64(1) << (page_first & 63)) - 1);
+    }
+    if (i == block_last && (page_last & 63) != 63) {
+      mask &= (u64(1) << ((page_last & 63) + 1)) - 1;
+    }
+    if (submission_used_pages_[i] & mask) {
+      return true;
+    }
+  }
+  return false;
+}
+
+void SharedMemory::MarkSubmissionPagesUsed(u32 page_first, u32 page_last) {
+  u32 block_first = page_first >> 6;
+  u32 block_last = page_last >> 6;
+  for (u32 i = block_first; i <= block_last; ++i) {
+    u64 mask = UINT64_MAX;
+    if (i == block_first) {
+      mask &= ~((u64(1) << (page_first & 63)) - 1);
+    }
+    if (i == block_last && (page_last & 63) != 63) {
+      mask &= (u64(1) << ((page_last & 63) + 1)) - 1;
+    }
+    submission_used_pages_[i] |= mask;
+  }
 }
 
 bool SharedMemory::RequestRange(u32 start, u32 length) {

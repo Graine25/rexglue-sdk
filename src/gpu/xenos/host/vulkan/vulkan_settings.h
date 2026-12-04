@@ -94,6 +94,14 @@ class VulkanSettings : public SettingOwner {
   REX_SETTING(bool, prefer_fill_mode_non_solid, true,
               "Prefer physical devices supporting fillModeNonSolid when selecting automatically",
               kInitOnly);
+  REX_SETTING(bool, tiled_shared_memory, true,
+              "Back the resolution scaled resolve buffers with sparse binding, so their large "
+              "address space takes memory only where used; turn off for graphics debuggers that "
+              "lack sparse binding",
+              kRequiresRestart);
+  REX_SETTING(bool, depth_bias_force_unorm, true,
+              "Apply depth bias in constant units on float depth buffers where "
+              "VK_EXT_depth_bias_control supports it, so the bias keeps its size at every depth");
 };
 
 }  // namespace rex::gpu::vulkan

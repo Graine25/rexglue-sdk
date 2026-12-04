@@ -28,14 +28,16 @@ class VulkanCommandProcessor;
 class DeferredCommandBuffer {
  public:
   DeferredCommandBuffer(const VulkanCommandProcessor& command_processor,
-                        size_t initial_size_bytes = size_t{1024} * 1024);
+                        size_t initial_size_bytes = 1024 * 1024);
 
   void Reset();
   void Execute(VkCommandBuffer command_buffer);
 
   // render_pass_begin->pNext must be null.
   void CmdVkBeginRenderPass(const VkRenderPassBeginInfo* render_pass_begin,
-                            VkSubpassContents contents) {
+                            VkSubpassContents contents,
+                            const VkSampleLocationsInfoEXT* sample_locations = nullptr,
+                            bool has_depth_attachment = false) {
     REX_ASSERT(render_pass_begin->pNext == nullptr);
     size_t arguments_size = sizeof(ArgsVkBeginRenderPass);
     u32 clear_value_count = render_pass_begin->clearValueCount;
@@ -45,6 +47,12 @@ class DeferredCommandBuffer {
       clear_values_offset = arguments_size;
       arguments_size += sizeof(VkClearValue) * clear_value_count;
     }
+    size_t sample_locations_offset = 0;
+    if (sample_locations) {
+      arguments_size = rex::RoundUpPow2(arguments_size, alignof(VkSampleLocationEXT));
+      sample_locations_offset = arguments_size;
+      arguments_size += sizeof(VkSampleLocationEXT) * sample_locations->sampleLocationsCount;
+    }
     u8* args_ptr = reinterpret_cast<u8*>(WriteCommand(Command::kVkBeginRenderPass, arguments_size));
     auto& args = *reinterpret_cast<ArgsVkBeginRenderPass*>(args_ptr);
     args.render_pass = render_pass_begin->renderPass;
@@ -52,6 +60,14 @@ class DeferredCommandBuffer {
     args.render_area = render_pass_begin->renderArea;
     args.clear_value_count = clear_value_count;
     args.contents = contents;
+    args.sample_locations_count = sample_locations ? sample_locations->sampleLocationsCount : 0;
+    args.has_depth_attachment = has_depth_attachment;
+    if (sample_locations) {
+      args.sample_locations_per_pixel = sample_locations->sampleLocationsPerPixel;
+      args.sample_location_grid_size = sample_locations->sampleLocationGridSize;
+      std::memcpy(args_ptr + sample_locations_offset, sample_locations->pSampleLocations,
+                  sizeof(VkSampleLocationEXT) * args.sample_locations_count);
+    }
     if (clear_value_count) {
       std::memcpy(args_ptr + clear_values_offset, render_pass_begin->pClearValues,
                   sizeof(VkClearValue) * clear_value_count);
@@ -80,7 +96,7 @@ class DeferredCommandBuffer {
     args.first_set = first_set;
     args.descriptor_set_count = descriptor_set_count;
     args.dynamic_offset_count = dynamic_offset_count;
-    std::memcpy(args_ptr + descriptor_sets_offset, static_cast<const void*>(descriptor_sets),
+    std::memcpy(args_ptr + descriptor_sets_offset, descriptor_sets,
                 sizeof(VkDescriptorSet) * descriptor_set_count);
     if (dynamic_offset_count) {
       std::memcpy(args_ptr + dynamic_offsets_offset, dynamic_offsets,
@@ -116,13 +132,62 @@ class DeferredCommandBuffer {
     auto& args = *reinterpret_cast<ArgsVkBindVertexBuffers*>(args_ptr);
     args.first_binding = first_binding;
     args.binding_count = binding_count;
-    std::memcpy(args_ptr + buffers_offset, static_cast<const void*>(buffers),
-                sizeof(VkBuffer) * binding_count);
+    std::memcpy(args_ptr + buffers_offset, buffers, sizeof(VkBuffer) * binding_count);
     std::memcpy(args_ptr + offsets_offset, offsets, sizeof(VkDeviceSize) * binding_count);
   }
 
-  void CmdVkClearAttachmentsEmplace(u32 attachment_count, VkClearAttachment*& attachments_out,
-                                    u32 rect_count, VkClearRect*& rects_out) {
+  void CmdVkBeginQuery(VkQueryPool query_pool, u32 query, VkQueryControlFlags flags) {
+    auto& args = *reinterpret_cast<ArgsVkBeginQuery*>(
+        WriteCommand(Command::kVkBeginQuery, sizeof(ArgsVkBeginQuery)));
+    args.query_pool = query_pool;
+    args.query = query;
+    args.flags = flags;
+  }
+
+  void CmdVkEndQuery(VkQueryPool query_pool, u32 query) {
+    auto& args = *reinterpret_cast<ArgsVkEndQuery*>(
+        WriteCommand(Command::kVkEndQuery, sizeof(ArgsVkEndQuery)));
+    args.query_pool = query_pool;
+    args.query = query;
+  }
+
+  void CmdVkCopyQueryPoolResults(VkQueryPool query_pool, u32 first_query, u32 query_count,
+                                 VkBuffer dst_buffer, VkDeviceSize dst_offset, VkDeviceSize stride,
+                                 VkQueryResultFlags flags) {
+    auto& args = *reinterpret_cast<ArgsVkCopyQueryPoolResults*>(
+        WriteCommand(Command::kVkCopyQueryPoolResults, sizeof(ArgsVkCopyQueryPoolResults)));
+    args.query_pool = query_pool;
+    args.first_query = first_query;
+    args.query_count = query_count;
+    args.dst_buffer = dst_buffer;
+    args.dst_offset = dst_offset;
+    args.stride = stride;
+    args.flags = flags;
+  }
+
+  void CmdVkBeginConditionalRenderingEXT(VkBuffer buffer, VkDeviceSize offset,
+                                         VkConditionalRenderingFlagsEXT flags) {
+    auto& args = *reinterpret_cast<ArgsVkBeginConditionalRenderingEXT*>(WriteCommand(
+        Command::kVkBeginConditionalRenderingEXT, sizeof(ArgsVkBeginConditionalRenderingEXT)));
+    args.buffer = buffer;
+    args.offset = offset;
+    args.flags = flags;
+  }
+
+  void CmdVkEndConditionalRenderingEXT() {
+    WriteCommand(Command::kVkEndConditionalRenderingEXT, 0);
+  }
+
+  void CmdVkResetQueryPool(VkQueryPool query_pool, u32 first_query, u32 query_count) {
+    auto& args = *reinterpret_cast<ArgsVkResetQueryPool*>(
+        WriteCommand(Command::kVkResetQueryPool, sizeof(ArgsVkResetQueryPool)));
+    args.query_pool = query_pool;
+    args.first_query = first_query;
+    args.query_count = query_count;
+  }
+
+  void CmdClearAttachmentsEmplace(u32 attachment_count, VkClearAttachment*& attachments_out,
+                                  u32 rect_count, VkClearRect*& rects_out) {
     size_t arguments_size =
         rex::RoundUpPow2(sizeof(ArgsVkClearAttachments), alignof(VkClearAttachment));
     size_t attachments_offset = arguments_size;
@@ -142,14 +207,14 @@ class DeferredCommandBuffer {
                              u32 rect_count, const VkClearRect* rects) {
     VkClearAttachment* attachments_arg;
     VkClearRect* rects_arg;
-    CmdVkClearAttachmentsEmplace(attachment_count, attachments_arg, rect_count, rects_arg);
+    CmdClearAttachmentsEmplace(attachment_count, attachments_arg, rect_count, rects_arg);
     std::memcpy(attachments_arg, attachments, sizeof(VkClearAttachment) * attachment_count);
     std::memcpy(rects_arg, rects, sizeof(VkClearRect) * rect_count);
   }
 
-  VkImageSubresourceRange* CmdVkClearColorImageEmplace(VkImage image, VkImageLayout image_layout,
-                                                       const VkClearColorValue* color,
-                                                       u32 range_count) {
+  VkImageSubresourceRange* CmdClearColorImageEmplace(VkImage image, VkImageLayout image_layout,
+                                                     const VkClearColorValue* color,
+                                                     u32 range_count) {
     const size_t header_size =
         rex::RoundUpPow2(sizeof(ArgsVkClearColorImage), alignof(VkImageSubresourceRange));
     u8* args_ptr = reinterpret_cast<u8*>(WriteCommand(
@@ -164,11 +229,11 @@ class DeferredCommandBuffer {
   void CmdVkClearColorImage(VkImage image, VkImageLayout image_layout,
                             const VkClearColorValue* color, u32 range_count,
                             const VkImageSubresourceRange* ranges) {
-    std::memcpy(CmdVkClearColorImageEmplace(image, image_layout, color, range_count), ranges,
+    std::memcpy(CmdClearColorImageEmplace(image, image_layout, color, range_count), ranges,
                 sizeof(VkImageSubresourceRange) * range_count);
   }
 
-  VkBufferCopy* CmdVkCopyBufferEmplace(VkBuffer src_buffer, VkBuffer dst_buffer, u32 region_count) {
+  VkBufferCopy* CmdCopyBufferEmplace(VkBuffer src_buffer, VkBuffer dst_buffer, u32 region_count) {
     const size_t header_size = rex::RoundUpPow2(sizeof(ArgsVkCopyBuffer), alignof(VkBufferCopy));
     u8* args_ptr = reinterpret_cast<u8*>(
         WriteCommand(Command::kVkCopyBuffer, header_size + sizeof(VkBufferCopy) * region_count));
@@ -180,21 +245,12 @@ class DeferredCommandBuffer {
   }
   void CmdVkCopyBuffer(VkBuffer src_buffer, VkBuffer dst_buffer, u32 region_count,
                        const VkBufferCopy* regions) {
-    std::memcpy(CmdVkCopyBufferEmplace(src_buffer, dst_buffer, region_count), regions,
+    std::memcpy(CmdCopyBufferEmplace(src_buffer, dst_buffer, region_count), regions,
                 sizeof(VkBufferCopy) * region_count);
   }
 
-  void CmdVkBeginQuery(VkQueryPool query_pool, u32 query, VkQueryControlFlags flags) {
-    auto& args = *reinterpret_cast<ArgsVkBeginQuery*>(
-        WriteCommand(Command::kVkBeginQuery, sizeof(ArgsVkBeginQuery)));
-    args.query_pool = query_pool;
-    args.query = query;
-    args.flags = flags;
-  }
-
-  VkBufferImageCopy* CmdVkCopyBufferToImageEmplace(VkBuffer src_buffer, VkImage dst_image,
-                                                   VkImageLayout dst_image_layout,
-                                                   u32 region_count) {
+  VkBufferImageCopy* CmdCopyBufferToImageEmplace(VkBuffer src_buffer, VkImage dst_image,
+                                                 VkImageLayout dst_image_layout, u32 region_count) {
     const size_t header_size =
         rex::RoundUpPow2(sizeof(ArgsVkCopyBufferToImage), alignof(VkBufferImageCopy));
     u8* args_ptr = reinterpret_cast<u8*>(WriteCommand(
@@ -209,23 +265,62 @@ class DeferredCommandBuffer {
   void CmdVkCopyBufferToImage(VkBuffer src_buffer, VkImage dst_image,
                               VkImageLayout dst_image_layout, u32 region_count,
                               const VkBufferImageCopy* regions) {
-    std::memcpy(
-        CmdVkCopyBufferToImageEmplace(src_buffer, dst_image, dst_image_layout, region_count),
-        regions, sizeof(VkBufferImageCopy) * region_count);
+    std::memcpy(CmdCopyBufferToImageEmplace(src_buffer, dst_image, dst_image_layout, region_count),
+                regions, sizeof(VkBufferImageCopy) * region_count);
   }
 
-  void CmdVkCopyQueryPoolResults(VkQueryPool query_pool, u32 first_query, u32 query_count,
-                                 VkBuffer dst_buffer, VkDeviceSize dst_offset, VkDeviceSize stride,
-                                 VkQueryResultFlags flags) {
-    auto& args = *reinterpret_cast<ArgsVkCopyQueryPoolResults*>(
-        WriteCommand(Command::kVkCopyQueryPoolResults, sizeof(ArgsVkCopyQueryPoolResults)));
-    args.query_pool = query_pool;
-    args.first_query = first_query;
-    args.query_count = query_count;
+  void CmdVkFillBuffer(VkBuffer dst_buffer, VkDeviceSize dst_offset, VkDeviceSize size, u32 data) {
+    auto& args = *reinterpret_cast<ArgsVkFillBuffer*>(
+        WriteCommand(Command::kVkFillBuffer, sizeof(ArgsVkFillBuffer)));
     args.dst_buffer = dst_buffer;
     args.dst_offset = dst_offset;
-    args.stride = stride;
-    args.flags = flags;
+    args.size = size;
+    args.data = data;
+  }
+
+  VkImageBlit* CmdBlitImageEmplace(VkImage src_image, VkImageLayout src_image_layout,
+                                   VkImage dst_image, VkImageLayout dst_image_layout,
+                                   u32 region_count, VkFilter filter) {
+    const size_t header_size = rex::RoundUpPow2(sizeof(ArgsVkBlitImage), alignof(VkImageBlit));
+    u8* args_ptr = reinterpret_cast<u8*>(
+        WriteCommand(Command::kVkBlitImage, header_size + sizeof(VkImageBlit) * region_count));
+    auto& args = *reinterpret_cast<ArgsVkBlitImage*>(args_ptr);
+    args.src_image = src_image;
+    args.src_image_layout = src_image_layout;
+    args.dst_image = dst_image;
+    args.dst_image_layout = dst_image_layout;
+    args.region_count = region_count;
+    args.filter = filter;
+    return reinterpret_cast<VkImageBlit*>(args_ptr + header_size);
+  }
+  VkImageCopy* CmdCopyImageEmplace(VkImage src_image, VkImageLayout src_image_layout,
+                                   VkImage dst_image, VkImageLayout dst_image_layout,
+                                   u32 region_count) {
+    const size_t header_size = rex::RoundUpPow2(sizeof(ArgsVkCopyImage), alignof(VkImageCopy));
+    u8* args_ptr = reinterpret_cast<u8*>(
+        WriteCommand(Command::kVkCopyImage, header_size + sizeof(VkImageCopy) * region_count));
+    auto& args = *reinterpret_cast<ArgsVkCopyImage*>(args_ptr);
+    args.src_image = src_image;
+    args.src_image_layout = src_image_layout;
+    args.dst_image = dst_image;
+    args.dst_image_layout = dst_image_layout;
+    args.region_count = region_count;
+    return reinterpret_cast<VkImageCopy*>(args_ptr + header_size);
+  }
+  void CmdVkCopyImage(VkImage src_image, VkImageLayout src_image_layout, VkImage dst_image,
+                      VkImageLayout dst_image_layout, u32 region_count,
+                      const VkImageCopy* regions) {
+    std::memcpy(
+        CmdCopyImageEmplace(src_image, src_image_layout, dst_image, dst_image_layout, region_count),
+        regions, sizeof(VkImageCopy) * region_count);
+  }
+
+  void CmdVkBlitImage(VkImage src_image, VkImageLayout src_image_layout, VkImage dst_image,
+                      VkImageLayout dst_image_layout, u32 region_count, const VkImageBlit* regions,
+                      VkFilter filter) {
+    std::memcpy(CmdBlitImageEmplace(src_image, src_image_layout, dst_image, dst_image_layout,
+                                    region_count, filter),
+                regions, sizeof(VkImageBlit) * region_count);
   }
 
   void CmdVkDispatch(u32 group_count_x, u32 group_count_y, u32 group_count_z) {
@@ -255,28 +350,15 @@ class DeferredCommandBuffer {
     args.first_instance = first_instance;
   }
 
-  void CmdVkEndQuery(VkQueryPool query_pool, u32 query) {
-    auto& args = *reinterpret_cast<ArgsVkEndQuery*>(
-        WriteCommand(Command::kVkEndQuery, sizeof(ArgsVkEndQuery)));
-    args.query_pool = query_pool;
-    args.query = query;
-  }
-
   void CmdVkEndRenderPass() { WriteCommand(Command::kVkEndRenderPass, 0); }
 
-  // Requires VK_KHR_dynamic_rendering or Vulkan 1.3.
+  // Dynamic rendering (VK_KHR_dynamic_rendering / Vulkan 1.3)
+  // Simpler than CmdVkBeginRenderPass - doesn't need
+  // VkRenderPass/VkFramebuffer.
   void CmdVkBeginRendering(const VkRenderingInfo* rendering_info);
   void CmdVkEndRendering() { WriteCommand(Command::kVkEndRendering, 0); }
 
-  void CmdVkResetQueryPool(VkQueryPool query_pool, u32 first_query, u32 query_count) {
-    auto& args = *reinterpret_cast<ArgsVkResetQueryPool*>(
-        WriteCommand(Command::kVkResetQueryPool, sizeof(ArgsVkResetQueryPool)));
-    args.query_pool = query_pool;
-    args.first_query = first_query;
-    args.query_count = query_count;
-  }
-
-  // pNext of all barriers must be null.
+  // pNext of all barriers must be null, except for VkSampleLocationsInfoEXT.
   void CmdVkPipelineBarrier(VkPipelineStageFlags src_stage_mask,
                             VkPipelineStageFlags dst_stage_mask, VkDependencyFlags dependency_flags,
                             u32 memory_barrier_count, const VkMemoryBarrier* memory_barriers,
@@ -297,14 +379,14 @@ class DeferredCommandBuffer {
     std::memcpy(args_ptr + sizeof(ArgsVkPushConstants), values, size);
   }
 
-  void CmdVkSetBlendConstants(const f32* blend_constants) {
+  void CmdVkSetBlendConstants(const float* blend_constants) {
     auto& args = *reinterpret_cast<ArgsVkSetBlendConstants*>(
         WriteCommand(Command::kVkSetBlendConstants, sizeof(ArgsVkSetBlendConstants)));
-    std::memcpy(args.blend_constants, blend_constants, sizeof(f32) * 4);
+    std::memcpy(args.blend_constants, blend_constants, sizeof(float) * 4);
   }
 
-  void CmdVkSetDepthBias(f32 depth_bias_constant_factor, f32 depth_bias_clamp,
-                         f32 depth_bias_slope_factor) {
+  void CmdVkSetDepthBias(float depth_bias_constant_factor, float depth_bias_clamp,
+                         float depth_bias_slope_factor) {
     auto& args = *reinterpret_cast<ArgsVkSetDepthBias*>(
         WriteCommand(Command::kVkSetDepthBias, sizeof(ArgsVkSetDepthBias)));
     args.depth_bias_constant_factor = depth_bias_constant_factor;
@@ -312,8 +394,22 @@ class DeferredCommandBuffer {
     args.depth_bias_slope_factor = depth_bias_slope_factor;
   }
 
+  // VK_EXT_depth_bias_control.
+  void CmdVkSetDepthBias2EXT(float depth_bias_constant_factor, float depth_bias_clamp,
+                             float depth_bias_slope_factor,
+                             VkDepthBiasRepresentationEXT depth_bias_representation,
+                             bool depth_bias_exact) {
+    auto& args = *reinterpret_cast<ArgsVkSetDepthBias2EXT*>(
+        WriteCommand(Command::kVkSetDepthBias2EXT, sizeof(ArgsVkSetDepthBias2EXT)));
+    args.depth_bias_constant_factor = depth_bias_constant_factor;
+    args.depth_bias_clamp = depth_bias_clamp;
+    args.depth_bias_slope_factor = depth_bias_slope_factor;
+    args.depth_bias_representation = depth_bias_representation;
+    args.depth_bias_exact = depth_bias_exact ? VK_TRUE : VK_FALSE;
+  }
+
   void CmdVkSetScissor(u32 first_scissor, u32 scissor_count, const VkRect2D* scissors) {
-    const size_t header_size = rex::RoundUpPow2(sizeof(ArgsVkSetScissor), alignof(VkRect2D));
+    constexpr size_t header_size = rex::RoundUpPow2(sizeof(ArgsVkSetScissor), alignof(VkRect2D));
     u8* args_ptr = reinterpret_cast<u8*>(
         WriteCommand(Command::kVkSetScissor, header_size + sizeof(VkRect2D) * scissor_count));
     auto& args = *reinterpret_cast<ArgsVkSetScissor*>(args_ptr);
@@ -323,28 +419,28 @@ class DeferredCommandBuffer {
   }
 
   void CmdVkSetStencilCompareMask(VkStencilFaceFlags face_mask, u32 compare_mask) {
-    auto& args = *reinterpret_cast<ArgsVkSetStencilMaskReference*>(
-        WriteCommand(Command::kVkSetStencilCompareMask, sizeof(ArgsVkSetStencilMaskReference)));
+    auto& args = *reinterpret_cast<ArgsSetStencilMaskReference*>(
+        WriteCommand(Command::kVkSetStencilCompareMask, sizeof(ArgsSetStencilMaskReference)));
     args.face_mask = face_mask;
     args.mask_reference = compare_mask;
   }
 
   void CmdVkSetStencilReference(VkStencilFaceFlags face_mask, u32 reference) {
-    auto& args = *reinterpret_cast<ArgsVkSetStencilMaskReference*>(
-        WriteCommand(Command::kVkSetStencilReference, sizeof(ArgsVkSetStencilMaskReference)));
+    auto& args = *reinterpret_cast<ArgsSetStencilMaskReference*>(
+        WriteCommand(Command::kVkSetStencilReference, sizeof(ArgsSetStencilMaskReference)));
     args.face_mask = face_mask;
     args.mask_reference = reference;
   }
 
   void CmdVkSetStencilWriteMask(VkStencilFaceFlags face_mask, u32 write_mask) {
-    auto& args = *reinterpret_cast<ArgsVkSetStencilMaskReference*>(
-        WriteCommand(Command::kVkSetStencilWriteMask, sizeof(ArgsVkSetStencilMaskReference)));
+    auto& args = *reinterpret_cast<ArgsSetStencilMaskReference*>(
+        WriteCommand(Command::kVkSetStencilWriteMask, sizeof(ArgsSetStencilMaskReference)));
     args.face_mask = face_mask;
     args.mask_reference = write_mask;
   }
 
   void CmdVkSetViewport(u32 first_viewport, u32 viewport_count, const VkViewport* viewports) {
-    const size_t header_size = rex::RoundUpPow2(sizeof(ArgsVkSetViewport), alignof(VkViewport));
+    constexpr size_t header_size = rex::RoundUpPow2(sizeof(ArgsVkSetViewport), alignof(VkViewport));
     u8* args_ptr = reinterpret_cast<u8*>(
         WriteCommand(Command::kVkSetViewport, header_size + sizeof(VkViewport) * viewport_count));
     auto& args = *reinterpret_cast<ArgsVkSetViewport*>(args_ptr);
@@ -353,41 +449,74 @@ class DeferredCommandBuffer {
     std::memcpy(args_ptr + header_size, viewports, sizeof(VkViewport) * viewport_count);
   }
 
+  // Debug marker support for RenderDoc/debug tools annotation.
+  void CmdVkBeginDebugUtilsLabelEXT(const char* label_name) {
+    size_t label_len = std::strlen(label_name);
+    u8* args_ptr = reinterpret_cast<u8*>(WriteCommand(
+        Command::kVkBeginDebugUtilsLabelEXT, sizeof(ArgsVkDebugUtilsLabel) + label_len + 1));
+    auto& args = *reinterpret_cast<ArgsVkDebugUtilsLabel*>(args_ptr);
+    args.label_length = static_cast<u32>(label_len);
+    std::memcpy(args_ptr + sizeof(ArgsVkDebugUtilsLabel), label_name, label_len + 1);
+  }
+
+  void CmdVkEndDebugUtilsLabelEXT() { WriteCommand(Command::kVkEndDebugUtilsLabelEXT, 0); }
+
+  void CmdVkInsertDebugUtilsLabelEXT(const char* label_name) {
+    size_t label_len = std::strlen(label_name);
+    u8* args_ptr = reinterpret_cast<u8*>(WriteCommand(
+        Command::kVkInsertDebugUtilsLabelEXT, sizeof(ArgsVkDebugUtilsLabel) + label_len + 1));
+    auto& args = *reinterpret_cast<ArgsVkDebugUtilsLabel*>(args_ptr);
+    args.label_length = static_cast<u32>(label_len);
+    std::memcpy(args_ptr + sizeof(ArgsVkDebugUtilsLabel), label_name, label_len + 1);
+  }
+
  private:
-  enum class Command : u8 {
+  enum class Command {
     kVkBeginRenderPass,
-    kVkBeginQuery,
     kVkBindDescriptorSets,
     kVkBindIndexBuffer,
     kVkBindPipeline,
     kVkBindVertexBuffers,
+    kVkBeginQuery,
+    kVkEndQuery,
+    kVkCopyQueryPoolResults,
+    kVkResetQueryPool,
+    kVkBeginConditionalRenderingEXT,
+    kVkEndConditionalRenderingEXT,
     kVkClearAttachments,
     kVkClearColorImage,
     kVkCopyBuffer,
     kVkCopyBufferToImage,
-    kVkCopyQueryPoolResults,
+    kVkFillBuffer,
+    kVkBlitImage,
+    kVkCopyImage,
     kVkDispatch,
     kVkDraw,
     kVkDrawIndexed,
-    kVkEndQuery,
     kVkEndRenderPass,
     kVkBeginRendering,
     kVkEndRendering,
     kVkPipelineBarrier,
     kVkPushConstants,
-    kVkResetQueryPool,
     kVkSetBlendConstants,
     kVkSetDepthBias,
+    kVkSetDepthBias2EXT,
     kVkSetScissor,
     kVkSetStencilCompareMask,
     kVkSetStencilReference,
     kVkSetStencilWriteMask,
     kVkSetViewport,
+    kVkBeginDebugUtilsLabelEXT,
+    kVkEndDebugUtilsLabelEXT,
+    kVkInsertDebugUtilsLabelEXT,
   };
 
-  using Stream = gpu::DeferredStream<Command>;
-  using CommandHeader = Stream::Header;
-  static constexpr size_t kCommandHeaderSizeElements = Stream::kHeaderSizeElements;
+  struct CommandHeader {
+    Command command;
+    u32 arguments_size_elements;
+  };
+  static constexpr size_t kCommandHeaderSizeElements =
+      (sizeof(CommandHeader) + sizeof(uintmax_t) - 1) / sizeof(uintmax_t);
 
   struct ArgsVkBeginRenderPass {
     VkRenderPass render_pass;
@@ -395,10 +524,16 @@ class DeferredCommandBuffer {
     VkRect2D render_area;
     u32 clear_value_count;
     VkSubpassContents contents;
-    // Followed by aligned optional VkClearValue[].
+    VkSampleCountFlagBits sample_locations_per_pixel;
+    VkExtent2D sample_location_grid_size;
+    u32 sample_locations_count;
+    bool has_depth_attachment;
+    // Followed by aligned optional VkClearValue[], VkSampleLocationEXT[].
     static_assert(alignof(VkClearValue) <= alignof(uintmax_t));
+    static_assert(alignof(VkSampleLocationEXT) <= alignof(uintmax_t));
   };
 
+  // For VK_KHR_dynamic_rendering / Vulkan 1.3.
   struct ArgsVkBeginRendering {
     VkRenderingFlags flags;
     VkRect2D render_area;
@@ -407,14 +542,11 @@ class DeferredCommandBuffer {
     u32 color_attachment_count;
     bool has_depth_attachment;
     bool has_stencil_attachment;
-    // Followed by a VkRenderingAttachmentInfo per color, then depth and stencil if present.
+    // Followed by:
+    // - VkRenderingAttachmentInfo[color_attachment_count] for color attachments
+    // - VkRenderingAttachmentInfo for depth (if has_depth_attachment)
+    // - VkRenderingAttachmentInfo for stencil (if has_stencil_attachment)
     static_assert(alignof(VkRenderingAttachmentInfo) <= alignof(uintmax_t));
-  };
-
-  struct ArgsVkBeginQuery {
-    VkQueryPool query_pool;
-    u32 query;
-    VkQueryControlFlags flags;
   };
 
   struct ArgsVkBindDescriptorSets {
@@ -444,6 +576,39 @@ class DeferredCommandBuffer {
     // Followed by aligned VkBuffer[], VkDeviceSize[].
     static_assert(alignof(VkBuffer) <= alignof(uintmax_t));
     static_assert(alignof(VkDeviceSize) <= alignof(uintmax_t));
+  };
+
+  struct ArgsVkBeginQuery {
+    VkQueryPool query_pool;
+    u32 query;
+    VkQueryControlFlags flags;
+  };
+
+  struct ArgsVkEndQuery {
+    VkQueryPool query_pool;
+    u32 query;
+  };
+
+  struct ArgsVkCopyQueryPoolResults {
+    VkQueryPool query_pool;
+    u32 first_query;
+    u32 query_count;
+    VkBuffer dst_buffer;
+    VkDeviceSize dst_offset;
+    VkDeviceSize stride;
+    VkQueryResultFlags flags;
+  };
+
+  struct ArgsVkBeginConditionalRenderingEXT {
+    VkBuffer buffer;
+    VkDeviceSize offset;
+    VkConditionalRenderingFlagsEXT flags;
+  };
+
+  struct ArgsVkResetQueryPool {
+    VkQueryPool query_pool;
+    u32 first_query;
+    u32 query_count;
   };
 
   struct ArgsVkClearAttachments {
@@ -480,14 +645,32 @@ class DeferredCommandBuffer {
     static_assert(alignof(VkBufferImageCopy) <= alignof(uintmax_t));
   };
 
-  struct ArgsVkCopyQueryPoolResults {
-    VkQueryPool query_pool;
-    u32 first_query;
-    u32 query_count;
+  struct ArgsVkFillBuffer {
     VkBuffer dst_buffer;
     VkDeviceSize dst_offset;
-    VkDeviceSize stride;
-    VkQueryResultFlags flags;
+    VkDeviceSize size;
+    u32 data;
+  };
+
+  struct ArgsVkBlitImage {
+    VkImage src_image;
+    VkImageLayout src_image_layout;
+    VkImage dst_image;
+    VkImageLayout dst_image_layout;
+    u32 region_count;
+    VkFilter filter;
+    // Followed by aligned VkImageBlit[].
+    static_assert(alignof(VkImageBlit) <= alignof(uintmax_t));
+  };
+
+  struct ArgsVkCopyImage {
+    VkImage src_image;
+    VkImageLayout src_image_layout;
+    VkImage dst_image;
+    VkImageLayout dst_image_layout;
+    u32 region_count;
+    // Followed by aligned VkImageCopy[].
+    static_assert(alignof(VkImageCopy) <= alignof(uintmax_t));
   };
 
   struct ArgsVkDispatch {
@@ -511,17 +694,6 @@ class DeferredCommandBuffer {
     u32 first_instance;
   };
 
-  struct ArgsVkEndQuery {
-    VkQueryPool query_pool;
-    u32 query;
-  };
-
-  struct ArgsVkResetQueryPool {
-    VkQueryPool query_pool;
-    u32 first_query;
-    u32 query_count;
-  };
-
   struct ArgsVkPipelineBarrier {
     VkPipelineStageFlags src_stage_mask;
     VkPipelineStageFlags dst_stage_mask;
@@ -529,10 +701,21 @@ class DeferredCommandBuffer {
     u32 memory_barrier_count;
     u32 buffer_memory_barrier_count;
     u32 image_memory_barrier_count;
-    // Followed by aligned optional memory, buffer memory and image memory barrier arrays.
+    u32 sample_locations_info_count;
+    // Followed by aligned optional VkMemoryBarrier[],
+    // optional VkBufferMemoryBarrier[], optional VkImageMemoryBarrier[], then
+    // sample_locations_info_count aligned ArgsSampleLocationsInfo records,
+    // each followed by its VkSampleLocationEXT[].
     static_assert(alignof(VkMemoryBarrier) <= alignof(uintmax_t));
     static_assert(alignof(VkBufferMemoryBarrier) <= alignof(uintmax_t));
     static_assert(alignof(VkImageMemoryBarrier) <= alignof(uintmax_t));
+  };
+
+  struct ArgsSampleLocationsInfo {
+    u32 image_memory_barrier_index;
+    VkSampleCountFlagBits samples_per_pixel;
+    VkExtent2D grid_size;
+    u32 count;
   };
 
   struct ArgsVkPushConstants {
@@ -544,13 +727,21 @@ class DeferredCommandBuffer {
   };
 
   struct ArgsVkSetBlendConstants {
-    f32 blend_constants[4];
+    float blend_constants[4];
   };
 
   struct ArgsVkSetDepthBias {
-    f32 depth_bias_constant_factor;
-    f32 depth_bias_clamp;
-    f32 depth_bias_slope_factor;
+    float depth_bias_constant_factor;
+    float depth_bias_clamp;
+    float depth_bias_slope_factor;
+  };
+
+  struct ArgsVkSetDepthBias2EXT {
+    float depth_bias_constant_factor;
+    float depth_bias_clamp;
+    float depth_bias_slope_factor;
+    VkDepthBiasRepresentationEXT depth_bias_representation;
+    VkBool32 depth_bias_exact;
   };
 
   struct ArgsVkSetScissor {
@@ -560,7 +751,7 @@ class DeferredCommandBuffer {
     static_assert(alignof(VkRect2D) <= alignof(uintmax_t));
   };
 
-  struct ArgsVkSetStencilMaskReference {
+  struct ArgsSetStencilMaskReference {
     VkStencilFaceFlags face_mask;
     u32 mask_reference;
   };
@@ -572,12 +763,20 @@ class DeferredCommandBuffer {
     static_assert(alignof(VkViewport) <= alignof(uintmax_t));
   };
 
+  struct ArgsVkDebugUtilsLabel {
+    u32 label_length;
+    // Followed by null-terminated label string.
+  };
+
   void* WriteCommand(Command command, size_t arguments_size_bytes);
 
   const VulkanCommandProcessor& command_processor_;
 
-  /** uintmax_t elements give uint64_t and pointer alignment to all structures. */
-  Stream command_stream_;
+  // uintmax_t to ensure uint64_t and pointer alignment of all structures.
+  std::vector<uintmax_t> command_stream_;
+  // For rebuilding pNext chains of barriers with sample locations.
+  std::vector<VkImageMemoryBarrier> image_barriers_with_sample_locations_;
+  std::vector<VkSampleLocationsInfoEXT> barrier_sample_locations_;
 };
 
 }  // namespace rex::gpu::vulkan

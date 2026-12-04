@@ -9,9 +9,9 @@
  * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
  */
 
-#include <cstring>
-
 #include "gpu/xenos/pipeline/shader/spirv.h"
+
+#include <cstring>
 
 namespace rex::gpu {
 
@@ -20,8 +20,8 @@ SPIRVShader::SPIRVShader(xenos::ShaderType shader_type, u64 ucode_data_hash,
                          std::endian ucode_source_endian)
     : Shader(shader_type, ucode_data_hash, ucode_dwords, ucode_dword_count, ucode_source_endian) {}
 
-std::unique_ptr<Shader::Translation> SPIRVShader::CreateTranslationInstance(u64 modification) {
-  return std::make_unique<SPIRVTranslation>(*this, modification);
+Shader::Translation* SPIRVShader::CreateTranslationInstance(u64 modification) {
+  return new SPIRVTranslation(*this, modification);
 }
 
 }  // namespace rex::gpu

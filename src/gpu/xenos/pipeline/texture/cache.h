@@ -15,58 +15,90 @@
 #include <atomic>
 #include <cstdint>
 #include <cstring>
+#include <map>
 #include <memory>
 #include <type_traits>
 #include <unordered_map>
-#include <vector>
 
 #include <rex/assert.h>
-#include <rex/utility.h>
-#include <rex/xenos/texture.h>
+#include <rex/hash.h>
+#include <rex/math.h>
+#include <rex/platform/sync.h>
 #include <rex/xenos/register.h>
 #include "gpu/xenos/shared_memory.h"
+#include <rex/xenos/texture.h>
+
+#include <rex/xenos/state.h>
+#include <vector>
+#include <rex/utility.h>
 #include "gpu/xenos/xenos_settings.h"
 #include <rex/xenos/fetch.h>
 #include <rex/xenos/format.h>
-#include <rex/hash.h>
 #include <rex/platform/lock_order.h>
 #include <rex/types.h>
 #include "gpu/xenos/xenos_export.h"
 
 namespace rex::gpu {
 
-/**
- * Manages host copies of guest textures, untiling and converting format and endianness from the
- * shared memory, and handling invalidation.
- *
- * A texture with a base address and no mip address has only the largest level. With different
- * nonzero base and mip addresses the host texture has mip_max_level+1 levels and mip_min_level is
- * sampler state only. With a mip address and a base address of 0 or equal to the mip address it is
- * mipmapped with min/max LOD clamped to at least 1.
- */
-class REX_GPU_XENOS_API TextureCache : public rex::NonCopyable {
+// Manages host copies of guest textures, performing untiling, format and endian
+// conversion of textures stored in the shared memory, and also handling
+// invalidation.
+//
+// Mipmaps are treated the following way, according to the GPU hang message
+// found in game executables explaining the valid usage of BaseAddress when
+// streaming the largest LOD (it says games should not use 0 as the base address
+// when the largest LOD isn't loaded, but rather, either allocate a valid
+// address for it or make it the same as mip_address):
+// - If the texture has a base address, but no mip address, it's not mipmapped -
+//   the host texture has only the largest level too.
+// - If the texture has different non-zero base address and mip address, a host
+//   texture with mip_max_level+1 mipmaps is created - mip_min_level is ignored
+//   and treated purely as sampler state because there are tfetch instructions
+//   working directly with LOD values - including fetching with an explicit LOD.
+//   However, the max level is not ignored because any mip count can be
+//   specified when creating a texture, and another texture may be placed after
+//   the last one.
+// - If the texture has a mip address, but the base address is 0, a mipmapped
+//   texture is created with the minimum LOD clamped to 1.
+// - If the base and mip addresses are the same with a nonzero minimum mip
+//   level, level 0 is already excluded, so the base upload is skipped.
+// TODO(Triang3l): Attach the largest LOD to existing textures with a valid
+// mip_address but no base ever used yet (no base_address) to save memory
+// because textures are streamed this way anyway.
+class TextureCache {
  public:
-  /**
-   * The half pixel offset fill in the resolve shaders covers up to three pixels. The bit counts
-   * for passing the scale to shaders limit it. The 490 MB EDRAM buffer must fit the Direct3D 12
-   * minimum of 128 * 2^20 texels per buffer binding.
-   */
+  // Hard limit, originating from the half-pixel offset filling hack in the
+  // resolve shaders only filling up to 3 pixels, due to the bit counts used for
+  // passing the scale to shaders, and because the full 490 MB EDRAM buffer is
+  // within the minimum Direct3D 12 requirement of 128 * 2^20 texels in a single
+  // buffer binding (counted as R32 for a byte address buffer).
   static constexpr u32 kMaxDrawResolutionScaleAlongAxis = 7;
 
+  TextureCache(const TextureCache& texture_cache) = delete;
+  TextureCache& operator=(const TextureCache& texture_cache) = delete;
   virtual ~TextureCache();
 
-  /**
-   * Clamps the requested draw resolution scale to the supported range.
-   *
-   * @param x_out Receives the horizontal scale.
-   * @param y_out Receives the vertical scale.
-   * @return True when neither axis was clamped.
-   */
+  // Returns whether the actual scale is not smaller than the requested one.
   static bool GetConfigDrawResolutionScale(u32 requested_x, u32 requested_y, u32& x_out,
                                            u32& y_out);
-  const XenosSettings& GetXenosSettings() const { return settings_; }
+
+  // Clamps the resolution scale based on device capabilities.
+  // sparse_bind_supported: whether the device supports sparse/tiled resources
+  // virtual_address_bits: max bits for virtual address per resource (0 = no
+  // limit) Returns true if scale was not clamped.
+  static bool ClampDrawResolutionScaleToMaxSupported(u32& scale_x, u32& scale_y,
+                                                     bool sparse_bind_supported,
+                                                     u32 virtual_address_bits_per_resource = 0);
   u32 GetDrawResolutionScaleX() const { return draw_resolution_scale_x_; }
   u32 GetDrawResolutionScaleY() const { return draw_resolution_scale_y_; }
+
+  divisors::MagicDiv draw_resolution_scale_x_divisor() const {
+    return draw_resolution_scale_x_divisor_;
+  }
+  divisors::MagicDiv draw_resolution_scale_y_divisor() const {
+    return draw_resolution_scale_y_divisor_;
+  }
+
   bool IsDrawResolutionScaled() const {
     return draw_resolution_scale_x_ > 1 || draw_resolution_scale_y_ > 1;
   }
@@ -77,98 +109,176 @@ class REX_GPU_XENOS_API TextureCache : public rex::NonCopyable {
   virtual void BeginSubmission(u64 new_submission_index);
   virtual void BeginFrame();
 
-  void MarkRangeAsResolved(u32 start_unscaled, u32 length_unscaled);
-  /** Allocates the memory backing the range in the scaled resolve address space. */
-  virtual bool CommitScaledResolveMemory(u32 /*start_unscaled*/, u32 /*length_unscaled*/,
-                                         u32 /*length_scaled_alignment_log2*/ = 0) {
+  // Marks the range as containing resolved data and invalidates textures
+  // overlapping it. resolution_scaled is whether the data went to the scaled
+  // resolve address space, or to shared memory, such as resolves done at
+  // native resolution when a scale threshold is set. The latter clears the
+  // scaled state of the range.
+  void MarkRangeAsResolved(u32 start_unscaled, u32 length_unscaled, bool resolution_scaled);
+  // Records that the shared memory buffer also holds the downscaled output of a
+  // scaled resolve, so a CPU write into it can unmark all of it: textures over
+  // the rest of it load from the shared memory buffer correctly then.
+  void MarkScaledResolveMirrored(u32 start_unscaled, u32 length_unscaled);
+  // Ensures the memory backing the range in the scaled resolve address space is
+  // allocated and returns whether it is.
+  virtual bool EnsureScaledResolveMemoryCommitted(
+      [[maybe_unused]] u32 start_unscaled, [[maybe_unused]] u32 length_unscaled,
+      [[maybe_unused]] u32 length_scaled_alignment_log2 = 0) {
     return false;
   }
 
   static u32 GuestToHostSwizzle(u32 guest_swizzle, u32 host_format_swizzle);
 
-  /**
-   * Packs the scale that turns a normalized host sample of a fixed point texture fetched with an
-   * integer num_format back into guest integer values, such as 0 to 255 rather than 0 to 1.
-   *
-   * @param guest_format Format of the fetch constant.
-   * @param num_format The num_format of the fetch constant, 0 for fraction and 1 for integer.
-   * @param guest_swizzle The swizzle of the fetch constant.
-   * @param swizzled_signs Packed TextureSign values after the fetch swizzle.
-   * @return 5 bits per result component, bits 0:3 the component width minus 1 and bit 4 set for
-   *         a signed component, or 0 when no component is scaled.
-   */
-  static u32 GetIntegerScaleBits(xenos::TextureFormat guest_format, u32 num_format,
-                                 u32 guest_swizzle, u8 swizzled_signs);
-
-  void TextureFetchConstantWritten(u32 index) { TextureFetchConstantsWritten(index, index); }
+  void TextureFetchConstantWritten(u32 index) {
+    texture_bindings_in_sync_ &= ~(UINT32_C(1) << index);
+  }
   void TextureFetchConstantsWritten(u32 first_index, u32 last_index) {
-    if (first_index > last_index) {
-      u32 swap_index = first_index;
-      first_index = last_index;
-      last_index = swap_index;
-    }
-    if (first_index > 31) {
-      return;
-    }
-    if (last_index > 31) {
-      last_index = 31;
-    }
-    u32 bit_count = last_index - first_index + 1;
-    u32 mask = bit_count == 32 ? UINT32_MAX : ((UINT32_C(1) << bit_count) - 1) << first_index;
-    texture_bindings_in_sync_ &= ~mask;
+    // generate a mask of all bits from before the first index, and xor it with
+    // all bits before the last index this produces a mask covering only the
+    // bits between first and last
+    u32 res = ((1U << first_index) - 1) ^ static_cast<u32>((1ULL << (last_index + 1)) - 1ULL);
+    // todo: check that this is right
+
+    texture_bindings_in_sync_ &= ~res;
   }
 
   virtual void RequestTextures(u32 used_texture_mask);
+  // Returns whether RequestTextures(used_texture_mask) may need to process
+  // bindings or reload texture data from guest memory. Used as a cheap
+  // pre-check to skip the full RequestTextures call when nothing changed.
+  bool AnyUsedTextureRequestWorkPending(u32 used_texture_mask) const;
 
-  // Active textures are those of the latest RequestTextures call.
+  // "ActiveTexture" means as of the latest RequestTextures call.
 
   u32 GetActiveTextureHostSwizzle(u32 fetch_constant_index) const {
-    const TextureBinding* binding = GetValidTextureBinding(fetch_constant_index);
+    const TranslatedTextureBinding* binding = GetValidTextureBinding(fetch_constant_index);
     return binding ? binding->host_swizzle : xenos::REXGPU_SWIZZLE_0000;
   }
   u8 GetActiveTextureSwizzledSigns(u32 fetch_constant_index) const {
-    const TextureBinding* binding = GetValidTextureBinding(fetch_constant_index);
+    const TranslatedTextureBinding* binding = GetValidTextureBinding(fetch_constant_index);
     return binding ? binding->swizzled_signs : kSwizzledSignsUnsigned;
   }
   u32 GetActiveIntegerScaleBits(u32 fetch_constant_index) const {
-    const TextureBinding* binding = GetValidTextureBinding(fetch_constant_index);
+    const TranslatedTextureBinding* binding = GetValidTextureBinding(fetch_constant_index);
     return binding ? binding->integer_scale_bits : 0;
   }
   bool IsActiveTextureResolutionScaled(u32 fetch_constant_index) const {
-    const TextureBinding* binding = GetValidTextureBinding(fetch_constant_index);
+    const TranslatedTextureBinding* binding = GetValidTextureBinding(fetch_constant_index);
     if (!binding) {
       return false;
     }
+    // Check if the texture is a resolution-scaled resolve target, not just
+    // any resolved texture. Only scaled textures need coordinate adjustment.
+    // Must check the texture's key, not binding->key, because scaled_resolve
+    // is set in FindOrCreateTexture which takes the key by value.
     return (binding->texture && binding->texture->GetKey().scaled_resolve) ||
            (binding->texture_signed && binding->texture_signed->GetKey().scaled_resolve);
   }
+  template <swcache::PrefetchTag tag>
+  void PrefetchTextureBinding(u32 fetch_constant_index) const {
+    swcache::Prefetch<tag>(&translated_texture_bindings_[fetch_constant_index]);
+    swcache::Prefetch<tag>(&translated_texture_bindings_[fetch_constant_index +
+                                                         1]);  // we may cross a cache line boundary
+                                                               // :( size of the structure is 0x28
+  }
+
+  // Returns the packed scale the translators use to convert normalized host
+  // samples of fixed formats to guest values. It's applied after signs/gamma,
+  // before exp_adjust. Bits 0:23 hold four 6 bit fields: 0:3 contain the
+  // component bit count minus 1 when needed, and bits 4:5 contain TextureSign.
+  // Constant 0/1 components and non-fixed formats have no scale. Gamma
+  // components only store TextureSign for normalized num_format.
+  //
+  // Bit count w comes from FormatInfo for the source selected by the guest
+  // swizzle, clamped to the last stored component, as with the host swizzle.
+  // k_16 uses 16 bits in all four components, k_5_6_5 uses blue's 5 bits for w.
+  //
+  // Integer num_format
+  // To restore the guest integer range, unsigned components are scaled by
+  // 2^w - 1, and signed or unsigned-biased components by 2^(w - 1) - 1.
+  // Signedness conversion already decodes unsigned-biased components as
+  // signed offset binary, giving (n - 2^(w - 1)) / (2^(w - 1) - 1) for a
+  // stored value n (no clamp). The signed scale needs no additional offset,
+  // so a stored 0 returns -2^(w - 1). For 1 bit unsigned-biased, 2 * u - 1 is
+  // kept to avoid dividing by zero where u is the normalized host sample.
+  // Integer num_format scales by 0.5 and subtracts 0.5 to return -1 and 0.
+  //
+  // Host conversion of narrow fixed formats doesn't always give an integer
+  // after scaling, so point sampled results are rounded.
+  //
+  // Normalized num_format (bit 24)
+  // Unsigned components are rounded to 16 fractional bits. 4D5309C9 & 4D530AA4
+  // expect that precision when comparing filtered samples, and their SSAO masks
+  // break without it. Signed components aren't rounded since no title depending
+  // on that has been identified.
+  //
+  // 425307EC's point sampled k_5_6_5 page table stores physical page x/y and
+  // log2 of the mip width in pages. The shader multiplies by 1024/33 and
+  // 4096/65 (65536/257 for the 8 bit variant), then floors the coordinates
+  // and applies exp2 to the mip field. Those constants support repeating the
+  // 5 and 6 bit components twice, giving n * (2^w + 1) / 2^(2w), and the 4 bit
+  // case is extrapolated from this. The same page table calculation can be
+  // seen in appendix A.6 of id Software's Software Virtual Textures (2012),
+  // with these 5 and 6 bit factors for RADEON_X1900 and a separate conversion
+  // for GEFORCE_7800.
+  //
+  // AMD Polaris tests match n / (2^w - 1), giving 1025 instead of 1024
+  // after exp2 and floor for a 6 bit mip field of 10. NVIDIA Ada Lovelace
+  // expands to 8 bits by repeating the high bits, so 3/31 becomes 24/255
+  // and 12 of the 32 page coordinates floor to n - 1.
+  //
+  // Point sampling coordinates (bit 26)
+  // Eligible 2D point fetches with normalized coordinates use texel centers
+  // instead of the translator's 1.5 / 1024 texel epsilon, which compensates
+  // for host rounding where the guest truncates, but often selects the next
+  // texel while frac(coord * size) still refers to the previous page. This
+  // results in texture seams in 425307EC, more noticeably on AMD.
+  //
+  // TODO(boma): 1 and 2 bit unsigned components still need testing on real
+  // hardware. The 4 bit conversion is merely extrapolated from 5 and 6 bit
+  // cases right now. Repeating the bits twice never gets to 1.0, so 4 to 6 bit
+  // maximum values need checking too. Q16 rounding also needs testing,
+  // including whether it should apply to signed components. We also need to
+  // compare coordinate rounding for unnormalized, 3D, and cube point fetches
+  // between real hardware and different GPUs.
+  static u32 GetIntegerScaleBits(const xenos::TextureFetch& fetch, u8 swizzled_signs);
 
  protected:
   struct TextureKey {
-    /** Physical 4 KB page of the base mip, without the A/C/E address range prefix. */
-    u32 base_page : 17;
-    xenos::DataDimension dimension : 2;
-    u32 width_minus_1 : 13;
+    // Dimensions minus 1 are stored similarly to how they're stored in fetch
+    // constants so fewer bits can be used, while the maximum size (8192 for 2D)
+    // can still be encoded (a 8192x sky texture is used in 4D530910).
 
-    u32 height_minus_1 : 13;
-    u32 tiled : 1;
-    u32 packed_mips : 1;
-    u32 mip_page : 17; /**< Physical 4 KB page of mip 1 and smaller. */
+    // Physical 4 KB page with the base mip level, disregarding A/C/E address
+    // range prefix.
+    u32 base_page : 17;                  // 17 total
+    xenos::DataDimension dimension : 2;  // 19
+    u32 width_minus_1 : 13;              // 32
 
-    /** (Layers for stacked and 3D, 6 for cube, 1 for others) - 1. */
-    u32 depth_or_array_size_minus_1 : 10;
-    u32 pitch : 9;
-    u32 mip_max_level : 4;
-    xenos::TextureFormat format : 6;
-    xenos::Endian endianness : 2;
-    /** Signed with a host representation different from the unsigned view. */
-    u32 signed_separate : 1;
+    u32 height_minus_1 : 13;  // 45
+    u32 tiled : 1;            // 46
+    u32 packed_mips : 1;      // 47
+    // Physical 4 KB page with mip 1 and smaller.
+    u32 mip_page : 17;  // 64
 
-    u32 scaled_resolve : 1;
-    u32 is_valid : 1;
-    u32 padding : 30;
+    // (Layers for stacked and 3D, 6 for cube, 1 for other dimensions) - 1.
+    u32 depth_or_array_size_minus_1 : 10;  // 74
+    u32 pitch : 9;                         // 83
+    u32 mip_max_level : 4;                 // 87
+    xenos::TextureFormat format : 6;       // 93
+    xenos::Endian endianness : 2;          // 95
+    // Whether this texture is signed and has a different host representation
+    // than an unsigned view of the same guest texture.
+    u32 signed_separate : 1;  // 96
+
+    // Whether this texture is a resolution-scaled resolve target.
+    u32 scaled_resolve : 1;  // 97
+    // Least important in ==, so placed last.
+    u32 is_valid : 1;  // 98
 
     TextureKey() { Invalidate(); }
+    TextureKey(const TextureKey&) = default;
+    TextureKey& operator=(const TextureKey&) = default;
     void Invalidate() {
       // Zero everything, including the padding, for a stable hash.
       std::memset(this, 0, sizeof(*this));
@@ -182,6 +292,18 @@ class REX_GPU_XENOS_API TextureCache : public rex::NonCopyable {
     u32 GetHeight() const { return height_minus_1 + 1; }
     u32 GetDepthOrArraySize() const { return depth_or_array_size_minus_1 + 1; }
 
+    // Returns true if this is a wide 1D texture (> 8192 wide) mapped to 2D.
+    // For wide 1D textures, height_minus_1 stores the number of rows - 1.
+    bool IsWide1D() const { return dimension == xenos::DataDimension::k1D && height_minus_1 > 0; }
+
+    // For wide 1D textures, returns total 1D width; otherwise GetWidth().
+    u32 Get1DWidth() const {
+      if (IsWide1D()) {
+        return GetWidth() * GetHeight();
+      }
+      return GetWidth();
+    }
+
     xenos::GuestTextureLayout GetGuestLayout() const {
       return xenos::GetGuestTextureLayout(dimension, pitch, GetWidth(), GetHeight(),
                                           GetDepthOrArraySize(), tiled, format, packed_mips,
@@ -192,11 +314,14 @@ class REX_GPU_XENOS_API TextureCache : public rex::NonCopyable {
     const char* GetLogDimensionName() const { return GetLogDimensionName(dimension); }
     void LogAction(const char* action) const;
   };
-  static_assert(std::is_trivially_copyable_v<TextureKey> &&
-                std::has_unique_object_representations_v<TextureKey>);
+  static_assert(std::is_trivially_copyable_v<TextureKey>,
+                "TextureKey is compared and hashed by raw bytes; a trivial copy "
+                "is required so padding is carried and stays zero.");
 
-  class REX_GPU_XENOS_API Texture : public rex::NonCopyable {
+  class Texture {
    public:
+    Texture(const Texture& texture) = delete;
+    Texture& operator=(const Texture& texture) = delete;
     virtual ~Texture();
 
     TextureCache& GetTextureCache() const { return texture_cache_; }
@@ -207,33 +332,43 @@ class REX_GPU_XENOS_API TextureCache : public rex::NonCopyable {
     u32 GetGuestBaseSize() const { return GetGuestLayout().base.level_data_extent_bytes; }
     u32 GetGuestMipsSize() const { return GetGuestLayout().mips_total_extent_bytes; }
 
-    /** Reports whether guest memory is tiled as 3D although the host texture is 2D wrapping 3D. */
+    // For 3D-as-2D wrappers: the host texture is 2D but we need 3D tiling
+    // when loading from guest memory.
     bool IsForceLoad3DTiling() const { return force_load_3d_tiling_; }
     void SetForceLoad3DTiling(bool force) { force_load_3d_tiling_ = force; }
 
-    u64 GetLastUsageSubmissionIndex() const { return last_usage_submission_index_; }
-    u64 GetLastUsageTime() const { return last_usage_time_; }
-    static constexpr u32 kOutdatedBitBase = UINT32_C(1) << 0;
-    static constexpr u32 kOutdatedBitMips = UINT32_C(1) << 1;
-    u32 GetOutdatedMask() const { return outdated_mask_.load(std::memory_order_acquire); }
+    u64 GetHostMemoryUsage() const { return host_memory_usage_; }
 
-    bool IsBaseOutdated([[maybe_unused]] const ScopeGuard& watch_lock) const {
+    u64 last_usage_submission_index() const { return last_usage_submission_index_; }
+    u64 last_usage_time() const { return last_usage_time_; }
+
+    bool base_outdated([[maybe_unused]] const ScopeGuard& global_lock) const {
       return base_outdated_;
     }
-    bool IsMipsOutdated([[maybe_unused]] const ScopeGuard& watch_lock) const {
+    bool mips_outdated([[maybe_unused]] const ScopeGuard& global_lock) const {
       return mips_outdated_;
     }
-    void UpdateAndWatch(const ScopeGuard& watch_lock);
+    // Lockless accessors for pre-check optimization.
+    // Safe to read without lock - worst case is false positive (outdated when
+    // not).
+    bool base_outdated_lockless() const { return base_outdated_; }
+    bool mips_outdated_lockless() const { return mips_outdated_; }
+    bool MakeUpToDateAndWatch(const ScopeGuard& global_lock);
 
     void WatchCallback(bool is_mip);
 
-    /** Updates the last usage and moves the texture to the end of the LRU usage queue. */
+    // For LRU caching - updates the last usage frame and moves the texture to
+    // the end of the usage queue. Must be called any time the texture is
+    // referenced by any GPU work in the implementation to make sure it's not
+    // destroyed while still in use.
     void MarkAsUsed();
 
     void LogAction(const char* action) const;
 
    protected:
-    /** Adds the texture to the LRU list when track_usage is true. */
+    // track_usage: if false, the texture won't be added to the LRU tracking
+    // list. Use this for wrapper textures that shouldn't participate in cache
+    // eviction (like texture_3d_as_2d_ wrappers).
     explicit Texture(TextureCache& texture_cache, const TextureKey& key, bool track_usage = true);
 
     void SetHostMemoryUsage(u64 new_host_memory_usage) {
@@ -254,48 +389,126 @@ class REX_GPU_XENOS_API TextureCache : public rex::NonCopyable {
     u64 last_usage_time_;
     Texture* used_previous_;
     Texture* used_next_;
+    // Whether this texture is in the usage tracking list (for LRU eviction).
+    // Set to false via constructor for wrapper textures.
     bool in_usage_list_;
+
+    // For 3D-as-2D wrappers: use 3D tiling when loading even though the host
+    // texture is 2D.
     bool force_load_3d_tiling_ = false;
 
-    // Accessed within the global critical region to synchronize with shared memory.
+    // These are to be accessed within the global critical region to synchronize
+    // with shared memory.
+    // Whether the recent base level data needs reloading from the memory.
     bool base_outdated_ = false;
+    // Whether the recent mip data needs reloading from the memory.
     bool mips_outdated_ = false;
-    std::atomic<u32> outdated_mask_{0};
+    // Watch handles for the memory ranges.
     SharedMemory::WatchHandle base_watch_handle_ = nullptr;
     SharedMemory::WatchHandle mips_watch_handle_ = nullptr;
   };
 
-  /**
-   * Load shader constants. Load shaders obey these access rules.
-   *
-   * Source reads from the shared memory or the scaled resolve buffer must not touch unmapped
-   * regions of the sparse (Direct3D 12 tiled) buffer, since tiled resources tier 1 hardware faults
-   * on it. Buffer tiles are 64 KB on Direct3D 12, and Vulkan has its own sparse binding alignment.
-   *
-   * Tiled textures keep 32x32x4 block tiles resident whole, so reading a 32x32 aligned portion is
-   * safe if any location in it is within the texture bounds. Shaders should read power of two
-   * block counts, at most 16 blocks of 16bpb or 32 blocks of 8bpb or smaller per thread under one
-   * "if (x < width)".
-   *
-   * Destination writes to the linear buffer use host_x_blocks_per_thread, the count of pixels
-   * writable without bounds checking, and the destination pitch is overaligned to it if needed.
-   *
-   * Resolution scaling applies to 8 byte portions of memory for 8bpp textures and 16 byte portions
-   * for higher bit depths, so 64 bit and 128 bit loads and stores can untile regardless of scale.
-   */
+  // Rules of data access in load shaders:
+  // - Source reading (from the shared memory or the scaled resolve buffer):
+  //   - Guest data may be stored in a sparsely-allocated buffer, or, in
+  //     Direct3D 12 terms, a tiled buffer. This means that some regions of the
+  //     buffer may not be mapped. On tiled resources tier 1 hardware, accessing
+  //     unmapped tiles results in undefined behavior, including a GPU page
+  //     fault and device removal. So, shaders must not try to access
+  //     potentially unmapped regions (that are outside the texture memory
+  //     extents calculated on the CPU, taking into account that Xenia can't
+  //     overestimate texture sizes freely since it must not try to upload
+  //     unallocated pages on the CPU).
+  //   - Buffer tiles have 64 KB size on Direct3D 12. Vulkan has its own
+  //     alignment requirements for sparse binding. But overall, we're
+  //     allocating pretty large regions.
+  //   - Resolution scaling disabled:
+  //     - Shared memory allocates regions of power of two sizes that map
+  //       directly to the same portions of the 512 MB of the console's
+  //       physical memory. So, a 64 KB-aligned host buffer region is also 64
+  //       KB-aligned in the guest address space.
+  //     - Tiled textures: 32x32x4-block tiles are always resident each as a
+  //       whole. If the width is bigger than the pitch, the overflowing 32x32x4
+  //       tiles are also loaded as entire tiles. We do not have separate
+  //       shaders for 2D and 3D. So, for tiled textures, it's safe to consider
+  //       that if any location within a 32x32-aligned portion is within the
+  //       texture bounds, the entire 32x32 portion also can be read.
+  //     - Linear textures: Pitch is aligned to 256 bytes. Row count, however,
+  //       is not aligned to anything (unless the mip tail is being loaded). The
+  //       overflowing last row in case `width > pitch`, however, is made
+  //       resident up to the last texel in it. But row start alignment is 256,
+  //       which is a power of two, and is smaller than the Direct3D 12 tile
+  //       size of 64 KB. So, if any block within a 256-aligned region is within
+  //       the texture bounds, without resolution scaling, reading from any
+  //       location in that 256-aligned region is safe.
+  //     - Since we use the same shaders for tiled and linear textures (as well
+  //       as 1D textures), this means that without resolution scaling, it's
+  //       safe to access a min(256 bytes, 32 blocks)-aligned portion along X,
+  //       but only within the same row of blocks, with bounds checking only for
+  //       such portion as a whole, but without additional bounds checking
+  //       inside of it.
+  //     - Therefore, it's recommended that shaders read power-of-two amounts of
+  //       blocks (so there will naturally be some alignment to some power of
+  //       two), and this way, each thread may read at most 16 16bpb blocks or
+  //       at most 32 8bpb or smaller blocks with in a single `if (x < width)`
+  //       for the whole aligned range of the same length.
+  //   - Resolution scaling enabled:
+  //     - For simplicity, unlike in the shared memory, buffer tile boundaries
+  //       are not aligned to powers of 2 the same way as guest addresses are.
+  //       While for 2x2 resolution scaling it still happens to be the case
+  //       because `host scaling unit address = guest scaling unit address << 2`
+  //       (similarly for 2x1 and 1x2), for 3x or x3, it's not - a 64 KB host
+  //       tile would represent 7281.777 guest bytes with 3x3 (disregarding that
+  //       sequences of texels that are adjacent in memory alongside the
+  //       horizontal axis, not individual bytes, are scaled, but even in that
+  //       case it's not scaling by 2^n still).
+  //     - The above would affect the `width > pitch` case for linear textures,
+  //       requiring overestimating the width in calculation of the range of the
+  //       tiles to map, while not doing this overestimation on the guest memory
+  //       extent calculation side (otherwise it may result in attempting to
+  //       upload unallocated memory on the CPU). For example, let's take look
+  //       at an extreme case of a 369x28 k_8 texture with a pitch of 256 bytes.
+  //       The last row, in guest memory, would be loaded from the [7168, 7281)
+  //       range, or, with 3x3 resolution scaling, from bytes [64512, 65529).
+  //       However, if we try to unconditionally load 2 pixels, like the texture
+  //       is 370x28, we will be accessing the bytes [64512, 65538). But bytes
+  //       65536 and 65537 will be in another 64 KB tile, which may be not
+  //       mapped yet. However, none of this is an issue for one simple reason -
+  //       resolving is only possible to tiled textures, so linear textures will
+  //       never be resolution-scaled.
+  //     - Tiled textures have potentially referenced guest 32x32-block tiles
+  //       loaded in their entirety. So, just like for unscaled textures, if any
+  //       block within a tile is available, the entire tile is as well.
+  // - Destination writing (to the linear buffer):
+  //   - host_x_blocks_per_thread specifies how many pixels can be written
+  //     without bounds checking within increments of that amount - the pitch of
+  //     the destination buffer is manually overaligned if needed.
+
+  // In textures, resolution scaling is done for 8-byte portions of memory for
+  // 8bpp textures, and for 16-byte portions for textures of higher bit depths
+  // (these are the sizes of regions where contiguous texels in memory are also
+  // contiguous in the texture along the horizontal axis, so 64-bit and 128-bit
+  // loads / stores, for 8bpp and 16bpp+ respectively, can be used for untiling
+  // regardless of the resolution scale).
+
   struct LoadConstants {
     u32 is_tiled_3d_endian_scale;
-    u32 guest_offset; /**< Base offset in bytes, resolution scaled. */
-    /** Row pitch aligned to 32 and unscaled, in blocks for tiled textures and bytes for linear. */
+    // Base offset in bytes, resolution-scaled.
+    u32 guest_offset;
+    // Unscaled.
     u32 guest_pitch_aligned;
-    u32 guest_z_stride_block_rows_aligned; /**< 3D textures only, aligned to 32 and unscaled. */
+    // For 3D textures only (ignored otherwise) - aligned to 32, unscaled.
+    u32 guest_z_stride_block_rows_aligned;
 
-    // std140 vector boundary
+    // - std140 vector boundary -
 
-    u32 size_blocks[3]; /**< Aligned to tile dimensions for a packed mip tail. Resolution scaled. */
-    u32 host_offset;    /**< Base offset in bytes. */
+    // If this is a packed mip tail, this is aligned to tile dimensions.
+    // Resolution-scaled.
+    u32 size_blocks[3];
+    // Base offset in bytes.
+    u32 host_offset;
 
-    // std140 vector boundary
+    // - std140 vector boundary -
 
     u32 host_pitch;
     u32 height_texels;
@@ -304,7 +517,7 @@ class REX_GPU_XENOS_API TextureCache : public rex::NonCopyable {
   static constexpr u32 kLoadGuestXThreadsPerGroupLog2 = 2;
   static constexpr u32 kLoadGuestYBlocksPerGroupLog2 = 5;
 
-  enum LoadShaderIndex : u8 {
+  enum LoadShaderIndex {
     kLoadShaderIndex8bpb,
     kLoadShaderIndex16bpb,
     kLoadShaderIndex32bpb,
@@ -312,11 +525,9 @@ class REX_GPU_XENOS_API TextureCache : public rex::NonCopyable {
     kLoadShaderIndex128bpb,
     kLoadShaderIndexR5G5B5A1ToB5G5R5A1,
     kLoadShaderIndexR5G6B5ToB5G6R5,
-    kLoadShaderIndexR5G6B5ToRGBA8,
     kLoadShaderIndexR5G5B6ToB5G6R5WithRBGASwizzle,
     kLoadShaderIndexRGBA4ToBGRA4,
     kLoadShaderIndexRGBA4ToARGB4,
-    kLoadShaderIndexRGBA4ToRGBA8,
     kLoadShaderIndexGBGR8ToGRGB8,
     kLoadShaderIndexGBGR8ToRGB8,
     kLoadShaderIndexBGRG8ToRGBG8,
@@ -348,14 +559,12 @@ class REX_GPU_XENOS_API TextureCache : public rex::NonCopyable {
   };
 
   struct LoadShaderInfo {
-    u32 source_bpe_log2; /**< Log2 of the element size in bytes of the source (guest) binding. */
-    u32 dest_bpe_log2; /**< Log2 of the element size in bytes of the destination (host) binding. */
-    /**
-     * Bytes written per host resolution scaled block (a guest block, or a host texel when
-     * decompressing).
-     */
+    // Number of bytes in a host resolution-scaled block (corresponding to a
+    // guest block if not decompressing, or a host texel if decompressing)
+    // written by the shader.
     u32 bytes_per_host_block;
-    /** Log2 of the guest resolution scaled blocks along X loaded per thread. */
+    // Log2 of the number of guest resolution-scaled blocks along the X axis
+    // loaded by a single thread shader group.
     u32 guest_x_blocks_per_thread_log2;
 
     u32 GetGuestXBlocksPerGroupLog2() const {
@@ -363,20 +572,25 @@ class REX_GPU_XENOS_API TextureCache : public rex::NonCopyable {
     }
   };
 
-  static constexpr u8 kSwizzledSignsUnsigned =
-      static_cast<u8>(xenos::TextureSign::kUnsigned) * static_cast<u8>(0b01010101);
+  static constexpr u8 kSwizzledSignsUnsigned = u8(xenos::TextureSign::kUnsigned) * u8(0b01010101);
 
-  struct TextureBinding {
+  struct TranslatedTextureBinding {
     TextureKey key;
-    /** Packed integer num_format scale, 5 bits per component (see GetIntegerScaleBits). */
+    // Packed integer scale, 6 bits per component.
+    // Bit 24 for normalized values.
     u32 integer_scale_bits;
+    // Destination swizzle merged with guest to host format swizzle.
     u32 host_swizzle;
-    /** Packed TextureSign values, 2 bits per component, after the fetch constant swizzle. */
+    // Packed TextureSign values, 2 bit per each component, with guest-side
+    // destination swizzle from the fetch constant applied to them.
     u8 swizzled_signs;
-    Texture* texture;        /**< Unsigned version, or signed if the data is identical. */
-    Texture* texture_signed; /**< Signed version, when its host data differs. */
+    // Unsigned version of the texture (or signed if they have the same data).
+    Texture* texture;
+    // Signed version of the texture if the data in the signed version is
+    // different on the host.
+    Texture* texture_signed;
 
-    TextureBinding() { Reset(); }
+    TranslatedTextureBinding() { Reset(); }
 
     void Reset() {
       std::memset(this, 0, sizeof(*this));
@@ -390,48 +604,55 @@ class REX_GPU_XENOS_API TextureCache : public rex::NonCopyable {
                         u32 draw_resolution_scale_y);
 
   const xenos::RegisterFile& GetRegisterFile() const { return register_file_; }
+  const XenosSettings& GetXenosSettings() const { return settings_; }
   SharedMemory& GetSharedMemory() const { return shared_memory_; }
 
-  /**
-   * @param from_destructor True when called from a destructor.
-   */
+  // May be called for purposes like clearing the cache, as well as in the
+  // destructor of the implementation if textures, for instance, have references
+  // to the implementation that are used in their destructor, and will become
+  // invalid if the implementation is destroyed before the texture.
   void DestroyAllTextures(bool from_destructor = false);
 
-  /**
-   * Reports whether the signed version of the texture has a different host representation than the
-   * unsigned one, such as a fixed point texture emulated with a larger host pixel format.
-   */
-  virtual bool IsSignedVersionSeparateForFormat(TextureKey /*key*/) const { return false; }
-  /**
-   * Reports whether the format supports scaled resolve. Tiling and dimensions are checked by the
-   * caller, so implementations consider only format related fields.
-   */
-  virtual bool IsScaledResolveSupportedForFormat(TextureKey /*key*/) const { return false; }
-  /**
-   * Formats with fewer than 4 components replicate the last component into the missing ones (.xxxx,
-   * .xyyy, .xyzz, .xyzw), and DXT3A and DXT5A use RRRR.
-   *
-   * @return Packed host swizzle.
-   */
+  // Whether the signed version of the texture has a different representation on
+  // the host than its unsigned version (for example, if it's a fixed-point
+  // texture emulated with a larger host pixel format).
+  virtual bool IsSignedVersionSeparateForFormat([[maybe_unused]] TextureKey key) const {
+    return false;
+  }
+  // Parameters like whether the texture is tiled and its dimensions are checked
+  // externally, the implementation should take only format-related parameters
+  // such as the format itself and the signedness into account.
+  virtual bool IsScaledResolveSupportedForFormat([[maybe_unused]] TextureKey key) const {
+    return false;
+  }
+  // For formats with less than 4 components, implementations normally should
+  // replicate the last component into the non-existent ones, similar to what is
+  // done for unused components of operands in shaders by Microsoft's Xbox 360
+  // shader compiler (.xxxx, .xyyy, .xyzz, .xyzw).
+  // For DXT3A and DXT5A, RRRR swizzle is specified in:
+  // http://fileadmin.cs.lth.se/cs/Personal/Michael_Doggett/talks/unc-xenos-doggett.pdf
+  // 4D5307E6 also expects replicated components in k_8 sprites.
+  // DXN is read as RG in 4D5307E6, but as RA in 415607E6.
+  // TODO(Triang3l): Find out the correct contents of unused texture components.
+  // Logs the sampler a backend built for one fetch constant.
+  void LogSamplerParameters(u32 fetch_constant, u32 packed) const;
+
+  // Logs one texture upload with its guest key.
+  void LogTextureLoad(const TextureKey& key, u32 load_shader, bool load_base, bool load_mips) const;
+
   virtual u32 GetHostFormatSwizzle(TextureKey key) const = 0;
 
   virtual u32 GetMaxHostTextureWidthHeight(xenos::DataDimension dimension) const = 0;
   virtual u32 GetMaxHostTextureDepthOrArraySize(xenos::DataDimension dimension) const = 0;
 
-  /**
-   * Creates a texture with exactly this key, which must not be modified.
-   *
-   * @return New texture, or null if the key is unsupported or creation fails.
-   */
+  // The texture must be created exactly with this key (if the implementation
+  // supports the texture with this key, otherwise, or in case of a runtime
+  // failure, it should return nullptr), modifying it is not allowed.
   virtual std::unique_ptr<Texture> CreateTexture(TextureKey key) = 0;
 
-  /**
-   * Finds or creates the texture for the key. Recreation after a failure should be attempted
-   * occasionally.
-   *
-   * @param key Key of the texture, possibly adjusted to fit host limits.
-   * @return Texture, or null if the key is unsupported or creation failed.
-   */
+  // Returns nullptr not only if the key is not supported, but also if couldn't
+  // create the texture - if it's nullptr, occasionally a recreation attempt
+  // should be made.
   Texture* FindOrCreateTexture(TextureKey key);
 
   static const LoadShaderInfo& GetLoadShaderInfo(LoadShaderIndex load_shader_index) {
@@ -439,95 +660,90 @@ class REX_GPU_XENOS_API TextureCache : public rex::NonCopyable {
     return kLoadShaderInfo[load_shader_index];
   }
   bool LoadTextureData(Texture& texture);
-  /**
-   * Loads the base level, the mips or both from the shared memory or the scaled resolve memory.
-   * The caller manages shared memory, so the implementation only loads the data into the texture.
-   */
+  void LoadTexturesData(Texture** textures, u32 n_textures);
+  // Writes the texture data (for base, mips or both - but not neither) from the
+  // shared memory or the scaled resolve memory. The shared memory management is
+  // done outside this function, the implementation just needs to load the data
+  // into the texture object.
   virtual bool LoadHostTextureDataFromResidentMemory(Texture& texture, bool load_base,
                                                      bool load_mips) = 0;
 
-  /**
-   * Converts a texture fetch constant to a texture key, normalizing and validating the values or
-   * producing an invalid key, and gets the signedness after the guest swizzle.
-   *
-   * @param key_out Receives the key.
-   * @param swizzled_signs_out Receives the signedness, may be null.
-   */
-  void GetTextureKeyFromFetchConstant(const xenos::TextureFetch& fetch, TextureKey& key_out,
-                                      u8* swizzled_signs_out) const;
+  // Converts a texture fetch constant to a texture key, normalizing and
+  // validating the values, or creating an invalid key, and also gets the
+  // post-guest-swizzle signedness.
+  static void GetTextureKeyFromFetchConstant(const XenosSettings& settings,
+                                             const xenos::TextureFetch& fetch, TextureKey& key_out,
+                                             u8* swizzled_signs_out);
 
-  /**
-   * Makes all texture bindings invalid, so textures requested afterwards are created or untiled
-   * again, retrying after an error.
-   *
-   * @param from_destructor True when called from a destructor.
-   */
+  // Makes all texture bindings invalid. Also requesting textures after calling
+  // this will cause another attempt to create a texture or to untile it if
+  // there was an error.
   void ResetTextureBindings(bool from_destructor = false);
+  bool IsBindingOutdatedForUse(const TranslatedTextureBinding& binding) const;
+  void InvalidateUsedOutdatedBindings(u32 used_texture_mask);
 
-  const TextureBinding* GetValidTextureBinding(u32 fetch_constant_index) const {
-    const TextureBinding& binding = texture_bindings_[fetch_constant_index];
+  const TranslatedTextureBinding* GetValidTextureBinding(u32 fetch_constant_index) const {
+    const TranslatedTextureBinding& binding = translated_texture_bindings_[fetch_constant_index];
     return binding.key.is_valid ? &binding : nullptr;
   }
-  /** Called when a texture binding changes, for the implementation to update dependent state. */
-  virtual void UpdateHostTextureBindings(u32 /*fetch_constant_mask*/) {}
+  // Called when something in a texture binding is changed for the
+  // implementation to update the internal dependencies of the binding.
+  virtual void UpdateHostTextureBindings([[maybe_unused]] u32 fetch_constant_mask) {}
 
  private:
-  struct PendingTextureLoad {
-    Texture* texture = nullptr;
-    bool load_base = false;
-    bool load_mips = false;
-  };
-  struct PendingSharedMemoryRange {
-    u32 start = 0;
-    u32 length = 0;
-  };
-  bool PrepareTextureLoad(Texture& texture, PendingTextureLoad& pending_load_out,
-                          PendingSharedMemoryRange* pending_ranges_out,
-                          size_t& pending_range_count_out);
-  bool CommitPreparedTextureLoad(const PendingTextureLoad& pending_load);
-
   void UpdateTexturesTotalHostMemoryUsage(u64 add, u64 subtract);
 
+  // Shared memory callback for texture data invalidation.
   static void WatchCallback(void* context, void* data, u64 argument, bool invalidated_by_gpu);
 
-  /**
-   * Reports whether any page in the range contains scaled resolve data.
-   *
-   * @param start_unscaled Start address, unscaled.
-   * @param length_unscaled Length in bytes, unscaled.
-   */
+ protected:
+  // Checks if there are any pages that contain scaled resolve data within the
+  // range.
   bool IsRangeScaledResolved(u32 start_unscaled, u32 length_unscaled);
-  /**
-   * Global shared memory invalidation callback that unmarks scaled resolved texture data.
-   *
-   * @param address_first First invalidated address.
-   * @param address_last Last invalidated address.
-   * @param invalidated_by_gpu True when the GPU caused the invalidation.
-   */
+
+  // Whether a scaled resolve texture's mips must be host-generated (the guest
+  // did not resolve them into scaled memory itself).
+  bool ScaledResolveMipsNeedGeneration(const Texture& texture) {
+    const TextureKey& key = texture.GetKey();
+    return key.scaled_resolve && key.mip_max_level != 0 &&
+           !IsRangeScaledResolved(key.mip_page << 12, texture.GetGuestMipsSize());
+  }
+
+ private:
+  // Global shared memory invalidation callback for invalidating scaled resolved
+  // texture data.
   static void ScaledResolveGlobalWatchCallbackThunk(void* context, u32 address_first,
                                                     u32 address_last, bool invalidated_by_gpu);
   void ScaledResolveGlobalWatchCallback(u32 address_first, u32 address_last,
                                         bool invalidated_by_gpu);
+  // Clears the scaled marks of the pages, returning whether any was set. Under
+  // global_critical_region_.
+  bool UnmarkScaledResolvePages(u32 page_first, u32 page_last);
 
   const xenos::RegisterFile& register_file_;
   const XenosSettings& settings_;
   SharedMemory& shared_memory_;
   u32 draw_resolution_scale_x_;
   u32 draw_resolution_scale_y_;
-
+  divisors::MagicDiv draw_resolution_scale_x_divisor_;
+  divisors::MagicDiv draw_resolution_scale_y_divisor_;
   static const LoadShaderInfo kLoadShaderInfo[kLoadShaderCount];
 
-  /**
-   * Bit per 4 KB physical page holding scaled resolve data, 32 bit words since parts are sent to
-   * shaders.
-   */
+  // Bit vector storing whether each 4 KB physical memory page contains scaled
+  // resolve data. uint32_t rather than uint64_t because parts of it can be sent
+  // to shaders.
   std::unique_ptr<u32[]> scaled_resolve_pages_;
-  /**
-   * Second level for rejecting non scaled textures, shifted by 12 for 4 KB pages, 5 for level 1
-   * words and 6 for level 2 words.
-   */
+  // Second level of the bit vector for faster rejection of non-scaled textures.
+  // >> 12 for 4 KB pages, >> 5 for uint32_t level 1 bits, >> 6 for uint64_t
+  // level 2 bits.
   u64 scaled_resolve_pages_l2_[SharedMemory::kBufferSize >> (12 + 5 + 6)];
+  // First to last page of each scaled resolve also in the shared memory buffer,
+  // by first page, so that a CPU write into one unmarks all of it. Under
+  // global_critical_region_.
+  std::map<u32, u32> scaled_resolve_extents_;
+  static constexpr size_t kMaxScaledResolveExtents = 4096;
 
+  // Global watch for scaled resolve data invalidation.
   SharedMemory::GlobalWatchHandle scaled_resolve_global_watch_handle_ = nullptr;
 
   u64 current_submission_index_ = 0;
@@ -540,10 +756,15 @@ class REX_GPU_XENOS_API TextureCache : public rex::NonCopyable {
   Texture* texture_used_first_ = nullptr;
   Texture* texture_used_last_ = nullptr;
 
-  /** Set by a memory watch, forcing a recheck of textures regardless of fetch constant changes. */
+  // Whether a texture has become outdated (a memory watch has been triggered),
+  // so need to recheck if textures aren't outdated, disregarding whether fetch
+  // constants have been changed.
   std::atomic<bool> texture_became_outdated_{false};
 
-  std::array<TextureBinding, xenos::kTextureFetchConstantCount> texture_bindings_;
+  std::array<TranslatedTextureBinding, xenos::kTextureFetchConstantCount>
+      translated_texture_bindings_;
+  // Bit vector with bits reset on fetch constant writes to avoid parsing fetch
+  // constants again and again.
   u32 texture_bindings_in_sync_ = 0;
 };
 

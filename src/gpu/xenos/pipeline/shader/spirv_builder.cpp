@@ -9,12 +9,13 @@
  * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
  */
 
+#include "gpu/xenos/pipeline/shader/spirv_builder.h"
+
+#include <rex/assert.h>
+#include "gpu/xenos/pipeline/shader/spirv_compatibility.h"
 #include <memory>
 #include <utility>
 #include <vector>
-
-#include <rex/assert.h>
-#include "gpu/xenos/pipeline/shader/spirv_builder.h"
 
 namespace rex::gpu {
 
@@ -39,17 +40,42 @@ spv::Id SPIRVBuilder::CreateQuadOp(spv::Op op_code, spv::Id type_id, spv::Id ope
   return result;
 }
 
+void SPIRVBuilder::MarkNoContractionAll(spv::Op op_code, spv::Id result) {
+  if (!no_contraction_all_ || allow_contraction_) {
+    return;
+  }
+  switch (op_code) {
+    case spv::OpFAdd:
+    case spv::OpFSub:
+    case spv::OpFMul:
+    case spv::OpFDiv:
+    case spv::OpFRem:
+    case spv::OpFMod:
+    case spv::OpFNegate:
+    case spv::OpVectorTimesScalar:
+    case spv::OpDot:
+      break;
+    default:
+      return;
+  }
+  addDecoration(result, spv::DecorationNoContraction);
+}
+
 spv::Id SPIRVBuilder::CreateNoContractionUnaryOp(spv::Op op_code, spv::Id type_id,
                                                  spv::Id operand) {
-  spv::Id result = createUnaryOp(op_code, type_id, operand);
-  addDecoration(result, spv::DecorationNoContraction);
+  spv::Id result = spv::Builder::createUnaryOp(op_code, type_id, operand);
+  if (!allow_contraction_) {
+    addDecoration(result, spv::DecorationNoContraction);
+  }
   return result;
 }
 
 spv::Id SPIRVBuilder::CreateNoContractionBinOp(spv::Op op_code, spv::Id type_id, spv::Id operand1,
                                                spv::Id operand2) {
-  spv::Id result = createBinOp(op_code, type_id, operand1, operand2);
-  addDecoration(result, spv::DecorationNoContraction);
+  spv::Id result = spv::Builder::createBinOp(op_code, type_id, operand1, operand2);
+  if (!allow_contraction_) {
+    addDecoration(result, spv::DecorationNoContraction);
+  }
   return result;
 }
 
@@ -92,26 +118,59 @@ spv::Id SPIRVBuilder::CreateTriBuiltinCall(spv::Id result_type, spv::Id builtins
   return result;
 }
 
-SPIRVBuilder::IfBuilder::IfBuilder(spv::Id condition, unsigned int control, SPIRVBuilder& builder,
-                                   unsigned int then_weight, unsigned int else_weight)
-    : builder_(builder),
-      condition_(condition),
-      control_(control),
-      then_weight_(then_weight),
-      else_weight_(else_weight),
-      function_(builder.getBuildPoint()->getParent()) {
-  then_block_ = new spv::Block(builder.getUniqueId(), function_);
-  else_block_ = nullptr;
-  merge_block_ = new spv::Block(builder.getUniqueId(), function_);
+spv::Id SPIRVBuilder::smearFloatConstant(float value, spv::Id value_type) {
+  spv::Id scalar = makeFloatConstant(value);
+  if (!isVectorType(value_type)) {
+    return scalar;
+  }
+  std::vector<spv::Id> components(size_t(getNumTypeComponents(value_type)), scalar);
+  return makeCompositeConstant(value_type, components);
+}
 
-  header_block_ = builder.getBuildPoint();
+spv::Id SPIRVBuilder::smearUintConstant(u32 value, spv::Id value_type) {
+  spv::Id scalar = makeUintConstant(value);
+  if (!isVectorType(value_type)) {
+    return scalar;
+  }
+  std::vector<spv::Id> components(size_t(getNumTypeComponents(value_type)), scalar);
+  return makeCompositeConstant(value_type, components);
+}
+
+spv::Id SPIRVBuilder::smearIntConstant(i32 value, spv::Id value_type) {
+  spv::Id scalar = makeIntConstant(value);
+  if (!isVectorType(value_type)) {
+    return scalar;
+  }
+  std::vector<spv::Id> components(size_t(getNumTypeComponents(value_type)), scalar);
+  return makeCompositeConstant(value_type, components);
+}
+
+SPIRVBuilder::IfBuilder::IfBuilder(spv::Id condition, spv::SelectionControlMask control,
+                                   SPIRVBuilder& builder_, unsigned int thenWeight,
+                                   unsigned int elseWeight)
+    : builder_(builder_),
+      condition(condition),
+      control(control),
+      thenWeight(thenWeight),
+      elseWeight(elseWeight),
+      function(builder_.getBuildPoint()->getParent()) {
+  // Make the blocks, but only put the then-block into the function, the
+  // else-block and merge-block will be added later, in order, after earlier
+  // code is emitted.
+  then_block_ = new spv::Block(builder_.getUniqueId(), function);
+  else_block_ = nullptr;
+  merge_block_ = new spv::Block(builder_.getUniqueId(), function);
+
+  // Save the current block, so that we can add in the flow control split when
+  // makeEndIf is called.
+  header_block_ = builder_.getBuildPoint();
 
   spv::Id header_block_id = header_block_->getId();
   then_phi_parent_ = header_block_id;
   else_phi_parent_ = header_block_id;
 
-  function_.addBlock(then_block_);
-  builder.setBuildPoint(then_block_);
+  function.addBlock(then_block_);
+  builder_.setBuildPoint(then_block_);
 }
 
 void SPIRVBuilder::IfBuilder::MakeBeginElse(bool branch_to_merge) {
@@ -119,14 +178,17 @@ void SPIRVBuilder::IfBuilder::MakeBeginElse(bool branch_to_merge) {
   REX_ASSERT(current_branch_ == Branch::kThen);
 #endif
 
-  if (branch_to_merge && !builder_.getBuildPoint()->isTerminated()) {
+  if (branch_to_merge) {
+    // Close out the "then" by having it jump to the mergeBlock.
     then_phi_parent_ = builder_.getBuildPoint()->getId();
     builder_.createBranch(merge_block_);
   }
 
-  else_block_ = new spv::Block(builder_.getUniqueId(), function_);
-  function_.addBlock(else_block_);
+  // Make the first else block and add it to the function.
+  else_block_ = new spv::Block(builder_.getUniqueId(), function);
+  function.addBlock(else_block_);
 
+  // Start building the else block.
   builder_.setBuildPoint(else_block_);
 
 #ifndef NDEBUG
@@ -139,30 +201,33 @@ void SPIRVBuilder::IfBuilder::MakeEndIf(bool branch_to_merge) {
   REX_ASSERT(current_branch_ == Branch::kThen || current_branch_ == Branch::kElse);
 #endif
 
-  if (branch_to_merge && !builder_.getBuildPoint()->isTerminated()) {
+  if (branch_to_merge) {
+    // Jump to the merge block.
     (else_block_ ? else_phi_parent_ : then_phi_parent_) = builder_.getBuildPoint()->getId();
     builder_.createBranch(merge_block_);
   }
 
+  // Go back to the headerBlock and make the flow control split.
   builder_.setBuildPoint(header_block_);
-  builder_.createSelectionMerge(merge_block_, control_);
+  builder_.createSelectionMerge(merge_block_, control);
   {
     spv::Block* false_block = else_block_ ? else_block_ : merge_block_;
     std::unique_ptr<spv::Instruction> branch =
         std::make_unique<spv::Instruction>(spv::OpBranchConditional);
-    branch->addIdOperand(condition_);
+    branch->addIdOperand(condition);
     branch->addIdOperand(then_block_->getId());
     branch->addIdOperand(false_block->getId());
-    if (then_weight_ || else_weight_) {
-      branch->addImmediateOperand(then_weight_);
-      branch->addImmediateOperand(else_weight_);
+    if (thenWeight || elseWeight) {
+      branch->addImmediateOperand(thenWeight);
+      branch->addImmediateOperand(elseWeight);
     }
     builder_.getBuildPoint()->addInstruction(std::move(branch));
     then_block_->addPredecessor(builder_.getBuildPoint());
     false_block->addPredecessor(builder_.getBuildPoint());
   }
 
-  function_.addBlock(merge_block_);
+  // Add the merge block to the function.
+  function.addBlock(merge_block_);
   builder_.setBuildPoint(merge_block_);
 
 #ifndef NDEBUG
@@ -174,21 +239,22 @@ spv::Id SPIRVBuilder::IfBuilder::CreateMergePhi(spv::Id then_variable,
                                                 spv::Id else_variable) const {
   REX_ASSERT(builder_.getBuildPoint() == merge_block_);
   return builder_.CreateQuadOp(spv::OpPhi, builder_.getTypeId(then_variable), then_variable,
-                               GetThenPhiParent(), else_variable, GetElsePhiParent());
+                               getThenPhiParent(), else_variable, getElsePhiParent());
 }
 
-SPIRVBuilder::SwitchBuilder::SwitchBuilder(spv::Id selector, unsigned int selection_control,
-                                           SPIRVBuilder& builder)
-    : builder_(builder),
+SPIRVBuilder::SwitchBuilder::SwitchBuilder(spv::Id selector,
+                                           spv::SelectionControlMask selection_control,
+                                           SPIRVBuilder& builder_)
+    : builder_(builder_),
       selector_(selector),
       selection_control_(selection_control),
-      function_(builder.getBuildPoint()->getParent()),
-      header_block_(builder.getBuildPoint()),
-      default_phi_parent_(builder.getBuildPoint()->getId()) {
+      function_(builder_.getBuildPoint()->getParent()),
+      header_block_(builder_.getBuildPoint()),
+      default_phi_parent_(builder_.getBuildPoint()->getId()) {
   merge_block_ = new spv::Block(builder_.getUniqueId(), function_);
 }
 
-void SPIRVBuilder::SwitchBuilder::MakeBeginDefault() {
+void SPIRVBuilder::SwitchBuilder::makeBeginDefault() {
   REX_ASSERT(default_block_ == nullptr);
 
   EndSegment();

@@ -9,16 +9,19 @@
  * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
  */
 
-#include <algorithm>
+#include "gpu/xenos/vulkan/primitive_processor.h"
+
 #include <cstdint>
-#include <memory>
 
 #include <rex/assert.h>
-#include "gpu/xenos/vulkan/command_processor.h"
-#include "gpu/xenos/vulkan/deferred_command_buffer.h"
-#include "gpu/xenos/vulkan/primitive_processor.h"
 #include <rex/logging/log_category.h>
+#include <rex/platform/perf.h>
+
+#include "gpu/xenos/vulkan/deferred_command_buffer.h"
+#include "gpu/xenos/vulkan/command_processor.h"
 #include "gpu/xenos/host/vulkan/vulkan_objects.h"
+#include <algorithm>
+#include <memory>
 
 namespace rex::gpu::vulkan {
 
@@ -27,51 +30,33 @@ VulkanPrimitiveProcessor::~VulkanPrimitiveProcessor() {
 }
 
 bool VulkanPrimitiveProcessor::Initialize() {
-  const gpu::vulkan::VulkanDevice* const vulkan_device = command_processor_.GetVulkanDevice();
-  const gpu::vulkan::VulkanDevice::Properties& device_properties = vulkan_device->GetProperties();
-  constexpr bool kTriangleFansSupportedWithoutConversion = false;
-
-  bool geometry_shader_primitive_emulation_allowed = device_properties.geometryShader;
-  bool quad_lists_supported_without_conversion =
-      geometry_shader_primitive_emulation_allowed &&
-      !command_processor_.GetVulkanSettings().force_convert_quad_lists_to_triangle_lists.Get();
-  bool point_sprites_supported_without_vs_expansion =
-      geometry_shader_primitive_emulation_allowed &&
-      !command_processor_.GetVulkanSettings().force_expand_point_sprites_in_vs.Get();
-  bool rectangle_lists_supported_without_vs_expansion =
-      geometry_shader_primitive_emulation_allowed &&
-      !command_processor_.GetVulkanSettings().force_expand_rectangle_lists_in_vs.Get();
-
-  // Metal restarts at the maximum index whatever the pipeline asks.
-  const bool primitive_reset_always_enabled = device_properties.driverID == VK_DRIVER_ID_MOLTENVK;
-  if (!InitializeCommon(
-          device_properties.fullDrawIndexUint32, kTriangleFansSupportedWithoutConversion, false,
-          quad_lists_supported_without_conversion, point_sprites_supported_without_vs_expansion,
-          rectangle_lists_supported_without_vs_expansion, primitive_reset_always_enabled)) {
+  const vulkan::VulkanDevice* const vulkan_device = command_processor_.GetVulkanDevice();
+  const vulkan::VulkanDevice::Properties& device_properties = vulkan_device->GetProperties();
+  if (!InitializeCommon(device_properties.fullDrawIndexUint32, device_properties.triangleFans,
+                        false, device_properties.geometryShader, device_properties.geometryShader,
+                        device_properties.geometryShader)) {
     Shutdown();
     return false;
   }
-  frame_index_buffer_pool_ = std::make_unique<gpu::vulkan::VulkanUploadBufferPool>(
+  frame_index_buffer_pool_ = std::make_unique<vulkan::VulkanUploadBufferPool>(
       vulkan_device, VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
-      std::max(static_cast<size_t>(kMinRequiredConvertedIndexBufferSize),
-               gpu::GraphicsUploadBufferPool::kDefaultPageSize));
+      std::max(size_t(kMinRequiredConvertedIndexBufferSize),
+               GraphicsUploadBufferPool::kDefaultPageSize));
   return true;
 }
 
 void VulkanPrimitiveProcessor::Shutdown(bool from_destructor) {
-  const gpu::vulkan::VulkanDevice* const vulkan_device = command_processor_.GetVulkanDevice();
-  const gpu::vulkan::VulkanDevice::Functions& dfn = vulkan_device->GetFunctions();
+  const vulkan::VulkanDevice* const vulkan_device = command_processor_.GetVulkanDevice();
+  const vulkan::VulkanDevice::Functions& dfn = vulkan_device->GetFunctions();
   const VkDevice device = vulkan_device->GetDevice();
 
   frame_index_buffers_.clear();
   frame_index_buffer_pool_.reset();
-  gpu::vulkan::objects::DestroyAndNullHandle(dfn.vkDestroyBuffer, device,
-                                             builtin_index_buffer_upload_);
-  gpu::vulkan::objects::DestroyAndNullHandle(dfn.vkFreeMemory, device,
-                                             builtin_index_buffer_upload_memory_);
-  gpu::vulkan::objects::DestroyAndNullHandle(dfn.vkDestroyBuffer, device, builtin_index_buffer_);
-  gpu::vulkan::objects::DestroyAndNullHandle(dfn.vkFreeMemory, device,
-                                             builtin_index_buffer_memory_);
+  vulkan::objects::DestroyAndNullHandle(dfn.vkDestroyBuffer, device, builtin_index_buffer_upload_);
+  vulkan::objects::DestroyAndNullHandle(dfn.vkFreeMemory, device,
+                                        builtin_index_buffer_upload_memory_);
+  vulkan::objects::DestroyAndNullHandle(dfn.vkDestroyBuffer, device, builtin_index_buffer_);
+  vulkan::objects::DestroyAndNullHandle(dfn.vkFreeMemory, device, builtin_index_buffer_memory_);
 
   if (!from_destructor) {
     ShutdownCommon();
@@ -79,32 +64,39 @@ void VulkanPrimitiveProcessor::Shutdown(bool from_destructor) {
 }
 
 void VulkanPrimitiveProcessor::CompletedSubmissionUpdated() {
+  REX_PROFILE_SCOPE("gpu");
   if (builtin_index_buffer_upload_ != VK_NULL_HANDLE &&
       command_processor_.GetCompletedSubmission() >= builtin_index_buffer_upload_submission_) {
-    const gpu::vulkan::VulkanDevice* const vulkan_device = command_processor_.GetVulkanDevice();
-    const gpu::vulkan::VulkanDevice::Functions& dfn = vulkan_device->GetFunctions();
+    const vulkan::VulkanDevice* const vulkan_device = command_processor_.GetVulkanDevice();
+    const vulkan::VulkanDevice::Functions& dfn = vulkan_device->GetFunctions();
     const VkDevice device = vulkan_device->GetDevice();
-    gpu::vulkan::objects::DestroyAndNullHandle(dfn.vkDestroyBuffer, device,
-                                               builtin_index_buffer_upload_);
-    gpu::vulkan::objects::DestroyAndNullHandle(dfn.vkFreeMemory, device,
-                                               builtin_index_buffer_upload_memory_);
+    vulkan::objects::DestroyAndNullHandle(dfn.vkDestroyBuffer, device,
+                                          builtin_index_buffer_upload_);
+    vulkan::objects::DestroyAndNullHandle(dfn.vkFreeMemory, device,
+                                          builtin_index_buffer_upload_memory_);
   }
 }
 
 void VulkanPrimitiveProcessor::BeginSubmission() {
+  REX_PROFILE_SCOPE("gpu");
   if (builtin_index_buffer_upload_ != VK_NULL_HANDLE &&
       builtin_index_buffer_upload_submission_ == UINT64_MAX) {
-    // No deferred barriers needed, the index buffer is unused and the upload is written first.
+    // No need to submit deferred barriers - builtin_index_buffer_ has never
+    // been used yet, and builtin_index_buffer_upload_ is written before
+    // submitting commands reading it.
 
     command_processor_.EndRenderPass();
 
     DeferredCommandBuffer& command_buffer = command_processor_.GetDeferredCommandBuffer();
 
-    VkBufferCopy* copy_region = command_buffer.CmdVkCopyBufferEmplace(builtin_index_buffer_upload_,
-                                                                      builtin_index_buffer_, 1);
-    copy_region->srcOffset = 0;
-    copy_region->dstOffset = 0;
-    copy_region->size = builtin_index_buffer_size_;
+    command_processor_.InsertDebugMarker("Builtin Index Buffer Upload: %zu bytes",
+                                         builtin_index_buffer_size_);
+
+    VkBufferCopy* readback_region =
+        command_buffer.CmdCopyBufferEmplace(builtin_index_buffer_upload_, builtin_index_buffer_, 1);
+    readback_region->srcOffset = 0;
+    readback_region->dstOffset = 0;
+    readback_region->size = builtin_index_buffer_size_;
 
     command_processor_.PushBufferMemoryBarrier(
         builtin_index_buffer_, 0, VK_WHOLE_SIZE, VK_PIPELINE_STAGE_TRANSFER_BIT,
@@ -115,6 +107,7 @@ void VulkanPrimitiveProcessor::BeginSubmission() {
 }
 
 void VulkanPrimitiveProcessor::BeginFrame() {
+  REX_PROFILE_SCOPE("gpu");
   frame_index_buffer_pool_->Reclaim(command_processor_.GetCompletedFrame());
 }
 
@@ -123,45 +116,46 @@ void VulkanPrimitiveProcessor::EndSubmission() {
 }
 
 void VulkanPrimitiveProcessor::EndFrame() {
+  REX_PROFILE_SCOPE("gpu");
   ClearPerFrameCache();
   frame_index_buffers_.clear();
 }
 
 bool VulkanPrimitiveProcessor::InitializeBuiltinIndexBuffer(
     size_t size_bytes, std::function<void(void*)> fill_callback) {
-  REX_ASSERT(size_bytes != 0);
+  REX_ASSERT(size_bytes);
   REX_ASSERT(builtin_index_buffer_ == VK_NULL_HANDLE);
   REX_ASSERT(builtin_index_buffer_memory_ == VK_NULL_HANDLE);
   REX_ASSERT(builtin_index_buffer_upload_ == VK_NULL_HANDLE);
   REX_ASSERT(builtin_index_buffer_upload_memory_ == VK_NULL_HANDLE);
 
-  const gpu::vulkan::VulkanDevice* const vulkan_device = command_processor_.GetVulkanDevice();
-  const gpu::vulkan::VulkanDevice::Functions& dfn = vulkan_device->GetFunctions();
+  const vulkan::VulkanDevice* const vulkan_device = command_processor_.GetVulkanDevice();
+  const vulkan::VulkanDevice::Functions& dfn = vulkan_device->GetFunctions();
   const VkDevice device = vulkan_device->GetDevice();
 
-  builtin_index_buffer_size_ = static_cast<VkDeviceSize>(size_bytes);
-  if (!gpu::vulkan::objects::CreateDedicatedAllocationBuffer(
+  builtin_index_buffer_size_ = VkDeviceSize(size_bytes);
+  if (!vulkan::objects::CreateDedicatedAllocationBuffer(
           vulkan_device, builtin_index_buffer_size_,
           VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
-          gpu::vulkan::objects::MemoryPurpose::kDeviceLocal, builtin_index_buffer_,
+          vulkan::objects::MemoryPurpose::kDeviceLocal, builtin_index_buffer_,
           builtin_index_buffer_memory_)) {
-    REXGPU_FAIL(false,
-                "Vulkan primitive processor: Failed to create the built-in index "
-                "buffer GPU resource with {} bytes",
-                size_bytes);
+    REXGPU_ERROR(
+        "Vulkan primitive processor: Failed to create the built-in index "
+        "buffer GPU resource with {} bytes",
+        size_bytes);
+    return false;
   }
   u32 upload_memory_type;
-  if (!gpu::vulkan::objects::CreateDedicatedAllocationBuffer(
+  if (!vulkan::objects::CreateDedicatedAllocationBuffer(
           vulkan_device, builtin_index_buffer_size_, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
-          gpu::vulkan::objects::MemoryPurpose::kUpload, builtin_index_buffer_upload_,
+          vulkan::objects::MemoryPurpose::kUpload, builtin_index_buffer_upload_,
           builtin_index_buffer_upload_memory_, &upload_memory_type)) {
     REXGPU_ERROR(
         "Vulkan primitive processor: Failed to create the built-in index "
         "buffer upload resource with {} bytes",
         size_bytes);
-    gpu::vulkan::objects::DestroyAndNullHandle(dfn.vkDestroyBuffer, device, builtin_index_buffer_);
-    gpu::vulkan::objects::DestroyAndNullHandle(dfn.vkFreeMemory, device,
-                                               builtin_index_buffer_memory_);
+    vulkan::objects::DestroyAndNullHandle(dfn.vkDestroyBuffer, device, builtin_index_buffer_);
+    vulkan::objects::DestroyAndNullHandle(dfn.vkFreeMemory, device, builtin_index_buffer_memory_);
     return false;
   }
 
@@ -172,20 +166,20 @@ bool VulkanPrimitiveProcessor::InitializeBuiltinIndexBuffer(
         "Vulkan primitive processor: Failed to map the built-in index buffer "
         "upload resource with {} bytes",
         size_bytes);
-    gpu::vulkan::objects::DestroyAndNullHandle(dfn.vkDestroyBuffer, device,
-                                               builtin_index_buffer_upload_);
-    gpu::vulkan::objects::DestroyAndNullHandle(dfn.vkFreeMemory, device,
-                                               builtin_index_buffer_upload_memory_);
-    gpu::vulkan::objects::DestroyAndNullHandle(dfn.vkDestroyBuffer, device, builtin_index_buffer_);
-    gpu::vulkan::objects::DestroyAndNullHandle(dfn.vkFreeMemory, device,
-                                               builtin_index_buffer_memory_);
+    vulkan::objects::DestroyAndNullHandle(dfn.vkDestroyBuffer, device,
+                                          builtin_index_buffer_upload_);
+    vulkan::objects::DestroyAndNullHandle(dfn.vkFreeMemory, device,
+                                          builtin_index_buffer_upload_memory_);
+    vulkan::objects::DestroyAndNullHandle(dfn.vkDestroyBuffer, device, builtin_index_buffer_);
+    vulkan::objects::DestroyAndNullHandle(dfn.vkFreeMemory, device, builtin_index_buffer_memory_);
     return false;
   }
   fill_callback(mapping);
-  gpu::vulkan::objects::FlushMappedMemoryRange(vulkan_device, builtin_index_buffer_memory_,
-                                               upload_memory_type);
+  vulkan::objects::FlushMappedMemoryRange(vulkan_device, builtin_index_buffer_memory_,
+                                          upload_memory_type);
   dfn.vkUnmapMemory(device, builtin_index_buffer_upload_memory_);
 
+  // Schedule uploading in the first submission.
   builtin_index_buffer_upload_submission_ = UINT64_MAX;
   return true;
 }
@@ -193,6 +187,7 @@ bool VulkanPrimitiveProcessor::InitializeBuiltinIndexBuffer(
 void* VulkanPrimitiveProcessor::RequestHostConvertedIndexBufferForCurrentFrame(
     xenos::IndexFormat format, u32 index_count, bool coalign_for_simd,
     u32 coalignment_original_address, size_t& driver_handle_out) {
+  REX_PROFILE_SCOPE("gpu");
   size_t index_size = format == xenos::IndexFormat::kInt16 ? sizeof(u16) : sizeof(u32);
   VkBuffer buffer;
   VkDeviceSize offset;
@@ -206,7 +201,7 @@ void* VulkanPrimitiveProcessor::RequestHostConvertedIndexBufferForCurrentFrame(
   if (coalign_for_simd) {
     ptrdiff_t coalignment_offset = GetSIMDCoalignmentOffset(mapping, coalignment_original_address);
     mapping += coalignment_offset;
-    offset = static_cast<VkDeviceSize>(offset + coalignment_offset);
+    offset = VkDeviceSize(offset + coalignment_offset);
   }
   driver_handle_out = frame_index_buffers_.size();
   frame_index_buffers_.emplace_back(buffer, offset);

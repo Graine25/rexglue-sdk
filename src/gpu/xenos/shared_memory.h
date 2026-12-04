@@ -109,8 +109,11 @@ class REX_GPU_XENOS_API SharedMemory : public rex::NonCopyable, public IPhysical
    * callbacks, makes the range valid so pages are not copied from main memory until the CPU
    * modifies them, and protects it. RequestRange must run before the GPU writes, so the CPU data is
    * loaded into the parts of touched pages that the writes leave intact.
+   *
+   * @param written_to_buffer False when the GPU wrote guest RAM directly, such as memexport into an
+   *        imported host buffer, which leaves the buffer stale for the range instead of current.
    */
-  void RangeWrittenByGPU(u32 start, u32 length);
+  void RangeWrittenByGPU(u32 start, u32 length, bool written_to_buffer = true);
 
   /**
    * Returns true when every page of the range holds the current guest data, uploaded or written by
@@ -168,6 +171,19 @@ class REX_GPU_XENOS_API SharedMemory : public rex::NonCopyable, public IPhysical
    */
   virtual bool UploadRanges(const std::vector<std::pair<u32, u32>>& upload_page_ranges) = 0;
 
+  /**
+   * Starts tracking the pages requested or written by the GPU since the last
+   * ClearSubmissionUsedPages, for a backend that can record an upload ahead of the commands of its
+   * submission.
+   */
+  void TrackSubmissionUsedPages();
+  void ClearSubmissionUsedPages();
+  /**
+   * Within UploadRanges, whether any page being uploaded was requested or written by the GPU since
+   * the last ClearSubmissionUsedPages, so the upload must stay in order with the commands.
+   */
+  bool IsUploadUsedInSubmission() const { return upload_pages_used_in_submission_; }
+
  private:
   IPhysicalMemory& physical_memory_;
   IPhysicalWriteWatch& write_watch_;
@@ -187,6 +203,12 @@ class REX_GPU_XENOS_API SharedMemory : public rex::NonCopyable, public IPhysical
    */
   bool UploadMergedRanges(const std::pair<u32, u32>* merged, size_t merged_count,
                           size_t request_count);
+
+  /** One bit per page, empty unless tracked. */
+  std::vector<u64> submission_used_pages_;
+  bool upload_pages_used_in_submission_ = false;
+  bool AnySubmissionPageUsed(u32 page_first, u32 page_last) const;
+  void MarkSubmissionPagesUsed(u32 page_first, u32 page_last);
   u32 host_gpu_memory_sparse_granularity_log2_ = UINT32_MAX;
   std::vector<u64> host_gpu_memory_sparse_allocated_;
   u32 host_gpu_memory_sparse_allocations_ = 0;

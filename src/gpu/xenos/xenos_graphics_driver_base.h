@@ -60,6 +60,8 @@ class REX_GPU_XENOS_API XenosGraphicsDriverBase : public IXenosGraphicsDriver,
    * @param settings The settings, or null to release them at Disconnect.
    */
   static void SetGraphicsSettings(GraphicsSettings* settings);
+  /** The gpu settings of the connected graphics system, or their defaults before it connects. */
+  const GraphicsSettings& GetGraphicsSettings() const;
 
   [[nodiscard]] Result<void> Initialize(IDriverContext& context) override;
   void Shutdown() override;

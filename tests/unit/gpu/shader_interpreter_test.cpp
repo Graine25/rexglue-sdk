@@ -18,9 +18,13 @@
 
 #include <rex/types.h>
 #include <rex/xenos/register.h>
+#include <rex/xenos/state.h>
 #include <rex/xenos/ucode.h>
 
+#include <rex/settings_registry.h>
+
 #include "gpu/xenos/pipeline/shader/interpreter.h"
+#include "gpu/xenos/xenos_settings.h"
 #include "fake_title_context.h"
 #include "test_memory.h"
 
@@ -40,11 +44,17 @@ std::array<u32, 6> MulConstTempProgram(bool abs_constants) {
   return ucode;
 }
 
+struct XenosOwner : rex::gpu::XenosSettings {
+  XenosOwner() { REQUIRE(REX_SETTINGS().Register(*this)); }
+  ~XenosOwner() { REX_SETTINGS().Unregister(*this); }
+};
+
 f32 RunMulConstTemp(bool abs_constants) {
+  XenosOwner settings;
   auto registers = std::make_unique<rex::xenos::RegisterFile>();
   (*registers)[rex::xenos::Register::SHADER_CONSTANT_000_W] = std::bit_cast<u32>(-2.0f);
   rex::test::FakeTitleContext title(rex::test::GetTestMemory());
-  rex::gpu::ShaderInterpreter interpreter(*registers, title);
+  rex::gpu::ShaderInterpreter interpreter(*registers, settings, title);
   interpreter.GetTempRegisters()[0] = 3.0f;
   const auto ucode = MulConstTempProgram(abs_constants);
   interpreter.SetShader(rex::xenos::ShaderType::kVertex, ucode.data());
@@ -60,9 +70,10 @@ f32 RunScalarOnTemp(rex::xenos::ucode::AluScalarOpcode opcode, f32 operand) {
   ucode[3] = (1 << 8) | (0b0001 << 20) | (std::to_underlying(opcode) << 26);
   // The scalar operand is source 3, the temporary register r0, whose w a one operand op reads.
   ucode[5] = u32{1} << 29;
+  XenosOwner settings;
   auto registers = std::make_unique<rex::xenos::RegisterFile>();
   rex::test::FakeTitleContext title(rex::test::GetTestMemory());
-  rex::gpu::ShaderInterpreter interpreter(*registers, title);
+  rex::gpu::ShaderInterpreter interpreter(*registers, settings, title);
   std::fill_n(interpreter.GetTempRegisters(), 4, operand);
   interpreter.SetShader(rex::xenos::ShaderType::kVertex, ucode.data());
   interpreter.Execute();
@@ -86,25 +97,18 @@ REX_TEST_CASE(
   CHECK(RunMulConstTemp(false) == -6.0f);
 }
 
-REX_TEST_CASE("Transcendental results are rounded to 21 mantissa bits, halfway away from zero",
+REX_TEST_CASE("Transcendental results come from the Xenos estimates",
               "[gpu][shader][interpreter]") {
   using rex::xenos::ucode::AluScalarOpcode;
-  // 1 / 3 is 0x3EAAAAAB as a float. Its two lowest bits, 0b11, are past the 21 kept bits, so the
-  // result rounds up, away from zero.
-  CHECK(ScalarBits(AluScalarOpcode::kRcp, 3.0f) == 0x3EAAAAACu);
-  CHECK(ScalarBits(AluScalarOpcode::kRcp, -3.0f) == 0xBEAAAAACu);
-  CHECK(ScalarBits(AluScalarOpcode::kRcpc, 3.0f) == 0x3EAAAAACu);
-  CHECK(ScalarBits(AluScalarOpcode::kRcpf, 3.0f) == 0x3EAAAAACu);
-  // The square root of 2 is 0x3FB504F3.
-  CHECK(ScalarBits(AluScalarOpcode::kSqrt, 2.0f) == 0x3FB504F4u);
-  // The host's exp2 may differ by an ulp, but the result keeps only 21 mantissa bits.
-  CHECK((ScalarBits(AluScalarOpcode::kExp, 0.5f) & 3u) == 0);
-  // 1 / sqrt(3) is 0x3F13CD3A: 0b10 is halfway, which rounds up.
-  CHECK(ScalarBits(AluScalarOpcode::kRsq, 3.0f) == 0x3F13CD3Cu);
-  // Results that fit in 21 bits are unchanged.
+  CHECK(ScalarBits(AluScalarOpcode::kRcp, 3.0f) == std::bit_cast<u32>(rex::xenos::Rcp(3.0f)));
+  CHECK(ScalarBits(AluScalarOpcode::kRcp, -3.0f) == std::bit_cast<u32>(rex::xenos::Rcp(-3.0f)));
+  CHECK(ScalarBits(AluScalarOpcode::kRcpc, 3.0f) == std::bit_cast<u32>(rex::xenos::Rcp(3.0f)));
+  CHECK(ScalarBits(AluScalarOpcode::kRcpf, 3.0f) == std::bit_cast<u32>(rex::xenos::Rcp(3.0f)));
+  CHECK(ScalarBits(AluScalarOpcode::kSqrt, 2.0f) == std::bit_cast<u32>(rex::xenos::Sqrt(2.0f)));
+  CHECK(ScalarBits(AluScalarOpcode::kExp, 0.5f) == std::bit_cast<u32>(rex::xenos::Exp(0.5f)));
+  CHECK(ScalarBits(AluScalarOpcode::kRsq, 3.0f) == std::bit_cast<u32>(rex::xenos::Rsq(3.0f)));
   CHECK(RunScalarOnTemp(AluScalarOpcode::kRcp, 2.0f) == 0.5f);
   CHECK(RunScalarOnTemp(AluScalarOpcode::kLog, 8.0f) == 3.0f);
   CHECK(RunScalarOnTemp(AluScalarOpcode::kRsq, 4.0f) == 0.5f);
-  // Infinity stays infinity.
   CHECK(ScalarBits(AluScalarOpcode::kRcp, 0.0f) == 0x7F800000u);
 }

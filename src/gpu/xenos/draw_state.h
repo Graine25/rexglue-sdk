@@ -11,37 +11,40 @@
 
 #pragma once
 
-#include <algorithm>
-#include <bit>
 #include <cmath>
 #include <cstdint>
-#include <span>
+#include <cstdio>
 #include <utility>
 #include <vector>
 
-#include <rex/platform.h>
-#include <rex/types.h>
 #include <rex/assert.h>
-#include "gpu/xenos/xenos_export.h"
-#include "gpu/xenos/pipeline/shader/shader.h"
-#include "gpu/xenos/xenos_settings.h"
+
+#include <rex/logging/log_category.h>
+#include "gpu/xenos/primitive_processor.h"
 #include <rex/xenos/register.h>
-#include <rex/xenos/fetch.h>
-#include <rex/xenos/format.h>
+#include "gpu/xenos/pipeline/shader/shader.h"
+
 #include <rex/xenos/state.h>
 #include <rex/memory.h>
+#include <algorithm>
+#include <bit>
+#include <span>
+#include <rex/platform.h>
+#include <rex/types.h>
+#include "gpu/xenos/xenos_export.h"
+#include "gpu/xenos/xenos_settings.h"
+#include <rex/xenos/fetch.h>
+#include <rex/xenos/format.h>
 #include <rex/guest.h>
 
 namespace rex::gpu::draw_state {
 
-/**
- * Reports whether the primitive type is a line.
- *
- * For patch types the major mode is always explicit, so the output path alone decides.
- */
 constexpr bool IsPrimitiveLine(bool vgt_output_path_is_tessellation_enable,
                                xenos::PrimitiveType type) {
   if (vgt_output_path_is_tessellation_enable && type == xenos::PrimitiveType::kLinePatch) {
+    // For patch primitive types, the major mode is always explicit, so just
+    // checking if VGT_OUTPUT_PATH_CNTL::path_select is kTessellationEnable is
+    // enough.
     return true;
   }
   switch (type) {
@@ -62,103 +65,320 @@ inline bool IsPrimitiveLine(const xenos::RegisterFile& regs) {
                          regs.Get<xenos::reg::VGT_DRAW_INITIATOR>().prim_type);
 }
 
-/** Reports whether the primitive type is polygonal. */
+constexpr u32 EncodeIsPrimitivePolygonalTable() {
+  unsigned result = 0;
+#define TRUEFOR(x) result |= 1U << static_cast<u32>(xenos::PrimitiveType::x)
+
+  TRUEFOR(kTriangleList);
+  TRUEFOR(kTriangleFan);
+  TRUEFOR(kTriangleStrip);
+  TRUEFOR(kTriangleWithWFlags);
+  TRUEFOR(kQuadList);
+  TRUEFOR(kQuadStrip);
+  TRUEFOR(kPolygon);
+#undef TRUEFOR
+  // TODO(Triang3l): Investigate how kRectangleList should be treated - possibly
+  // actually drawn as two polygons on the console, however, the current
+  // geometry shader doesn't care about the winding order - allowing backface
+  // culling for rectangles currently breaks 4D53082D.
+  return result;
+}
+
+// Polygonal primitive types (not including points and lines) are rasterized as
+// triangles, have front and back faces, and also support face culling and fill
+// modes (polymode_front_ptype, polymode_back_ptype). Other primitive types are
+// always "front" (but don't support front face and back face culling, according
+// to OpenGL and Vulkan specifications - even if glCullFace is
+// GL_FRONT_AND_BACK, points and lines are still drawn), and may in some cases
+// use the "para" registers instead of "front" or "back" (for "parallelogram" -
+// like poly_offset_para_enable).
+REX_FORCEINLINE
 constexpr bool IsPrimitivePolygonal(bool vgt_output_path_is_tessellation_enable,
                                     xenos::PrimitiveType type) {
   if (vgt_output_path_is_tessellation_enable &&
       (type == xenos::PrimitiveType::kTrianglePatch || type == xenos::PrimitiveType::kQuadPatch)) {
+    // For patch primitive types, the major mode is always explicit, so just
+    // checking if VGT_OUTPUT_PATH_CNTL::path_select is kTessellationEnable is
+    // enough.
     return true;
   }
-  switch (type) {
-    case xenos::PrimitiveType::kTriangleList:
-    case xenos::PrimitiveType::kTriangleFan:
-    case xenos::PrimitiveType::kTriangleStrip:
-    case xenos::PrimitiveType::kTriangleWithWFlags:
-    case xenos::PrimitiveType::kQuadList:
-    case xenos::PrimitiveType::kQuadStrip:
-    case xenos::PrimitiveType::kPolygon:
-      return true;
-    default:
-      break;
-  }
-  return false;
-}
+  // chrispy: expensive jumptable, use bit table instead
 
-inline bool IsPrimitivePolygonal(const xenos::RegisterFile& regs) {
+  constexpr u32 primitive_polygonal_table = EncodeIsPrimitivePolygonalTable();
+
+  return (primitive_polygonal_table & (1U << static_cast<u32>(type))) != 0;
+}
+REX_FORCEINLINE
+static bool IsPrimitivePolygonal(const xenos::RegisterFile& regs) {
   return IsPrimitivePolygonal(regs.Get<xenos::reg::VGT_OUTPUT_PATH_CNTL>().path_select ==
                                   xenos::VGTOutputPath::kTessellationEnable,
                               regs.Get<xenos::reg::VGT_DRAW_INITIATOR>().prim_type);
 }
 
-/** Reports whether any samples to rasterize can be generated with the current state. */
-REX_GPU_XENOS_API bool IsRasterizationPotentiallyDone(const xenos::RegisterFile& regs,
-                                                      bool primitive_polygonal);
+// Whether the primitives are clipped. Rectangle lists never are.
+inline bool ArePrimitivesClipped(const xenos::RegisterFile& regs) {
+  return !regs.Get<xenos::reg::PA_CL_CLIP_CNTL>().clip_disable &&
+         regs.Get<xenos::reg::VGT_DRAW_INITIATOR>().prim_type !=
+             xenos::PrimitiveType::kRectangleList;
+}
 
-/** Reports whether the depth test fails every sample and nothing else can write. */
-REX_GPU_XENOS_API bool IsDepthTestNeverPassing(const xenos::RegisterFile& regs);
+// Whether the near and far planes are clipped with 2 clip distances from the
+// raw vertex shader position, before the PA_CL_VTE_CNTL formats convert it.
+// Needs host clip distances and depth clamping. The user clip planes and the
+// vertex kill cull distance take their share of the 8 host clip and cull
+// distances first.
+inline bool IsZClippedWithClipDistances(const xenos::RegisterFile& regs,
+                                        bool raw_clipping_supported) {
+  auto pa_cl_vte_cntl = regs.Get<xenos::reg::PA_CL_VTE_CNTL>();
+  return raw_clipping_supported && ArePrimitivesClipped(regs) &&
+         (pa_cl_vte_cntl.vtx_z_fmt || !pa_cl_vte_cntl.vtx_w0_fmt) &&
+         rex::BitCount(regs.Get<xenos::reg::PA_CL_CLIP_CNTL>().ucp_ena) + 1 + 2 <= 8;
+}
+
+// Whether X and Y are clipped at the guard band with 4 clip distances from the
+// raw vertex shader position, before the PA_CL_VTE_CNTL formats convert it.
+// Needs host clip distances and depth clamping. Left out when they don't fit in
+// the 8 host clip and cull distances after the user clip planes, the vertex
+// kill cull distance and the Z clip distances.
+inline bool IsGuardBandClippedWithClipDistances(const xenos::RegisterFile& regs,
+                                                bool raw_clipping_supported) {
+  auto pa_cl_vte_cntl = regs.Get<xenos::reg::PA_CL_VTE_CNTL>();
+  return raw_clipping_supported && ArePrimitivesClipped(regs) &&
+         (pa_cl_vte_cntl.vtx_xy_fmt || !pa_cl_vte_cntl.vtx_w0_fmt) &&
+         rex::BitCount(regs.Get<xenos::reg::PA_CL_CLIP_CNTL>().ucp_ena) + 1 +
+                 (IsZClippedWithClipDistances(regs, true) ? 2 : 0) + 4 <=
+             8;
+}
+
+// Whether primitives with every vertex past the discard band,
+// PA_CL_GB_HORZ_DISC_ADJ and PA_CL_GB_VERT_DISC_ADJ times the raw W, are culled
+// with 4 cull distances from the raw vertex shader position. Triangles and
+// quads only need them where the band doesn't cover the scissor. Not with the
+// XY/W and 1/W formats, which leave no room next to the Z and guard band clip
+// distances. Left out when they don't fit in the 8 host clip and cull distances
+// after the user clip planes and the vertex kill cull distance.
+bool IsDiscardBandCulledWithCullDistances(const xenos::RegisterFile& regs,
+                                          bool cull_distances_supported);
+
+// Whether the host clamps the depth instead of clipping at the near and far
+// planes.
+inline bool IsDepthClampedAtZPlanes(const xenos::RegisterFile& regs, bool raw_clipping_supported) {
+  return !ArePrimitivesClipped(regs) || IsZClippedWithClipDistances(regs, raw_clipping_supported);
+}
+
+// Whether with the current state, any samples to rasterize (for any reason, not
+// only to write something to a render target, but also to do sample counting or
+// pixel shader memexport) can be generated. Finally dropping draw calls can
+// only be done if the vertex shader doesn't memexport. Checks mostly special
+// cases (for both the guest and usual host implementations), not everything
+// like whether viewport / scissor are empty (until this truly matters in any
+// game, of course).
+bool IsRasterizationPotentiallyDone(const XenosSettings& settings, const xenos::RegisterFile& regs,
+                                    bool primitive_polygonal);
+
+/**
+ * Reports whether the depth test fails every sample and nothing else can write.
+ *
+ * The depth test is enabled with the NEVER function, the stencil test is off, and the EDRAM mode
+ * writes depth. Such a draw cannot change depth, stencil or color.
+ *
+ * @param regs Register file.
+ * @return True when no sample can pass the depth test and no stencil operation can run.
+ */
+bool IsDepthTestNeverPassing(const xenos::RegisterFile& regs);
 
 /**
  * Reports whether the draw rasterizes into the EDRAM render targets.
  *
- * A memexporting pixel shader still runs when the depth test never passes, as early depth testing
- * is off for it.
- */
-REX_GPU_XENOS_API bool IsRasterizationDone(const xenos::RegisterFile& regs,
-                                           bool primitive_polygonal, bool pixel_shader_memexports);
-
-/** Direct3D 10.1 standard 2x sample positions in 1/16th of a pixel, also used by Vulkan. */
-REX_GPU_XENOS_API extern const i8 kD3D10StandardSamplePositions2x[2][2];
-/** Direct3D 10.1 standard 4x sample positions in 1/16th of a pixel, also used by Vulkan. */
-REX_GPU_XENOS_API extern const i8 kD3D10StandardSamplePositions4x[4][2];
-
-REX_GPU_XENOS_API xenos::reg::RB_DEPTHCONTROL GetNormalizedDepthControl(
-    const xenos::RegisterFile& regs);
-
-/**
- * Factor converting the guest absolute polygon offset to the host relative constant factor for
- * unorm24, including unorm24 emulated as host float32.
- */
-constexpr f32 kD3D10PolygonOffsetFactorUnorm24 = static_cast<f32>((UINT32_C(1) << 24) - 1);
-
-/**
- * Factor converting the guest absolute polygon offset to the host relative constant factor for
- * a host floating point depth buffer.
- */
-constexpr f32 kD3D10PolygonOffsetFactorFloat24 = static_cast<f32>(UINT32_C(1) << (21 + 3));
-
-/**
- * Converts the guest absolute polygon offset to the host integer polygon offset.
+ * A draw whose depth test never passes does not touch EDRAM unless the pixel shader memexports,
+ * because early depth testing is off for a memexporting pixel shader and the shader still runs.
  *
- * The result rounds up, since any used offset must separate primitives in the depth buffer. For
- * float24 the result is a multiple of 8, as the conversion may truncate in translated pixel
- * shaders, and the rounding happens before converting float24 ULPs to float32 ULPs.
- *
- * @param polygon_offset Guest absolute polygon offset.
+ * @param regs Register file.
+ * @param primitive_polygonal True when the primitive type is polygonal.
+ * @param pixel_shader_memexports True when the bound pixel shader writes memexport streams.
+ * @return True when the draw needs the render targets.
  */
+bool IsRasterizationDone(const XenosSettings& settings, const xenos::RegisterFile& regs,
+                         bool primitive_polygonal, bool pixel_shader_memexports);
+
+// VIZ_QUERY survey geometry, killed after hi-Z on real hardware. Drawn only to
+// count coverage for its ID: no pixel shader, no color, depth/stencil writes.
+bool IsVIZSurveyDraw(const XenosSettings& settings, const xenos::RegisterFile& regs);
+
+// Direct3D 10.1+ standard sample positions, also used in Vulkan, for
+// calculations related to host MSAA, in 1/16th of a pixel.
+extern const i8 kD3D10StandardSamplePositions2x[2][2];
+extern const i8 kD3D10StandardSamplePositions4x[4][2];
+
+// Xenos sample positions in guest order, in 1/16th of a pixel from the
+// center like the D3D10.1 positions above. They're quite different though,
+// at 2x the diagonal even goes the other way.
+//
+// There aren't any public sources that directly document Xenos positions, but
+// they can be reasonably inferred from a few different places:
+// - R6xx and R7xx 3D Register Reference Guide (PA_SC_MODE_CNTL, pg. 44)
+//   outlines these exact 2x and 4x positions. Additionally, Mesa's r600 driver
+//   programs with these same positions. Evergreen moved to the D3D10.1 ones.
+//
+// - 4D5307D5, like most other UE3 titles, adds (-0.25, 0.25) or
+//   (-0.125, -0.125) to the device's x/y viewport offsets for 2x or 4x tiling
+//   modes, respectively. These .data floats match R6xx/R7xx sample 0:
+//   (-4, 4) or (-2, -2) in 1/16 units. Under predicated tiling, UE3 applies
+//   them to align sample 0 with non-MSAA depth when restoring depth. Since the
+//   D3D10.1 positions can't match this correction, restored depth can fail
+//   subsequent depth tests and leave parts of the scene unshaded.
+//
+// - ATI Xenos: Xbox 360 Graphics Demystified describes the sampling pattern as
+//   "not programmable but fixed, although it does use a sample pattern that
+//   doesn't have any of the sample points intersecting one or another on
+//   either the vertical or horizontal axis."
+constexpr i8 kXenosSamplePositions2x[2][2] = {{-4, 4}, {4, -4}};
+constexpr i8 kXenosSamplePositions4x[4][2] = {{-2, -2}, {2, 2}, {-6, 6}, {6, -6}};
+
+// Writes the Xenos position paired with each host sample and returns the
+// sample count. Uses the same mapping as render target loads/stores, choosing
+// the closest host samples where possible:
+// - 4x: guest sample order for host RT; 0, 3, 2, 1 for interlock.
+// - Native 2x: guest sample XOR 1; both host samples are equally close.
+// - 2x as 4x: samples 0 and 3 for host RT; 2 and 1 for interlock.
+//   The unused samples repeat these positions.
+u32 GetHostSampleXenosPositions(xenos::MSAASamples msaa_samples, bool native_2x, bool interlock,
+                                i8 (*positions_out)[2]);
+
+xenos::reg::RB_DEPTHCONTROL GetNormalizedDepthControl(const XenosSettings& settings,
+                                                      const xenos::RegisterFile& regs);
+
+// Direct3D 9 and Xenos constant polygon offset is an absolute floating-point
+// value.
+// It's possibly treated just as an absolute offset by the Xenos too - the
+// PA_SU_POLY_OFFSET_DB_FMT_CNTL::POLY_OFFSET_DB_IS_FLOAT_FMT switch was added
+// later in the R6xx, though this needs verification.
+// 5454082B, for example, for float24, sets the bias to 0.000002 - or slightly
+// above 2^-19.
+// The total polygon offset formula specified by Direct3D 9 is:
+// `offset = slope * slope factor + constant offset`
+//
+// Direct3D 10, Metal, OpenGL and Vulkan, however, take the constant polygon
+// offset factor as a relative value, with the formula being:
+// `offset = slope * slope factor +
+//           maximum resolvable difference * constant factor`
+// where the maximum resolvable difference is:
+// - For a fixed-point depth buffer, the minimum representable non-zero value in
+//   the depth buffer, that is 1 / (2^24 - 1) for unorm24 (on Vulkan though it's
+//   allowed to be up to 2 / 2^24 in this case).
+// - For a floating-point depth buffer, it's:
+//   2 ^ (exponent of the maximum Z in the primitive - the number of explicitly
+//        stored mantissa bits)
+//   (23 explicitly stored bits for float32 - and 20 explicitly stored bits for
+//    float24).
+//
+// While the polygon offset is a fixed-function feature in the pipeline, and the
+// formula can't be toggled between absolute and relative, it's important that
+// Xenia translates the guest absolute depth bias into the host relative depth
+// bias in a way that the values that separate coplanar geometry on the guest
+// qualitatively also still correctly separate them on the host.
+//
+// It also should be taken into account that on Xenia, float32 depth values may
+// be snapped to float24 directly in the translated pixel shaders (to prevent
+// data loss if after reuploading a depth buffer to the EDRAM there's no way to
+// recover the full-precision value, that results in the inability to perform
+// more rendering passes for the same geometry), and not only to the nearest
+// value, but also just truncating them (so in case of data loss, the "greater
+// or equal" depth test function still works).
+//
+// Because of this, the depth bias may be lost if Xenia translates it into a too
+// small value, and the conversion of the depth is done in the pixel shader.
+// Specifically, Xenia should not simply convert a value that separates coplanar
+// primitives as float24 just into something that still separates them as
+// float32. Essentially, if conversion to float24 is done in the pixel shader,
+// Xenia should make sure the polygon offset on the host is calculated as if the
+// host had float24 depth too, not float32.
+
+// Applies to both native host unorm24, and unorm24 emulated as host float32.
+// For native unorm24, this is exactly the inverse of the minimum representable
+// non-zero value.
+// For unorm24 emulated as float32, the minimum representable non-zero value for
+// a primitive in the [0.5, 1) range (the worst case that forward depth reaches
+// very quickly, at nearly `2 * near clipping plane distance`) is 2 ^ (-1 - 23),
+// or 2^-24, and this factor is almost 2^24.
+constexpr float kD3D10PolygonOffsetFactorUnorm24 = float((UINT32_C(1) << 24) - 1);
+
+// For a host floating-point depth buffer, the integer value of the depth bias
+// is roughly how many ULPs primitives should be separated by.
+//
+// Float24, however, has 3 mantissa bits fewer than float32 - so one float24 ULP
+// corresponds to 8 float32 ULPs - which means each conceptual "layer" of the
+// guest value should correspond to a polygon offset of 8. So, after the guest
+// absolute value is converted to "layers", it should be multiplied by 8 before
+// being used on the host with a float32 depth buffer.
+//
+// The scale for converting the guest absolute depth bias to the "layers" needs
+// to be determined for the worst case - specifically, the [0.5, 1) range (1 is
+// a single value, so there's no need to take it into consideration). In this
+// range, Z values have the exponent of -1. Therefore, for float24, the absolute
+// offset is obtained from the "layer index" in this range as (disregarding the
+// slope term):
+// offset = 2 ^ (-1 - 20) * constant factor
+// Thus, to obtain the constant factor from the absolute offset in the range
+// with the lowest absolute precision, the offset needs to be multiplied by
+// 2^21.
+//
+// Finally, the 0...0.5 range may be used on the host to represent the 0...1
+// guest depth range to be able to copy all possible encodings, which are
+// [0, 2), via a [0, 1] depth output variable, during EDRAM contents
+// reinterpretation. This is done by scaling the viewport depth bounds by 0.5.
+// However, there's no need to do anything to handle this scenario in the
+// polygon offset - it's calculated after applying the viewport transformation,
+// and the maximum Z value in the primitive will have an exponent lowered by 1,
+// thus the result will also have an exponent lowered by 1 - exactly what's
+// needed for remapping 0...1 to 0...0.5.
+constexpr float kD3D10PolygonOffsetFactorFloat24 = float(UINT32_C(1) << (21 + 3));
+
 inline i32 GetD3D10IntegerPolygonOffset(xenos::DepthRenderTargetFormat depth_format,
-                                        f32 polygon_offset) {
+                                        float polygon_offset) {
   bool is_float24 = depth_format == xenos::DepthRenderTargetFormat::kD24FS8;
-  i32 polygon_offset_int = static_cast<i32>(std::ceil(
+  // Using `ceil` because more offset is better, especially if flooring would
+  // result in 0 - conceptually, if the offset is used at all, primitives need
+  // to be separated in the depth buffer.
+  i32 polygon_offset_int = i32(std::ceil(
       std::abs(polygon_offset) * (is_float24 ? kD3D10PolygonOffsetFactorFloat24 * (1.0f / 8.0f)
                                              : kD3D10PolygonOffsetFactorUnorm24)));
+  // For float24, the conversion may be done in the translated pixel shaders,
+  // including via truncation rather than rounding to the nearest. So, making
+  // the integer bias always in the increments of 2^3 (2 ^ the difference in the
+  // mantissa bit count between float32 and float24), and because of that, doing
+  // `ceil` before changing the units from float24 ULPs to float32 ULPs.
   if (is_float24) {
     polygon_offset_int <<= 3;
   }
   return polygon_offset < 0 ? -polygon_offset_int : polygon_offset_int;
 }
 
-/**
- * Returns the polygon offset for hosts without separate front and back polygon offsets.
- *
- * The values keep the units of the original registers, with scale in 1/16
- * subpixels, so multiply by xenos::kPolygonOffsetScaleSubpixelUnit for pixels.
- *
- * @param scale_out Receives the polygon offset scale.
- * @param offset_out Receives the polygon offset.
- */
-REX_GPU_XENOS_API void GetPreferredFacePolygonOffset(const xenos::RegisterFile& regs,
-                                                     bool primitive_polygonal, f32& scale_out,
-                                                     f32& offset_out);
+struct HostDepthPolygonOffset {
+  float front_scale = 0.0f;
+  float front_offset = 0.0f;
+  float back_scale = 0.0f;
+  float back_offset = 0.0f;
+};
+
+// Detects a narrow type of coplanar redraws that tend to Z-fight when the depth
+// bias is applied via host fixed function polygon offset, like static decals in
+// UE3 and Halo engine titles. Host space offsets are computed so that the depth
+// bias is applied via shader depth output instead.
+bool GetHostDepthPolygonOffsetIfNeeded(const XenosSettings& settings,
+                                       const xenos::RegisterFile& regs, bool primitive_polygonal,
+                                       xenos::reg::RB_DEPTHCONTROL normalized_depth_control,
+                                       u32 normalized_color_mask,
+                                       HostDepthPolygonOffset& polygon_offset_out);
+
+// For hosts not supporting separate front and back polygon offsets, returns the
+// polygon offset for the face which likely needs the offset the most (and that
+// will not be culled). The values returned will have the units of the original
+// registers (the scale is for 1/16 subpixels, multiply by
+// xenos::kPolygonOffsetScaleSubpixelUnit outside if the value for pixels is
+// needed).
+void GetPreferredFacePolygonOffset(const xenos::RegisterFile& regs, bool primitive_polygonal,
+                                   float& scale_out, float& offset_out);
 
 inline bool IsCoverageAlphaDependent(xenos::reg::RB_COLORCONTROL rb_colorcontrol) {
   return (rb_colorcontrol.alpha_test_enable &&
@@ -166,96 +386,288 @@ inline bool IsCoverageAlphaDependent(xenos::reg::RB_COLORCONTROL rb_colorcontrol
          rb_colorcontrol.alpha_to_mask_enable;
 }
 
-/**
- * Reports whether the pixel shader is needed. Callers check IsRasterizationPotentiallyDone first.
- *
- * @param shader Pixel shader with analyzed ucode.
- * @param include_memory_export False to ignore memexport as a side effect.
- */
-REX_GPU_XENOS_API bool IsPixelShaderNeededWithRasterization(const Shader& shader,
-                                                            const xenos::RegisterFile& regs,
-                                                            bool include_memory_export = true);
+// Whether the pixel shader can be disabled on the host to speed up depth
+// pre-passes and shadowmaps. The shader must have its ucode analyzed. If
+// IsRasterizationPotentiallyDone, this shouldn't be called, and assumed false
+// instead. Helps reject the pixel shader in some cases - memexport draws in
+// 4D5307E6, and also most of some 1-point draws not covering anything done for
+// some reason in different games with a leftover pixel shader from the previous
+// draw, but with SQ_PROGRAM_CNTL destroyed, reducing the number of
+// unpredictable unneeded translations of random shaders with different host
+// modification bits, such as register count and depth format-related (though
+// shaders with side effects on depth or memory export will still be preserved).
+bool IsPixelShaderNeededWithRasterization(const XenosSettings& settings, const Shader& shader,
+                                          const xenos::RegisterFile& regs);
 
-struct REX_GPU_XENOS_API HostViewport {
-  /**
-   * Offset of the viewport from the render target origin in pixels.
-   */
-  u32 xy_offset[2];
-  /** Extent can be 0 for an empty viewport, which hosts without empty viewports scissor out. */
+struct HostViewport {
+  // Offset from render target UV = 0 to +UV.
+  // For simplicity of cropping to the maximum size on the host, to hide the
+  // differences between 0 and 8+ viewportSubPixelBits on Vulkan, and to prevent
+  // any numerical error in bound checking in host APIs, viewport bounds are
+  // returned as integers.
+  // The offset may be negative, down to -maxViewportDimensions (Vulkan's
+  // viewportBoundsRange always covers twice that), and the extent is at most
+  // maxViewportDimensions. All fractional offsetting, including the half-pixel
+  // offset, and cropping beyond those limits are handled via ndc_scale and
+  // ndc_offset.
+  i32 xy_offset[2];
+  // Extent can be zero for an empty viewport - host APIs not supporting empty
+  // viewports need to use an empty scissor rectangle.
   u32 xy_extent[2];
-  f32 z_min;
-  f32 z_max;
-  f32 ndc_scale[3];
-  f32 ndc_offset[3];
+  float z_min;
+  float z_max;
+  // The scale is applied before the offset (like using multiply-add).
+  float ndc_scale[3];
+  float ndc_offset[3];
 };
-/**
- * Converts the guest viewport, or a fake one when drawing without a viewport, to a host viewport
- * plus values to multiply add the returned position by, forcing the Direct3D clip space with 0...W
- * Z rather than -W...W.
- *
- * @param origin_bottom_left True when the host framebuffer origin is the bottom left.
- * @param x_max Maximum host viewport width.
- * @param y_max Maximum host viewport height.
- * @param allow_reverse_z False when the host disallows a reversed depth range.
- * @param normalized_depth_control Normalized RB_DEPTHCONTROL.
- * @param convert_z_to_float24 True to round the depth bounds to float24.
- * @param full_float24_in_0_to_1 True to remap float24 [0...2) to [0...1) for tile ownership.
- * @param pixel_shader_writes_depth True when the pixel shader writes depth.
- * @param viewport_info_out Receives the host viewport.
- */
-REX_GPU_XENOS_API void GetHostViewport(const XenosSettings& settings,
-                                       const xenos::RegisterFile& regs, u32 draw_resolution_scale_x,
-                                       u32 draw_resolution_scale_y, bool origin_bottom_left,
-                                       u32 x_max, u32 y_max, bool allow_reverse_z,
-                                       xenos::reg::RB_DEPTHCONTROL normalized_depth_control,
-                                       bool convert_z_to_float24, bool full_float24_in_0_to_1,
-                                       bool pixel_shader_writes_depth,
-                                       HostViewport& viewport_info_out);
+static_assert(sizeof(xenos::DepthRenderTargetFormat) == sizeof(u32),
+              "Change in depthrendertargetformat throws off "
+              "getviewportinfoargs by a bit");
+struct GetViewportInfoArgs {
+  union alignas(64) {
+    struct {
+      // group 1
+      u32 x_max;
+      u32 y_max;
+      union {
+        struct {
+          u32 origin_bottom_left : 1;
+          u32 allow_reverse_z : 1;
+          u32 convert_z_to_float24 : 1;
+          u32 full_float24_in_0_to_1 : 1;
+          u32 pixel_shader_writes_depth : 1;
+          xenos::DepthRenderTargetFormat depth_format : 1;
+          // Compared since with a scale threshold the scale can differ per draw
+          // and a cached viewport has to match it. 3 bits fit max 7 scale.
+          u32 draw_resolution_scale_x : 3;
+          u32 draw_resolution_scale_y : 3;
+          xenos::MSAASamples msaa_samples : xenos::kMSAASamplesBits;
+          u32 xenos_sample_positions : 1;
+          // The host clamps the depth instead of clipping at the Z planes (see
+          // IsDepthClampedAtZPlanes).
+          u32 depth_clamped : 1;
+          // The host doesn't clip X and Y: rectangle lists, or the guard band
+          // clipped with clip distances (see
+          // IsGuardBandClippedWithClipDistances).
+          u32 xy_unclipped : 1;
+        };
+        u32 packed_portions;
+      };
+      xenos::reg::RB_DEPTHCONTROL normalized_depth_control;
+      // group 2
+      xenos::reg::PA_CL_CLIP_CNTL pa_cl_clip_cntl;
+      xenos::reg::PA_CL_VTE_CNTL pa_cl_vte_cntl;
+      xenos::reg::PA_SU_SC_MODE_CNTL pa_su_sc_mode_cntl;
+      xenos::reg::PA_SU_VTX_CNTL pa_su_vtx_cntl;
+      // group 3
+      xenos::reg::PA_SC_WINDOW_OFFSET pa_sc_window_offset;
+      float PA_CL_VPORT_XSCALE;
+      float PA_CL_VPORT_YSCALE;
+      float PA_CL_VPORT_ZSCALE;
 
-struct REX_GPU_XENOS_API Scissor {
-  /** Offset from the render target origin in pixels. */
+      float PA_CL_VPORT_XOFFSET;
+      float PA_CL_VPORT_YOFFSET;
+      float PA_CL_VPORT_ZOFFSET;
+      u32 padding_set_to_0;
+      // group 5
+      float PA_CL_GB_HORZ_CLIP_ADJ;
+      float PA_CL_GB_VERT_CLIP_ADJ;
+      u32 padding_2_set_to_0[2];
+    };
+#if REX_ARCH_AMD64 == 1
+    struct {
+      __m128i first4;   // x_max, y_max, packed_portions,
+                        // normalized_depth_control
+      __m128i second4;  // pa_cl_clip_cntl, pa_cl_vte_cntl, pa_su_sc_mode_cntl,
+                        // pa_su_vtx_cntl
+      __m128i third4;   // pa_sc_window_offset, PA_CL_VPORT_XSCALE,
+                        // PA_CL_VPORT_YSCALE, PA_CL_VPORT_ZSCALE
+      __m128i fourth4;  // PA_CL_VPORT_XOFFSET, PA_CL_VPORT_YOFFSET,
+                        // PA_CL_VPORT_ZOFFSET, padding_set_to_0
+      __m128i last4;    // PA_CL_GB_HORZ_CLIP_ADJ, PA_CL_GB_VERT_CLIP_ADJ,
+                        // padding_2_set_to_0
+    };
+#endif
+  };
+
+  // everything that follows here does not need to be compared.
+  divisors::MagicDiv draw_resolution_scale_x_divisor;
+  divisors::MagicDiv draw_resolution_scale_y_divisor;
+  void Setup(u32 _draw_resolution_scale_x, u32 _draw_resolution_scale_y,
+             divisors::MagicDiv _draw_resolution_scale_x_divisor,
+             divisors::MagicDiv _draw_resolution_scale_y_divisor, bool _origin_bottom_left,
+             u32 _x_max, u32 _y_max, bool _allow_reverse_z,
+             xenos::reg::RB_DEPTHCONTROL _normalized_depth_control, bool _convert_z_to_float24,
+             bool _full_float24_in_0_to_1, bool _pixel_shader_writes_depth,
+             bool _xenos_sample_positions) {
+    packed_portions = 0;
+    padding_set_to_0 = 0;  // important to zero this
+    padding_2_set_to_0[0] = 0;
+    padding_2_set_to_0[1] = 0;
+    draw_resolution_scale_x = _draw_resolution_scale_x;
+    draw_resolution_scale_y = _draw_resolution_scale_y;
+    draw_resolution_scale_x_divisor = _draw_resolution_scale_x_divisor;
+    draw_resolution_scale_y_divisor = _draw_resolution_scale_y_divisor;
+    origin_bottom_left = _origin_bottom_left;
+    x_max = _x_max;
+    y_max = _y_max;
+    allow_reverse_z = _allow_reverse_z;
+    normalized_depth_control = _normalized_depth_control;
+    convert_z_to_float24 = _convert_z_to_float24;
+    full_float24_in_0_to_1 = _full_float24_in_0_to_1;
+    pixel_shader_writes_depth = _pixel_shader_writes_depth;
+    xenos_sample_positions = _xenos_sample_positions;
+  }
+
+  void SetupRegisterValues(const xenos::RegisterFile& regs, bool window_offset_in_edram,
+                           bool raw_clipping_supported) {
+    pa_cl_clip_cntl = regs.Get<xenos::reg::PA_CL_CLIP_CNTL>();
+    pa_cl_vte_cntl = regs.Get<xenos::reg::PA_CL_VTE_CNTL>();
+    pa_su_sc_mode_cntl = regs.Get<xenos::reg::PA_SU_SC_MODE_CNTL>();
+    pa_su_vtx_cntl = regs.Get<xenos::reg::PA_SU_VTX_CNTL>();
+    PA_CL_VPORT_XSCALE = regs.Get<float>(std::to_underlying(xenos::Register::PA_CL_VPORT_XSCALE));
+    PA_CL_VPORT_YSCALE = regs.Get<float>(std::to_underlying(xenos::Register::PA_CL_VPORT_YSCALE));
+    PA_CL_VPORT_ZSCALE = regs.Get<float>(std::to_underlying(xenos::Register::PA_CL_VPORT_ZSCALE));
+    PA_CL_VPORT_XOFFSET = regs.Get<float>(std::to_underlying(xenos::Register::PA_CL_VPORT_XOFFSET));
+    PA_CL_VPORT_YOFFSET = regs.Get<float>(std::to_underlying(xenos::Register::PA_CL_VPORT_YOFFSET));
+    PA_CL_VPORT_ZOFFSET = regs.Get<float>(std::to_underlying(xenos::Register::PA_CL_VPORT_ZOFFSET));
+    PA_CL_GB_HORZ_CLIP_ADJ =
+        regs.Get<float>(std::to_underlying(xenos::Register::PA_CL_GB_HORZ_CLIP_ADJ));
+    PA_CL_GB_VERT_CLIP_ADJ =
+        regs.Get<float>(std::to_underlying(xenos::Register::PA_CL_GB_VERT_CLIP_ADJ));
+    pa_sc_window_offset = regs.Get<xenos::reg::PA_SC_WINDOW_OFFSET>();
+    if (window_offset_in_edram) {
+      pa_sc_window_offset.value = 0;
+    }
+    depth_format = regs.Get<xenos::reg::RB_DEPTH_INFO>().depth_format;
+    msaa_samples = regs.Get<xenos::reg::RB_SURFACE_INFO>().msaa_samples;
+    depth_clamped = IsDepthClampedAtZPlanes(regs, raw_clipping_supported);
+    xy_unclipped = !ArePrimitivesClipped(regs) ||
+                   IsGuardBandClippedWithClipDistances(regs, raw_clipping_supported);
+  }
+  REX_FORCEINLINE
+  bool operator==(const GetViewportInfoArgs& prev) const {
+#if REX_ARCH_AMD64 == 0
+    bool result = true;
+
+    auto accum_eq = [&result](auto x, auto y) { result &= (x == y); };
+
+#define EQC(field) accum_eq(field, prev.field)
+    EQC(x_max);
+    EQC(y_max);
+    EQC(packed_portions);
+    EQC(normalized_depth_control.value);
+    EQC(pa_cl_clip_cntl.value);
+    EQC(pa_cl_vte_cntl.value);
+
+    EQC(pa_su_sc_mode_cntl.value);
+    EQC(pa_su_vtx_cntl.value);
+    EQC(PA_CL_VPORT_XSCALE);
+    EQC(PA_CL_VPORT_YSCALE);
+    EQC(PA_CL_VPORT_ZSCALE);
+    EQC(PA_CL_VPORT_XOFFSET);
+    EQC(PA_CL_VPORT_YOFFSET);
+    EQC(PA_CL_VPORT_ZOFFSET);
+    EQC(pa_sc_window_offset.value);
+    EQC(PA_CL_GB_HORZ_CLIP_ADJ);
+    EQC(PA_CL_GB_VERT_CLIP_ADJ);
+
+#undef EQC
+    return result;
+#else
+    __m128i mask1 = _mm_cmpeq_epi32(first4, prev.first4);
+    __m128i mask2 = _mm_cmpeq_epi32(second4, prev.second4);
+
+    __m128i mask3 = _mm_cmpeq_epi32(third4, prev.third4);
+    __m128i unified1 = _mm_and_si128(mask1, mask2);
+    __m128i mask4 = _mm_cmpeq_epi32(fourth4, prev.fourth4);
+    __m128i mask5 = _mm_cmpeq_epi32(last4, prev.last4);
+
+    __m128i unified2 = _mm_and_si128(unified1, mask3);
+
+    __m128i unified3 = _mm_and_si128(unified2, mask4);
+
+    __m128i unified4 = _mm_and_si128(unified3, mask5);
+
+    return _mm_movemask_epi8(unified4) == 0xFFFF;
+
+#endif
+  }
+};
+
+// Converts the guest viewport (or fakes one if drawing without a viewport) to
+// a viewport, plus values to multiply-add the returned position by, usable on
+// host graphics APIs such as Direct3D 11+ and Vulkan, also forcing it to the
+// Direct3D clip space with 0...W Z rather than -W...W.
+void GetHostViewportInfo(const XenosSettings& settings, GetViewportInfoArgs* REX_RESTRICT_VAR args,
+                         HostViewport& viewport_info_out);
+
+struct alignas(16) Scissor {
+  // Offset from render target UV = 0 to +UV.
   u32 offset[2];
-  /** Extent can be 0. */
+  // Extent can be zero.
   u32 extent[2];
 };
-/**
- * Returns the window scissor intersected with the screen scissor.
- *
- * The screen scissor is always 0, 0 to 8192, 8192 in Direct3D 9.
- *
- * @param scissor_out Receives the scissor.
- * @param clamp_to_surface_pitch True to clamp the horizontal scissor to the surface pitch.
- */
-REX_GPU_XENOS_API void GetScissor(const xenos::RegisterFile& regs, Scissor& scissor_out,
-                                  bool clamp_to_surface_pitch = true);
 
-/**
- * Returns the color component write mask for the draw command.
- *
- * Render targets not statically written by the pixel shader are excluded and take no ownership
- * transfers.
- *
- * @param pixel_shader_writes_color_targets Bit mask of color targets written by the pixel shader.
- */
-REX_GPU_XENOS_API u32 GetNormalizedColorMask(const xenos::RegisterFile& regs,
-                                             u32 pixel_shader_writes_color_targets);
+void GetScissor(const xenos::RegisterFile& REX_RESTRICT_VAR regs,
+                Scissor& REX_RESTRICT_VAR scissor_out, bool clamp_to_surface_pitch = true,
+                bool window_offset_in_edram = false);
 
-/**
- * Converts a title 2x MSAA sample index to a host sample index.
- *
- * With native 2x MSAA the top left sample is 1 and the bottom right sample is 0. Otherwise the
- * top left sample 0 and the bottom right sample 3 of the guaranteed 4x MSAA are used.
- */
+// Returns the window offset in 32bpp tiles, doubled for 64bpp color, when it
+// can be moved into the render target bases. The vertices and scissor can then
+// use window offset 0, with PsParamGen getting the original offset back in the
+// shader.
+//
+// Only whole tile negative offsets can be moved. For host render targets,
+// x offsets stay in the viewport because the target is only pitch-wide.
+// Negative EDRAM bases wrap normally.
+//
+// kept_in_viewport_out is set when the offset could be moved, but has to stay
+// in the viewport. RenderTargetCache uses this to keep the tile's subsequent
+// draws on the same path.
+i32 GetWindowOffsetTiles(const XenosSettings& settings,
+                         const xenos::RegisterFile& REX_RESTRICT_VAR regs,
+                         xenos::reg::RB_DEPTHCONTROL normalized_depth_control,
+                         u32 normalized_color_mask, bool host_render_targets_used,
+                         bool& kept_in_viewport_out);
+
+// The base with the GetWindowOffsetTiles offset added and wrapped.
+inline u32 AddWindowOffsetToEdramBase(u32 base_tiles, i32 window_offset_tiles, bool is_64bpp) {
+  return u32(i32(base_tiles) + window_offset_tiles * (is_64bpp ? 2 : 1)) &
+         (xenos::kEDRAMTileCount - 1);
+}
+
+// Returns the color component write mask for the draw command taking into
+// account which color targets are written to by the pixel shader, as well as
+// components that don't exist in the formats of the render targets (render
+// targets with only non-existent components written are skipped, but
+// non-existent components are forced to written if some existing components of
+// the render target are actually used to make sure the host driver doesn't try
+// to take a slow path involving reading and mixing if there are any disabled
+// components even if they don't actually exist).
+u32 GetNormalizedColorMask(const XenosSettings& settings, const xenos::RegisterFile& regs,
+                           u32 pixel_shader_writes_color_targets);
+
+// Never an identity conversion - can always write conditional move instructions
+// to shaders that will be no-ops for conversion from guest to host samples.
+// While we don't know the exact guest sample pattern, due to the way
+// multisampled render targets are stored in the memory (like 1x2 single-sampled
+// pixels with 2x MSAA, or like 2x2 single-sampled pixels with 4x), assuming
+// that the sample 0 is the top sample, and the sample 1 is the bottom one.
 inline u32 GetD3D10SampleIndexForGuest2xMSAA(u32 guest_sample_index,
                                              bool native_2x_msaa_supported) {
   assert(guest_sample_index <= 1);
   if (native_2x_msaa_supported) {
+    // On Direct3D 10.1 with native 2x MSAA, the top-left sample is 1, and the
+    // bottom-right sample is 0.
     return guest_sample_index ? 0 : 1;
   }
+  // When native 2x MSAA is not supported, using the top-left (0) and the
+  // bottom-right (3) samples of the guaranteed 4x MSAA.
   return guest_sample_index ? 3 : 0;
 }
 
-struct REX_GPU_XENOS_API MemExportRange {
+struct MemExportRange {
   u32 base_address_dwords;
   u32 size_bytes;
 
@@ -263,98 +675,81 @@ struct REX_GPU_XENOS_API MemExportRange {
       : base_address_dwords(base_address_dwords), size_bytes(size_bytes) {}
 };
 
-/**
- * Gathers the memory ranges involved in memexports of the shader using the float constants from
- * the registers.
- *
- * Stream constants that are not set up are skipped, as the export may not be on the control flow
- * path taken by the shader.
- *
- * @param shader Shader with analyzed ucode.
- * @param ranges_out Receives the ranges, extended in place when the base address repeats.
- */
-REX_GPU_XENOS_API void AddMemExportRanges(const xenos::RegisterFile& regs, const Shader& shader,
-                                          std::vector<MemExportRange>& ranges_out);
+// Gathers memory ranges involved in memexports in the shader with the float
+// constants from the registers, adding them to ranges_out.
+void AddMemExportRanges(const xenos::RegisterFile& regs, const Shader& shader,
+                        std::vector<MemExportRange>& ranges_out);
 
-/**
- * Clamps a copy sample selection to values the shader understands, even though Direct3D 9 should
- * not pass others.
- *
- * Depth cannot be averaged.
- *
- * @param is_depth True when the source is a depth surface.
- * @return Sample selection valid for the shader.
- */
-REX_GPU_XENOS_API xenos::CopySampleSelect SanitizeCopySampleSelect(
-    xenos::CopySampleSelect copy_sample_select, xenos::MSAASamples msaa_samples, bool is_depth);
+// To avoid passing values that the shader won't understand (even though
+// Direct3D 9 shouldn't pass them anyway).
+REX_NOINLINE
+xenos::CopySampleSelect SanitizeCopySampleSelect(xenos::CopySampleSelect copy_sample_select,
+                                                 xenos::MSAASamples msaa_samples, bool is_depth);
 
-/** Packed, small enough to be passed to the shaders in root and push constants. */
+// Packed structures are small and can be passed to the shaders in root/push
+// constants.
+
 union ResolveEDRAMLayout {
   u32 packed;
   struct {
-    /** With 32bpp and 64bpp taken into account. */
+    // With 32bpp/64bpp taken into account.
     u32 pitch_tiles : xenos::kEDRAMPitchTilesBits;
     xenos::MSAASamples msaa_samples : xenos::kMSAASamplesBits;
     u32 is_depth : 1;
-    /**
-     * Tile offset of the region that edram_offset_x_div_8 and edram_offset_y_div_8 are relative
-     * to.
-     */
+    // With offset to the region that edram_offset_x/y_div_8 are relative to.
     u32 base_tiles : xenos::kEDRAMBaseTilesBits;
     u32 format : xenos::kRenderTargetFormatBits;
     u32 format_is_64bpp : 1;
-    /**
-     * Fills the half pixel offset gap on the left and top sides of the resolve region with the
-     * first covered column and row when resolution scaling is active.
-     */
+    // Whether to fill the half-pixel offset gap on the left and the top sides
+    // of the resolve region with the contents of the first surely covered
+    // column / row with resolution scaling.
     u32 fill_half_pixel_offset : 1;
+    // Some games appear overexposed unless full 8_8_8_8_GAMMA resolves decode
+    // PWL gamma to linear before MSAA averaging / conversion, then write gamma
+    // bytes again for gamma dests. Kept as a constant in the resolve shader.
+    u32 decode_pwl_gamma : 1;
   };
   ResolveEDRAMLayout() : packed(0) { REX_STATIC_ASSERT_SIZE(*this, sizeof(packed)); }
 };
 
-/** Packed, small enough to be passed to the shaders in root and push constants. */
 union ResolveCoordinates {
   u32 packed;
   struct {
-    /** In pixels relative to the origin of the EDRAM base tile, 0...9 for 0...72. */
+    // In pixels relatively to the origin of the EDRAM base tile.
+    // 0...9 for 0...72.
     u32 edram_offset_x_div_8 : 4;
-    /** In pixels, 0...1 for 0...8. */
+    // 0...1 for 0...8.
     u32 edram_offset_y_div_8 : 1;
 
-    /** In pixels. May be 0 for a malformed original rectangle, and the resolve must be skipped. */
+    // In pixels.
+    // May be zero if the original rectangle was somehow specified in a
+    // totally broken way - in this case, the resolve must be dropped.
     u32 width_div_8 : xenos::kResolveSizeBits - xenos::kResolveAlignmentPixelsLog2;
 
-    /** Range 1 to 7. */
+    // 1 to 7.
     u32 draw_resolution_scale_x : 3;
     u32 draw_resolution_scale_y : 3;
   };
   ResolveCoordinates() : packed(0) { REX_STATIC_ASSERT_SIZE(*this, sizeof(packed)); }
 };
 
-/**
- * Returns the tiles covered by a resolve area.
- *
- * The pitch between rows is edram_info.pitch_tiles, not the row length used.
- *
- * @param base_out Receives the first tile.
- * @param row_length_used_out Receives the width of the area in tiles.
- * @param rows_out Receives the height of the area in tiles.
- */
-REX_GPU_XENOS_API void GetResolveEDRAMTileSpan(ResolveEDRAMLayout edram_info,
-                                               ResolveCoordinates coordinate_info, u32 height_div_8,
-                                               u32& base_out, u32& row_length_used_out,
-                                               u32& rows_out);
+// Returns tiles actually covered by a resolve area. Row length used is width of
+// the area in tiles, but the pitch between rows is edram_info.pitch_tiles.
+void GetResolveEDRAMTileSpan(ResolveEDRAMLayout edram_info, ResolveCoordinates coordinate_info,
+                             u32 height_div_8, u32& base_out, u32& row_length_used_out,
+                             u32& rows_out);
 
 union ResolveCopyDestCoordinates {
   u32 packed;
   struct {
-    /** Range 0...16384/32. */
+    // 0...16384/32.
     u32 pitch_aligned_div_32 : xenos::kTexture2DCubeMaxWidthHeightLog2 + 2 -
                                xenos::kTextureTileWidthHeightLog2;
     u32 height_aligned_div_32 : xenos::kTexture2DCubeMaxWidthHeightLog2 + 2 -
                                 xenos::kTextureTileWidthHeightLog2;
 
-    /** Up to the maximum period of the texture tiled address function, 128x128 for 2D 1bpb. */
+    // Up to the maximum period of the texture tiled address function (128x128
+    // for 2D 1bpb).
     u32 offset_x_div_8 : 7 - xenos::kResolveAlignmentPixelsLog2;
     u32 offset_y_div_8 : 7 - xenos::kResolveAlignmentPixelsLog2;
 
@@ -363,8 +758,9 @@ union ResolveCopyDestCoordinates {
   ResolveCopyDestCoordinates() : packed(0) { REX_STATIC_ASSERT_SIZE(*this, sizeof(packed)); }
 };
 
-/** Host shaders for copying in resolve operations on drivers with Shader Model 5 like compute. */
-enum class ResolveCopyShaderIndex : u8 {
+// For backends with Shader Model 5-like compute, host shaders to use to perform
+// copying in resolve operations.
+enum class ResolveCopyShaderIndex {
   kFast32bpp1x2xMSAA,
   kFast32bpp4xMSAA,
   kFast64bpp1x2xMSAA,
@@ -376,34 +772,27 @@ enum class ResolveCopyShaderIndex : u8 {
   kFull64bpp,
   kFull128bpp,
 
+  // xenos::CopyCommand::kConvertTo1111 to k_DXT3A_AS_1_1_1_1.
+  kDXT3AAs1111,
+
   kCount,
   kUnknown = kCount,
 };
 
-struct REX_GPU_XENOS_API ResolveCopyShaderTraits {
+struct ResolveCopyShaderInfo {
+  // Debug name of the pipeline state object with this shader.
   const char* debug_name;
-  /**
-   * True when the EDRAM source is bound as a raw buffer (ByteAddressBuffer in Direct3D). Hosts
-   * without raw buffers use a typed buffer with source_bpe_log2 byte elements instead.
-   */
-  bool source_is_raw;
-  /** Log2 of bytes per element of the EDRAM buffer type bound to the shader, at least 2. */
-  u32 source_bpe_log2;
-  /**
-   * Log2 of bytes per element of the destination buffer type bound to the shader. At least 2
-   * because the 128 megatexel minimum on Direct3D 10+ prevents binding the entire shared memory
-   * buffer with smaller elements (D3D12_REQ_BUFFER_RESOURCE_TEXEL_COUNT_2_TO_EXP).
-   */
-  u32 dest_bpe_log2;
-  /** Log2 of the pixel count in a thread group along X and Y, 64 threads per group preferred. */
+  // Log2 of number of pixels in a single thread group along X and Y. 64 threads
+  // per group preferred (GCN lane count).
   u32 group_size_x_log2, group_size_y_log2;
 };
 
-REX_GPU_XENOS_API extern const ResolveCopyShaderTraits
-    kResolveCopyShaderInfo[static_cast<size_t>(ResolveCopyShaderIndex::kCount)];
+extern const ResolveCopyShaderInfo resolve_copy_shader_info[size_t(ResolveCopyShaderIndex::kCount)];
 
-struct REX_GPU_XENOS_API ResolveCopyShaderConstants {
-  /** Passed alone when the destination base is not needed, to use fewer constants. */
+struct ResolveCopyShaderConstants {
+  // When the destination base is not needed (not binding the entire shared
+  // memory buffer - with resoluion scaling, for instance), only the
+  // DestRelative part may be passed to the shader to use less constants.
   struct DestRelative {
     ResolveEDRAMLayout edram_info;
     ResolveCoordinates coordinate_info;
@@ -412,10 +801,18 @@ struct REX_GPU_XENOS_API ResolveCopyShaderConstants {
   };
   DestRelative dest_relative;
   u32 dest_base;
+  // kConvertTo1111 constants follow dest_base in the unscaled shader.
+  // RB_COPY_FUNC, a 3 bit CompareFunction per component in bits 0, 4, 8, 12.
+  u32 copy_func;
+  // RB_COPY_REF.
+  u32 copy_ref;
+  // RB_COPY_MASK.
+  u32 copy_mask;
 };
 
-struct REX_GPU_XENOS_API ResolveClearShaderConstants {
-  /** Differs between color and depth, the rest can stay in the root bindings. */
+struct ResolveClearShaderConstants {
+  // rt_specific is different for color and depth, the rest is the same and can
+  // be preserved in the root bindings when going from depth to color.
   struct RenderTargetSpecific {
     u32 clear_value[2];
     ResolveEDRAMLayout edram_info;
@@ -424,59 +821,58 @@ struct REX_GPU_XENOS_API ResolveClearShaderConstants {
   ResolveCoordinates coordinate_info;
 };
 
-struct REX_GPU_XENOS_API ResolveRequest {
+struct ResolveRequest {
   xenos::reg::RB_COPY_CONTROL rb_copy_control;
 
-  /** Set up when copying or clearing depth, along with depth_original_base. */
+  // depth_edram_info / depth_original_base and color_edram_info /
+  // color_original_base are set up if copying or clearing color and depth
+  // respectively, according to RB_COPY_CONTROL.
   ResolveEDRAMLayout depth_edram_info;
-  /** Set up when copying or clearing color, along with color_original_base. */
   ResolveEDRAMLayout color_edram_info;
-  /**
-   * Original bases, without adjustment to a 160x32 region for packed offsets, used to locate host
-   * render targets for clears when they emulate EDRAM.
-   */
+  // Original bases, without adjustment to a 160x32 region for packed offsets,
+  // for locating host render targets to perform clears if host render targets
+  // are used for EDRAM emulation - the same as the base that the render target
+  // will likely be used for drawing next, to prevent unneeded tile ownership
+  // transfers between clears and first usage if clearing a subregion.
   u32 depth_original_base;
   u32 color_original_base;
 
   ResolveCoordinates coordinate_info;
-  /**
-   * Like coordinate_info.width_div_8 but not needed for shaders. In pixels. May be 0 for a
-   * malformed original rectangle, and the resolve must be skipped.
-   */
+  // Like coordinate_info.width_div_8, but not needed for shaders.
+  // In pixels.
+  // May be zero if the original rectangle was somehow specified in a totally
+  // broken way - in this case, the resolve must be dropped.
   u32 height_div_8;
 
   xenos::reg::RB_COPY_DEST_INFO copy_dest_info;
   ResolveCopyDestCoordinates copy_dest_coordinate_info;
 
-  /**
-   * Address of the texture or the location within it that the offset_x/y_div_8 of
-   * copy_dest_coordinate_info is relative to, the origin of the copy destination.
-   */
+  // The address of the texture or the location within the texture that
+  // copy_dest_coordinate_info.offset_x/y_div_8 - the origin of the copy
+  // destination - is relative to.
   u32 copy_dest_base;
-  /**
-   * Memory range potentially modified by copying to the texture. The length may be 0 for a bad
-   * destination, and clearing may still be done but copying must be skipped.
-   */
+  // Memory range that will potentially be modified by copying to the texture.
+  // copy_dest_extent_length may be zero if something is wrong with the
+  // destination, in this case, clearing may still be done, but copying must be
+  // dropped.
   u32 copy_dest_extent_start;
   u32 copy_dest_extent_length;
 
-  /** The clear shaders always write to a uint4 view of EDRAM. */
+  // The clear shaders always write to a uint4 view of EDRAM.
   u32 rb_depth_clear;
   u32 rb_color_clear;
   u32 rb_color_clear_lo;
+
+  // For xenos::CopyCommand::kConvertTo1111.
+  u32 rb_copy_func;
+  u32 rb_copy_ref;
+  u32 rb_copy_mask;
 
   bool IsCopyingDepth() const {
     return rb_copy_control.copy_src_select >= xenos::kMaxColorRenderTargets;
   }
 
-  /**
-   * Returns the EDRAM tile span of the copy source, see GetResolveEDRAMTileSpan.
-   *
-   * @param base_out Receives the first tile.
-   * @param row_length_used_out Receives the width of the area in tiles.
-   * @param rows_out Receives the height of the area in tiles.
-   * @param pitch_out Receives the pitch between rows in tiles.
-   */
+  // See GetResolveEdramTileSpan documentation for explanation.
   void GetCopyEDRAMTileSpan(u32& base_out, u32& row_length_used_out, u32& rows_out,
                             u32& pitch_out) const {
     ResolveEDRAMLayout edram_info = IsCopyingDepth() ? depth_edram_info : color_edram_info;
@@ -503,29 +899,31 @@ struct REX_GPU_XENOS_API ResolveRequest {
     constants_out.coordinate_info = coordinate_info;
   }
 
-  /**
-   * Fills the color clear shader constants.
-   *
-   * The -32...32 to -1...1 clamping of the k_16_16 and k_16_16_16_16 blending emulation on host
-   * render targets is not applied, as it would be inconsistent with clearing with a depth quad.
-   *
-   * @param constants_out Receives the constants.
-   */
   void GetColorClearShaderConstants(ResolveClearShaderConstants& constants_out) const {
     REX_ASSERT(IsClearingColor());
-    constants_out.rt_specific.clear_value[0] = rb_color_clear;
-    constants_out.rt_specific.clear_value[1] = rb_color_clear_lo;
+    // Not doing -32...32 to -1...1 clamping here as a hack for k_16_16 and
+    // k_16_16_16_16 blending emulation when using host render targets as it
+    // would be inconsistent with the usual way of clearing with a depth quad.
+    if (color_edram_info.format_is_64bpp) {
+      // RB_COLOR_CLEAR_LO holds the lower 32 bits.
+      // Red | green << 16 for 16_16_16_16, red for 32_32_FLOAT.
+      // RB_COLOR_CLEAR holds the upper 32 bits.
+      // D3D builds the low dword as R | G << 16 and the high as B | A << 16,
+      // and writes to the _LO and base register respectively.
+      constants_out.rt_specific.clear_value[0] = rb_color_clear_lo;
+      constants_out.rt_specific.clear_value[1] = rb_color_clear;
+    } else {
+      // 32bpp clear values are only taken from RB_COLOR_CLEAR.
+      constants_out.rt_specific.clear_value[0] = rb_color_clear;
+      constants_out.rt_specific.clear_value[1] = rb_color_clear;
+    }
     constants_out.rt_specific.edram_info = color_edram_info;
     constants_out.coordinate_info = coordinate_info;
   }
 
-  /**
-   * Returns the clear shader group counts along X and Y.
-   *
-   * Each invocation handles 8 guest MSAA samples.
-   */
   std::pair<u32, u32> GetClearShaderGroupCount(u32 draw_resolution_scale_x,
                                                u32 draw_resolution_scale_y) const {
+    // 8 guest MSAA samples per invocation.
     u32 width_samples_div_8 = coordinate_info.width_div_8;
     u32 height_samples_div_8 = height_div_8;
     xenos::MSAASamples samples =
@@ -538,23 +936,121 @@ struct REX_GPU_XENOS_API ResolveRequest {
     }
     width_samples_div_8 *= draw_resolution_scale_x;
     height_samples_div_8 *= draw_resolution_scale_y;
-    return std::make_pair((width_samples_div_8 + static_cast<u32>(7)) >> 3, height_samples_div_8);
+    return std::make_pair((width_samples_div_8 + u32(7)) >> 3, height_samples_div_8);
   }
 };
 
-/**
- * Returns the resolve info from the registers. An invalid resolve leaves info_out empty. It returns
- * false when an error made the info invalid.
- *
- * @param fixed_rg16_truncated_to_minus_1_to_1 True when 16_16 is emulated as snorm in -1...1.
- * @param fixed_rgba16_truncated_to_minus_1_to_1 True when 16_16_16_16 is emulated as snorm.
- * @param info_out Receives the resolve info.
- */
-REX_GPU_XENOS_API bool GetResolveInfo(const XenosSettings& settings,
-                                      const xenos::RegisterFile& regs, IPhysicalMemory& memory,
-                                      u32 draw_resolution_scale_x, u32 draw_resolution_scale_y,
-                                      bool fixed_rg16_truncated_to_minus_1_to_1,
-                                      bool fixed_rgba16_truncated_to_minus_1_to_1,
-                                      ResolveRequest& info_out);
+// Returns false if there was an error obtaining the info making it totally
+// invalid. fixed_rg[ba]16_truncated_to_minus_1_to_1 is false if 16_16[_16_16]
+// color render target formats are properly emulated as -32...32, true if
+// emulated as snorm, with range limited to -1...1, but with correct blending
+// within that range.
+bool GetResolveInfo(const XenosSettings& settings, const xenos::RegisterFile& regs,
+                    IPhysicalMemory& memory, u32 draw_resolution_scale_x,
+                    u32 draw_resolution_scale_y, bool fixed_rg16_truncated_to_minus_1_to_1,
+                    bool fixed_rgba16_truncated_to_minus_1_to_1, ResolveRequest& info_out);
+
+// Returns log2 of the copy destination texel size in bytes from a Resolve's
+// copy_dest_info (format already normalized) - the derivation GetResolveInfo
+// used for the destination extent.
+u32 GetResolveDownscalePixelSizeLog2(xenos::reg::RB_COPY_DEST_INFO copy_dest_info);
+
+// Maximum length for debug marker labels.
+static constexpr size_t kDebugMarkerLabelMaxLength = 256;
+
+// Returns the MSAA sample count as a string for debug markers.
+inline const char* GetMsaaSamplesString(xenos::MSAASamples msaa_samples) {
+  switch (msaa_samples) {
+    case xenos::MSAASamples::k2X:
+      return "2x";
+    case xenos::MSAASamples::k4X:
+      return "4x";
+    default:
+      return "1x";
+  }
+}
+
+// Formats a debug marker string for resolve copy operations (EDRAM reads).
+// Used by D3D12 and Vulkan backends.
+inline void FormatResolveCopyDebugMarker(const XenosSettings& settings, char* buffer,
+                                         size_t buffer_size, const ResolveRequest& resolve_info) {
+  ResolveEDRAMLayout edram_info =
+      resolve_info.IsCopyingDepth() ? resolve_info.depth_edram_info : resolve_info.color_edram_info;
+  std::snprintf(buffer, buffer_size, "EDRAM Read: Resolve %s %s to 0x%08X, %u bytes, %ux%u",
+                edram_info.is_depth ? "depth" : "color",
+                GetMsaaSamplesString(edram_info.msaa_samples), resolve_info.copy_dest_extent_start,
+                resolve_info.copy_dest_extent_length, resolve_info.coordinate_info.width_div_8 * 8,
+                resolve_info.height_div_8 * 8);
+  if (settings.log_resolves.Get()) {
+    REXGPU_INFO("log_resolves: {}", buffer);
+  }
+}
+
+// Formats a debug marker string for resolve clear operations (EDRAM writes).
+// Used by D3D12 and Vulkan backends.
+inline void FormatResolveClearDebugMarker(const XenosSettings& settings, char* buffer,
+                                          size_t buffer_size, const ResolveRequest& resolve_info,
+                                          bool clear_depth, bool clear_color) {
+  if (clear_depth && clear_color) {
+    std::snprintf(buffer, buffer_size, "EDRAM Write: Resolve Clear depth=0x%08X color=0x%08X",
+                  resolve_info.rb_depth_clear, resolve_info.rb_color_clear);
+  } else if (clear_depth) {
+    std::snprintf(buffer, buffer_size, "EDRAM Write: Resolve Clear depth=0x%08X",
+                  resolve_info.rb_depth_clear);
+  } else {
+    std::snprintf(buffer, buffer_size, "EDRAM Write: Resolve Clear color=0x%08X",
+                  resolve_info.rb_color_clear);
+  }
+  if (settings.log_resolves.Get()) {
+    REXGPU_INFO("log_resolves: {}", buffer);
+  }
+}
+
+// Formats a debug marker string for draw calls. Used by D3D12 and Vulkan
+// backends to create consistent debug annotations for tools like RenderDoc/PIX.
+inline void FormatDrawDebugMarker(
+    const XenosSettings& settings, char* buffer, size_t buffer_size, xenos::PrimitiveType prim_type,
+    const PrimitiveProcessor::ProcessingResult& primitive_processing_result, u64 vs_hash,
+    u64 ps_hash) {
+  const char* index_info = "auto";
+  if (primitive_processing_result.index_buffer_type ==
+      PrimitiveProcessor::ProcessedIndexBufferType::kGuestDMA) {
+    index_info = primitive_processing_result.host_index_format == xenos::IndexFormat::kInt32
+                     ? "idx32"
+                     : "idx16";
+  } else if (primitive_processing_result.index_buffer_type !=
+             PrimitiveProcessor::ProcessedIndexBufferType::kNone) {
+    index_info = "idx-conv";
+  }
+
+  if (primitive_processing_result.IsTessellated()) {
+    const char* tess_mode = "unknown";
+    switch (primitive_processing_result.tessellation_mode) {
+      case xenos::TessellationMode::kDiscrete:
+        tess_mode = "discrete";
+        break;
+      case xenos::TessellationMode::kContinuous:
+        tess_mode = "continuous";
+        break;
+      case xenos::TessellationMode::kAdaptive:
+        tess_mode = "adaptive";
+        break;
+    }
+    std::snprintf(buffer, buffer_size, "IssueDraw: %s verts:%u %s tess:%s vs:%016llX ps:%016llX",
+                  xenos::GetPrimitiveTypeEnglishDescription(prim_type),
+                  primitive_processing_result.host_draw_vertex_count, index_info, tess_mode,
+                  static_cast<unsigned long long>(vs_hash),
+                  static_cast<unsigned long long>(ps_hash));
+  } else {
+    std::snprintf(buffer, buffer_size, "IssueDraw: %s verts:%u %s vs:%016llX ps:%016llX",
+                  xenos::GetPrimitiveTypeEnglishDescription(prim_type),
+                  primitive_processing_result.host_draw_vertex_count, index_info,
+                  static_cast<unsigned long long>(vs_hash),
+                  static_cast<unsigned long long>(ps_hash));
+  }
+  if (settings.log_draws.Get()) {
+    REXGPU_INFO("log_draws: {}", buffer);
+  }
+}
 
 }  // namespace rex::gpu::draw_state

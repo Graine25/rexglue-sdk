@@ -9,37 +9,39 @@
  * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
  */
 
-#include <cstddef>
-#include <cstdint>
+#include "gpu/xenos/vulkan/deferred_command_buffer.h"
+
 #include <cstring>
 
 #include <rex/assert.h>
-#include <rex/platform/perf.h>
-#include "gpu/xenos/vulkan/command_processor.h"
-#include "gpu/xenos/vulkan/deferred_command_buffer.h"
 #include <rex/math.h>
+
+#include "gpu/xenos/vulkan/command_processor.h"
+#include "gpu/xenos/host/vulkan/vulkan_instance.h"
+#include <cstddef>
+#include <cstdint>
+#include <rex/platform/perf.h>
 
 namespace rex::gpu::vulkan {
 
 DeferredCommandBuffer::DeferredCommandBuffer(const VulkanCommandProcessor& command_processor,
                                              size_t initial_size)
     : command_processor_(command_processor) {
-  command_stream_.Reserve(initial_size);
+  command_stream_.reserve(initial_size / sizeof(uintmax_t));
 }
 
 void DeferredCommandBuffer::Reset() {
-  command_stream_.Clear();
+  command_stream_.clear();
 }
 
 void DeferredCommandBuffer::Execute(VkCommandBuffer command_buffer) {
-#if REXGPU_FINE_GRAINED_DRAW_SCOPES
+#if XE_GPU_FINE_GRAINED_DRAW_SCOPES
   REX_PROFILE_SCOPE("gpu");
-#endif  // REXGPU_FINE_GRAINED_DRAW_SCOPES
+#endif  // XE_GPU_FINE_GRAINED_DRAW_SCOPES
 
-  const gpu::vulkan::VulkanDevice::Functions& dfn =
-      command_processor_.GetVulkanDevice()->GetFunctions();
-  const uintmax_t* stream = command_stream_.Data();
-  size_t stream_remaining = command_stream_.Size();
+  const vulkan::VulkanDevice::Functions& dfn = command_processor_.GetVulkanDevice()->GetFunctions();
+  const uintmax_t* stream = command_stream_.data();
+  size_t stream_remaining = command_stream_.size();
   while (stream_remaining) {
     const CommandHeader& header = *reinterpret_cast<const CommandHeader*>(stream);
     stream += kCommandHeaderSizeElements;
@@ -64,12 +66,33 @@ void DeferredCommandBuffer::Execute(VkCommandBuffer command_buffer) {
         } else {
           render_pass_begin_info.pClearValues = nullptr;
         }
+        VkAttachmentSampleLocationsEXT initial_sample_locations;
+        VkSubpassSampleLocationsEXT post_sample_locations;
+        VkRenderPassSampleLocationsBeginInfoEXT sample_locations_begin;
+        if (args.sample_locations_count) {
+          offset_bytes = rex::RoundUpPow2(offset_bytes, alignof(VkSampleLocationEXT));
+          initial_sample_locations.attachmentIndex = 0;
+          auto& info = initial_sample_locations.sampleLocationsInfo;
+          info.sType = VK_STRUCTURE_TYPE_SAMPLE_LOCATIONS_INFO_EXT;
+          info.pNext = nullptr;
+          info.sampleLocationsPerPixel = args.sample_locations_per_pixel;
+          info.sampleLocationGridSize = args.sample_location_grid_size;
+          info.sampleLocationsCount = args.sample_locations_count;
+          info.pSampleLocations = reinterpret_cast<const VkSampleLocationEXT*>(
+              reinterpret_cast<const u8*>(stream) + offset_bytes);
+          post_sample_locations.subpassIndex = 0;
+          post_sample_locations.sampleLocationsInfo = info;
+          sample_locations_begin.sType =
+              VK_STRUCTURE_TYPE_RENDER_PASS_SAMPLE_LOCATIONS_BEGIN_INFO_EXT;
+          sample_locations_begin.pNext = nullptr;
+          sample_locations_begin.attachmentInitialSampleLocationsCount =
+              args.has_depth_attachment ? 1 : 0;
+          sample_locations_begin.pAttachmentInitialSampleLocations = &initial_sample_locations;
+          sample_locations_begin.postSubpassSampleLocationsCount = 1;
+          sample_locations_begin.pPostSubpassSampleLocations = &post_sample_locations;
+          render_pass_begin_info.pNext = &sample_locations_begin;
+        }
         dfn.vkCmdBeginRenderPass(command_buffer, &render_pass_begin_info, args.contents);
-      } break;
-
-      case Command::kVkBeginQuery: {
-        auto& args = *reinterpret_cast<const ArgsVkBeginQuery*>(stream);
-        dfn.vkCmdBeginQuery(command_buffer, args.query_pool, args.query, args.flags);
       } break;
 
       case Command::kVkBindDescriptorSets: {
@@ -113,6 +136,38 @@ void DeferredCommandBuffer::Execute(VkCommandBuffer command_buffer) {
         dfn.vkCmdBindVertexBuffers(command_buffer, args.first_binding, args.binding_count, buffers,
                                    offsets);
       } break;
+      case Command::kVkBeginQuery: {
+        auto& args = *reinterpret_cast<const ArgsVkBeginQuery*>(stream);
+        dfn.vkCmdBeginQuery(command_buffer, args.query_pool, args.query, args.flags);
+      } break;
+      case Command::kVkEndQuery: {
+        auto& args = *reinterpret_cast<const ArgsVkEndQuery*>(stream);
+        dfn.vkCmdEndQuery(command_buffer, args.query_pool, args.query);
+      } break;
+      case Command::kVkCopyQueryPoolResults: {
+        auto& args = *reinterpret_cast<const ArgsVkCopyQueryPoolResults*>(stream);
+        dfn.vkCmdCopyQueryPoolResults(command_buffer, args.query_pool, args.first_query,
+                                      args.query_count, args.dst_buffer, args.dst_offset,
+                                      args.stride, args.flags);
+      } break;
+      case Command::kVkResetQueryPool: {
+        auto& args = *reinterpret_cast<const ArgsVkResetQueryPool*>(stream);
+        dfn.vkCmdResetQueryPool(command_buffer, args.query_pool, args.first_query,
+                                args.query_count);
+      } break;
+      case Command::kVkBeginConditionalRenderingEXT: {
+        auto& args = *reinterpret_cast<const ArgsVkBeginConditionalRenderingEXT*>(stream);
+        VkConditionalRenderingBeginInfoEXT begin_info;
+        begin_info.sType = VK_STRUCTURE_TYPE_CONDITIONAL_RENDERING_BEGIN_INFO_EXT;
+        begin_info.pNext = nullptr;
+        begin_info.buffer = args.buffer;
+        begin_info.offset = args.offset;
+        begin_info.flags = args.flags;
+        dfn.vkCmdBeginConditionalRenderingEXT(command_buffer, &begin_info);
+      } break;
+      case Command::kVkEndConditionalRenderingEXT: {
+        dfn.vkCmdEndConditionalRenderingEXT(command_buffer);
+      } break;
 
       case Command::kVkClearAttachments: {
         auto& args = *reinterpret_cast<const ArgsVkClearAttachments*>(stream);
@@ -145,6 +200,11 @@ void DeferredCommandBuffer::Execute(VkCommandBuffer command_buffer) {
                                 rex::RoundUpPow2(sizeof(ArgsVkCopyBuffer), alignof(VkBufferCopy))));
       } break;
 
+      case Command::kVkFillBuffer: {
+        auto& args = *reinterpret_cast<const ArgsVkFillBuffer*>(stream);
+        dfn.vkCmdFillBuffer(command_buffer, args.dst_buffer, args.dst_offset, args.size, args.data);
+      } break;
+
       case Command::kVkCopyBufferToImage: {
         auto& args = *reinterpret_cast<const ArgsVkCopyBufferToImage*>(stream);
         dfn.vkCmdCopyBufferToImage(
@@ -155,11 +215,23 @@ void DeferredCommandBuffer::Execute(VkCommandBuffer command_buffer) {
                 rex::RoundUpPow2(sizeof(ArgsVkCopyBufferToImage), alignof(VkBufferImageCopy))));
       } break;
 
-      case Command::kVkCopyQueryPoolResults: {
-        auto& args = *reinterpret_cast<const ArgsVkCopyQueryPoolResults*>(stream);
-        dfn.vkCmdCopyQueryPoolResults(command_buffer, args.query_pool, args.first_query,
-                                      args.query_count, args.dst_buffer, args.dst_offset,
-                                      args.stride, args.flags);
+      case Command::kVkBlitImage: {
+        auto& args = *reinterpret_cast<const ArgsVkBlitImage*>(stream);
+        dfn.vkCmdBlitImage(command_buffer, args.src_image, args.src_image_layout, args.dst_image,
+                           args.dst_image_layout, args.region_count,
+                           reinterpret_cast<const VkImageBlit*>(
+                               reinterpret_cast<const u8*>(stream) +
+                               rex::RoundUpPow2(sizeof(ArgsVkBlitImage), alignof(VkImageBlit))),
+                           args.filter);
+      } break;
+
+      case Command::kVkCopyImage: {
+        auto& args = *reinterpret_cast<const ArgsVkCopyImage*>(stream);
+        dfn.vkCmdCopyImage(command_buffer, args.src_image, args.src_image_layout, args.dst_image,
+                           args.dst_image_layout, args.region_count,
+                           reinterpret_cast<const VkImageCopy*>(
+                               reinterpret_cast<const u8*>(stream) +
+                               rex::RoundUpPow2(sizeof(ArgsVkCopyImage), alignof(VkImageCopy))));
       } break;
 
       case Command::kVkDispatch: {
@@ -178,11 +250,6 @@ void DeferredCommandBuffer::Execute(VkCommandBuffer command_buffer) {
         auto& args = *reinterpret_cast<const ArgsVkDrawIndexed*>(stream);
         dfn.vkCmdDrawIndexed(command_buffer, args.index_count, args.instance_count,
                              args.first_index, args.vertex_offset, args.first_instance);
-      } break;
-
-      case Command::kVkEndQuery: {
-        auto& args = *reinterpret_cast<const ArgsVkEndQuery*>(stream);
-        dfn.vkCmdEndQuery(command_buffer, args.query_pool, args.query);
       } break;
 
       case Command::kVkEndRenderPass:
@@ -252,6 +319,32 @@ void DeferredCommandBuffer::Execute(VkCommandBuffer command_buffer) {
               reinterpret_cast<const u8*>(stream) + barrier_offset_bytes);
           barrier_offset_bytes += sizeof(VkImageMemoryBarrier) * args.image_memory_barrier_count;
         }
+        if (args.sample_locations_info_count) {
+          image_barriers_with_sample_locations_.assign(
+              image_memory_barriers, image_memory_barriers + args.image_memory_barrier_count);
+          barrier_sample_locations_.resize(args.sample_locations_info_count);
+          for (u32 i = 0; i < args.sample_locations_info_count; ++i) {
+            barrier_offset_bytes =
+                rex::RoundUpPow2(barrier_offset_bytes, alignof(ArgsSampleLocationsInfo));
+            const auto& locations_args = *reinterpret_cast<const ArgsSampleLocationsInfo*>(
+                reinterpret_cast<const u8*>(stream) + barrier_offset_bytes);
+            barrier_offset_bytes += sizeof(ArgsSampleLocationsInfo);
+            barrier_offset_bytes =
+                rex::RoundUpPow2(barrier_offset_bytes, alignof(VkSampleLocationEXT));
+            auto& info = barrier_sample_locations_[i];
+            info.sType = VK_STRUCTURE_TYPE_SAMPLE_LOCATIONS_INFO_EXT;
+            info.pNext = nullptr;
+            info.sampleLocationsPerPixel = locations_args.samples_per_pixel;
+            info.sampleLocationGridSize = locations_args.grid_size;
+            info.sampleLocationsCount = locations_args.count;
+            info.pSampleLocations = reinterpret_cast<const VkSampleLocationEXT*>(
+                reinterpret_cast<const u8*>(stream) + barrier_offset_bytes);
+            barrier_offset_bytes += sizeof(VkSampleLocationEXT) * locations_args.count;
+            image_barriers_with_sample_locations_[locations_args.image_memory_barrier_index].pNext =
+                &info;
+          }
+          image_memory_barriers = image_barriers_with_sample_locations_.data();
+        }
         dfn.vkCmdPipelineBarrier(command_buffer, args.src_stage_mask, args.dst_stage_mask,
                                  args.dependency_flags, args.memory_barrier_count, memory_barriers,
                                  args.buffer_memory_barrier_count, buffer_memory_barriers,
@@ -265,12 +358,6 @@ void DeferredCommandBuffer::Execute(VkCommandBuffer command_buffer) {
                                reinterpret_cast<const u8*>(stream) + sizeof(ArgsVkPushConstants));
       } break;
 
-      case Command::kVkResetQueryPool: {
-        auto& args = *reinterpret_cast<const ArgsVkResetQueryPool*>(stream);
-        dfn.vkCmdResetQueryPool(command_buffer, args.query_pool, args.first_query,
-                                args.query_count);
-      } break;
-
       case Command::kVkSetBlendConstants: {
         auto& args = *reinterpret_cast<const ArgsVkSetBlendConstants*>(stream);
         dfn.vkCmdSetBlendConstants(command_buffer, args.blend_constants);
@@ -282,6 +369,21 @@ void DeferredCommandBuffer::Execute(VkCommandBuffer command_buffer) {
                               args.depth_bias_clamp, args.depth_bias_slope_factor);
       } break;
 
+      case Command::kVkSetDepthBias2EXT: {
+        auto& args = *reinterpret_cast<const ArgsVkSetDepthBias2EXT*>(stream);
+        VkDepthBiasRepresentationInfoEXT representation_info = {};
+        representation_info.sType = VK_STRUCTURE_TYPE_DEPTH_BIAS_REPRESENTATION_INFO_EXT;
+        representation_info.depthBiasRepresentation = args.depth_bias_representation;
+        representation_info.depthBiasExact = args.depth_bias_exact;
+        VkDepthBiasInfoEXT depth_bias_info = {};
+        depth_bias_info.sType = VK_STRUCTURE_TYPE_DEPTH_BIAS_INFO_EXT;
+        depth_bias_info.pNext = &representation_info;
+        depth_bias_info.depthBiasConstantFactor = args.depth_bias_constant_factor;
+        depth_bias_info.depthBiasClamp = args.depth_bias_clamp;
+        depth_bias_info.depthBiasSlopeFactor = args.depth_bias_slope_factor;
+        dfn.vkCmdSetDepthBias2EXT(command_buffer, &depth_bias_info);
+      } break;
+
       case Command::kVkSetScissor: {
         auto& args = *reinterpret_cast<const ArgsVkSetScissor*>(stream);
         dfn.vkCmdSetScissor(command_buffer, args.first_scissor, args.scissor_count,
@@ -291,17 +393,17 @@ void DeferredCommandBuffer::Execute(VkCommandBuffer command_buffer) {
       } break;
 
       case Command::kVkSetStencilCompareMask: {
-        auto& args = *reinterpret_cast<const ArgsVkSetStencilMaskReference*>(stream);
+        auto& args = *reinterpret_cast<const ArgsSetStencilMaskReference*>(stream);
         dfn.vkCmdSetStencilCompareMask(command_buffer, args.face_mask, args.mask_reference);
       } break;
 
       case Command::kVkSetStencilReference: {
-        auto& args = *reinterpret_cast<const ArgsVkSetStencilMaskReference*>(stream);
+        auto& args = *reinterpret_cast<const ArgsSetStencilMaskReference*>(stream);
         dfn.vkCmdSetStencilReference(command_buffer, args.face_mask, args.mask_reference);
       } break;
 
       case Command::kVkSetStencilWriteMask: {
-        auto& args = *reinterpret_cast<const ArgsVkSetStencilMaskReference*>(stream);
+        auto& args = *reinterpret_cast<const ArgsSetStencilMaskReference*>(stream);
         dfn.vkCmdSetStencilWriteMask(command_buffer, args.face_mask, args.mask_reference);
       } break;
 
@@ -311,6 +413,40 @@ void DeferredCommandBuffer::Execute(VkCommandBuffer command_buffer) {
                              reinterpret_cast<const VkViewport*>(
                                  reinterpret_cast<const u8*>(stream) +
                                  rex::RoundUpPow2(sizeof(ArgsVkSetViewport), alignof(VkViewport))));
+      } break;
+
+      case Command::kVkBeginDebugUtilsLabelEXT: {
+        const vulkan::VulkanInstance::Functions& ifn =
+            command_processor_.GetVulkanDevice()->GetVulkanInstance()->GetFunctions();
+        if (ifn.vkCmdBeginDebugUtilsLabelEXT) {
+          const char* label_name = reinterpret_cast<const char*>(
+              reinterpret_cast<const u8*>(stream) + sizeof(ArgsVkDebugUtilsLabel));
+          VkDebugUtilsLabelEXT label_info = {};
+          label_info.sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_LABEL_EXT;
+          label_info.pLabelName = label_name;
+          ifn.vkCmdBeginDebugUtilsLabelEXT(command_buffer, &label_info);
+        }
+      } break;
+
+      case Command::kVkEndDebugUtilsLabelEXT: {
+        const vulkan::VulkanInstance::Functions& ifn =
+            command_processor_.GetVulkanDevice()->GetVulkanInstance()->GetFunctions();
+        if (ifn.vkCmdEndDebugUtilsLabelEXT) {
+          ifn.vkCmdEndDebugUtilsLabelEXT(command_buffer);
+        }
+      } break;
+
+      case Command::kVkInsertDebugUtilsLabelEXT: {
+        const vulkan::VulkanInstance::Functions& ifn =
+            command_processor_.GetVulkanDevice()->GetVulkanInstance()->GetFunctions();
+        if (ifn.vkCmdInsertDebugUtilsLabelEXT) {
+          const char* label_name = reinterpret_cast<const char*>(
+              reinterpret_cast<const u8*>(stream) + sizeof(ArgsVkDebugUtilsLabel));
+          VkDebugUtilsLabelEXT label_info = {};
+          label_info.sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_LABEL_EXT;
+          label_info.pLabelName = label_name;
+          ifn.vkCmdInsertDebugUtilsLabelEXT(command_buffer, &label_info);
+        }
       } break;
 
       default:
@@ -348,6 +484,21 @@ void DeferredCommandBuffer::CmdVkPipelineBarrier(
     image_memory_barriers_offset = arguments_size;
     arguments_size += sizeof(VkImageMemoryBarrier) * image_memory_barrier_count;
   }
+  size_t sample_locations_offset = arguments_size;
+  u32 sample_locations_info_count = 0;
+  for (u32 i = 0; i < image_memory_barrier_count; ++i) {
+    const auto* info = static_cast<const VkSampleLocationsInfoEXT*>(image_memory_barriers[i].pNext);
+    if (!info) {
+      continue;
+    }
+    REX_ASSERT(info->sType == VK_STRUCTURE_TYPE_SAMPLE_LOCATIONS_INFO_EXT);
+    REX_ASSERT(info->pNext == nullptr);
+    ++sample_locations_info_count;
+    arguments_size = rex::RoundUpPow2(arguments_size, alignof(ArgsSampleLocationsInfo));
+    arguments_size += sizeof(ArgsSampleLocationsInfo);
+    arguments_size = rex::RoundUpPow2(arguments_size, alignof(VkSampleLocationEXT));
+    arguments_size += sizeof(VkSampleLocationEXT) * info->sampleLocationsCount;
+  }
   u8* args_ptr = reinterpret_cast<u8*>(WriteCommand(Command::kVkPipelineBarrier, arguments_size));
   auto& args = *reinterpret_cast<ArgsVkPipelineBarrier*>(args_ptr);
   args.src_stage_mask = src_stage_mask;
@@ -356,6 +507,7 @@ void DeferredCommandBuffer::CmdVkPipelineBarrier(
   args.memory_barrier_count = memory_barrier_count;
   args.buffer_memory_barrier_count = buffer_memory_barrier_count;
   args.image_memory_barrier_count = image_memory_barrier_count;
+  args.sample_locations_info_count = sample_locations_info_count;
   if (memory_barrier_count) {
     std::memcpy(args_ptr + memory_barriers_offset, memory_barriers,
                 sizeof(VkMemoryBarrier) * memory_barrier_count);
@@ -367,6 +519,28 @@ void DeferredCommandBuffer::CmdVkPipelineBarrier(
   if (image_memory_barrier_count) {
     std::memcpy(args_ptr + image_memory_barriers_offset, image_memory_barriers,
                 sizeof(VkImageMemoryBarrier) * image_memory_barrier_count);
+  }
+  for (u32 i = 0; i < image_memory_barrier_count; ++i) {
+    const auto* info = static_cast<const VkSampleLocationsInfoEXT*>(image_memory_barriers[i].pNext);
+    if (!info) {
+      continue;
+    }
+    reinterpret_cast<VkImageMemoryBarrier*>(args_ptr + image_memory_barriers_offset)[i].pNext =
+        nullptr;
+    sample_locations_offset =
+        rex::RoundUpPow2(sample_locations_offset, alignof(ArgsSampleLocationsInfo));
+    auto& locations_args =
+        *reinterpret_cast<ArgsSampleLocationsInfo*>(args_ptr + sample_locations_offset);
+    locations_args.image_memory_barrier_index = i;
+    locations_args.samples_per_pixel = info->sampleLocationsPerPixel;
+    locations_args.grid_size = info->sampleLocationGridSize;
+    locations_args.count = info->sampleLocationsCount;
+    sample_locations_offset += sizeof(ArgsSampleLocationsInfo);
+    sample_locations_offset =
+        rex::RoundUpPow2(sample_locations_offset, alignof(VkSampleLocationEXT));
+    std::memcpy(args_ptr + sample_locations_offset, info->pSampleLocations,
+                sizeof(VkSampleLocationEXT) * info->sampleLocationsCount);
+    sample_locations_offset += sizeof(VkSampleLocationEXT) * info->sampleLocationsCount;
   }
 }
 
@@ -411,7 +585,14 @@ void DeferredCommandBuffer::CmdVkBeginRendering(const VkRenderingInfo* rendering
 }
 
 void* DeferredCommandBuffer::WriteCommand(Command command, size_t arguments_size_bytes) {
-  return command_stream_.Write(command, arguments_size_bytes);
+  size_t arguments_size_elements =
+      (arguments_size_bytes + sizeof(uintmax_t) - 1) / sizeof(uintmax_t);
+  size_t offset = command_stream_.size();
+  command_stream_.resize(offset + kCommandHeaderSizeElements + arguments_size_elements);
+  CommandHeader& header = *reinterpret_cast<CommandHeader*>(command_stream_.data() + offset);
+  header.command = command;
+  header.arguments_size_elements = u32(arguments_size_elements);
+  return command_stream_.data() + (offset + kCommandHeaderSizeElements);
 }
 
 }  // namespace rex::gpu::vulkan
