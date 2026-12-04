@@ -26,7 +26,7 @@ In a program that requires `xenos`, startup fails when the selection finds no dr
 
 ## Xenos Drivers
 
-The three Xenos drivers, for Direct3D 12, Vulkan and no GPU, derive from `XenosGraphicsDriverBase` in the static library `rexgpu-xenos-base`. The base class holds what all three share:
+The Xenos drivers, for Direct3D 12, Vulkan, Metal and no GPU, derive from `XenosGraphicsDriverBase` in the static library `rexgpu-xenos-base`. The base class holds what they all share:
 
 - The current values of the GPU registers.
 - The command processor, which reads the ring buffer and runs the PM4 packets on the `GPU Commands` thread.
@@ -46,6 +46,19 @@ When a game attaches, the driver starts the `GPU Commands` and `GPU VSync` threa
 - `gpu.xenos.occlusion_query` selects how occlusion queries are answered.
 
 The runtime commits the physical view of guest memory read write once and never protects it again, which a GPU import of it requires.
+
+### Metal Xenos Driver
+
+`MetalXenosGraphicsDriver`, selected with `gpu.driver = metal`, runs on Metal directly instead of through MoltenVK. It exists in macOS builds configured with `REXGLUE_GPU_METAL` (see [SDK Build Options](../reference/cmake.md#sdk-build-options)) and needs macOS 14 or later. Its GPU code follows the Metal driver of [xenia-edge](https://github.com/has207/xenia-edge), and it shares the guest shader translator, asynchronous compilation, zero-copy shared memory and occlusion queries of the Vulkan driver:
+
+- Guest shaders are translated to SPIR-V, as for Vulkan. [spirv2air](https://github.com/xenios-jp/spirv2air), the compiler of [XeniOS](https://github.com/xenios-jp/XeniOS), compiles the SPIR-V to AIR and writes the Metal library itself, with no shader compiler at run time. It compiles the render target cache's own shaders the same way.
+- A draw that must use the guest's exact shaders, such as one a strict occlusion query counts, waits for its own shader and pipeline compiles, moved to the front of the queue. Other draws skip or draw through a stand in while their shaders compile.
+- Render targets are Metal textures. When a game places another render target over the same EDRAM, the driver moves the contents between them in render and compute passes.
+- Tessellated draws use the tessellator of Metal. The domain shader, compiled by spirv2air, is the post-tessellation vertex function of the pipeline, and the control point indices and adaptive tessellation factors are read from the index data of the guest on the CPU.
+- With `gpu.xenos.shared_memory_zero_copy`, guest memory is wrapped as the shared memory buffer without a copy, so the GPU reads it in place.
+- At a swap, the front buffer goes through the gamma ramp of the game into the guest output texture, which the presenter draws into the `CAMetalLayer` of the window with the overlays.
+
+The host shaders are Metal libraries compiled at build time from the sources in `src/gpu/xenos/shaders` and `src/gpu/xenos/host/shaders` with `scripts/compile_shaders.py --metal`.
 
 ### Null Xenos Driver
 

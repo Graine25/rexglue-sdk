@@ -52,7 +52,7 @@ set(REXGPU_XENOS_VULKAN_SOURCES
     vulkan/texture_cache.cpp
 )
 
-# D3D12 driver
+# DXBC shader translation, which the D3D12 driver runs
 if (REXGLUE_GPU_D3D12)
   set(REXGPU_XENOS_DXBC_THIRDPARTY_SOURCES ${REXGLUE_ROOT}/thirdparty/dxbc/DXBCChecksum.cpp)
 
@@ -61,7 +61,10 @@ if (REXGLUE_GPU_D3D12)
       pipeline/shader/dxbc_translator_alu.cpp pipeline/shader/dxbc_translator_fetch.cpp
       pipeline/shader/dxbc_translator_memexport.cpp pipeline/shader/dxbc_translator_om.cpp
   )
+endif ()
 
+# D3D12 driver
+if (REXGLUE_GPU_D3D12)
   set(REXGPU_XENOS_D3D12_SOURCES
       d3d12/d3d12_xenos_graphics_driver.cpp
       d3d12/d3d12_xenos_provider.cpp
@@ -207,6 +210,48 @@ target_link_libraries(
           rex-vulkan-headers
 )
 
+if (REXGLUE_GPU_METAL)
+  set(REXGPU_XENOS_METAL_SOURCES
+      metal/metal_xenos_graphics_driver.mm
+      metal/metal_xenos_provider.mm
+      metal/argument_binder.cpp
+      metal/command_processor.cpp
+      metal/heap_pool.cpp
+      metal/primitive_processor.cpp
+      metal/render_target_cache.cpp
+      metal/render_target_shaders.cpp
+      metal/shader.cpp
+      metal/shared_memory.cpp
+      metal/texture_cache.cpp
+      metal/zpd_visibility_pool.cpp
+      host/metal/metal_api.cpp
+      host/metal/metal_gpu_completion_timeline.cpp
+      host/metal/metal_upload_buffer_pool.cpp
+      host/metal/metal_provider.mm
+      host/metal/metal_presenter.mm
+      host/metal/metal_immediate_drawer.mm
+  )
+  rexgpu_xenos_library(
+    rexgpu-xenos-metal gpu-xenos-metal "ReXGlue Xenos GPU emulation on Metal"
+    ${REXGPU_XENOS_METAL_SOURCES}
+  )
+  target_compile_definitions(rexgpu-xenos-metal PRIVATE REX_GPU_XENOS_STATIC)
+  # ARC releases the Metal objects that the presenter's Objective-C++ classes hold. The C++ files
+  # reach the same objects through metal-cpp, which counts references by hand.
+  target_compile_options(rexgpu-xenos-metal PRIVATE $<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>)
+  target_link_libraries(
+    rexgpu-xenos-metal
+    PRIVATE rexgpu-xenos-base
+            rexgpu
+            xxHash::xxhash
+            spirv2air::spirv2air
+            rex-metal-cpp
+            "-framework Foundation"
+            "-framework Metal"
+            "-framework QuartzCore"
+  )
+endif ()
+
 if (REXGLUE_GPU_D3D12)
   rexgpu_xenos_library(
     rexgpu-xenos-d3d12 gpu-xenos-d3d12 "ReXGlue Xenos GPU emulation on Direct3D 12"
@@ -224,10 +269,4 @@ if (REXGLUE_GPU_D3D12)
             dxguid
             dxc-headers
   )
-  if (REXGPU_XENOS_DXBC_THIRDPARTY_SOURCES)
-    set_source_files_properties(
-      ${REXGPU_XENOS_DXBC_THIRDPARTY_SOURCES} PROPERTIES SKIP_PRECOMPILE_HEADERS ON COMPILE_OPTIONS
-                                                                                    -w
-    )
-  endif ()
 endif ()

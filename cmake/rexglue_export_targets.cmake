@@ -39,6 +39,10 @@ if (REXGLUE_GPU_D3D12)
   list(APPEND REXGLUE_MODULE_TARGETS rexgpu-xenos-d3d12)
 endif ()
 
+if (REXGLUE_GPU_METAL)
+  list(APPEND REXGLUE_MODULE_TARGETS rexgpu-xenos-metal)
+endif ()
+
 if (REXGLUE_ENABLE_TRACY)
   list(APPEND REXGLUE_INSTALL_TARGETS TracyClient)
 endif ()

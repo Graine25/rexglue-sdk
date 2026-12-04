@@ -34,6 +34,7 @@ See [Modules and Interfaces](../app/modules.md#selecting-drivers) for how a syst
 | `rexapu-sdl3` | `sdl3` | Plays audio through SDL3. |
 | `rexgpu-xenos-d3d12` | `d3d12`, family `xenos` | Renders graphics through Direct3D 12. Windows only. |
 | `rexgpu-xenos-vulkan` | `vulkan`, family `xenos` | Renders graphics through Vulkan. |
+| `rexgpu-xenos-metal` | `metal`, family `xenos` | Renders graphics through Metal. macOS only, built with `REXGLUE_GPU_METAL`. |
 | `rexgpu-xenos-null` | `null`, family `xenos` | Processes the GPU commands of the game and draws nothing, so a game runs without a host GPU. |
 
 ## Graphics Driver Values
@@ -45,6 +46,7 @@ See [Graphics](../devices/graphics.md#drivers) for the `gpu.driver` setting.
 | `any` | Selects `d3d12` on Windows and `vulkan` elsewhere. This is the default. |
 | `d3d12` | Selects Direct3D 12, on Windows only. |
 | `vulkan` | Selects Vulkan. |
+| `metal` | Selects Metal, on macOS builds with `REXGLUE_GPU_METAL` only. |
 | `null` | Selects the null Xenos driver. |
 | `none` | Starts no driver. A `TitleApp` then fails in `Init`. |
 

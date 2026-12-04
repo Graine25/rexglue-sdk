@@ -160,7 +160,7 @@ Every program has these settings. Declared by [`GraphicsSettings`](../devices/gr
 
 | Name | Type | Default | Restriction | Meaning |
 |---|---|---|---|---|
-| `gpu.driver` | `string` | `"any"` | init only | `d3d12`, `vulkan`, `null`, `none` or `any`. `any` is `d3d12` on Windows and `vulkan` elsewhere. `null` runs the graphics commands of the game and shows no picture. `none` fails in an app that requires graphics, such as a `TitleApp`. |
+| `gpu.driver` | `string` | `"any"` | init only | `d3d12`, `vulkan`, `metal`, `null`, `none` or `any`. `any` is `d3d12` on Windows and `vulkan` elsewhere. `metal` exists on macOS builds with `REXGLUE_GPU_METAL`. `null` runs the graphics commands of the game and shows no picture. `none` fails in an app that requires graphics, such as a `TitleApp`. |
 | `gpu.vsync` | `bool` | `true` |  | Wait for vblank when presenting. Vulkan then presents with mailbox, else immediate, and uses FIFO only when both are disallowed. D3D12 waits for vblank. |
 | `gpu.frame_limit` | `f64` | `0.0` |  | Most presents per second. 0 is no limit. 0.0 to 1000.0. |
 | `gpu.vblank_rate` | `f64` | `0.0` |  | Guest vblank rate in Hz. 0 is the refresh rate of the video mode of the game. It does not change the refresh rate the game reads, so a game that presents on vblank is capped to this rate. Ignored when `gpu.vsync` is off. Values from 1.0 to 1000.0 apply. 0.0 to 1000.0. |
@@ -302,6 +302,27 @@ These settings exist while the Vulkan driver is initialized. Declared by `Vulkan
 | `gpu.vulkan.prefer_fill_mode_non_solid` | `bool` | `true` | init only | When selecting a device automatically, prefer devices that support fillModeNonSolid. |
 | `gpu.vulkan.tiled_shared_memory` | `bool` | `true` | requires restart | Back the resolution scaled resolve buffers with sparse binding, so their large address space takes memory only where used. Turn it off for graphics debuggers without sparse binding. |
 | `gpu.vulkan.depth_bias_force_unorm` | `bool` | `true` |  | Apply depth bias in constant units on float depth buffers where `VK_EXT_depth_bias_control` allows it, so the bias keeps its size at every depth. |
+
+### gpu.metal
+
+These settings exist while the `rexgpu-xenos-metal` driver is initialized. Declared by `MetalSettings`, which the Metal driver adds to the registry in `Initialize`.
+
+| Name | Type | Default | Restriction | Meaning |
+|---|---|---|---|---|
+| `gpu.metal.device` | `i32` | `-1` | init only | Index of the Metal device in `MTLCopyAllDevices`. -1 selects the system default device. -1 to 15. |
+| `gpu.metal.pipeline_creation_threads` | `i32` | `-1` | requires restart | Guest shader and pipeline compilation threads. -1 is automatic, and 0 compiles on the GPU thread. -1 to 32. |
+| `gpu.metal.submit_on_primary_buffer_end` | `bool` | `true` |  | Submit the command buffer when a PM4 primary buffer ends. |
+| `gpu.metal.precise_interpolation` | `bool` | `true` | requires restart | Interpolate pixel shader inputs from the vertex values in the shader where the device has fragment shader barycentrics, so a value equal at every vertex stays exact. |
+| `gpu.metal.allow_gamma_unorm16` | `bool` | `false` | requires restart | Allow `gpu.xenos.gamma_render_target_as_unorm16`, which has known faults on Metal. |
+| `gpu.metal.transfer_fast_divmod` | `bool` | `true` | requires restart | Divide with exact multiply and shift sequences in the transfer shaders. |
+| `gpu.metal.transfer_sample_mask` | `bool` | `true` | requires restart | Draw a multisampled transfer destination one sample at a time with a sample mask output, unless the source is multisampled too. |
+| `gpu.metal.transfer_in_draw_pass` | `bool` | `true` |  | Encode render target ownership transfers at the start of the render pass of the guest instead of in passes of their own. |
+| `gpu.metal.texture_cache_use_private` | `bool` | `true` | requires restart | Keep guest textures in private storage where they are uploaded with blits. |
+| `gpu.metal.texture_upload_via_blit` | `bool` | `true` | requires restart | Upload textures through staging buffers and blits instead of `replaceRegion`. |
+| `gpu.metal.use_heaps` | `bool` | `true` | requires restart | Place guest textures in heaps, which costs less per texture and fragments less. |
+| `gpu.metal.heap_min_bytes` | `i32` | `33554432` | requires restart | Smallest heap that guest textures get, in bytes. 1048576 to 1073741824. |
+| `gpu.metal.force_bc_decompress` | `bool` | `false` | requires restart | Decompress BC1, BC2, BC3, BC5 and DXN textures to RGBA8 and RG8, for debugging. |
+| `gpu.metal.memory_log_rate` | `i32` | `0` |  | Log the sizes of the render target, pipeline and instance buffers every N frames. 0 disables it. 0 to 100000. |
 
 ### gpu.d3d12
 
