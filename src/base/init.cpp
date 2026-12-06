@@ -116,6 +116,15 @@ Result<void> Init(const Config& config) {
   if (GetPerfSettings().profiler.Get()) {
     platform::Profiler::Startup();
   }
+#ifdef REXGLUE_ENABLE_PERF_COUNTERS
+  if (const auto csv = GetPerfSettings().counters_csv.Get(); !csv.empty()) {
+    platform::SetCSVLogPath(csv);
+  }
+#else
+  if (!GetPerfSettings().counters_csv.Get().empty()) {
+    REXLOG_WARN("perf: perf.counters_csv needs a build with perf counters; Release writes no CSV");
+  }
+#endif
   detail::BeginTimerResolution();
   g_state.timer_resolution = true;
 
