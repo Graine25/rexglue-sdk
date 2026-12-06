@@ -15,6 +15,7 @@
 #include "gpu/graphics_control.h"
 #include "kernel/kernel_control.h"
 #include <rex/platform/file.h>
+#include <rex/platform/perf.h>
 #include <rex/platform/process.h>
 #include <rex/logging/log_category.h>
 #include <rex/logging/logger.h>
@@ -471,6 +472,9 @@ Result<void> App::Init(const CLIArgList& args) {
   ISettingsRegistryControl& settings_control = *state.private_host->Get<ISettingsRegistryControl>();
   State::DrainNotices(settings_control);
   detail::SetShutdownWake([ui = state.ui_control] { ui->EndFrameLoop(); });
+#ifdef REXGLUE_ENABLE_PERF_COUNTERS
+  rex::platform::SetRunLimitHandler([] { rex::app::RequestShutdown(0); });
+#endif
 
   settings_control.Freeze(SettingMode::kInitOnly);
   state.phase = AppPhase::kRunning;
@@ -541,6 +545,9 @@ int App::Shutdown() {
   }
   state.phase = AppPhase::kShutdown;
   detail::SetShutdownWake({});
+#ifdef REXGLUE_ENABLE_PERF_COUNTERS
+  rex::platform::SetRunLimitHandler(nullptr);
+#endif
   if (state.ui_control) {
     state.ui_control->SetCloseHandler({});
     state.ui_control->SetResizeHandler({});

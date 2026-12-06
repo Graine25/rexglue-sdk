@@ -116,6 +116,7 @@ add_executable(
   base/host_alloc_test.cpp
   base/counter_test.cpp
   base/run_info_test.cpp
+  base/run_limit_test.cpp
   base/host_alloc_module_test.cpp
   base/host_alloc_forms_test.cpp
   base/interface_test.cpp
