@@ -70,7 +70,7 @@ Four cache variables change the run. Set them at configure time, for example `-D
 - `REXTEST_BENCHMARK_FILTER` is the Catch2 test spec and defaults to `[benchmark]`. A filter that matches no case fails the target.
 - `REXTEST_BENCHMARK_SAMPLES` is the number of samples and defaults to 100.
 - `REXTEST_BENCHMARK_WARMUP_MS` is the warm up time of each benchmark in ms and defaults to 100, so the CPU clock settles before the first sample. Catch2 fails a benchmark that needs more than 2^29 calls to fill the warm up. An Apple M2 runs the empty baselines in 0.294 ns, which fill only 158 ms, so a longer warm up fails them there.
-- `REXTEST_BENCHMARK_HIGH_PRIORITY` runs `unit_tests` in the high priority class on Windows and defaults to `ON`, so background programs take less time from the run. Other systems ignore it.
+- `REXTEST_BENCHMARK_HIGH_PRIORITY` runs `unit_tests` in the high priority class on Windows, and at nice -10 on Linux when the user may lower the niceness, and defaults to `ON`, so background programs take less time from the run. macOS ignores it.
 
 A benchmark times one operation. Lookups, allocation and thread start stay outside the timed region, and each group has a baseline, an empty call through the same path, whose cost is read beside the result. A case that needs threads to overlap starts them once and releases them together through `ThreadPool` in `tests/unit/benchmark_pool.h`, which also reports how long they ran together. A report names the host, whether the run was pinned, the number of runs, and the median with the spread.
 
@@ -89,7 +89,7 @@ A review checks every hot path change against this list.
 
 A new type or file takes the known name of its structure, such as free list, arena, slab, pool, ring buffer, interval map, bitmap, lookaside list or handle table. A name built from the search strategy or from a generic noun does not. When no known name fits, keep the type private inside its one user.
 
-To compare a change with its base, run `rextest_benchmark_all` in two worktrees, one for each, and compare the CSV files with `scripts/bench_compare.py`, as [Compare two builds](running-benchmarks.md#compare-two-builds) shows. Runs of the same code taken at different times on a shared host have differed by up to 2x. Alternate the two builds five times each, and the script reads each figure beside the baseline case of its own run.
+To compare a change with its base, run `rextest_benchmark_all` in two worktrees, one for each, and compare the CSV files with `scripts/bench_compare.py`, as [Compare two builds](running-benchmarks.md#compare-two-builds) shows. Runs of the same code taken at different times on a shared host have differed by up to 2x. Alternate the two builds five times each, and the script reads each figure beside the baseline case of its own run. A change to the graphics drivers is also measured while a title runs, with the per frame counters. [Measure a title end to end](running-benchmarks.md#measure-a-title-end-to-end) gives the settings and the steps on each test machine.
 
 ## XenosGPU
 
