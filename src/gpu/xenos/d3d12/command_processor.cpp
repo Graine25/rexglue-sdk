@@ -22,6 +22,7 @@
 #include <rex/platform/perf.h>
 #include "gpu/xenos/d3d12/command_processor.h"
 #include "gpu/xenos/physical_memory.h"
+#include "gpu/xenos/xenos_counters.h"
 #include "gpu/xenos/d3d12/d3d12_xenos_graphics_driver.h"
 #include "gpu/xenos/d3d12/shader.h"
 #include <rex/title.h>
@@ -2955,6 +2956,17 @@ bool D3D12CommandProcessor::IssueCopyReadbackResolvePath() {
 }
 
 void D3D12CommandProcessor::CheckSubmissionFence(u64 await_submission) {
+  auto wait_for_fence_event = [this]() {
+#ifdef REXGLUE_ENABLE_PERF_COUNTERS
+    const u64 wait_start = wait_timing_ ? rex::Clock::GetHostTickCount() : 0;
+#endif
+    WaitForSingleObject(fence_completion_event_, INFINITE);
+#ifdef REXGLUE_ENABLE_PERF_COUNTERS
+    if (wait_timing_) {
+      REX_PERF_ADD("gpu_wait_us", HostMicrosecondsSince(wait_start));
+    }
+#endif
+  };
   if (await_submission >= submission_current_) {
     if (submission_open_) {
       EndSubmission(false);
@@ -2967,7 +2979,7 @@ void D3D12CommandProcessor::CheckSubmissionFence(u64 await_submission) {
                     SUCCEEDED(queue_operations_since_submission_fence_->SetEventOnCompletion(
                         fence_value, fence_completion_event_)))) {
         REX_PERF_INC("command_buffer_stalls");
-        WaitForSingleObject(fence_completion_event_, INFINITE);
+        wait_for_fence_event();
         queue_operations_done_since_submission_signal_ = false;
       } else {
         REXGPU_ERROR(
@@ -2985,7 +2997,7 @@ void D3D12CommandProcessor::CheckSubmissionFence(u64 await_submission) {
     if (SUCCEEDED(
             submission_fence_->SetEventOnCompletion(await_submission, fence_completion_event_))) {
       REX_PERF_INC("command_buffer_stalls");
-      WaitForSingleObject(fence_completion_event_, INFINITE);
+      wait_for_fence_event();
       submission_completed_ = submission_fence_->GetCompletedValue();
     }
   }
