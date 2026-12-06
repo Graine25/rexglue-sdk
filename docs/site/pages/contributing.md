@@ -89,7 +89,7 @@ A review checks every hot path change against this list.
 
 A new type or file takes the known name of its structure, such as free list, arena, slab, pool, ring buffer, interval map, bitmap, lookaside list or handle table. A name built from the search strategy or from a generic noun does not. When no known name fits, keep the type private inside its one user.
 
-To compare a change with its base, run `rextest_benchmark_all` in two worktrees, one for each, and compare the two CSV files. Runs of the same code taken at different times on a shared host have differed by up to 2x. Alternate the two builds several times, and read each figure beside the baseline case of its own run.
+To compare a change with its base, run `rextest_benchmark_all` in two worktrees, one for each, and compare the CSV files with `scripts/bench_compare.py`, as [Compare two builds](running-benchmarks.md#compare-two-builds) shows. Runs of the same code taken at different times on a shared host have differed by up to 2x. Alternate the two builds five times each, and the script reads each figure beside the baseline case of its own run.
 
 ## XenosGPU
 
