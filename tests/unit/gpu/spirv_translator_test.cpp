@@ -14,7 +14,6 @@
 #include <array>
 #include <bit>
 #include <cstddef>
-#include <cstring>
 #include <set>
 #include <span>
 #include <string>
@@ -22,13 +21,11 @@
 #include <utility>
 #include <vector>
 
-#include <rex/string/text.h>
 #include <rex/types.h>
 #include <rex/xenos/format.h>
 #include <rex/xenos/ucode.h>
 
-#include "gpu/xenos/pipeline/shader/spirv.h"
-#include "gpu/xenos/pipeline/shader/spirv_translator.h"
+#include "shader_translate_helpers.h"
 
 namespace {
 
@@ -44,25 +41,11 @@ std::vector<u32> Translate(std::span<const u32> ucode,
                            rex::xenos::ShaderType type = rex::xenos::ShaderType::kPixel,
                            bool edram_fragment_shader_interlock = false,
                            bool demote_to_helper_invocation = true) {
-  rex::gpu::SPIRVShaderTranslator::Features features(true);
-  features.demote_to_helper_invocation = demote_to_helper_invocation;
-  // With the fragment shader interlock, 2x MSAA is emulated as 4x.
-  const bool native_2x = !edram_fragment_shader_interlock;
-  rex::gpu::SPIRVShaderTranslator translator(features, native_2x, native_2x,
-                                             edram_fragment_shader_interlock);
-  rex::gpu::SPIRVShader shader(type, 1, ucode.data(), ucode.size(), std::endian::native);
-  rex::string::StringBuffer disassembly;
-  shader.AnalyzeUcode(disassembly, "");
-  const u32 register_count = shader.GetDynamicAddressableRegisterCount(2);
-  rex::gpu::Shader::Translation* translation = shader.GetOrCreateTranslation(
-      type == rex::xenos::ShaderType::kVertex
-          ? translator.GetDefaultVertexShaderModification(register_count)
-          : translator.GetDefaultPixelShaderModification(register_count));
-  REQUIRE(translator.TranslateAnalyzedShader(*translation));
-  const std::vector<rex::u8>& binary = translation->GetTranslatedBinary();
-  std::vector<u32> words(binary.size() / sizeof(u32));
-  std::memcpy(words.data(), binary.data(), words.size() * sizeof(u32));
-  return words;
+  rex::test::SPIRVTranslateOptions options;
+  options.type = type;
+  options.fsi = edram_fragment_shader_interlock;
+  options.demote_to_helper_invocation = demote_to_helper_invocation;
+  return rex::test::TranslateSPIRV(ucode, options);
 }
 
 /** Translates a pixel shader of one exec_end with one ALU instruction. */
