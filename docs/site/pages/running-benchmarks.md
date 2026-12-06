@@ -103,3 +103,12 @@ Some runs are left out and listed under `rerun` at the end:
 The script refuses runs taken on different setups and ends with exit code 2. Every run must have the same `config`, `compiler`, `os`, `os_version`, `os_build`, `arch`, `arch_norm`, `cpu`, `logical_cores`, `memory_mb`, `power_source` and `priority`. A column is compared only when every file has it, so files of schema 1 and 2 can be compared. A difference in `power_profile` or `cpu_governor` prints a warning. `sdk_version` and `run_utc` differ between two builds by design and are never compared. `commit` and `commit_dirty` may differ between A and B, but the runs of one side must all have the same `commit` and the same `commit_dirty`, or the script refuses them with exit code 2.
 
 To compare two setups on purpose, for example two compilers on one commit, name the column with `--vary compiler`. The option can be repeated, and the header shows the values of each side. `--filter <text>` keeps the benchmarks whose test case or name holds the text. The script takes at most 12 runs for each build. It ends with exit code 1 on a usage or file error.
+
+## Counters CSV
+
+A program built on the SDK can also write one row of performance counters for each frame while a title runs. Set `--perf.counters_csv=<file>` on its command line. The folders of the file are created. The counters exist in Debug and RelWithDebInfo builds only, so a Release build writes no CSV and logs a warning when the setting is given. Counters cost a little time in those builds, so take speed figures of the SDK itself from the Release benchmarks above.
+
+The first column is `frame_index`, which starts at 0. The other columns are the counters in the order they were registered. The header is written at the first frame and fixes the columns, so a counter registered later is not in the file, and the log names it.
+
+- `frame_time_us` is the time between two frame ends of the command processor, the interval between its swap packets. It is not the time from one present to the next. The first row has 0.
+- `fps` is a whole number.
