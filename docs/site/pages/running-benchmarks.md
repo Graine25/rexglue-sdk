@@ -305,6 +305,16 @@ Give every run of A and B these settings, with its own folder for the CSV:
 
 A change to a GPU case of [The Benchmark Cases](#the-benchmark-cases) also reports the Release figures of its cases, taken as [Compare Two Builds](#compare-two-builds) shows, with the filter of its cases.
 
+### Translation of the Stored Shaders at Startup
+
+A change to the translation of the stored shaders at startup is measured by the log line `Translated <n> shaders from the Vulkan storage in <t> milliseconds`. No counter holds this time, so `bench_compare.py` gives no verdict for it.
+
+1. Fill one cache folder: run B once with `--app.cache_root=<warm folder>` through the scene, and do not change the folder after that.
+2. A and B must have the same pipeline storage version, the larger of `PipelineDescription::kVersion` in `vulkan/pipeline_cache.h` and `SPIRVShaderTranslator::Modification::kVersion`. A build with another version discards the stored pipelines, translates nothing and prints no line.
+3. Each run adds the shaders and pipelines it creates to the storage. Before each run, copy the warm folder to a new folder and give that copy as `--app.cache_root`.
+4. Run A and B five times each, alternating them, with the launch settings above and the same render path.
+5. Check that `<n>` is the same in every run, then compare the median of `<t>` over the runs of each build.
+
 ### Render Paths on Each Machine
 
 | Machine | Paths |
