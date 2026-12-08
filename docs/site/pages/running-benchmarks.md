@@ -188,7 +188,8 @@ A counter counts what happened in one frame, unless the table marks it as a gaug
 | `textures_loaded` | GPU, both drivers | Textures loaded from guest memory |
 | `texture_load_bytes` | GPU, both drivers | Bytes of those loads |
 | `texture_binding_resets` | GPU, both drivers | Resets of every texture binding after a texture became outdated |
-| `extent_estimator_vs_executions` | GPU, both drivers | Vertices whose vertex shader ran on the CPU to estimate the extent of a draw |
+| `extent_estimator_vs_indices` | GPU, both drivers | Indices read to estimate the extent of a draw on the CPU |
+| `extent_estimator_vs_executions` | GPU, both drivers | Runs of the vertex shader on the CPU for those indices, one per distinct index of a draw |
 | `async_placeholder_draws_skipped` | GPU, Vulkan | Draws skipped because their pipeline was still being compiled, with `gpu.xenos.async_shader_compilation` |
 | `frames_skipped_incomplete` | GPU, Vulkan | Frames not presented because they skipped such a draw, with `gpu.vulkan.async_skip_incomplete_frames` |
 | `cp_idle_us` | GPU, both drivers | With `perf.wait_timing`, microseconds the command processor waited for the title in its ring buffer idle loop |
