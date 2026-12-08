@@ -266,6 +266,20 @@ REX_GPU_XENOS_API bool IsBlendConstantAlphaReplicated(const xenos::RegisterFile&
                                                       u32 normalized_color_mask,
                                                       u32 bound_depth_and_color_render_target_bits);
 
+/** Fixed function state that an interlock (ROV or FSI) pixel shader can be specialized for. */
+struct InterlockPixelShaderSpecialization {
+  /** The draw neither tests nor writes depth and stencil. */
+  bool depth_stencil_disabled = false;
+};
+
+/**
+ * Returns the draw state that an interlock pixel shader can be specialized for.
+ *
+ * @param normalized_depth_control The draw's depth control from GetNormalizedDepthControl.
+ */
+REX_GPU_XENOS_API InterlockPixelShaderSpecialization GetInterlockPixelShaderSpecialization(
+    const xenos::RegisterFile& regs, xenos::reg::RB_DEPTHCONTROL normalized_depth_control);
+
 /**
  * Converts a title 2x MSAA sample index to a host sample index.
  *
