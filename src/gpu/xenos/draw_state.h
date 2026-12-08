@@ -15,6 +15,7 @@
 #include <bit>
 #include <cmath>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <utility>
 #include <vector>
@@ -270,6 +271,8 @@ REX_GPU_XENOS_API bool IsBlendConstantAlphaReplicated(const xenos::RegisterFile&
 struct InterlockPixelShaderSpecialization {
   /** The draw neither tests nor writes depth and stencil. */
   bool depth_stencil_disabled = false;
+  /** The guest sample count, nullopt for an invalid RB_SURFACE_INFO value. */
+  std::optional<xenos::MSAASamples> msaa_samples;
 };
 
 /**
