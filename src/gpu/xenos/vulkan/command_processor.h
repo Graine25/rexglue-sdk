@@ -815,6 +815,8 @@ class VulkanCommandProcessor : public CommandProcessor {
 
   SPIRVShaderTranslator::SystemConstants system_constants_;
 
+  draw_state::HostViewportCache host_viewport_cache_;
+
   std::vector<draw_state::MemExportRange> memexport_ranges_;
 };
 
