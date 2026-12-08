@@ -195,6 +195,7 @@ A counter counts what happened in one frame, unless the table marks it as a gaug
 | `gpu_busy_us` | GPU, both drivers | With `perf.gpu_timing`, microseconds the GPU was busy with timed submissions |
 | `gpu_timed_submissions` | GPU, both drivers | With `perf.gpu_timing`, submissions whose GPU time is in `gpu_busy_us` |
 | `gpu_untimed_submissions` | GPU, both drivers | With `perf.gpu_timing`, submissions left out of `gpu_busy_us` |
+| `host_viewport_recomputed` | GPU, Vulkan | Draws that computed the host viewport instead of reusing the one of an earlier draw |
 | `xma_frames_decoded` | kernel | XMA audio decode passes that did work |
 | `functions_dispatched` | kernel | Guest functions the host called |
 | `interrupt_dispatches` | kernel | Guest interrupt callbacks run |
