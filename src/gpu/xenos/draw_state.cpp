@@ -382,6 +382,15 @@ bool IsBlendConstantAlphaReplicated(const xenos::RegisterFile& regs, u32 normali
   return uses_constant_alpha && !uses_constant_color;
 }
 
+InterlockPixelShaderSpecialization GetInterlockPixelShaderSpecialization(
+    [[maybe_unused]] const xenos::RegisterFile& regs,
+    xenos::reg::RB_DEPTHCONTROL normalized_depth_control) {
+  InterlockPixelShaderSpecialization specialization;
+  specialization.depth_stencil_disabled =
+      !normalized_depth_control.z_enable && !normalized_depth_control.stencil_enable;
+  return specialization;
+}
+
 MinMaxSourceAlphaPremultiply GetMinMaxSourceAlphaPremultiply(const xenos::RegisterFile& regs) {
   auto blend_control =
       regs.Get<xenos::reg::RB_BLENDCONTROL>(xenos::reg::RB_BLENDCONTROL::kRTRegisterIndices[0]);
