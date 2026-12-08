@@ -69,6 +69,7 @@ The GPU cases time code of the graphics drivers on the CPU alone, with no GPU an
 | `Choosing whether to analyze a shader that is already analyzed` | The old and the new check on the draw path | None planned. It keeps the check that skips the analysis of an analyzed shader fast |
 | `Vulkan texture descriptor reuse check` | The check of 16 image infos against the kept texture descriptor set when all match and when the last info differs, and keeping 16 infos | Keeping a Vulkan texture descriptor set while its views and samplers match |
 | `Vulkan constant buffer binding update` | The update of the 5 guest constant buffer bindings when only their offsets change and when their page changes | Binding the Vulkan guest constant buffers as dynamic uniform buffers |
+| `Vulkan sampler reuse check` | The reuse check of 4 kept samplers against 4 finds in a sampler map keyed by `u32`, the lookup it skips | Skipping the Vulkan sampler lookup for samplers unchanged within a submission |
 
 Each case starts with a baseline, `baseline: an empty call` or a similar empty body, that no change alters, so a moved baseline shows that the machine was busy.
 
