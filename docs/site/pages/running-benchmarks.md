@@ -67,6 +67,7 @@ The GPU cases time code of the graphics drivers on the CPU alone, with no GPU an
 | `SPIR-V translation of the synthetic corpus` | Translation of a vertex shader, of a pixel shader for host render targets and for fragment shader interlock (FSI), of a loop pixel shader for FSI, and of a corpus of 64 shaders on one thread | A late interlock and no depth code for FSI draws without depth, the MSAA sample count, render target formats and blending built into FSI shaders, and translation of the stored shaders on several threads at startup |
 | `DXBC translation of the synthetic corpus` | Translation of a vertex shader, of a pixel shader for render target views (RTV) and rasterizer ordered views (ROV), and of a loop pixel shader for ROV | A late interlock and no depth code for ROV draws without depth, and the MSAA sample count, render target formats and blending built into ROV shaders |
 | `Choosing whether to analyze a shader that is already analyzed` | The old and the new check on the draw path | None planned. It keeps the check that skips the analysis of an analyzed shader fast |
+| `Analyzing the ucode of fresh corpus shaders` | `AnalyzeUcode` on 64 fresh shaders of the synthetic corpus | Formatting the ucode disassembly only for a shader dump or the GPU dev log |
 
 Each case starts with a baseline, `baseline: an empty call` or a similar empty body, that no change alters, so a moved baseline shows that the machine was busy.
 
