@@ -13,10 +13,12 @@
 
 #include <catch2/benchmark/catch_benchmark.hpp>
 
+#include <functional>
 #include <memory>
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include <rex/types.h>
@@ -34,6 +36,7 @@ using rex::test::SPIRVTranslateOptions;
 struct Row {
   rex::u64 calls = 0;
   rex::u64 failed = 0;
+  size_t words = 0;
 };
 
 /** Times translating the prepared shaders as one row, and reports their word count. */
@@ -53,6 +56,7 @@ Row TimeRow(std::string_view name, std::span<const std::unique_ptr<PreparedSPIRV
     words += shader->WordCount();
   }
   WARN(name << ": " << words << " words, " << row.calls << " calls");
+  row.words = words;
   return row;
 }
 
@@ -70,6 +74,14 @@ SPIRVTranslateOptions Options(rex::xenos::ShaderType type, bool fsi) {
   SPIRVTranslateOptions options;
   options.type = type;
   options.fsi = fsi;
+  return options;
+}
+
+/** FSI pixel shader options with the modification changed by edit. */
+SPIRVTranslateOptions InterlockOptions(
+    std::function<void(rex::gpu::SPIRVShaderTranslator::Modification&)> edit) {
+  SPIRVTranslateOptions options = Options(rex::xenos::ShaderType::kPixel, true);
+  options.edit_modification = std::move(edit);
   return options;
 }
 
@@ -107,5 +119,31 @@ REX_TEST_CASE("SPIR-V translation of the synthetic corpus", "[gpu][shader][spirv
   for (const Row& row : rows) {
     CHECK(row.calls > 0);
     CHECK(row.failed == 0);
+  }
+}
+
+REX_TEST_CASE("SPIR-V translation of specialized FSI pixel shaders",
+              "[gpu][shader][spirv][benchmark]") {
+  using Modification = rex::gpu::SPIRVShaderTranslator::Modification;
+  const std::vector<rex::u32> pixel = rex::test::BuildPixelUcode(4, 32);
+  const auto generic = Prepare(pixel, Options(rex::xenos::ShaderType::kPixel, true));
+  const auto depth_stencil_off = Prepare(pixel, InterlockOptions([](Modification& modification) {
+                                           modification.pixel_interlock.depth_stencil_off = 1;
+                                         }));
+
+  rex::u64 baseline_calls = 0;
+  BENCHMARK("baseline: an empty call") {
+    return ++baseline_calls;
+  };
+  const Row old_row = TimeRow("old: PS FSI generic, 4 tfetch and 32 ALU", generic);
+  const Row new_rows[] = {
+      TimeRow("new: PS FSI, depth and stencil off", depth_stencil_off),
+  };
+  CHECK(old_row.calls > 0);
+  CHECK(old_row.failed == 0);
+  for (const Row& row : new_rows) {
+    CHECK(row.calls > 0);
+    CHECK(row.failed == 0);
+    CHECK(row.words < old_row.words);
   }
 }
