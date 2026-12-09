@@ -622,6 +622,7 @@ void PipelineCache::InitializeShaderStorage(const std::filesystem::path& cache_r
       if (!creation_threads_.empty()) {
         {
           std::lock_guard<std::mutex> lock(creation_request_lock_);
+          new_pipeline->creation_pending.store(true, std::memory_order_relaxed);
           creation_queue_.push(new_pipeline);
         }
         creation_request_cond_.notify_one();
@@ -967,6 +968,7 @@ bool PipelineCache::ConfigurePipeline(
     new_pipeline->pending_pixel_shader = pixel_shader;
     {
       std::lock_guard<std::mutex> lock(creation_request_lock_);
+      new_pipeline->creation_pending.store(true, std::memory_order_relaxed);
       creation_queue_.push(new_pipeline);
     }
     creation_request_cond_.notify_one();
@@ -2931,14 +2933,7 @@ void PipelineCache::CreationThread(size_t thread_index) {
       ++creation_threads_busy_;
     }
 
-    PipelineRuntimeDescription runtime_description;
-    if (!PrepareRuntimeDescriptionForQueuedCreation(pipeline_to_create, runtime_description,
-                                                    translator, dxil_interfaces)) {
-      pipeline_to_create->state.store(nullptr, std::memory_order_release);
-    } else {
-      pipeline_to_create->state.store(CreateD3D12Pipeline(runtime_description),
-                                      std::memory_order_release);
-    }
+    CreateQueuedPipeline(pipeline_to_create, translator, dxil_interfaces);
 
     {
       std::lock_guard<std::mutex> lock(creation_request_lock_);
@@ -2960,19 +2955,47 @@ size_t PipelineCache::CreateQueuedPipelinesOnProcessorThread() {
       pipeline_to_create = creation_queue_.top();
       creation_queue_.pop();
     }
-    PipelineRuntimeDescription runtime_description;
-    if (!PrepareRuntimeDescriptionForQueuedCreation(pipeline_to_create, runtime_description,
-                                                    shader_translator_, dxil_interfaces_)) {
-      pipeline_to_create->state.store(nullptr, std::memory_order_release);
-      continue;
-    }
-    ID3D12PipelineState* state = CreateD3D12Pipeline(runtime_description);
-    if (state) {
+    if (CreateQueuedPipeline(pipeline_to_create, shader_translator_, dxil_interfaces_) &&
+        GetD3D12PipelineByHandle(pipeline_to_create)) {
       ++created_count;
     }
-    pipeline_to_create->state.store(state, std::memory_order_release);
   }
   return created_count;
+}
+
+bool PipelineCache::CreateQueuedPipeline(Pipeline* pipeline,
+                                         std::unique_ptr<DXBCShaderTranslator>& translator,
+                                         DXILInterfaces& dxil_interfaces) {
+  // A pipeline taken early by AwaitD3D12PipelineByHandle stays in the queue.
+  if (pipeline->creation_taken.test_and_set(std::memory_order_acq_rel)) {
+    return false;
+  }
+  PipelineRuntimeDescription runtime_description;
+  ID3D12PipelineState* state = nullptr;
+  if (PrepareRuntimeDescriptionForQueuedCreation(pipeline, runtime_description, translator,
+                                                 dxil_interfaces)) {
+    state = CreateD3D12Pipeline(runtime_description);
+  }
+  pipeline->state.store(state, std::memory_order_release);
+  pipeline->creation_pending.store(false, std::memory_order_release);
+  pipeline->creation_pending.notify_all();
+  return true;
+}
+
+ID3D12PipelineState* PipelineCache::AwaitD3D12PipelineByHandle(void* handle) {
+  Pipeline* pipeline = static_cast<Pipeline*>(handle);
+  if (pipeline->creation_pending.load(std::memory_order_acquire)) {
+    if (CreateQueuedPipeline(pipeline, shader_translator_, dxil_interfaces_)) {
+      if (pipeline->state.load(std::memory_order_relaxed)) {
+        REX_PERF_INC("pipelines_created_on_gpu_thread");
+      }
+    } else {
+      while (pipeline->creation_pending.load(std::memory_order_acquire)) {
+        pipeline->creation_pending.wait(true, std::memory_order_acquire);
+      }
+    }
+  }
+  return pipeline->state.load(std::memory_order_acquire);
 }
 
 }  // namespace rex::gpu::d3d12

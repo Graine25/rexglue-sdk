@@ -2277,7 +2277,10 @@ bool D3D12CommandProcessor::IssueDraw([[maybe_unused]] xenos::PrimitiveType prim
           bound_depth_and_color_render_target_formats, &pipeline_handle, &root_signature)) {
     return false;
   }
-  if (pipeline_cache_->GetD3D12PipelineByHandle(pipeline_handle) == nullptr) {
+  // Without async compilation, a draw waits for a pipeline still being created instead of skipping.
+  if (pipeline_cache_->GetD3D12PipelineByHandle(pipeline_handle) == nullptr &&
+      (GetXenosSettings().async_shader_compilation.Get() ||
+       pipeline_cache_->AwaitD3D12PipelineByHandle(pipeline_handle) == nullptr)) {
     return true;
   }
   // The async placeholder root signature may have been replaced since ConfigurePipeline read it.
