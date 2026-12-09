@@ -998,9 +998,11 @@ void VulkanPipelineCache::GetPipelineAndLayoutByHandle(
 bool VulkanPipelineCache::TranslateAnalyzedShader(SPIRVShaderTranslator& translator,
                                                   VulkanShader::VulkanTranslation& translation) {
   REX_PROFILE_SCOPE("gpu");
+  // Every return path must call MarkTranslated, or the shader is translated again on every draw.
   VulkanShader& shader = static_cast<VulkanShader&>(translation.GetShader());
 
   if (!translator.TranslateAnalyzedShader(translation)) {
+    translation.MarkTranslated();
     REXGPU_FAIL(false, "Shader {:016X} translation failed, marking as ignored",
                 shader.GetUcodeDataHash());
   }
@@ -1009,6 +1011,7 @@ bool VulkanPipelineCache::TranslateAnalyzedShader(SPIRVShaderTranslator& transla
     translation.DumpTranslation(dump_path, "vulkan");
   }
   if (translation.GetOrCreateShaderModule() == VK_NULL_HANDLE) {
+    translation.MarkTranslated();
     return false;
   }
 
@@ -1056,6 +1059,7 @@ bool VulkanPipelineCache::TranslateAnalyzedShader(SPIRVShaderTranslator& transla
     shader.SetSamplerBindingLayoutUserUID(shader.GetSamplerBindingsAfterTranslation().size());
   }
 
+  translation.MarkTranslated();
   return true;
 }
 
