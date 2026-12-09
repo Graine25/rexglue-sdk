@@ -253,6 +253,7 @@ Leave these at the default. Change one only to test whether it removes a renderi
 | `gpu.xenos.snorm16_render_target_full_range` | `bool` | `true` |  | Use the full range for SNORM16 render targets. |
 | `gpu.xenos.direct_host_resolve` | `bool` | `true` |  | Resolve from host render targets to shared memory when possible. |
 | `gpu.xenos.texture_3d_to_2d` | `bool` | `true` |  | Sample 3D textures as 2D textures. |
+| `gpu.xenos.guard_band` | `bool` | `false` |  | Clip X and Y at the guest guard band (`PA_CL_GB_HORZ_CLIP_ADJ`, `PA_CL_GB_VERT_CLIP_ADJ` times W) rather than at the viewport, cull primitives wholly past the discard band (`PA_CL_GB_*_DISC_ADJ`), clip Z before `PA_CL_VTE_CNTL` converts the position, and draw rectangle lists unclipped with their depth clamped to 0...1. The raw position is clipped and culled with host clip and cull distances where they fit next to the user clip planes. |
 
 ### gpu.vulkan
 
