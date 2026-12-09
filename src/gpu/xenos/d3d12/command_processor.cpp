@@ -2158,7 +2158,7 @@ Shader* D3D12CommandProcessor::LoadShader(xenos::ShaderType shader_type,
 
 bool D3D12CommandProcessor::IssueDraw([[maybe_unused]] xenos::PrimitiveType primitive_type,
                                       [[maybe_unused]] u32 index_count,
-                                      [[maybe_unused]] IndexBuffer* index_buffer_info,
+                                      IndexBuffer* index_buffer_info,
                                       [[maybe_unused]] bool major_mode_explicit) {
 #if REXGPU_FINE_GRAINED_DRAW_SCOPES
   REX_PROFILE_SCOPE("gpu");
@@ -2215,6 +2215,8 @@ bool D3D12CommandProcessor::IssueDraw([[maybe_unused]] xenos::PrimitiveType prim
     }
   }
   bool memexport_used = memexport_used_vertex || memexport_used_pixel;
+
+  FlushDeferredMemexportBeforeGuestRead(index_buffer_info);
 
   if (!BeginSubmission(true)) {
     return false;
@@ -2942,6 +2944,26 @@ void D3D12CommandProcessor::FlushDeferredMemexportReadback() {
   }
 }
 
+void D3D12CommandProcessor::FlushDeferredMemexportBeforeGuestRead(
+    const IndexBuffer* index_buffer_info) {
+  if (memexport_deferred_.empty()) {
+    return;
+  }
+  bool flush;
+  {
+    auto shared_memory_lock = shared_memory_->AcquireLock();
+    flush = memexport_deferred_.MustFlushBeforeGuestRead(
+        index_buffer_info ? index_buffer_info->guest_base : 0,
+        index_buffer_info ? static_cast<u32>(index_buffer_info->length) : 0,
+        [&](u32 address, u32 length) {
+          return shared_memory_->IsRangeValid(shared_memory_lock, address, length);
+        });
+  }
+  if (flush) {
+    FlushDeferredMemexportReadback();
+  }
+}
+
 void D3D12CommandProcessor::OnGuestSync(readback::GuestSync sync) {
   if (memexport_deferred_.ShouldFlush(sync)) {
     FlushDeferredMemexportReadback();
@@ -2957,6 +2979,8 @@ bool D3D12CommandProcessor::IssueCopy() {
   // A resolve read back to guest memory must land after older export output staged there.
   if (readback_mode != ReadbackResolveMode::kDisabled) {
     FlushDeferredMemexportReadback();
+  } else {
+    FlushDeferredMemexportBeforeGuestRead(nullptr);
   }
   if (!BeginSubmission(true)) {
     return false;
