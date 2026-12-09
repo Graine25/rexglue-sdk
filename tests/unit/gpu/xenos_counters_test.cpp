@@ -43,6 +43,24 @@ REX_TEST_CASE("The Xenos counter table holds both extent estimator counters", "[
   }
 }
 
+REX_TEST_CASE("The Xenos counter table counts whole memory memexport draws", "[gpu][perf]") {
+  CHECK(std::ranges::any_of(kXenosCounters, [](const XenosCounter& counter) {
+    return std::string_view(counter.name) == "memexport_whole_memory_draws";
+  }));
+}
+
+REX_TEST_CASE("The Xenos counter table counts memexport readback changed bytes", "[gpu][perf]") {
+  CHECK(std::ranges::any_of(kXenosCounters, [](const XenosCounter& counter) {
+    return std::string_view(counter.name) == "memexport_readback_changed_bytes";
+  }));
+}
+
+REX_TEST_CASE("The Xenos counter table counts memexport index snapshots", "[gpu][perf]") {
+  CHECK(std::ranges::any_of(kXenosCounters, [](const XenosCounter& counter) {
+    return std::string_view(counter.name) == "memexport_index_snapshots";
+  }));
+}
+
 REX_TEST_CASE("Each Xenos counter keeps or resets its value as its type says", "[gpu][perf]") {
   rex::gpu::RegisterXenosCounters();
   for (const XenosCounter& counter : kXenosCounters) {

@@ -41,6 +41,7 @@
 #include "gpu/xenos/screen_extent.h"
 #include "gpu/xenos/viz_query.h"
 #include "gpu/xenos/host/presenter.h"
+#include "gpu/xenos/readback_policy.h"
 #include "gpu/xenos/xenos_export.h"
 
 namespace rex::gpu {
@@ -48,13 +49,7 @@ namespace rex::gpu {
 class XenosGraphicsDriverBase;
 class XenosSettings;
 class Shader;
-
-enum class ReadbackResolveMode : u8 {
-  kDisabled,
-  kFast,
-  kSome,
-  kFull,
-};
+struct VertexIndexRange;
 
 struct SwapState {
   // Lock must be held when changing data in this structure.
@@ -203,8 +198,26 @@ class REX_GPU_XENOS_API CommandProcessor : public rex::NonCopyable {
    */
   void InvalidateVertexBufferResidencyRange(u32 first_vfetch, u32 last_vfetch);
 
+  /**
+   * With vertex_buffer_cpu_write_sync, marks every vertex fetch constant as needing a new upload
+   * when guest memory was invalidated since the last draw. Call before gathering the ranges.
+   *
+   * @param memory_generation The invalidation generation of the shared memory.
+   */
+  void RevalidateVertexBufferResidency(u64 memory_generation);
+
+  /**
+   * With index_range_requests, gets the vertex indices of the current draw for narrowing its vertex
+   * fetch ranges.
+   *
+   * @param indices_out The range, written only when the function returns true.
+   * @return False when the setting is off or the registers give no usable range.
+   */
+  bool GetIndexRangeRequestIndices(VertexIndexRange& indices_out) const;
+
   u32 occlusion_query_cursor_ = 0;
   u64 vertex_buffers_in_sync_[2] = {};
+  u64 vertex_buffers_sync_generation_ = 0;
 
   struct IndexBuffer {
     xenos::IndexFormat format = xenos::IndexFormat::kInt16;
@@ -341,6 +354,12 @@ class REX_GPU_XENOS_API CommandProcessor : public rex::NonCopyable {
    * from the WAIT_REG_MEM loop.
    */
   virtual void SyncCoherency();
+  /**
+   * Called where the guest may next read memory the GPU wrote: before a fence value is stored,
+   * before an interrupt is dispatched and at a coherency request. Fences are stored when parsed,
+   * so output the guest reads after one must reach guest memory here. The default does nothing.
+   */
+  virtual void OnGuestSync([[maybe_unused]] readback::GuestSync sync) {}
   /**
    * Called whenever the command processor is about to wait for work to arrive, and for every
    * WAIT_REG_MEM poll that did not match, before the back-off.

@@ -70,7 +70,11 @@ VulkanPipelineCache::VulkanPipelineCache(VulkanCommandProcessor& command_process
     : command_processor_(command_processor),
       register_file_(register_file),
       render_target_cache_(render_target_cache),
-      guest_shader_vertex_stages_(guest_shader_vertex_stages) {}
+      guest_shader_vertex_stages_(guest_shader_vertex_stages),
+      unknown_memexport_streams_written_(
+          command_processor.GetXenosSettings().memexport_unknown_streams.Get()),
+      memexport_console_conversion_(
+          command_processor.GetXenosSettings().memexport_console_conversion.Get()) {}
 
 void VulkanPipelineCache::AnalyzeShaderUCode(Shader& shader) {
   if (shader.IsUcodeAnalyzed()) {
@@ -85,13 +89,16 @@ VulkanPipelineCache::~VulkanPipelineCache() {
 }
 
 std::unique_ptr<SPIRVShaderTranslator> VulkanPipelineCache::CreateShaderTranslator() const {
-  return std::make_unique<SPIRVShaderTranslator>(
+  auto translator = std::make_unique<SPIRVShaderTranslator>(
       SPIRVShaderTranslator::Features(command_processor_.GetVulkanDevice()),
       render_target_cache_.IsMSAA2xAttachmentsSupported(),
       render_target_cache_.IsMSAA2xNoAttachmentsSupported(),
       render_target_cache_.GetPath() == RenderTargetCache::Path::kPixelShaderInterlock,
       render_target_cache_.GetDrawResolutionScaleX(),
       render_target_cache_.GetDrawResolutionScaleY());
+  translator->SetUnknownMemExportStreamsWritten(unknown_memexport_streams_written_);
+  translator->SetMemExportConsoleConversion(memexport_console_conversion_);
+  return translator;
 }
 
 bool VulkanPipelineCache::Initialize() {
@@ -856,11 +863,20 @@ bool VulkanPipelineCache::ConfigurePipeline(
                 static_cast<u32>(primitive_processing_result.host_primitive_reset_enabled),
                 render_pass_key.key);
   }
-  if (last_pipeline_ && last_pipeline_->first == description) {
-    if (!skip_allowed) {
-      AwaitPendingPipeline(
-          *const_cast<std::pair<const PipelineDescription, Pipeline>*>(last_pipeline_));
+  const XenosSettings& xenos_settings = command_processor_.GetXenosSettings();
+  bool async_allowed = draw_state::IsAsyncPipelineCreationAllowed(
+      vertex_shader->GetShader(), pixel_shader ? &pixel_shader->GetShader() : nullptr,
+      xenos_settings.async_memexport_sync.Get());
+  // A pipeline queued before must not skip a draw that needs it now.
+  auto await_if_queued = [&](const std::pair<const PipelineDescription, Pipeline>& queued) {
+    if (!skip_allowed || (!async_allowed && xenos_settings.async_expedite.Get())) {
+      AwaitPendingPipeline(const_cast<std::pair<const PipelineDescription, Pipeline>&>(queued));
+    } else if (!async_allowed && queued.second.creation.IsPending()) {
+      AwaitPipelineCreation();
     }
+  };
+  if (last_pipeline_ && last_pipeline_->first == description) {
+    await_if_queued(*last_pipeline_);
     bool last_pending = last_pipeline_->second.is_placeholder.load(std::memory_order_acquire);
     VkPipeline last_pipeline = last_pipeline_->second.pipeline.load(std::memory_order_acquire);
     const IPipelineLayoutProvider* last_pipeline_layout =
@@ -876,8 +892,8 @@ bool VulkanPipelineCache::ConfigurePipeline(
   }
 
   // A draw that cannot be skipped creates its pipeline now.
-  bool use_async = command_processor_.GetXenosSettings().async_shader_compilation.Get() &&
-                   !creation_threads_.empty() && pixel_shader && skip_allowed;
+  bool use_async = xenos_settings.async_shader_compilation.Get() && !creation_threads_.empty() &&
+                   pixel_shader && skip_allowed && async_allowed;
   u8 async_priority = pipeline_priority::kPriorityLowest;
   if (use_async) {
     u32 bound_rts = pipeline_priority::GetBoundRTMaskFromNormalizedColorMask(normalized_color_mask);
@@ -892,9 +908,7 @@ bool VulkanPipelineCache::ConfigurePipeline(
   auto it = pipelines_.find(description);
   if (it != pipelines_.end()) {
     REX_PERF_INC("pipeline_cache_hits");
-    if (!skip_allowed) {
-      AwaitPendingPipeline(*it);
-    }
+    await_if_queued(*it);
     // A pending pipeline is being created on a creation thread, and its draws are skipped.
     bool pending = it->second.is_placeholder.load(std::memory_order_acquire);
     VkPipeline found_pipeline = it->second.pipeline.load(std::memory_order_acquire);

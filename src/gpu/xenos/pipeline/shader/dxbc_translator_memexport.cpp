@@ -14,6 +14,9 @@
 #include <functional>
 
 #include <rex/assert.h>
+#include <rex/xenos/fetch.h>
+#include "gpu/xenos/memexport_format.h"
+#include "gpu/xenos/physical_memory.h"
 #include "gpu/xenos/pipeline/shader/dxbc_translator.h"
 #include <rex/bit.h>
 
@@ -30,11 +33,16 @@ void DXBCShaderTranslator::ExportToMemory(u8 export_em) {
   a_.OpIf(true, dxbc::Src::R(system_temp_memexport_enabled_and_em_written_, dxbc::Src::kXXXX));
 
   {
+    // Z takes all 12 bits of 0x4B0, as draw_state::AddMemExportRanges does.
+    using xenos::kMemExportAddressCheckShifts;
+    using xenos::kMemExportAddressCheckValues;
     u32 address_check_temp = PushSystemTemp();
     a_.OpUShR(dxbc::Dest::R(address_check_temp), dxbc::Src::R(system_temp_memexport_address_),
-              dxbc::Src::LU(30, 23, 23, 23));
+              dxbc::Src::LU(kMemExportAddressCheckShifts[0], kMemExportAddressCheckShifts[1],
+                            kMemExportAddressCheckShifts[2], kMemExportAddressCheckShifts[3]));
     a_.OpIEq(dxbc::Dest::R(address_check_temp), dxbc::Src::R(address_check_temp),
-             dxbc::Src::LU(0x1, 0x96, 0x96, 0x96));
+             dxbc::Src::LU(kMemExportAddressCheckValues[0], kMemExportAddressCheckValues[1],
+                           kMemExportAddressCheckValues[2], kMemExportAddressCheckValues[3]));
     a_.OpAnd(dxbc::Dest::R(address_check_temp, 0b0011), dxbc::Src::R(address_check_temp),
              dxbc::Src::R(address_check_temp, 0b1110));
     a_.OpAnd(dxbc::Dest::R(address_check_temp, 0b0001),
@@ -64,6 +72,8 @@ void DXBCShaderTranslator::ExportToMemory(u8 export_em) {
     a_.OpEndIf();
   }
 
+  const bool console_conversion = IsMemExportConsoleConversion();
+
   u32 temp = PushSystemTemp();
 
   a_.OpUBFE(dxbc::Dest::R(temp, 0b0111), dxbc::Src::LU(6, 1, 1, 0), dxbc::Src::LU(8, 16, 17, 0),
@@ -76,18 +86,107 @@ void DXBCShaderTranslator::ExportToMemory(u8 export_em) {
     dxbc::Src num_format_signed(dxbc::Src::R(temp, dxbc::Src::kYYYY));
     dxbc::Src num_format_integer(dxbc::Src::R(temp, dxbc::Src::kZZZZ));
 
-    auto flush_nan = [this, export_em](u32 components) {
+    // NaN becomes 0, or in the console model an infinity of its sign.
+    auto flush_nan = [this, export_em, console_conversion](u32 components) {
       u8 em_remaining = export_em;
       u32 em_index;
-      u32 is_nan_temp = PushSystemTemp();
+      u32 is_nan_temp = PushSystemTemp(0, console_conversion ? 2 : 1);
+      u32 saturated_temp = is_nan_temp + 1;
       while (rex::bit_scan_forward(em_remaining, &em_index)) {
         em_remaining &= ~(static_cast<u8>(1) << em_index);
         u32 em = system_temps_memexport_data_[em_index];
         a_.OpNE(dxbc::Dest::R(is_nan_temp, components), dxbc::Src::R(em), dxbc::Src::R(em));
-        a_.OpMovC(dxbc::Dest::R(em, components), dxbc::Src::R(is_nan_temp), dxbc::Src::LF(0.0f),
-                  dxbc::Src::R(em));
+        if (console_conversion) {
+          a_.OpAnd(dxbc::Dest::R(saturated_temp, components), dxbc::Src::R(em),
+                   dxbc::Src::LU(0x80000000u));
+          a_.OpOr(dxbc::Dest::R(saturated_temp, components), dxbc::Src::R(saturated_temp),
+                  dxbc::Src::LU(memexport::kNaNSaturateBits));
+          a_.OpMovC(dxbc::Dest::R(em, components), dxbc::Src::R(is_nan_temp),
+                    dxbc::Src::R(saturated_temp), dxbc::Src::R(em));
+        } else {
+          a_.OpMovC(dxbc::Dest::R(em, components), dxbc::Src::R(is_nan_temp), dxbc::Src::LF(0.0f),
+                    dxbc::Src::R(em));
+        }
       }
-      PopSystemTemp();
+      PopSystemTemp(console_conversion ? 2 : 1);
+    };
+
+    // Console model: round(trunc(v * 2^23) * (2^m - 1) / 2^23), ties up, of a clamped value.
+    auto normalize_fixed = [this, export_em](u32 components, const std::array<u32, 4>& widths,
+                                             bool is_signed) {
+      u32 shift[4] = {}, mask[4] = {}, magnitude[4] = {};
+      for (u32 i = 0; i < 4; ++i) {
+        if (widths[i]) {
+          shift[i] = memexport::NormQuotientShift(widths[i], is_signed);
+          mask[i] = memexport::NormRemainderMask(widths[i], is_signed);
+          magnitude[i] = memexport::NormMagnitudeBits(widths[i], is_signed);
+        }
+      }
+      u32 q_temp = PushSystemTemp(0, 2);
+      u32 correction_temp = q_temp + 1;
+      dxbc::Dest q_dest(dxbc::Dest::R(q_temp, components));
+      dxbc::Src q_src(dxbc::Src::R(q_temp));
+      dxbc::Dest correction_dest(dxbc::Dest::R(correction_temp, components));
+      dxbc::Src correction_src(dxbc::Src::R(correction_temp));
+      u8 em_remaining = export_em;
+      u32 em_index;
+      while (rex::bit_scan_forward(em_remaining, &em_index)) {
+        em_remaining &= ~(static_cast<u8>(1) << em_index);
+        u32 em = system_temps_memexport_data_[em_index];
+        a_.OpMul(q_dest, dxbc::Src::R(em), dxbc::Src::LF(0x1p23f));
+        a_.OpFToI(q_dest, q_src);
+        a_.OpAnd(correction_dest, q_src, dxbc::Src::LP(mask));
+        a_.OpIShL(correction_dest, correction_src, dxbc::Src::LP(magnitude));
+        a_.OpIAdd(correction_dest, correction_src, -q_src);
+        a_.OpIAdd(correction_dest, correction_src,
+                  dxbc::Src::LU(u32{1} << (memexport::kNormFractionBits - 1)));
+        a_.OpIShR(correction_dest, correction_src, dxbc::Src::LU(memexport::kNormFractionBits));
+        a_.OpIShR(q_dest, q_src, dxbc::Src::LP(shift));
+        a_.OpIAdd(q_dest, q_src, correction_src);
+        a_.OpIToF(dxbc::Dest::R(em, components), q_src);
+      }
+      PopSystemTemp(2);
+    };
+
+    // Console model: half up, a negative value stepping away from zero from a wider fraction.
+    auto round_integer = [this, export_em](u32 components, const std::array<u32, 4>& widths,
+                                           bool is_signed) {
+      f32 negative_threshold[4] = {};
+      for (u32 i = 0; i < 4; ++i) {
+        if (widths[i]) {
+          negative_threshold[i] = memexport::NegativeRoundThreshold(widths[i]);
+        }
+      }
+      u32 integral_temp = PushSystemTemp(0, 3);
+      u32 fraction_temp = integral_temp + 1;
+      u32 negative_temp = integral_temp + 2;
+      dxbc::Dest fraction_dest(dxbc::Dest::R(fraction_temp, components));
+      dxbc::Src fraction_src(dxbc::Src::R(fraction_temp));
+      u8 em_remaining = export_em;
+      u32 em_index;
+      while (rex::bit_scan_forward(em_remaining, &em_index)) {
+        em_remaining &= ~(static_cast<u8>(1) << em_index);
+        u32 em = system_temps_memexport_data_[em_index];
+        dxbc::Dest em_dest(dxbc::Dest::R(em, components));
+        dxbc::Src em_src(dxbc::Src::R(em));
+        a_.OpRoundZ(dxbc::Dest::R(integral_temp, components), em_src);
+        a_.OpAdd(fraction_dest, em_src, -dxbc::Src::R(integral_temp));
+        if (is_signed) {
+          a_.OpLT(dxbc::Dest::R(negative_temp, components), em_src, dxbc::Src::LF(0.0f));
+          // em is free now: the threshold, then the step direction.
+          a_.OpMovC(em_dest, dxbc::Src::R(negative_temp), dxbc::Src::LP(negative_threshold),
+                    dxbc::Src::LF(0.5f));
+          a_.OpGE(fraction_dest, fraction_src.Abs(), em_src);
+          a_.OpMovC(em_dest, dxbc::Src::R(negative_temp), dxbc::Src::LF(-1.0f),
+                    dxbc::Src::LF(1.0f));
+          a_.OpAnd(fraction_dest, fraction_src, em_src);
+        } else {
+          a_.OpGE(fraction_dest, fraction_src, dxbc::Src::LF(0.5f));
+          a_.OpAnd(fraction_dest, fraction_src, dxbc::Src::LF(1.0f));
+        }
+        a_.OpAdd(em_dest, dxbc::Src::R(integral_temp), fraction_src);
+      }
+      PopSystemTemp(3);
     };
 
     // Widths must have no holes and sum to the texel size (8, 16 or 32 bits), upper bits are junk.
@@ -137,7 +236,8 @@ void DXBCShaderTranslator::ExportToMemory(u8 export_em) {
           u32 scale_components = 0;
           f32 scale[4] = {};
           for (u32 i = 0; i < 4; ++i) {
-            if (widths[i] > 2) {
+            // Width 2 scales by 1, width 1 by 0 as in SPIR-V.
+            if (widths[i] && widths[i] != 2) {
               scale_components |= static_cast<u32>(1) << i;
               scale[i] = static_cast<f32>((static_cast<u32>(1) << (widths[i] - 1)) - 1);
             }
@@ -149,19 +249,25 @@ void DXBCShaderTranslator::ExportToMemory(u8 export_em) {
             u32 em = system_temps_memexport_data_[em_index];
             a_.OpMax(dxbc::Dest::R(em, components), dxbc::Src::LF(-1.0f), dxbc::Src::R(em));
             a_.OpMin(dxbc::Dest::R(em, components), dxbc::Src::LF(1.0f), dxbc::Src::R(em));
-            if (scale_components) {
+            if (!console_conversion && scale_components) {
               a_.OpMul(dxbc::Dest::R(em, scale_components), dxbc::Src::R(em), scale_src);
             }
           }
+          if (console_conversion) {
+            normalize_fixed(components, widths, true);
+          }
         }
         a_.OpEndIf();
+        if (console_conversion) {
+          round_integer(components, widths, true);
+        }
 
         u32 round_bias_temp = PushSystemTemp();
         em_remaining = export_em;
         while (rex::bit_scan_forward(em_remaining, &em_index)) {
           em_remaining &= ~(static_cast<u8>(1) << em_index);
           u32 em = system_temps_memexport_data_[em_index];
-          a_.OpBFI(dxbc::Dest::R(em, components), dxbc::Src::LU(31), dxbc::Src::LU(0),
+          a_.OpBFI(dxbc::Dest::R(round_bias_temp, components), dxbc::Src::LU(31), dxbc::Src::LU(0),
                    dxbc::Src::LF(0.5f), dxbc::Src::R(em));
           a_.OpAdd(dxbc::Dest::R(em, components), dxbc::Src::R(em), dxbc::Src::R(round_bias_temp));
           a_.OpFToI(dxbc::Dest::R(em, components), dxbc::Src::R(em));
@@ -201,12 +307,18 @@ void DXBCShaderTranslator::ExportToMemory(u8 export_em) {
             em_remaining &= ~(static_cast<u8>(1) << em_index);
             u32 em = system_temps_memexport_data_[em_index];
             a_.OpMov(dxbc::Dest::R(em, components), dxbc::Src::R(em), true);
-            if (scale_components) {
+            if (!console_conversion && scale_components) {
               a_.OpMul(dxbc::Dest::R(em, scale_components), dxbc::Src::R(em), scale_src);
             }
           }
+          if (console_conversion) {
+            normalize_fixed(components, widths, false);
+          }
         }
         a_.OpEndIf();
+        if (console_conversion) {
+          round_integer(components, widths, false);
+        }
 
         em_remaining = export_em;
         while (rex::bit_scan_forward(em_remaining, &em_index)) {
@@ -327,6 +439,7 @@ void DXBCShaderTranslator::ExportToMemory(u8 export_em) {
 
     a_.OpCase(dxbc::Src::LU(std::to_underlying(xenos::ColorFormat::k_16_16_16_16)));
     {
+      constexpr std::array<u32, 4> kFixed16Widths = {16, 16, 16, 16};
       flush_nan(0b1111);
 
       a_.OpIf(true, num_format_signed);
@@ -351,19 +464,27 @@ void DXBCShaderTranslator::ExportToMemory(u8 export_em) {
             u32 em = system_temps_memexport_data_[em_index];
             a_.OpMax(dxbc::Dest::R(em), dxbc::Src::LF(-1.0f), dxbc::Src::R(em));
             a_.OpMin(dxbc::Dest::R(em), dxbc::Src::LF(1.0f), dxbc::Src::R(em));
-            a_.OpMul(dxbc::Dest::R(em), dxbc::Src::R(em),
-                     dxbc::Src::LF(static_cast<f32>(INT16_MAX)));
+            if (!console_conversion) {
+              a_.OpMul(dxbc::Dest::R(em), dxbc::Src::R(em),
+                       dxbc::Src::LF(static_cast<f32>(INT16_MAX)));
+            }
+          }
+          if (console_conversion) {
+            normalize_fixed(0b1111, kFixed16Widths, true);
           }
         }
         a_.OpEndIf();
+        if (console_conversion) {
+          round_integer(0b1111, kFixed16Widths, true);
+        }
 
         u32 round_bias_temp = PushSystemTemp();
         em_remaining = export_em;
         while (rex::bit_scan_forward(em_remaining, &em_index)) {
           em_remaining &= ~(static_cast<u8>(1) << em_index);
           u32 em = system_temps_memexport_data_[em_index];
-          a_.OpBFI(dxbc::Dest::R(em), dxbc::Src::LU(31), dxbc::Src::LU(0), dxbc::Src::LF(0.5f),
-                   dxbc::Src::R(em));
+          a_.OpBFI(dxbc::Dest::R(round_bias_temp), dxbc::Src::LU(31), dxbc::Src::LU(0),
+                   dxbc::Src::LF(0.5f), dxbc::Src::R(em));
           a_.OpAdd(dxbc::Dest::R(em), dxbc::Src::R(em), dxbc::Src::R(round_bias_temp));
           a_.OpFToI(dxbc::Dest::R(em), dxbc::Src::R(em));
         }
@@ -389,11 +510,19 @@ void DXBCShaderTranslator::ExportToMemory(u8 export_em) {
             em_remaining &= ~(static_cast<u8>(1) << em_index);
             u32 em = system_temps_memexport_data_[em_index];
             a_.OpMov(dxbc::Dest::R(em), dxbc::Src::R(em), true);
-            a_.OpMul(dxbc::Dest::R(em), dxbc::Src::R(em),
-                     dxbc::Src::LF(static_cast<f32>(UINT16_MAX)));
+            if (!console_conversion) {
+              a_.OpMul(dxbc::Dest::R(em), dxbc::Src::R(em),
+                       dxbc::Src::LF(static_cast<f32>(UINT16_MAX)));
+            }
+          }
+          if (console_conversion) {
+            normalize_fixed(0b1111, kFixed16Widths, false);
           }
         }
         a_.OpEndIf();
+        if (console_conversion) {
+          round_integer(0b1111, kFixed16Widths, false);
+        }
 
         em_remaining = export_em;
         while (rex::bit_scan_forward(em_remaining, &em_index)) {
@@ -457,12 +586,42 @@ void DXBCShaderTranslator::ExportToMemory(u8 export_em) {
     }
     a_.OpBreak();
 
+    // Console model: swap_rb makes 32_FLOAT export alpha and 32_32_FLOAT red and alpha. Red is in Z
+    // after the red and blue swap.
+    auto select_float_alpha = [&](bool two_channels) {
+      if (!console_conversion) {
+        return;
+      }
+      u32 swap_temp = PushSystemTemp();
+      a_.OpIBFE(dxbc::Dest::R(swap_temp, 0b0001), dxbc::Src::LU(1), dxbc::Src::LU(19),
+                dxbc::Src::R(system_temp_memexport_address_, dxbc::Src::kZZZZ));
+      em_remaining = export_em;
+      while (rex::bit_scan_forward(em_remaining, &em_index)) {
+        em_remaining &= ~(static_cast<u8>(1) << em_index);
+        u32 em = system_temps_memexport_data_[em_index];
+        if (two_channels) {
+          a_.OpMovC(dxbc::Dest::R(em, 0b0011), dxbc::Src::R(swap_temp, dxbc::Src::kXXXX),
+                    dxbc::Src::R(em, 0b1110), dxbc::Src::R(em));
+        } else {
+          a_.OpMovC(dxbc::Dest::R(em, 0b0001), dxbc::Src::R(swap_temp, dxbc::Src::kXXXX),
+                    dxbc::Src::R(em, dxbc::Src::kWWWW), dxbc::Src::R(em));
+        }
+      }
+      PopSystemTemp();
+    };
+
     a_.OpCase(dxbc::Src::LU(std::to_underlying(xenos::ColorFormat::k_32_FLOAT)));
-    { a_.OpMov(element_size_dest, dxbc::Src::LU(2)); }
+    {
+      select_float_alpha(false);
+      a_.OpMov(element_size_dest, dxbc::Src::LU(2));
+    }
     a_.OpBreak();
 
     a_.OpCase(dxbc::Src::LU(std::to_underlying(xenos::ColorFormat::k_32_32_FLOAT)));
-    { a_.OpMov(element_size_dest, dxbc::Src::LU(3)); }
+    {
+      select_float_alpha(true);
+      a_.OpMov(element_size_dest, dxbc::Src::LU(3));
+    }
     a_.OpBreak();
 
     a_.OpCase(dxbc::Src::LU(std::to_underlying(xenos::ColorFormat::k_32_32_32_32_FLOAT)));
@@ -549,6 +708,8 @@ void DXBCShaderTranslator::ExportToMemory(u8 export_em) {
   a_.OpIShL(dxbc::Dest::R(temp, 0b1000),
             dxbc::Src::R(system_temp_memexport_address_, dxbc::Src::kXXXX), dxbc::Src::LU(2));
   dxbc::Src base_address_src(dxbc::Src::R(temp, dxbc::Src::kWWWW));
+  // The base is masked to physical memory, which the mirrors above 512 MB map to.
+  a_.OpAnd(dxbc::Dest::R(temp, 0b1000), base_address_src, dxbc::Src::LU(kPhysicalAddressMask));
 
   u8 export_em14 = export_em >> 1;
   REX_ASSERT((export_em14 >> 4) == 0);

@@ -26,6 +26,7 @@
 #include <rex/logging/log_category.h>
 #include <rex/chrono.h>
 #include "gpu/xenos/command_processor.h"
+#include "gpu/xenos/draw_range_gather.h"
 #include "gpu/xenos/xenos_graphics_driver_base.h"
 #include "gpu/xenos/guest_endian.h"
 #include "gpu/xenos/physical_memory.h"
@@ -48,19 +49,6 @@ namespace rex::gpu {
 using namespace rex::xenos;
 
 namespace {
-
-ReadbackResolveMode ParseReadbackResolveMode(std::string_view value) {
-  if (value == "fast") {
-    return ReadbackResolveMode::kFast;
-  }
-  if (value == "some") {
-    return ReadbackResolveMode::kSome;
-  }
-  if (value == "full") {
-    return ReadbackResolveMode::kFull;
-  }
-  return ReadbackResolveMode::kDisabled;
-}
 
 log::OncePerKey<1> store_failed_once;
 
@@ -243,6 +231,33 @@ void CommandProcessor::InvalidateVertexBufferResidencyRange(u32 first_vfetch, u3
   }
 }
 
+void CommandProcessor::RevalidateVertexBufferResidency(u64 memory_generation) {
+  if (!GetXenosSettings().vertex_buffer_cpu_write_sync.Get()) {
+    return;
+  }
+  RevalidateVertexFetchSync(vertex_buffers_in_sync_, vertex_buffers_sync_generation_,
+                            memory_generation);
+}
+
+bool CommandProcessor::GetIndexRangeRequestIndices(VertexIndexRange& indices_out) const {
+  if (!GetXenosSettings().index_range_requests.Get()) {
+    return false;
+  }
+  const xenos::RegisterFile& regs = *register_file_;
+  const u32 min_index = regs.Get<u32>(xenos::Register::VGT_MIN_VTX_INDX);
+  const u32 max_index = regs.Get<u32>(xenos::Register::VGT_MAX_VTX_INDX);
+  // Vulkan passes the whole registers and D3D12 the 24 bit fields; they agree only without the
+  // upper bits.
+  if ((min_index | max_index) > xenos::kVertexIndexMask) {
+    return false;
+  }
+  const auto vgt_draw_initiator = regs.Get<xenos::reg::VGT_DRAW_INITIATOR>();
+  return GetDrawVertexIndexRange(
+      min_index, max_index, regs.Get<xenos::reg::VGT_INDX_OFFSET>().indx_offset,
+      vgt_draw_initiator.source_select == xenos::SourceSelect::kAutoIndex,
+      vgt_draw_initiator.num_indices, indices_out);
+}
+
 bool CommandProcessor::IsWorkerThread() {
   return worker_thread_id_.load() == std::this_thread::get_id();
 }
@@ -307,15 +322,10 @@ void CommandProcessor::InvalidateGPUMemory() {}
 ReadbackResolveMode CommandProcessor::GetReadbackResolveMode(
     bool legacy_readback_resolve_enabled) const {
   const XenosSettings& xenos_settings = GetXenosSettings();
-  ReadbackResolveMode shared_mode = ParseReadbackResolveMode(xenos_settings.readback_resolve.Get());
-  bool shared_mode_overrides_legacy =
-      shared_mode != ReadbackResolveMode::kDisabled ||
-      xenos_settings.readback_resolve.GetLayer() != SettingLayer::kDefault;
-  if (shared_mode_overrides_legacy) {
-    return shared_mode;
-  }
-  return legacy_readback_resolve_enabled ? ReadbackResolveMode::kFast
-                                         : ReadbackResolveMode::kDisabled;
+  return readback::SelectResolveMode(
+      readback::ParseResolveMode(xenos_settings.readback_resolve.Get()),
+      xenos_settings.readback_resolve.GetLayer() != SettingLayer::kDefault,
+      legacy_readback_resolve_enabled);
 }
 
 bool CommandProcessor::IsReadbackMemexportEnabled() const {
@@ -705,6 +715,8 @@ void CommandProcessor::SyncCoherency() {
   REXGPU_TRACE("Make {:08X} -> {:08X} ({}b) coherent, action = {}", base_host,
                base_host + size_host, size_host, action);
 
+  // The status clears only once the guest may read the range.
+  OnGuestSync(readback::GuestSync::kCoherency);
   regs_volatile[std::to_underlying(xenos::Register::COHER_STATUS_HOST)] = 0;
 }
 
@@ -1029,6 +1041,10 @@ bool CommandProcessor::ExecutePacketType3_INTERRUPT(memory::RingBuffer* reader,
 
   u32 cpu_mask = reader->ReadAndSwap<u32>();
   AwaitGpuCompletionsBeforeGuestWrite();
+  // The handler runs as if all work before the packet is done.
+  if (cpu_mask & 0x3F) {
+    OnGuestSync(readback::GuestSync::kInterrupt);
+  }
   for (int n = 0; n < 6; n++) {
     if (cpu_mask & (1 << n)) {
       if (graphics_system_) {
@@ -1314,6 +1330,8 @@ bool CommandProcessor::ExecutePacketType3_EVENT_WRITE_SHD(memory::RingBuffer* re
     data_value = value;
   }
   AwaitGpuCompletionsBeforeGuestWrite();
+  // The guest takes the stored value as all work before it being done.
+  OnGuestSync(readback::GuestSync::kFence);
   StoreReleaseSwapped(physical_memory_, address, data_value);
   return true;
 }

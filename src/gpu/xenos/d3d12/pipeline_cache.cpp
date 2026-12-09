@@ -92,7 +92,11 @@ PipelineCache::PipelineCache(D3D12CommandProcessor& command_processor,
     : command_processor_(command_processor),
       register_file_(register_file),
       render_target_cache_(render_target_cache),
-      bindless_resources_used_(bindless_resources_used) {
+      bindless_resources_used_(bindless_resources_used),
+      unknown_memexport_streams_written_(
+          command_processor.GetXenosSettings().memexport_unknown_streams.Get()),
+      memexport_console_conversion_(
+          command_processor.GetXenosSettings().memexport_console_conversion.Get()) {
   const gpu::d3d12::D3D12Provider& provider = command_processor_.GetD3D12Provider();
 
   bool edram_rov_used =
@@ -104,6 +108,8 @@ PipelineCache::PipelineCache(D3D12CommandProcessor& command_processor,
       !render_target_cache_.IsGammaRenderTargetAsUnorm16(),
       render_target_cache_.IsMSAA2xSupported(), render_target_cache_.GetDrawResolutionScaleX(),
       render_target_cache_.GetDrawResolutionScaleY(), provider.GetGraphicsAnalysis() != nullptr);
+  shader_translator_->SetUnknownMemExportStreamsWritten(unknown_memexport_streams_written_);
+  shader_translator_->SetMemExportConsoleConversion(memexport_console_conversion_);
 
   if (edram_rov_used) {
     depth_only_pixel_shader_ = shader_translator_->CreateDepthOnlyPixelShader();
@@ -362,6 +368,8 @@ void PipelineCache::InitializeShaderStorage(const std::filesystem::path& cache_r
           render_target_cache_.IsMSAA2xSupported(), render_target_cache_.GetDrawResolutionScaleX(),
           render_target_cache_.GetDrawResolutionScaleY(),
           provider.GetGraphicsAnalysis() != nullptr);
+      translator.SetUnknownMemExportStreamsWritten(unknown_memexport_streams_written_);
+      translator.SetMemExportConsoleConversion(memexport_console_conversion_);
       IDxbcConverter* dxbc_converter = nullptr;
       IDxcUtils* dxc_utils = nullptr;
       IDxcCompiler* dxc_compiler = nullptr;
@@ -734,6 +742,23 @@ void PipelineCache::EndSubmission() {
   }
 }
 
+void PipelineCache::AwaitPipelineCreation() {
+  if (creation_threads_.empty()) {
+    return;
+  }
+  {
+    std::lock_guard<std::mutex> lock(creation_request_lock_);
+    if (creation_queue_.empty() && creation_threads_busy_ == 0) {
+      return;
+    }
+    // The last creation thread to go idle sets the event.
+    creation_completion_event_->Reset();
+    creation_completion_set_event_ = true;
+  }
+  creation_request_cond_.notify_all();
+  rex::platform::Wait(creation_completion_event_.get(), false);
+}
+
 bool PipelineCache::IsCreatingPipelines() {
   if (creation_threads_.empty()) {
     return false;
@@ -882,9 +907,14 @@ bool PipelineCache::ConfigurePipeline(
   REX_ASSERT(pipeline_handle_out != nullptr);
   REX_ASSERT(root_signature_out != nullptr);
 
+  const XenosSettings& xenos_settings = command_processor_.GetXenosSettings();
+  // The command processor analyzed the ucode of both shaders for their memexport use.
+  bool async_allowed = draw_state::IsAsyncPipelineCreationAllowed(
+      vertex_shader->GetShader(), pixel_shader ? &pixel_shader->GetShader() : nullptr,
+      xenos_settings.async_memexport_sync.Get());
   // A draw that cannot be skipped translates its shaders and creates its pipeline now.
-  bool use_async = command_processor_.GetXenosSettings().async_shader_compilation.Get() &&
-                   !creation_threads_.empty() && pixel_shader != nullptr && skip_allowed;
+  bool use_async = xenos_settings.async_shader_compilation.Get() && !creation_threads_.empty() &&
+                   pixel_shader != nullptr && skip_allowed && async_allowed;
 
   // Edge flags are not supported as polygon primitives are not.
   REX_ASSERT(register_file_.Get<xenos::reg::SQ_PROGRAM_CNTL>().vs_export_mode !=
@@ -957,10 +987,16 @@ bool PipelineCache::ConfigurePipeline(
   }
   PipelineDescription& description = runtime_description.description;
 
-  if (current_pipeline_ != nullptr && current_pipeline_->description.description == description) {
-    if (!skip_allowed) {
-      AwaitPendingPipeline(current_pipeline_);
+  // A pipeline queued before must not skip a draw that needs it now.
+  auto await_if_queued = [&](Pipeline& queued) {
+    if (!skip_allowed || (!async_allowed && xenos_settings.async_expedite.Get())) {
+      AwaitPendingPipeline(&queued);
+    } else if (!async_allowed && queued.creation.IsPending()) {
+      AwaitPipelineCreation();
     }
+  };
+  if (current_pipeline_ != nullptr && current_pipeline_->description.description == description) {
+    await_if_queued(*current_pipeline_);
     *pipeline_handle_out = current_pipeline_;
     *root_signature_out = current_pipeline_->root_signature.load(std::memory_order_acquire);
     return true;
@@ -972,9 +1008,7 @@ bool PipelineCache::ConfigurePipeline(
     Pipeline* found_pipeline = it->second.get();
     if (found_pipeline->description.description == description) {
       REX_PERF_INC("pipeline_cache_hits");
-      if (!skip_allowed) {
-        AwaitPendingPipeline(found_pipeline);
-      }
+      await_if_queued(*found_pipeline);
       current_pipeline_ = found_pipeline;
       *pipeline_handle_out = found_pipeline;
       *root_signature_out = found_pipeline->root_signature.load(std::memory_order_acquire);

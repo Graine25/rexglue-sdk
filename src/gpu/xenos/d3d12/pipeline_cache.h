@@ -31,6 +31,7 @@
 #include "gpu/xenos/d3d12/render_target_cache.h"
 #include "gpu/xenos/d3d12/shader.h"
 #include "gpu/xenos/pipeline/shader/dxbc_translator.h"
+#include "gpu/xenos/pipeline_creation_queue.h"
 #include "gpu/xenos/primitive_processor.h"
 #include <rex/xenos/register.h>
 #include <rex/xenos/format.h>
@@ -69,6 +70,8 @@ class PipelineCache {
   D3D12Shader* LoadShader(xenos::ShaderType shader_type, const u32* host_address, u32 dword_count);
   /** Analyzes shader microcode on the translator thread. */
   void AnalyzeShaderUCode(Shader& shader);
+  /** Whether translated shaders store eA writes without a stream constant addend. */
+  bool AreUnknownMemExportStreamsWritten() const { return unknown_memexport_streams_written_; }
 
   /**
    * Returns the shader modification for the current state. The shader must have microcode
@@ -347,6 +350,9 @@ class PipelineCache {
   const xenos::RegisterFile& register_file_;
   const D3D12RenderTargetCache& render_target_cache_;
   bool bindless_resources_used_;
+  // Read once so every translator and draw agree.
+  bool unknown_memexport_streams_written_;
+  bool memexport_console_conversion_;
 
   string::StringBuffer ucode_disasm_buffer_;
   /** Used on the processor thread and, under translation_request_lock_, the creation threads. */
@@ -410,11 +416,12 @@ class PipelineCache {
   void CreationThread(size_t thread_index);
   // Returns the number of pipelines created.
   size_t CreateQueuedPipelinesOnProcessorThread();
+  /** Waits until the creation threads have created every queued pipeline. */
+  void AwaitPipelineCreation();
   std::mutex creation_request_lock_;
   std::condition_variable creation_request_cond_;
   /** Protected with creation_request_lock_, notify_one creation_request_cond_ when set. */
-  std::priority_queue<Pipeline*, std::vector<Pipeline*>, PipelineCreationPriorityComparator>
-      creation_queue_;
+  PipelineCreationQueue<Pipeline*, PipelineCreationPriorityComparator> creation_queue_;
   /**
    * Number of threads creating a pipeline, incremented on dequeue as the completion event must
    * not trigger before this is 0. Protected with creation_request_lock_.
