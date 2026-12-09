@@ -399,8 +399,10 @@ class D3D12CommandProcessor : public CommandProcessor {
   bool SnapshotMemexportForReadback(u32 total_size, bool deferred);
   /** After a draw snapshotted for readback, writes back only the bytes exports changed. */
   void IssueDrawMemexportReadbackChangedBytes(u32 total_size, bool fast);
-  /** Writes the changes in a changed bytes slot to guest memory. Returns the bytes written. */
-  u32 WriteMemexportChangedBytes(const u8* slot_data, u32 total_size);
+  /** Writes the oldest count pending changed bytes slots to guest memory. */
+  void WritePendingChangedBytes(size_t count);
+  /** Writes every pending changed bytes slot, awaiting the queue when a copy is in flight. */
+  void FlushPendingChangedBytes();
   /** The draw's export ranges as staged readback ranges. */
   std::vector<readback::DeferredRange> GetMemexportDeferredRanges() const;
   /** After a draw, copies its export output into a slot written at the next guest sync point. */
@@ -416,8 +418,6 @@ class D3D12CommandProcessor : public CommandProcessor {
     void* mapped_data[2] = {nullptr, nullptr};
     u64 submission_written[2] = {0, 0};
     u32 written_size[2] = {0, 0};
-    /** Changed bytes slots: whether the slot's changes were written to guest memory. */
-    bool applied[2] = {false, false};
     u32 current_index = 0;
     u64 last_used_frame = 0;
   };
@@ -637,6 +637,8 @@ class D3D12CommandProcessor : public CommandProcessor {
   std::unordered_map<u64, ReadbackBuffer> memexport_readback_buffers_;
   /** Memexport readback slots copied at draws and written at the next guest sync point. */
   readback::DeferredReadbackQueue memexport_deferred_;
+  /** Changed bytes slots of draws not yet written to guest memory, in draw order. */
+  readback::ChangedBytesQueue memexport_changed_bytes_pending_;
 
   Microsoft::WRL::ComPtr<ID3D12QueryHeap> occlusion_query_heap_;
   Microsoft::WRL::ComPtr<ID3D12Resource> occlusion_query_readback_;
