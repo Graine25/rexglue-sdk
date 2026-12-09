@@ -75,6 +75,8 @@ The GPU cases time code of the graphics drivers on the CPU alone, with no GPU an
 | `Vulkan sampler reuse check` | The reuse check of 4 kept samplers against 4 finds in a sampler map keyed by `u32`, the lookup it skips | Skipping the Vulkan sampler lookup for samplers unchanged within a submission |
 | `register runs through WriteRegistersFromMem, one at a time and in bulk` | A reference loop of one `WriteRegister` call per register, in the `old:` rows, against `WriteRegistersFromMem`, in the `new:` rows, for 39 known registers at 0x2300-0x2326, 16 known and 48 unknown registers at 0x2000-0x203F, the whole 0x2000-0x23FF context block, and 0x0570-0x058F across the scratch registers. The `old:` rows are a fixed reference, so only the `new:` rows should move. To run only this case, configure with `-DREXTEST_BENCHMARK_FILTER="[register_run][benchmark]"` | Bulk writes of register runs between registers with side effects |
 | `Computing the host viewport of a draw` | The host viewport of one draw, computed on every draw and taken from the `HostViewportCache` with an unchanged key and with keys that change on every draw | Reuse of the host viewport between Vulkan draws |
+| `Analyzing the ucode of fresh corpus shaders` | `AnalyzeUcode` on 64 fresh shaders of the synthetic corpus, and with the disassembly forced on as for a shader dump, a row that only the build with the change has; bench_compare lists it as missing from A and gives it rerun, so read its B time by hand | Formatting the ucode disassembly only for a shader dump or the GPU dev log |
+| `CPU vertex shader extent estimate` | `EstimateVertexMaxY` on a 64x64 grid of 23814 indices, on 4096 auto-indexed vertices and on a 6-index quad | Running the CPU vertex shader once per distinct index of a draw |
 
 Each case starts with a baseline, `baseline: an empty call` or a similar empty body, that no change alters, so a moved baseline shows that the machine was busy.
 
@@ -202,6 +204,9 @@ A counter counts what happened in one frame, unless the table marks it as a gaug
 | `texture_load_bytes` | GPU, both drivers | Bytes of those loads |
 | `texture_binding_resets` | GPU, both drivers | Texture requests that found a texture had become outdated since the previous request; each binding is then rechecked at its next use |
 | `extent_estimator_vs_executions` | GPU, both drivers | Vertices whose vertex shader ran on the CPU to estimate the extent of a draw |
+| `texture_binding_resets` | GPU, both drivers | Resets of every texture binding after a texture became outdated |
+| `extent_estimator_vs_indices` | GPU, both drivers | Indices read to estimate the extent of a draw on the CPU |
+| `extent_estimator_vs_executions` | GPU, both drivers | Runs of the vertex shader on the CPU for those indices, one per distinct index of a draw |
 | `async_placeholder_draws_skipped` | GPU, Vulkan | Draws skipped because their pipeline was still being compiled, with `gpu.xenos.async_shader_compilation` |
 | `frames_skipped_incomplete` | GPU, Vulkan | Frames not presented because they skipped such a draw, with `gpu.vulkan.async_skip_incomplete_frames` |
 | `cp_idle_us` | GPU, both drivers | With `perf.wait_timing`, microseconds the command processor waited for the title in its ring buffer idle loop |
