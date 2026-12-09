@@ -868,7 +868,11 @@ bool VulkanPipelineCache::ConfigurePipeline(
   // A pipeline queued before must not skip a draw that needs it now.
   auto await_if_queued = [&](const Pipeline& queued) {
     if (!async_allowed && queued.is_placeholder.load(std::memory_order_acquire)) {
-      AwaitPipelineCreation();
+      if (xenos_settings.async_expedite.Get()) {
+        ExpeditePipelineCreation(const_cast<Pipeline*>(&queued));
+      } else {
+        AwaitPipelineCreation();
+      }
     }
   };
   if (last_pipeline_ && last_pipeline_->first == description) {
@@ -991,6 +995,44 @@ void VulkanPipelineCache::AwaitPipelineCreation() {
   }
   creation_request_cond_.notify_all();
   rex::platform::Wait(creation_completion_event_.get(), false);
+}
+
+void VulkanPipelineCache::ExpeditePipelineCreation(void* handle) {
+  if (!handle || creation_threads_.empty()) {
+    return;
+  }
+  const auto* pipeline = static_cast<const Pipeline*>(handle);
+  PipelineCreationArguments claimed;
+  {
+    std::unique_lock<std::mutex> lock(creation_request_lock_);
+    PipelineExpedite expedite = ClaimOrAwaitPipelineCreation(
+        creation_queue_, lock, creation_created_cond_, creation_threads_busy_,
+        [pipeline](const PipelineCreationArguments& request) {
+          return &request.pipeline->second == pipeline;
+        },
+        [pipeline]() { return pipeline->is_placeholder.load(std::memory_order_acquire); },
+        &claimed);
+    if (expedite != PipelineExpedite::kClaimed) {
+      return;
+    }
+    ++creation_threads_busy_;
+  }
+  if (CreatePipeline(claimed)) {
+    REX_PERF_INC("pipelines_created_on_gpu_thread");
+  } else {
+    claimed.pipeline->second.pipeline.store(VK_NULL_HANDLE, std::memory_order_release);
+    claimed.pipeline->second.is_placeholder.store(false, std::memory_order_release);
+  }
+  {
+    std::lock_guard<std::mutex> lock(creation_request_lock_);
+    --creation_threads_busy_;
+    // The creation threads may all be idle already.
+    if (creation_completion_set_event_ && creation_threads_busy_ == 0 && creation_queue_.empty()) {
+      creation_completion_set_event_ = false;
+      creation_completion_event_->Set();
+    }
+  }
+  creation_created_cond_.notify_all();
 }
 
 void VulkanPipelineCache::GetPipelineAndLayoutByHandle(
@@ -3137,6 +3179,7 @@ void VulkanPipelineCache::CreationThread(size_t thread_index) {
       std::lock_guard<std::mutex> lock(creation_request_lock_);
       --creation_threads_busy_;
     }
+    creation_created_cond_.notify_all();
   }
 }
 
