@@ -30,6 +30,7 @@
 #include "gpu/xenos/d3d12/render_target_cache.h"
 #include "gpu/xenos/d3d12/shader.h"
 #include "gpu/xenos/pipeline/shader/dxbc_translator.h"
+#include "gpu/xenos/pipeline_creation_queue.h"
 #include "gpu/xenos/primitive_processor.h"
 #include <rex/xenos/register.h>
 #include <rex/xenos/format.h>
@@ -409,11 +410,17 @@ class PipelineCache {
   size_t CreateQueuedPipelinesOnProcessorThread();
   /** Waits until the creation threads have created every queued pipeline. */
   void AwaitPipelineCreation();
+  /**
+   * Creates a pipeline still queued for the creation threads on the calling thread, or waits for
+   * the creation thread building it, without waiting for the rest of the queue.
+   */
+  void ExpeditePipelineCreation(Pipeline* pipeline);
   std::mutex creation_request_lock_;
   std::condition_variable creation_request_cond_;
   /** Protected with creation_request_lock_, notify_one creation_request_cond_ when set. */
-  std::priority_queue<Pipeline*, std::vector<Pipeline*>, PipelineCreationPriorityComparator>
-      creation_queue_;
+  PipelineCreationQueue<Pipeline*, PipelineCreationPriorityComparator> creation_queue_;
+  /** Notified after a creation thread stores a pipeline and drops the busy count. */
+  std::condition_variable creation_created_cond_;
   /**
    * Number of threads creating a pipeline, incremented on dequeue as the completion event must
    * not trigger before this is 0. Protected with creation_request_lock_.

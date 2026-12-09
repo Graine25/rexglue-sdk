@@ -759,6 +759,45 @@ void PipelineCache::AwaitPipelineCreation() {
   rex::platform::Wait(creation_completion_event_.get(), false);
 }
 
+void PipelineCache::ExpeditePipelineCreation(Pipeline* pipeline) {
+  if (creation_threads_.empty()) {
+    return;
+  }
+  Pipeline* claimed = nullptr;
+  {
+    std::unique_lock<std::mutex> lock(creation_request_lock_);
+    PipelineExpedite expedite = ClaimOrAwaitPipelineCreation(
+        creation_queue_, lock, creation_created_cond_, creation_threads_busy_,
+        [pipeline](Pipeline* request) { return request == pipeline; },
+        [pipeline]() { return pipeline->creation_pending.load(std::memory_order_acquire); },
+        &claimed);
+    if (expedite != PipelineExpedite::kClaimed) {
+      return;
+    }
+    ++creation_threads_busy_;
+  }
+  PipelineRuntimeDescription runtime_description;
+  ID3D12PipelineState* state = nullptr;
+  if (PrepareRuntimeDescriptionForQueuedCreation(claimed, runtime_description)) {
+    state = CreateD3D12Pipeline(runtime_description);
+    if (state) {
+      REX_PERF_INC("pipelines_created_on_gpu_thread");
+    }
+  }
+  claimed->state.store(state, std::memory_order_release);
+  claimed->creation_pending.store(false, std::memory_order_release);
+  {
+    std::lock_guard<std::mutex> lock(creation_request_lock_);
+    --creation_threads_busy_;
+    // The creation threads may all be idle already.
+    if (creation_completion_set_event_ && creation_threads_busy_ == 0 && creation_queue_.empty()) {
+      creation_completion_set_event_ = false;
+      creation_completion_event_->Set();
+    }
+  }
+  creation_created_cond_.notify_all();
+}
+
 bool PipelineCache::IsCreatingPipelines() {
   if (creation_threads_.empty()) {
     return false;
@@ -987,9 +1026,13 @@ bool PipelineCache::ConfigurePipeline(
   PipelineDescription& description = runtime_description.description;
 
   // A pipeline queued before must not skip a draw that needs it now.
-  auto await_if_queued = [&](const Pipeline& queued) {
+  auto await_if_queued = [&](Pipeline& queued) {
     if (!async_allowed && queued.creation_pending.load(std::memory_order_acquire)) {
-      AwaitPipelineCreation();
+      if (xenos_settings.async_expedite.Get()) {
+        ExpeditePipelineCreation(&queued);
+      } else {
+        AwaitPipelineCreation();
+      }
     }
   };
   if (current_pipeline_ != nullptr && current_pipeline_->description.description == description) {
@@ -2996,6 +3039,7 @@ void PipelineCache::CreationThread(size_t thread_index) {
       std::lock_guard<std::mutex> lock(creation_request_lock_);
       --creation_threads_busy_;
     }
+    creation_created_cond_.notify_all();
   }
 }
 
