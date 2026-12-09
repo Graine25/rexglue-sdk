@@ -55,6 +55,7 @@ if (REXGLUE_GPU_D3D12)
       pipeline/shader/dxbc.cpp pipeline/shader/dxbc_translator.cpp
       pipeline/shader/dxbc_translator_alu.cpp pipeline/shader/dxbc_translator_fetch.cpp
       pipeline/shader/dxbc_translator_memexport.cpp pipeline/shader/dxbc_translator_om.cpp
+      pipeline/render_target/edram_dump_shader_dxbc.cpp
   )
 
   set(REXGPU_XENOS_D3D12_SOURCES
