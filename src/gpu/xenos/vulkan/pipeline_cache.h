@@ -35,6 +35,7 @@
 #include <vector>
 
 #include "gpu/xenos/pipeline/shader/spirv_translator.h"
+#include "gpu/xenos/pipeline_creation_queue.h"
 #include <rex/hash.h>
 #include <rex/platform.h>
 #include "gpu/xenos/host/shader_storage.h"
@@ -105,6 +106,11 @@ class VulkanPipelineCache {
       const IPipelineLayoutProvider*& pipeline_layout_out, void** pipeline_handle_out = nullptr);
   /** Waits until the creation threads have created every queued pipeline. */
   void AwaitPipelineCreation();
+  /**
+   * Creates a pipeline still queued for the creation threads on the calling thread, or waits for
+   * the creation thread building it, without waiting for the rest of the queue.
+   */
+  void ExpeditePipelineCreation(void* handle);
   void GetPipelineAndLayoutByHandle(void* handle, VkPipeline& pipeline_out,
                                     const IPipelineLayoutProvider*& pipeline_layout_out,
                                     bool* is_placeholder_out = nullptr) const;
@@ -402,9 +408,10 @@ class VulkanPipelineCache {
 
   mutable std::mutex creation_request_lock_;
   std::condition_variable creation_request_cond_;
-  std::priority_queue<PipelineCreationArguments, std::vector<PipelineCreationArguments>,
-                      PipelineCreationArgumentsPriorityComparator>
+  PipelineCreationQueue<PipelineCreationArguments, PipelineCreationArgumentsPriorityComparator>
       creation_queue_;
+  /** Notified after a creation thread stores a pipeline and drops the busy count. */
+  std::condition_variable creation_created_cond_;
   size_t creation_threads_busy_ = 0;
   std::unique_ptr<rex::platform::Event> creation_completion_event_;
   bool creation_completion_set_event_ = false;
