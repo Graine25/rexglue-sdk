@@ -199,6 +199,7 @@ bool PipelineCache::Initialize() {
 
 void PipelineCache::Shutdown() {
   // Threads may be creating pipelines, so shut them down before destroying the pipelines.
+  storage_warmup_.Stop();
   if (!creation_threads_.empty()) {
     {
       std::lock_guard<std::mutex> lock(creation_request_lock_);
@@ -498,13 +499,16 @@ void PipelineCache::InitializeShaderStorage(const std::filesystem::path& cache_r
 
   if (!pipeline_stored_descriptions.empty()) {
     u64 pipeline_creation_start = rex::Clock::GetHostTickCount();
+    // Queued for warm-up threads that leave once done, instead of created before returning.
+    const bool background_warmup =
+        !blocking && command_processor_.GetXenosSettings().pipeline_storage_background_warmup.Get();
 
     size_t creation_thread_original_count = creation_threads_.size();
     size_t creation_thread_needed_count =
         std::max(std::min(pipeline_stored_descriptions.size(), logical_processor_count) -
                      static_cast<size_t>(1),
                  creation_thread_original_count);
-    while (creation_threads_.size() < creation_thread_needed_count) {
+    while (!background_warmup && creation_threads_.size() < creation_thread_needed_count) {
       size_t creation_thread_index = creation_threads_.size();
       std::unique_ptr<rex::platform::Thread> creation_thread = rex::platform::Thread::Create(
           {}, [this, creation_thread_index]() { CreationThread(creation_thread_index); });
@@ -619,7 +623,7 @@ void PipelineCache::InitializeShaderStorage(const std::filesystem::path& cache_r
           bound_rts, shader_writes_color_targets, shader_writes_depth);
       pipelines_.emplace(description_hash, std::move(new_pipeline_owner));
       REX_PROFILE_PLOT("gpu/pipeline_cache/pipelines", pipelines_.size());
-      if (!creation_threads_.empty()) {
+      if (background_warmup || !creation_threads_.empty()) {
         {
           std::lock_guard<std::mutex> lock(creation_request_lock_);
           new_pipeline->creation_pending.store(true, std::memory_order_relaxed);
@@ -633,7 +637,28 @@ void PipelineCache::InitializeShaderStorage(const std::filesystem::path& cache_r
       ++pipelines_created;
     }
 
-    if (!creation_threads_.empty()) {
+    if (background_warmup) {
+      if (pipelines_created) {
+        // The persistent creation threads take part, so only the rest of the budget is added.
+        size_t thread_count = std::max(creation_thread_needed_count, static_cast<size_t>(1));
+        thread_count =
+            std::min(thread_count - std::min(thread_count - 1, creation_thread_original_count),
+                     pipelines_created);
+        storage_warmup_start_ = pipeline_creation_start;
+        storage_warmup_.Start(thread_count, "D3D12 Pipelines", [this] {
+          return [this, translator = std::unique_ptr<DXBCShaderTranslator>(),
+                  dxil_interfaces = std::make_unique<DXILInterfaces>()]() mutable {
+            return CreateNextQueuedPipeline(translator, *dxil_interfaces);
+          };
+        });
+        REXGPU_INFO(
+            "Queued {} graphics pipelines from the storage for the background warm-up on {} "
+            "threads in {} milliseconds",
+            pipelines_created, storage_warmup_.GetThreadCount(),
+            (rex::Clock::GetHostTickCount() - pipeline_creation_start) * 1000 /
+                rex::Clock::GetHostTickFrequency());
+      }
+    } else if (!creation_threads_.empty()) {
       CreateQueuedPipelinesOnProcessorThread();
       if (creation_threads_.size() > creation_thread_original_count) {
         {
@@ -663,12 +688,14 @@ void PipelineCache::InitializeShaderStorage(const std::filesystem::path& cache_r
       }
     }
 
-    REXGPU_INFO(
-        "Created {} graphics pipelines (not including reading the "
-        "descriptions) from the storage in {} milliseconds",
-        pipelines_created,
-        (rex::Clock::GetHostTickCount() - pipeline_creation_start) * 1000 /
-            rex::Clock::GetHostTickFrequency());
+    if (!background_warmup) {
+      REXGPU_INFO(
+          "Created {} graphics pipelines (not including reading the "
+          "descriptions) from the storage in {} milliseconds",
+          pipelines_created,
+          (rex::Clock::GetHostTickCount() - pipeline_creation_start) * 1000 /
+              rex::Clock::GetHostTickFrequency());
+    }
     platform::ResetStorageFile(
         storage_.pipeline_file, storage_.pipeline_file_path,
         static_cast<u64>(sizeof(pipeline_storage_file_header) +
@@ -693,6 +720,12 @@ void PipelineCache::InitializeShaderStorage(const std::filesystem::path& cache_r
   storage_.write_thread->SetName("D3D12 Storage writer");
 }
 
+bool PipelineCache::MayDrawSkipPendingPipeline() const {
+  return pipeline_storage::MayDrawSkipPendingPipeline(
+      command_processor_.GetXenosSettings().async_shader_compilation.Get(),
+      IsStorageWarmUpRunning());
+}
+
 void PipelineCache::ShutdownShaderStorage() {
   storage_.Shutdown();
 }
@@ -713,6 +746,11 @@ void PipelineCache::EndSubmission() {
     storage_.pipeline_file_flush_needed = false;
   }
   // Draws wait for or skip their own pipelines, so the submission does not wait for creation.
+  if (storage_warmup_.GetThreadCount() && storage_warmup_.JoinIfFinished()) {
+    REXGPU_INFO("D3D12 storage warm-up finished in {} milliseconds",
+                (rex::Clock::GetHostTickCount() - storage_warmup_start_) * 1000 /
+                    rex::Clock::GetHostTickFrequency());
+  }
 }
 
 D3D12Shader* PipelineCache::LoadShader(xenos::ShaderType shader_type, const u32* host_address,
@@ -855,8 +893,10 @@ bool PipelineCache::ConfigurePipeline(
   REX_ASSERT(pipeline_handle_out != nullptr);
   REX_ASSERT(root_signature_out != nullptr);
 
+  // Nothing is skipped while the storage warm-up runs, so new pipelines are created here then.
   bool use_async = command_processor_.GetXenosSettings().async_shader_compilation.Get() &&
-                   !creation_threads_.empty() && pixel_shader != nullptr;
+                   !creation_threads_.empty() && pixel_shader != nullptr &&
+                   !IsStorageWarmUpRunning();
 
   // Edge flags are not supported as polygon primitives are not.
   REX_ASSERT(register_file_.Get<xenos::reg::SQ_PROGRAM_CNTL>().vs_export_mode !=
@@ -2935,6 +2975,21 @@ size_t PipelineCache::CreateQueuedPipelinesOnProcessorThread() {
     }
   }
   return created_count;
+}
+
+bool PipelineCache::CreateNextQueuedPipeline(std::unique_ptr<DXBCShaderTranslator>& translator,
+                                             DXILInterfaces& dxil_interfaces) {
+  Pipeline* pipeline_to_create;
+  {
+    std::lock_guard<std::mutex> lock(creation_request_lock_);
+    if (creation_queue_.empty()) {
+      return false;
+    }
+    pipeline_to_create = creation_queue_.top();
+    creation_queue_.pop();
+  }
+  CreateQueuedPipeline(pipeline_to_create, translator, dxil_interfaces);
+  return true;
 }
 
 bool PipelineCache::CreateQueuedPipeline(Pipeline* pipeline,
