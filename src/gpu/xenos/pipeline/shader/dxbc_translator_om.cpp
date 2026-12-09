@@ -15,6 +15,7 @@
 #include <rex/assert.h>
 #include "gpu/xenos/pipeline/render_target/cache.h"
 #include "gpu/xenos/pipeline/shader/dxbc_translator.h"
+#include "gpu/xenos/pipeline/shader/float16_extended_range.h"
 #include "gpu/xenos/pipeline/texture/cache.h"
 #include "gpu/xenos/draw_state.h"
 #include <rex/math.h>
@@ -649,11 +650,15 @@ void DXBCShaderTranslator::ROVUnpackColor(u32 rt_index, u32 packed_temp, u32 pac
       } break;
       case Format::k_16_16_FLOAT:
       case Format::k_16_16_16_16_FLOAT: {
-        dxbc::Dest color_components_dest(
-            dxbc::Dest::R(color_temp, format == Format::k_16_16_16_16_FLOAT ? 0b1111 : 0b0011));
+        const u32 color_components = format == Format::k_16_16_16_16_FLOAT ? 0b1111 : 0b0011;
+        dxbc::Dest color_components_dest(dxbc::Dest::R(color_temp, color_components));
         a_.OpUBFE(color_components_dest, dxbc::Src::LU(16), dxbc::Src::LU(0, 16, 0, 16),
                   dxbc::Src::R(packed_temp, 0b01010000 + packed_temp_components * 0b01010101));
-        a_.OpF16ToF32(color_components_dest, dxbc::Src::R(color_temp));
+        if (float16_extended_range_render_targets_) {
+          F16ExtendedRangeToFloat32(color_temp, color_temp, color_components);
+        } else {
+          a_.OpF16ToF32(color_components_dest, dxbc::Src::R(color_temp));
+        }
       } break;
       default:
         if (packed_temp != color_temp) {
@@ -762,6 +767,24 @@ void DXBCShaderTranslator::ROVPackPreClampedColor(u32 rt_index, u32 color_temp, 
       case Format::k_16_16_FLOAT:
       case Format::k_16_16_16_16_FLOAT: {
         const u32 component_count = format == Format::k_16_16_16_16_FLOAT ? 4 : 2;
+        if (float16_extended_range_render_targets_) {
+          // The conversion flushes NaN to 0 and clamps.
+          u32 f16_temp = PushSystemTemp();
+          Float32ToF16ExtendedRange(f16_temp, color_temp, (1 << component_count) - 1);
+          for (u32 j = 0; j < component_count; ++j) {
+            dxbc::Dest packed_dest_half(
+                dxbc::Dest::R(packed_temp, 1 << (packed_temp_components + (j >> 1))));
+            if (j & 1) {
+              a_.OpBFI(packed_dest_half, dxbc::Src::LU(16), dxbc::Src::LU(16),
+                       dxbc::Src::R(f16_temp).Select(j),
+                       dxbc::Src::R(packed_temp).Select(packed_temp_components + (j >> 1)));
+            } else {
+              a_.OpMov(packed_dest_half, dxbc::Src::R(f16_temp).Select(j));
+            }
+          }
+          PopSystemTemp();
+          break;
+        }
         for (u32 j = 0; j < component_count; ++j) {
           dxbc::Dest packed_dest_half(
               dxbc::Dest::R(packed_temp, 1 << (packed_temp_components + (j >> 1))));
@@ -955,18 +978,16 @@ void DXBCShaderTranslator::CompletePixelShaderWriteToRTVs() {
       }
       a_.OpEndIf();
     }
-    if (i == 0) {
-      const Modification::PixelShaderModification pixel_modification =
-          GetDXBCShaderModification().pixel;
-      if (pixel_modification.rt0_premultiply_color_by_source_alpha) {
-        a_.OpMul(dxbc::Dest::R(system_temp_color, 0b0111), dxbc::Src::R(system_temp_color),
-                 dxbc::Src::R(system_temp_color, dxbc::Src::kWWWW));
-      }
-      if (pixel_modification.rt0_premultiply_alpha_by_source_alpha) {
-        a_.OpMul(dxbc::Dest::R(system_temp_color, 0b1000),
-                 dxbc::Src::R(system_temp_color, dxbc::Src::kWWWW),
-                 dxbc::Src::R(system_temp_color, dxbc::Src::kWWWW));
-      }
+    const Modification::PixelShaderRTVModification pixel_modification =
+        GetDXBCShaderModification().pixel_rtv;
+    if ((pixel_modification.premultiply_color_by_source_alpha >> i) & 1) {
+      a_.OpMul(dxbc::Dest::R(system_temp_color, 0b0111), dxbc::Src::R(system_temp_color),
+               dxbc::Src::R(system_temp_color, dxbc::Src::kWWWW));
+    }
+    if ((pixel_modification.premultiply_alpha_by_source_alpha >> i) & 1) {
+      a_.OpMul(dxbc::Dest::R(system_temp_color, 0b1000),
+               dxbc::Src::R(system_temp_color, dxbc::Src::kWWWW),
+               dxbc::Src::R(system_temp_color, dxbc::Src::kWWWW));
     }
     a_.OpMov(dxbc::Dest::O(i), dxbc::Src::R(system_temp_color));
   }
@@ -1375,8 +1396,7 @@ void DXBCShaderTranslator::CompletePixelShaderWriteToROV() {
           {
             ROVUnpackColor(i, temp, 2, color_temp, temp, 0, temp, 1);
 
-            a_.OpAnd(temp_x_dest, rt_blend_factors_ops_src, dxbc::Src::LU(1 << (5 + 1)));
-            a_.OpIf(false, temp_x_src);
+            // The factors apply to MIN and MAX as well.
             {
               u32 blend_src_temp = PushSystemTemp();
               dxbc::Dest blend_src_temp_rgb_dest(dxbc::Dest::R(blend_src_temp, 0b0111));
@@ -1404,6 +1424,8 @@ void DXBCShaderTranslator::CompletePixelShaderWriteToROV() {
                   a_.OpMin(blend_src_temp_rgb_dest, blend_src_temp_src, rt_clamp_vec_src.Select(2));
                   end_format_flag();
                 }
+                // The host replaces the operations above REV_SUBTRACT with ADD, so only
+                // REV_SUBTRACT has bit 2 set.
                 a_.OpAnd(temp_x_dest, rt_blend_factors_ops_src, dxbc::Src::LU(1 << (5 + 2)));
                 a_.OpMovC(blend_src_temp_rgb_dest, temp_x_src, -blend_src_temp_src,
                           blend_src_temp_src);
@@ -1439,12 +1461,28 @@ void DXBCShaderTranslator::CompletePixelShaderWriteToROV() {
                   a_.OpMin(color_temp_rgb_dest, color_temp_src, rt_clamp_vec_src.Select(2));
                   end_format_flag();
                 }
+              }
+              a_.OpElse();
+              { a_.OpMov(color_temp_rgb_dest, dxbc::Src::LF(0.0f)); }
+              a_.OpEndIf();
+
+              // Bit 1 of the operation is set for MIN and MAX, bit 0 then selects MAX.
+              a_.OpAnd(temp_x_dest, rt_blend_factors_ops_src, dxbc::Src::LU(1 << (5 + 1)));
+              a_.OpIf(false, temp_x_src);
+              {
                 a_.OpAnd(temp_x_dest, rt_blend_factors_ops_src, dxbc::Src::LU(1 << 5));
                 a_.OpMovC(temp_x_dest, temp_x_src, dxbc::Src::LF(-1.0f), dxbc::Src::LF(1.0f));
                 a_.OpMAd(color_temp_rgb_dest, color_temp_src, temp_x_src, blend_src_temp_src);
               }
               a_.OpElse();
-              { a_.OpMov(color_temp_rgb_dest, blend_src_temp_src); }
+              {
+                a_.OpAnd(temp_x_dest, rt_blend_factors_ops_src, dxbc::Src::LU(1 << 5));
+                a_.OpIf(true, temp_x_src);
+                { a_.OpMax(color_temp_rgb_dest, blend_src_temp_src, color_temp_src); }
+                a_.OpElse();
+                { a_.OpMin(color_temp_rgb_dest, blend_src_temp_src, color_temp_src); }
+                a_.OpEndIf();
+              }
               a_.OpEndIf();
 
               PopSystemTemp();
@@ -1452,23 +1490,7 @@ void DXBCShaderTranslator::CompletePixelShaderWriteToROV() {
               a_.OpMax(color_temp_rgb_dest, color_temp_src, rt_clamp_vec_src.Select(0));
               a_.OpMin(color_temp_rgb_dest, color_temp_src, rt_clamp_vec_src.Select(2));
             }
-            a_.OpElse();
-            {
-              a_.OpAnd(temp_x_dest, rt_blend_factors_ops_src, dxbc::Src::LU(1 << 5));
-              a_.OpIf(true, temp_x_src);
-              {
-                a_.OpMax(color_temp_rgb_dest, dxbc::Src::R(system_temps_color_[i]), color_temp_src);
-              }
-              a_.OpElse();
-              {
-                a_.OpMin(color_temp_rgb_dest, dxbc::Src::R(system_temps_color_[i]), color_temp_src);
-              }
-              a_.OpEndIf();
-            }
-            a_.OpEndIf();
 
-            a_.OpAnd(temp_x_dest, rt_blend_factors_ops_src, dxbc::Src::LU(1 << (21 + 1)));
-            a_.OpIf(false, temp_x_src);
             {
               a_.OpUBFE(temp_x_dest, dxbc::Src::LU(5), dxbc::Src::LU(16), rt_blend_factors_ops_src);
               a_.OpIf(true, temp_x_src);
@@ -1524,33 +1546,32 @@ void DXBCShaderTranslator::CompletePixelShaderWriteToROV() {
                   a_.OpMin(color_temp_a_dest, color_temp_a_src, rt_clamp_vec_src.Select(3));
                   end_format_flag();
                 }
+              }
+              a_.OpElse();
+              { a_.OpMov(color_temp_a_dest, dxbc::Src::LF(0.0f)); }
+              a_.OpEndIf();
+
+              a_.OpAnd(temp_y_dest, rt_blend_factors_ops_src, dxbc::Src::LU(1 << (21 + 1)));
+              a_.OpIf(false, temp_y_src);
+              {
                 a_.OpAnd(temp_y_dest, rt_blend_factors_ops_src, dxbc::Src::LU(1 << 21));
                 a_.OpMovC(temp_y_dest, temp_y_src, dxbc::Src::LF(-1.0f), dxbc::Src::LF(1.0f));
                 a_.OpMAd(color_temp_a_dest, color_temp_a_src, temp_y_src, temp_x_src);
               }
               a_.OpElse();
-              { a_.OpMov(color_temp_a_dest, temp_x_src); }
+              {
+                a_.OpAnd(temp_y_dest, rt_blend_factors_ops_src, dxbc::Src::LU(1 << 21));
+                a_.OpIf(true, temp_y_src);
+                { a_.OpMax(color_temp_a_dest, temp_x_src, color_temp_a_src); }
+                a_.OpElse();
+                { a_.OpMin(color_temp_a_dest, temp_x_src, color_temp_a_src); }
+                a_.OpEndIf();
+              }
               a_.OpEndIf();
 
               a_.OpMax(color_temp_a_dest, color_temp_a_src, rt_clamp_vec_src.Select(1));
               a_.OpMin(color_temp_a_dest, color_temp_a_src, rt_clamp_vec_src.Select(3));
             }
-            a_.OpElse();
-            {
-              a_.OpAnd(temp_x_dest, rt_blend_factors_ops_src, dxbc::Src::LU(1 << 21));
-              a_.OpIf(true, temp_x_src);
-              {
-                a_.OpMax(color_temp_a_dest, dxbc::Src::R(system_temps_color_[i], dxbc::Src::kWWWW),
-                         color_temp_a_src);
-              }
-              a_.OpElse();
-              {
-                a_.OpMin(color_temp_a_dest, dxbc::Src::R(system_temps_color_[i], dxbc::Src::kWWWW),
-                         color_temp_a_src);
-              }
-              a_.OpEndIf();
-            }
-            a_.OpEndIf();
 
             u32 color_pack_temp = PushSystemTemp();
             ROVPackPreClampedColor(i, color_temp, temp, 0, color_pack_temp, 0, color_pack_temp, 1);
@@ -1715,6 +1736,48 @@ void DXBCShaderTranslator::CompletePixelShader() {
     CompletePixelShaderWriteToRTVs();
     CompletePixelShaderDSVDepthTo24Bit();
   }
+}
+
+void DXBCShaderTranslator::Float32ToF16ExtendedRange(u32 dest_temp, u32 src_temp, u32 components) {
+  u32 value_temp = PushSystemTemp();
+  u32 mask_temp = PushSystemTemp();
+  dxbc::Dest value_dest(dxbc::Dest::R(value_temp, components));
+  dxbc::Src value_src(dxbc::Src::R(value_temp));
+  dxbc::Dest mask_dest(dxbc::Dest::R(mask_temp, components));
+  dxbc::Src mask_src(dxbc::Src::R(mask_temp));
+  // No NaN in the Xenos float16. ne is unordered, so it is true for NaN.
+  a_.OpNE(mask_dest, dxbc::Src::R(src_temp), dxbc::Src::R(src_temp));
+  a_.OpMovC(value_dest, mask_src, dxbc::Src::LF(0.0f), dxbc::Src::R(src_temp));
+  a_.OpLT(mask_dest, dxbc::Src::LF(float16::kIeeeMax), value_src.Abs());
+  a_.OpF32ToF16(dxbc::Dest::R(dest_temp, components), value_src);
+  // Above the IEEE range, clamp, halve, convert and move up one exponent, so the host conversion
+  // never overflows.
+  a_.OpMax(value_dest, value_src, dxbc::Src::LF(-float16::kExtendedMax));
+  a_.OpMin(value_dest, value_src, dxbc::Src::LF(float16::kExtendedMax));
+  a_.OpMul(value_dest, value_src, dxbc::Src::LF(0.5f));
+  a_.OpF32ToF16(value_dest, value_src);
+  a_.OpIAdd(value_dest, value_src, dxbc::Src::LU(float16::kExponentOne));
+  a_.OpMovC(dxbc::Dest::R(dest_temp, components), mask_src, value_src, dxbc::Src::R(dest_temp));
+  PopSystemTemp(2);
+}
+
+void DXBCShaderTranslator::F16ExtendedRangeToFloat32(u32 dest_temp, u32 src_temp, u32 components) {
+  u32 value_temp = PushSystemTemp();
+  u32 mask_temp = PushSystemTemp();
+  dxbc::Dest value_dest(dxbc::Dest::R(value_temp, components));
+  dxbc::Src value_src(dxbc::Src::R(value_temp));
+  dxbc::Dest mask_dest(dxbc::Dest::R(mask_temp, components));
+  dxbc::Src mask_src(dxbc::Src::R(mask_temp));
+  // Exponent 31 is finite. Move it down one exponent to convert, then double.
+  a_.OpAnd(mask_dest, dxbc::Src::R(src_temp), dxbc::Src::LU(float16::kExponentMask));
+  a_.OpIEq(mask_dest, mask_src, dxbc::Src::LU(float16::kExponentMask));
+  a_.OpIAdd(value_dest, dxbc::Src::R(src_temp),
+            dxbc::Src::LI(-static_cast<i32>(float16::kExponentOne)));
+  a_.OpMovC(value_dest, mask_src, value_src, dxbc::Src::R(src_temp));
+  a_.OpF16ToF32(value_dest, value_src);
+  a_.OpMovC(mask_dest, mask_src, dxbc::Src::LF(2.0f), dxbc::Src::LF(1.0f));
+  a_.OpMul(dxbc::Dest::R(dest_temp, components), value_src, mask_src);
+  PopSystemTemp(2);
 }
 
 void DXBCShaderTranslator::PreClampedFloat32To7e3(dxbc::Assembler& a, u32 f10_temp,

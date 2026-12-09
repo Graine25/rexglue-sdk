@@ -19,6 +19,7 @@
 #include <utility>
 #include <vector>
 
+#include "gpu/xenos/pipeline/shader/alu_precision.h"
 #include "gpu/xenos/pipeline/shader/spirv_builder.h"
 #include "gpu/xenos/pipeline/shader/translator.h"
 #include <rex/xenos/fetch.h>
@@ -40,7 +41,7 @@ class SPIRVShaderTranslator : public ShaderTranslator {
      * Added to PipelineDescription::kVersion for the pipeline storage version. Only ever increase
      * it, on incompatible layout changes.
      */
-    static constexpr u32 kVersion = 14;
+    static constexpr u32 kVersion = 15;
 
     // NOLINTNEXTLINE(performance-enum-size): packed key bit field, MSVC packs per type
     enum class DepthStencilMode : u32 {
@@ -86,9 +87,12 @@ class SPIRVShaderTranslator : public ShaderTranslator {
       /** Set for point primitives and clear for others when param_gen_enable is set. */
       u32 param_gen_point : 1;
       DepthStencilMode depth_stencil_mode : 3;
-      /** Host render targets, from draw_state::GetMinMaxSourceAlphaPremultiply. */
-      u32 rt0_premultiply_color_by_source_alpha : 1;
-      u32 rt0_premultiply_alpha_by_source_alpha : 1;
+      /**
+       * Host render targets, a bit per render target, from
+       * draw_state::GetMinMaxSourceAlphaPremultiplyMasks.
+       */
+      u32 premultiply_color_by_source_alpha : xenos::kMaxColorRenderTargets;
+      u32 premultiply_alpha_by_source_alpha : xenos::kMaxColorRenderTargets;
     } pixel;
     /**
      * Pixel modification on the fragment shader interlock. The fields after param_gen_point reuse
@@ -497,6 +501,27 @@ class SPIRVShaderTranslator : public ShaderTranslator {
   static spv::Id Float7e3To32(SPIRVBuilder& builder, spv::Id f10_uint_scalar, u32 f10_shift,
                               bool result_as_uint, spv::Id ext_inst_glsl_std_450);
   /**
+   * Packs two floats as Xenos float16, as PackHalf2x16 but with the extended range, where exponent
+   * 31 holds finite values up to 131008. NaN becomes 0 and larger magnitudes saturate. See
+   * float16_extended_range.h.
+   *
+   * @param float2 32 bit float2 to pack, x in the low half.
+   * @param ext_inst_glsl_std_450 ID of the imported GLSL.std.450 instruction set.
+   * @return ID of the packed uint.
+   */
+  static spv::Id Float32x2ToFloat16x2ExtendedRange(SPIRVBuilder& builder, spv::Id float2,
+                                                   spv::Id ext_inst_glsl_std_450);
+  /**
+   * Unpacks two Xenos float16 values with the extended range, as UnpackHalf2x16 but with exponent
+   * 31 read as finite values.
+   *
+   * @param packed_uint Uint holding x in the low half and y in the high half.
+   * @param ext_inst_glsl_std_450 ID of the imported GLSL.std.450 instruction set.
+   * @return ID of the float2.
+   */
+  static spv::Id Float16x2ExtendedRangeToFloat32x2(SPIRVBuilder& builder, spv::Id packed_uint,
+                                                   spv::Id ext_inst_glsl_std_450);
+  /**
    * Converts a depth value clamped to [0, 2) to 20e4 float with zeros in bits 24:31, rounding to
    * nearest even or towards zero.
    *
@@ -560,9 +585,9 @@ class SPIRVShaderTranslator : public ShaderTranslator {
   /**
    * Vfetch_full computes `base + index * stride` in dwords for the following vfetch_mini. The base
    * is bits 2:31 of fetch constant word 0 and the endianness is bits 0:1 of word 1. The index is
-   * converted as floor(index + 0.5). Words outside the buffer are not bound checked. The extended
-   * range Xenos float16 is converted as GLSL float16. Signed normalized values map both -(2^(n-1))
-   * and -(2^(n-1)-1) to -1.
+   * converted as floor(index + 0.5). Words outside the buffer are not bound checked. Float16 is
+   * converted as GLSL float16, or with the Xenos extended range with float16_extended_range. Signed
+   * normalized values map both -(2^(n-1)) and -(2^(n-1)-1) to -1.
    */
   void ProcessVertexFetchInstruction(const ParsedVertexFetchInstruction& instr) override;
   void ProcessTextureFetchInstruction(const ParsedTextureFetchInstruction& instr) override;
@@ -825,6 +850,29 @@ class SPIRVShaderTranslator : public ShaderTranslator {
    * @return The rounded result. Infinity, NaN and signed zero are unchanged.
    */
   spv::Id ReduceFloatPrecision(spv::Id value, u32 mantissa_bits);
+
+  /** Emits the shared ALU precision code steps, see alu_precision_code.h. */
+  class ALUCodeEmitter;
+  /** Whether alu_round_toward_zero applies, to vertex shaders only. */
+  bool RoundsTowardZero() const { return alu_precision_.round_toward_zero && IsVertexShader(); }
+  /**
+   * Whether sums and products of the current ALU operation are stepped toward zero. Not the
+   * toward zero rounding mode, which would also round the host's own math such as fetch
+   * normalization and the viewport transform.
+   */
+  bool StepsTowardZero() const {
+    return RoundsTowardZero() &&
+           (alu_precision_.all_vertex_results || alu_result_rounding_sensitive_);
+  }
+  /** Guest ALU sums and products of floats or float vectors, see RoundsTowardZero. */
+  spv::Id ALUAdd(spv::Id a, spv::Id b);
+  spv::Id ALUSubtract(spv::Id a, spv::Id b);
+  spv::Id ALUMultiply(spv::Id a, spv::Id b);
+  /**
+   * RCP, RSQ, SQRT, EXP or LOG of a float: the console's estimate with alu_exact_scalar_estimates
+   * for vertex shader results it applies to, otherwise the host result rounded to 21 mantissa bits.
+   */
+  spv::Id ScalarEstimate(alu::ScalarEstimateOp op, spv::Id value);
   /**
    * Returns the float to write to the previous scalar register and the destination, or
    * spv::NoResult when it is ps itself in the retain_prev case. The result is a SPIR-V ID.
@@ -1007,8 +1055,9 @@ class SPIRVShaderTranslator : public ShaderTranslator {
   spv::Id FSIAddSampleOffset(spv::Id sample_0_address, u32 sample_index,
                              spv::Id is_64bpp = spv::NoResult);
   /**
-   * Updates main_fsi_sample_mask_. Takes derivatives of the fragment depth, so it needs uniform
-   * control flow.
+   * Updates main_fsi_sample_mask_. The early test takes the derivatives of the fragment depth
+   * itself, so it needs uniform control flow. The late test may run in non-uniform control flow
+   * and uses the depth and derivatives taken by FSILoadLateDepthAndSlope.
    *
    * Per sample depths are computed manually since interpolateAtSample(gl_FragCoord) is invalid in
    * GLSL. The polygon offset is applied at the center without clamping so that derivatives scaled
@@ -1022,8 +1071,13 @@ class SPIRVShaderTranslator : public ShaderTranslator {
    */
   void FSIDepthStencilTest(spv::Id msaa_samples, bool sample_mask_potentially_narrowed_previously);
   /**
+   * For a late depth and stencil test of the raster depth, takes the depth and its derivatives at
+   * the start of the shader, before the branches on kill and the sample mask.
+   */
+  void FSILoadLateDepthAndSlope();
+  /**
    * Returns the first and second 32 bits as two uints. NaN is flushed to 0 rather than the minimum
-   * value, and the extended range Xenos float16 is unsupported.
+   * value. Float16 uses the Xenos extended range only with float16_extended_range_render_targets.
    *
    * @param format_with_flags Uint ID of the color format with flags.
    * @param format The known format, to emit only its code, or empty to switch on the flags.
@@ -1303,6 +1357,16 @@ class SPIRVShaderTranslator : public ShaderTranslator {
   spv::Id var_main_tfetch_gradients_h_;
   spv::Id var_main_tfetch_gradients_v_;
   spv::Id var_main_registers_;
+  /** uint4[32] coefficients of the console's estimates, created on first use. */
+  std::array<spv::Id, alu::kScalarEstimateOpCount> var_main_estimate_coefficients_;
+  /** Taken from GetAluPrecision when the translation starts. */
+  alu::Precision alu_precision_;
+  /** Taken from IsFloat16ExtendedRange when the translation starts. */
+  bool float16_extended_range_ = false;
+  /** Taken from IsFloat16ExtendedRangeRenderTargets when the translation starts. */
+  bool float16_extended_range_render_targets_ = false;
+  /** Whether the result of the ALU operation being translated may reach a sensitive use. */
+  bool alu_result_rounding_sensitive_ = false;
   spv::Id var_main_memexport_address_;
   spv::Id var_main_memexport_data_[xenos::ucode::kMaxMemExportElementCount];
   /** uint bit field of the eM# elements written by the invocation since the last memory write. */
@@ -1360,6 +1424,12 @@ class SPIRVShaderTranslator : public ShaderTranslator {
    * the shader for samples in main_fsi_sample_mask_ not discarded after the early test.
    */
   std::array<spv::Id, 4> main_fsi_late_write_depth_stencil_;
+  /**
+   * Float raster depth and its coarse x and y derivatives for the late depth and stencil test,
+   * taken at the start of the shader in uniform control flow, or spv::NoResult when unused.
+   */
+  spv::Id main_fsi_late_depth_unbiased_;
+  std::array<spv::Id, 2> main_fsi_late_depth_dxy_;
   spv::Block* main_fsi_early_depth_stencil_execute_quad_merge_;
   spv::Block* main_loop_header_;
   spv::Block* main_loop_continue_;
