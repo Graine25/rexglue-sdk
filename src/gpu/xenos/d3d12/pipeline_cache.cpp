@@ -97,23 +97,44 @@ PipelineCache::PipelineCache(D3D12CommandProcessor& command_processor,
           command_processor.GetXenosSettings().memexport_unknown_streams.Get()),
       memexport_console_conversion_(
           command_processor.GetXenosSettings().memexport_console_conversion.Get()) {
+  shader_translator_ = CreateShaderTranslator();
+
+  if (render_target_cache.GetPath() == RenderTargetCache::Path::kPixelShaderInterlock) {
+    depth_only_pixel_shader_ = shader_translator_->CreateDepthOnlyPixelShader();
+  }
+}
+
+std::unique_ptr<DXBCShaderTranslator> PipelineCache::CreateShaderTranslator() const {
   const gpu::d3d12::D3D12Provider& provider = command_processor_.GetD3D12Provider();
-
-  bool edram_rov_used =
-      render_target_cache.GetPath() == RenderTargetCache::Path::kPixelShaderInterlock;
-
-  shader_translator_ = std::make_unique<DXBCShaderTranslator>(
+  auto translator = std::make_unique<DXBCShaderTranslator>(
       command_processor_.GetXenosSettings(), GetDXBCOptions(), provider.GetAdapterVendorID(),
-      bindless_resources_used_, edram_rov_used,
+      bindless_resources_used_,
+      render_target_cache_.GetPath() == RenderTargetCache::Path::kPixelShaderInterlock,
       !render_target_cache_.IsGammaRenderTargetAsUnorm16(),
       render_target_cache_.IsMSAA2xSupported(), render_target_cache_.GetDrawResolutionScaleX(),
       render_target_cache_.GetDrawResolutionScaleY(), provider.GetGraphicsAnalysis() != nullptr);
-  shader_translator_->SetUnknownMemExportStreamsWritten(unknown_memexport_streams_written_);
-  shader_translator_->SetMemExportConsoleConversion(memexport_console_conversion_);
+  translator->SetUnknownMemExportStreamsWritten(unknown_memexport_streams_written_);
+  translator->SetMemExportConsoleConversion(memexport_console_conversion_);
+  return translator;
+}
 
-  if (edram_rov_used) {
-    depth_only_pixel_shader_ = shader_translator_->CreateDepthOnlyPixelShader();
+void PipelineCache::DXILInterfaces::Release() {
+  gpu::d3d12::objects::ReleaseAndNull(dxc_compiler);
+  gpu::d3d12::objects::ReleaseAndNull(dxc_utils);
+  gpu::d3d12::objects::ReleaseAndNull(dxbc_converter);
+}
+
+void PipelineCache::CreateThreadDXILInterfaces(DXILInterfaces& interfaces) const {
+  if (!command_processor_.GetD3D12Settings().dxbc_disasm_dxilconv.Get() ||
+      !dxil_interfaces_.dxbc_converter || !dxil_interfaces_.dxc_utils ||
+      !dxil_interfaces_.dxc_compiler) {
+    return;
   }
+  const gpu::d3d12::D3D12Provider& provider = command_processor_.GetD3D12Provider();
+  provider.DXBCConverterCreateInstance(CLSID_DxbcConverter,
+                                       IID_PPV_ARGS(&interfaces.dxbc_converter));
+  provider.DxcCreateInstance(CLSID_DxcUtils, IID_PPV_ARGS(&interfaces.dxc_utils));
+  provider.DxcCreateInstance(CLSID_DxcCompiler, IID_PPV_ARGS(&interfaces.dxc_compiler));
 }
 
 void PipelineCache::AnalyzeShaderUCode(Shader& shader) {
@@ -131,22 +152,22 @@ PipelineCache::~PipelineCache() {
 bool PipelineCache::Initialize() {
   const gpu::d3d12::D3D12Provider& provider = command_processor_.GetD3D12Provider();
 
-  dxbc_converter_ = nullptr;
-  dxc_utils_ = nullptr;
-  dxc_compiler_ = nullptr;
+  dxil_interfaces_.Release();
   if (command_processor_.GetD3D12Settings().dxbc_disasm_dxilconv.Get()) {
-    if (FAILED(provider.DXBCConverterCreateInstance(CLSID_DxbcConverter,
-                                                    IID_PPV_ARGS(&dxbc_converter_)))) {
+    if (FAILED(provider.DXBCConverterCreateInstance(
+            CLSID_DxbcConverter, IID_PPV_ARGS(&dxil_interfaces_.dxbc_converter)))) {
       REXGPU_ERROR(
           "Failed to create DxbcConverter, converted DXIL disassembly for "
           "debugging will be unavailable");
     }
-    if (FAILED(provider.DxcCreateInstance(CLSID_DxcUtils, IID_PPV_ARGS(&dxc_utils_)))) {
+    if (FAILED(provider.DxcCreateInstance(CLSID_DxcUtils,
+                                          IID_PPV_ARGS(&dxil_interfaces_.dxc_utils)))) {
       REXGPU_ERROR(
           "Failed to create DxcUtils, converted DXIL disassembly for debugging "
           "will be unavailable");
     }
-    if (FAILED(provider.DxcCreateInstance(CLSID_DxcCompiler, IID_PPV_ARGS(&dxc_compiler_)))) {
+    if (FAILED(provider.DxcCreateInstance(CLSID_DxcCompiler,
+                                          IID_PPV_ARGS(&dxil_interfaces_.dxc_compiler)))) {
       REXGPU_ERROR(
           "Failed to create DxcCompiler, converted DXIL disassembly for "
           "debugging will be unavailable");
@@ -185,6 +206,7 @@ bool PipelineCache::Initialize() {
 
 void PipelineCache::Shutdown() {
   // Threads may be creating pipelines, so shut them down before destroying the pipelines.
+  storage_warmup_.Stop();
   if (!creation_threads_.empty()) {
     {
       std::lock_guard<std::mutex> lock(creation_request_lock_);
@@ -219,9 +241,7 @@ void PipelineCache::Shutdown() {
   shaders_.clear();
   storage_.shader_index = 0;
 
-  gpu::d3d12::objects::ReleaseAndNull(dxc_compiler_);
-  gpu::d3d12::objects::ReleaseAndNull(dxc_utils_);
-  gpu::d3d12::objects::ReleaseAndNull(dxbc_converter_);
+  dxil_interfaces_.Release();
 }
 
 void PipelineCache::InitializeShaderStorage(const std::filesystem::path& cache_root, u32 title_id,
@@ -359,26 +379,10 @@ void PipelineCache::InitializeShaderStorage(const std::filesystem::path& cache_r
     std::mutex shaders_failed_to_translate_mutex;
     std::vector<D3D12Shader::D3D12Translation*> shaders_failed_to_translate;
     auto shader_translation_thread_function = [&]() {
-      const gpu::d3d12::D3D12Provider& provider = command_processor_.GetD3D12Provider();
       string::StringBuffer ucode_disasm_buffer;
-      DXBCShaderTranslator translator(
-          command_processor_.GetXenosSettings(), GetDXBCOptions(), provider.GetAdapterVendorID(),
-          bindless_resources_used_, edram_rov_used,
-          !render_target_cache_.IsGammaRenderTargetAsUnorm16(),
-          render_target_cache_.IsMSAA2xSupported(), render_target_cache_.GetDrawResolutionScaleX(),
-          render_target_cache_.GetDrawResolutionScaleY(),
-          provider.GetGraphicsAnalysis() != nullptr);
-      translator.SetUnknownMemExportStreamsWritten(unknown_memexport_streams_written_);
-      translator.SetMemExportConsoleConversion(memexport_console_conversion_);
-      IDxbcConverter* dxbc_converter = nullptr;
-      IDxcUtils* dxc_utils = nullptr;
-      IDxcCompiler* dxc_compiler = nullptr;
-      if (command_processor_.GetD3D12Settings().dxbc_disasm_dxilconv.Get() && dxbc_converter_ &&
-          dxc_utils_ && dxc_compiler_) {
-        provider.DXBCConverterCreateInstance(CLSID_DxbcConverter, IID_PPV_ARGS(&dxbc_converter));
-        provider.DxcCreateInstance(CLSID_DxcUtils, IID_PPV_ARGS(&dxc_utils));
-        provider.DxcCreateInstance(CLSID_DxcCompiler, IID_PPV_ARGS(&dxc_compiler));
-      }
+      std::unique_ptr<DXBCShaderTranslator> translator = CreateShaderTranslator();
+      DXILInterfaces dxil_interfaces;
+      CreateThreadDXILInterfaces(dxil_interfaces);
       for (;;) {
         D3D12Shader* shader_to_translate;
         for (;;) {
@@ -406,9 +410,13 @@ void PipelineCache::InitializeShaderStorage(const std::filesystem::path& cache_r
           D3D12Shader::D3D12Translation* translation = static_cast<D3D12Shader::D3D12Translation*>(
               shader_to_translate->GetOrCreateTranslation(modification_it->second));
           // Only new translations are removed on failure, so earlier failures are not retried.
-          if (!translation->IsTranslated() &&
-              !TranslateAnalyzedShader(translator, *translation, dxbc_converter, dxc_utils,
-                                       dxc_compiler)) {
+          bool failed = false;
+          translation_claims_.TranslateOnce(&translation->GetShader(), *translation, [&] {
+            failed =
+                !TranslateAnalyzedShader(*translator, *translation, dxil_interfaces.dxbc_converter,
+                                         dxil_interfaces.dxc_utils, dxil_interfaces.dxc_compiler);
+          });
+          if (failed) {
             std::lock_guard<std::mutex> lock(shaders_failed_to_translate_mutex);
             shaders_failed_to_translate.push_back(translation);
           }
@@ -417,15 +425,6 @@ void PipelineCache::InitializeShaderStorage(const std::filesystem::path& cache_r
           std::lock_guard<std::mutex> lock(shaders_translation_thread_mutex);
           --shader_translation_threads_busy;
         }
-      }
-      if (dxc_compiler) {
-        dxc_compiler->Release();
-      }
-      if (dxc_utils) {
-        dxc_utils->Release();
-      }
-      if (dxbc_converter) {
-        dxbc_converter->Release();
       }
     };
     std::vector<std::unique_ptr<rex::platform::Thread>> shader_translation_threads;
@@ -507,13 +506,16 @@ void PipelineCache::InitializeShaderStorage(const std::filesystem::path& cache_r
 
   if (!pipeline_stored_descriptions.empty()) {
     u64 pipeline_creation_start = rex::Clock::GetHostTickCount();
+    // Queued for warm-up threads that leave once done, instead of created before returning.
+    const bool background_warmup =
+        !blocking && command_processor_.GetXenosSettings().pipeline_storage_background_warmup.Get();
 
     size_t creation_thread_original_count = creation_threads_.size();
     size_t creation_thread_needed_count =
         std::max(std::min(pipeline_stored_descriptions.size(), logical_processor_count) -
                      static_cast<size_t>(1),
                  creation_thread_original_count);
-    while (creation_threads_.size() < creation_thread_needed_count) {
+    while (!background_warmup && creation_threads_.size() < creation_thread_needed_count) {
       size_t creation_thread_index = creation_threads_.size();
       std::unique_ptr<rex::platform::Thread> creation_thread = rex::platform::Thread::Create(
           {}, [this, creation_thread_index]() { CreationThread(creation_thread_index); });
@@ -626,23 +628,53 @@ void PipelineCache::InitializeShaderStorage(const std::filesystem::path& cache_r
               : pipeline_runtime_description.description.depth_write != 0;
       new_pipeline->priority = pipeline_priority::CalculatePipelinePriority(
           bound_rts, shader_writes_color_targets, shader_writes_depth);
+      new_pipeline->failure.MarkFromStorage();
       pipelines_.emplace(description_hash, std::move(new_pipeline_owner));
       REX_PROFILE_PLOT("gpu/pipeline_cache/pipelines", pipelines_.size());
-      if (!creation_threads_.empty()) {
-        new_pipeline->creation.MarkQueued();
+      if (background_warmup || !creation_threads_.empty()) {
         {
           std::lock_guard<std::mutex> lock(creation_request_lock_);
+          new_pipeline->creation_pending.store(true, std::memory_order_relaxed);
+          if (background_warmup) {
+            // Counted until popped and done, as the persistent creation threads may pop it too.
+            new_pipeline->counted_by_storage_warmup = true;
+            storage_warmup_.AddPending();
+          }
           creation_queue_.push(new_pipeline);
         }
         creation_request_cond_.notify_one();
       } else {
-        new_pipeline->state.store(CreateD3D12Pipeline(pipeline_runtime_description),
-                                  std::memory_order_release);
+        ID3D12PipelineState* state = CreateD3D12Pipeline(pipeline_runtime_description);
+        if (!state) {
+          new_pipeline->failure.MarkFailed();
+        }
+        new_pipeline->state.store(state, std::memory_order_release);
       }
       ++pipelines_created;
     }
 
-    if (!creation_threads_.empty()) {
+    if (background_warmup) {
+      if (pipelines_created) {
+        // The persistent creation threads take part, so only the rest of the budget is added.
+        size_t thread_count = std::max(creation_thread_needed_count, static_cast<size_t>(1));
+        thread_count =
+            std::min(thread_count - std::min(thread_count - 1, creation_thread_original_count),
+                     pipelines_created);
+        storage_warmup_start_ = pipeline_creation_start;
+        storage_warmup_.Start(thread_count, "D3D12 Pipelines", [this] {
+          return [this, translator = std::unique_ptr<DXBCShaderTranslator>(),
+                  dxil_interfaces = std::make_unique<DXILInterfaces>()]() mutable {
+            return CreateNextQueuedPipeline(translator, *dxil_interfaces);
+          };
+        });
+        REXGPU_INFO(
+            "Queued {} graphics pipelines from the storage for the background warm-up on {} "
+            "threads in {} milliseconds",
+            pipelines_created, storage_warmup_.GetThreadCount(),
+            (rex::Clock::GetHostTickCount() - pipeline_creation_start) * 1000 /
+                rex::Clock::GetHostTickFrequency());
+      }
+    } else if (!creation_threads_.empty()) {
       CreateQueuedPipelinesOnProcessorThread();
       if (creation_threads_.size() > creation_thread_original_count) {
         {
@@ -672,12 +704,14 @@ void PipelineCache::InitializeShaderStorage(const std::filesystem::path& cache_r
       }
     }
 
-    REXGPU_INFO(
-        "Created {} graphics pipelines (not including reading the "
-        "descriptions) from the storage in {} milliseconds",
-        pipelines_created,
-        (rex::Clock::GetHostTickCount() - pipeline_creation_start) * 1000 /
-            rex::Clock::GetHostTickFrequency());
+    if (!background_warmup) {
+      REXGPU_INFO(
+          "Created {} graphics pipelines (not including reading the "
+          "descriptions) from the storage in {} milliseconds",
+          pipelines_created,
+          (rex::Clock::GetHostTickCount() - pipeline_creation_start) * 1000 /
+              rex::Clock::GetHostTickFrequency());
+    }
     platform::ResetStorageFile(
         storage_.pipeline_file, storage_.pipeline_file_path,
         static_cast<u64>(sizeof(pipeline_storage_file_header) +
@@ -702,44 +736,10 @@ void PipelineCache::InitializeShaderStorage(const std::filesystem::path& cache_r
   storage_.write_thread->SetName("D3D12 Storage writer");
 }
 
-void PipelineCache::ShutdownShaderStorage() {
-  storage_.Shutdown();
-}
-
-void PipelineCache::EndSubmission() {
-  if (storage_.shader_file_flush_needed || storage_.pipeline_file_flush_needed) {
-    {
-      std::lock_guard<std::mutex> lock(storage_.write_request_lock);
-      if (storage_.shader_file_flush_needed) {
-        storage_.write_flush_shaders = true;
-      }
-      if (storage_.pipeline_file_flush_needed) {
-        storage_.write_flush_pipelines = true;
-      }
-    }
-    storage_.write_request_cond.notify_one();
-    storage_.shader_file_flush_needed = false;
-    storage_.pipeline_file_flush_needed = false;
-  }
-  if (!creation_threads_.empty() &&
-      !command_processor_.GetXenosSettings().async_shader_compilation.Get()) {
-    [[maybe_unused]] size_t created_count = CreateQueuedPipelinesOnProcessorThread();
-    REX_PERF_ADD("pipelines_created_on_gpu_thread", static_cast<i64>(created_count));
-    bool await_creation_completion_event;
-    {
-      std::lock_guard<std::mutex> lock(creation_request_lock_);
-      // The queue is empty as the processor thread created the leftovers.
-      await_creation_completion_event = creation_threads_busy_ != 0;
-      if (await_creation_completion_event) {
-        creation_completion_event_->Reset();
-        creation_completion_set_event_ = true;
-      }
-    }
-    if (await_creation_completion_event) {
-      creation_request_cond_.notify_one();
-      rex::platform::Wait(creation_completion_event_.get(), false);
-    }
-  }
+bool PipelineCache::MayDrawSkipPendingPipeline() const {
+  return pipeline_storage::MayDrawSkipPendingPipeline(
+      command_processor_.GetXenosSettings().async_shader_compilation.Get(),
+      IsStorageWarmUpRunning());
 }
 
 void PipelineCache::AwaitPipelineCreation() {
@@ -759,12 +759,31 @@ void PipelineCache::AwaitPipelineCreation() {
   rex::platform::Wait(creation_completion_event_.get(), false);
 }
 
-bool PipelineCache::IsCreatingPipelines() {
-  if (creation_threads_.empty()) {
-    return false;
+void PipelineCache::ShutdownShaderStorage() {
+  storage_.Shutdown();
+}
+
+void PipelineCache::EndSubmission() {
+  if (storage_.shader_file_flush_needed || storage_.pipeline_file_flush_needed) {
+    {
+      std::lock_guard<std::mutex> lock(storage_.write_request_lock);
+      if (storage_.shader_file_flush_needed) {
+        storage_.write_flush_shaders = true;
+      }
+      if (storage_.pipeline_file_flush_needed) {
+        storage_.write_flush_pipelines = true;
+      }
+    }
+    storage_.write_request_cond.notify_one();
+    storage_.shader_file_flush_needed = false;
+    storage_.pipeline_file_flush_needed = false;
   }
-  std::lock_guard<std::mutex> lock(creation_request_lock_);
-  return !creation_queue_.empty() || creation_threads_busy_ != 0;
+  // Draws wait for or skip their own pipelines, so the submission does not wait for creation.
+  if (storage_warmup_.GetThreadCount() && storage_warmup_.JoinIfFinished()) {
+    REXGPU_INFO("D3D12 storage warm-up finished in {} milliseconds",
+                (rex::Clock::GetHostTickCount() - storage_warmup_start_) * 1000 /
+                    rex::Clock::GetHostTickFrequency());
+  }
 }
 
 D3D12Shader* PipelineCache::LoadShader(xenos::ShaderType shader_type, const u32* host_address,
@@ -912,9 +931,11 @@ bool PipelineCache::ConfigurePipeline(
   bool async_allowed = draw_state::IsAsyncPipelineCreationAllowed(
       vertex_shader->GetShader(), pixel_shader ? &pixel_shader->GetShader() : nullptr,
       xenos_settings.async_memexport_sync.Get());
-  // A draw that cannot be skipped translates its shaders and creates its pipeline now.
+  // Nothing is skipped while the storage warm-up runs, so new pipelines are created here then, as
+  // they are for a draw that cannot be skipped.
   bool use_async = xenos_settings.async_shader_compilation.Get() && !creation_threads_.empty() &&
-                   pixel_shader != nullptr && skip_allowed && async_allowed;
+                   pixel_shader != nullptr && !IsStorageWarmUpRunning() && skip_allowed &&
+                   async_allowed;
 
   // Edge flags are not supported as polygon primitives are not.
   REX_ASSERT(register_file_.Get<xenos::reg::SQ_PROGRAM_CNTL>().vs_export_mode !=
@@ -927,55 +948,35 @@ bool PipelineCache::ConfigurePipeline(
     vertex_shader->GetShader().AnalyzeUcode(
         ucode_disasm_buffer_, command_processor_.GetXenosSettings().dump_shaders.Get());
   }
-  if (!vertex_shader->IsTranslated() && !use_async) {
-    std::lock_guard<std::mutex> lock(translation_request_lock_);
-    if (!vertex_shader->IsTranslated()) {
-      if (!TranslateAnalyzedShader(*shader_translator_, *vertex_shader, dxbc_converter_, dxc_utils_,
-                                   dxc_compiler_)) {
-        REXGPU_FAIL(false, "Failed to translate the vertex shader!");
-      }
-      if (storage_.shader_file.is_open() &&
-          vertex_shader->GetShader().GetUcodeStorageIndex() != storage_.shader_index) {
-        vertex_shader->GetShader().SetUcodeStorageIndex(storage_.shader_index);
-        REX_ASSERT(storage_.write_thread != nullptr);
-        storage_.shader_file_flush_needed = true;
-        {
-          std::lock_guard<std::mutex> storage_lock(storage_.write_request_lock);
-          storage_.write_shader_queue.push_back(&vertex_shader->GetShader());
-        }
-        storage_.write_request_cond.notify_all();
-      }
+  if (!use_async) {
+    bool translated_here = false;
+    if (!vertex_shader->IsTranslated() &&
+        !TranslateClaimed(*shader_translator_, *vertex_shader, dxil_interfaces_,
+                          &translated_here) &&
+        translated_here) {
+      REXGPU_FAIL(false, "Failed to translate the vertex shader!");
+    }
+    if (!vertex_shader->IsValid()) {
+      return false;
     }
   }
-  if (!use_async && !vertex_shader->IsValid()) {
-    return false;
-  }
+  // Creation threads never touch the storage, so shaders are queued for it here.
+  QueueShaderForStorage(vertex_shader->GetShader());
   if (pixel_shader != nullptr) {
-    if (!pixel_shader->IsTranslated() && !use_async) {
-      std::lock_guard<std::mutex> lock(translation_request_lock_);
-      if (!pixel_shader->IsTranslated()) {
-        pixel_shader->GetShader().AnalyzeUcode(
-            ucode_disasm_buffer_, command_processor_.GetXenosSettings().dump_shaders.Get());
-        if (!TranslateAnalyzedShader(*shader_translator_, *pixel_shader, dxbc_converter_,
-                                     dxc_utils_, dxc_compiler_)) {
-          REXGPU_FAIL(false, "Failed to translate the pixel shader!");
-        }
-        if (storage_.shader_file.is_open() &&
-            pixel_shader->GetShader().GetUcodeStorageIndex() != storage_.shader_index) {
-          pixel_shader->GetShader().SetUcodeStorageIndex(storage_.shader_index);
-          REX_ASSERT(storage_.write_thread != nullptr);
-          storage_.shader_file_flush_needed = true;
-          {
-            std::lock_guard<std::mutex> storage_lock(storage_.write_request_lock);
-            storage_.write_shader_queue.push_back(&pixel_shader->GetShader());
-          }
-          storage_.write_request_cond.notify_all();
-        }
+    if (!use_async && !pixel_shader->IsTranslated()) {
+      pixel_shader->GetShader().AnalyzeUcode(
+          ucode_disasm_buffer_, command_processor_.GetXenosSettings().dump_shaders.Get());
+      bool translated_here = false;
+      if (!TranslateClaimed(*shader_translator_, *pixel_shader, dxil_interfaces_,
+                            &translated_here) &&
+          translated_here) {
+        REXGPU_FAIL(false, "Failed to translate the pixel shader!");
       }
     }
     if (pixel_shader->IsTranslated() && !pixel_shader->IsValid()) {
       return false;
     }
+    QueueShaderForStorage(pixel_shader->GetShader());
   }
 
   PipelineRuntimeDescription runtime_description;
@@ -987,42 +988,61 @@ bool PipelineCache::ConfigurePipeline(
   }
   PipelineDescription& description = runtime_description.description;
 
+  // A failed pipeline keeps its null state and its draws are skipped, except that a stored one is
+  // created once more from the current state.
+  Pipeline* rebuild_pipeline = nullptr;
   // A pipeline queued before must not skip a draw that needs it now.
   auto await_if_queued = [&](Pipeline& queued) {
     if (!skip_allowed || (!async_allowed && xenos_settings.async_expedite.Get())) {
       AwaitPendingPipeline(&queued);
-    } else if (!async_allowed && queued.creation.IsPending()) {
+    } else if (!async_allowed && queued.creation_pending.load(std::memory_order_acquire)) {
       AwaitPipelineCreation();
     }
   };
   if (current_pipeline_ != nullptr && current_pipeline_->description.description == description) {
-    await_if_queued(*current_pipeline_);
-    *pipeline_handle_out = current_pipeline_;
-    *root_signature_out = current_pipeline_->root_signature.load(std::memory_order_acquire);
-    return true;
+    if (!TakeFailedPipelineRebuild(*current_pipeline_)) {
+      await_if_queued(*current_pipeline_);
+      *pipeline_handle_out = current_pipeline_;
+      *root_signature_out = current_pipeline_->root_signature.load(std::memory_order_acquire);
+      return true;
+    }
+    rebuild_pipeline = current_pipeline_;
   }
 
   u64 hash = XXH3_64bits(&description, sizeof(description));
-  auto found_range = pipelines_.equal_range(hash);
-  for (auto it = found_range.first; it != found_range.second; ++it) {
-    Pipeline* found_pipeline = it->second.get();
-    if (found_pipeline->description.description == description) {
-      REX_PERF_INC("pipeline_cache_hits");
-      await_if_queued(*found_pipeline);
-      current_pipeline_ = found_pipeline;
-      *pipeline_handle_out = found_pipeline;
-      *root_signature_out = found_pipeline->root_signature.load(std::memory_order_acquire);
-      return true;
+  if (!rebuild_pipeline) {
+    auto found_range = pipelines_.equal_range(hash);
+    for (auto it = found_range.first; it != found_range.second; ++it) {
+      Pipeline* found_pipeline = it->second.get();
+      if (found_pipeline->description.description == description) {
+        REX_PERF_INC("pipeline_cache_hits");
+        current_pipeline_ = found_pipeline;
+        if (TakeFailedPipelineRebuild(*found_pipeline)) {
+          rebuild_pipeline = found_pipeline;
+          break;
+        }
+        await_if_queued(*found_pipeline);
+        *pipeline_handle_out = found_pipeline;
+        *root_signature_out = found_pipeline->root_signature.load(std::memory_order_acquire);
+        return true;
+      }
     }
   }
-  REX_PERF_INC("pipeline_cache_misses");
 
-  auto new_pipeline_owner = std::make_unique<Pipeline>();
-  Pipeline* new_pipeline = new_pipeline_owner.get();
+  Pipeline* new_pipeline = rebuild_pipeline;
+  if (new_pipeline) {
+    REXGPU_WARN("Rebuilding a stored pipeline that failed to create (VS {:016X}, PS {:016X})",
+                description.vertex_shader_hash, description.pixel_shader_hash);
+  } else {
+    REX_PERF_INC("pipeline_cache_misses");
+    auto new_pipeline_owner = std::make_unique<Pipeline>();
+    new_pipeline = new_pipeline_owner.get();
+    pipelines_.emplace(hash, std::move(new_pipeline_owner));
+    REX_PROFILE_PLOT("gpu/pipeline_cache/pipelines", pipelines_.size());
+  }
+  // Not pending and not queued, so no other thread reads the description while it is replaced.
   std::memcpy(&new_pipeline->description, &runtime_description, sizeof(runtime_description));
   new_pipeline->root_signature.store(runtime_description.root_signature, std::memory_order_release);
-  pipelines_.emplace(hash, std::move(new_pipeline_owner));
-  REX_PROFILE_PLOT("gpu/pipeline_cache/pipelines", pipelines_.size());
 
   if (use_async) {
     u32 bound_rts = pipeline_priority::GetBoundRTMaskFromNormalizedColorMask(normalized_color_mask);
@@ -1034,9 +1054,11 @@ bool PipelineCache::ConfigurePipeline(
         bound_rts, shader_writes_color_targets, shader_writes_depth);
     new_pipeline->pending_vertex_shader = vertex_shader;
     new_pipeline->pending_pixel_shader = pixel_shader;
-    new_pipeline->creation.MarkQueued();
     {
       std::lock_guard<std::mutex> lock(creation_request_lock_);
+      new_pipeline->creation_pending.store(true, std::memory_order_relaxed);
+      // A rebuilt pipeline was taken before. After the writes above, for a stale queue entry.
+      new_pipeline->creation_taken.clear(std::memory_order_release);
       creation_queue_.push(new_pipeline);
     }
     creation_request_cond_.notify_one();
@@ -1044,11 +1066,14 @@ bool PipelineCache::ConfigurePipeline(
     ID3D12PipelineState* state = CreateD3D12Pipeline(runtime_description);
     if (state) {
       REX_PERF_INC("pipelines_created_on_gpu_thread");
+    } else {
+      new_pipeline->failure.MarkFailed();
     }
     new_pipeline->state.store(state, std::memory_order_release);
   }
 
-  if (storage_.pipeline_file.is_open()) {
+  // A rebuilt pipeline is in the storage already.
+  if (storage_.pipeline_file.is_open() && !rebuild_pipeline) {
     REX_ASSERT(storage_.write_thread != nullptr);
     storage_.pipeline_file_flush_needed = true;
     {
@@ -1065,6 +1090,33 @@ bool PipelineCache::ConfigurePipeline(
   *pipeline_handle_out = new_pipeline;
   *root_signature_out = new_pipeline->root_signature.load(std::memory_order_acquire);
   return true;
+}
+
+bool PipelineCache::TranslateClaimed(DXBCShaderTranslator& translator,
+                                     D3D12Shader::D3D12Translation& translation,
+                                     const DXILInterfaces& dxil_interfaces, bool* translated_here) {
+  bool ran = translation_claims_.TranslateOnce(&translation.GetShader(), translation, [&] {
+    TranslateAnalyzedShader(translator, translation, dxil_interfaces.dxbc_converter,
+                            dxil_interfaces.dxc_utils, dxil_interfaces.dxc_compiler);
+  });
+  if (translated_here) {
+    *translated_here = ran;
+  }
+  return translation.IsTranslated() && translation.IsValid();
+}
+
+void PipelineCache::QueueShaderForStorage(Shader& shader) {
+  if (!storage_.shader_file.is_open() || shader.GetUcodeStorageIndex() == storage_.shader_index) {
+    return;
+  }
+  shader.SetUcodeStorageIndex(storage_.shader_index);
+  REX_ASSERT(storage_.write_thread != nullptr);
+  storage_.shader_file_flush_needed = true;
+  {
+    std::lock_guard<std::mutex> storage_lock(storage_.write_request_lock);
+    storage_.write_shader_queue.push_back(&shader);
+  }
+  storage_.write_request_cond.notify_all();
 }
 
 bool PipelineCache::TranslateAnalyzedShader(DXBCShaderTranslator& translator,
@@ -1216,6 +1268,7 @@ bool PipelineCache::TranslateAnalyzedShader(DXBCShaderTranslator& translator,
     }
     shader.SetTextureBindingLayoutUserUID(texture_binding_layout_uid);
     shader.SetSamplerBindingLayoutUserUID(sampler_binding_layout_uid);
+    shader.PublishBindingLayoutUserUIDs();
   }
 
   const gpu::d3d12::D3D12Provider& provider = command_processor_.GetD3D12Provider();
@@ -2897,40 +2950,32 @@ void PipelineCache::StorageWriteThread() {
 }
 
 bool PipelineCache::PrepareRuntimeDescriptionForQueuedCreation(
-    Pipeline* pipeline, PipelineRuntimeDescription& runtime_description) {
+    Pipeline* pipeline, PipelineRuntimeDescription& runtime_description,
+    std::unique_ptr<DXBCShaderTranslator>& translator, DXILInterfaces& dxil_interfaces) {
   REX_ASSERT(pipeline != nullptr);
   std::memcpy(&runtime_description, &pipeline->description, sizeof(runtime_description));
   runtime_description.root_signature = pipeline->root_signature.load(std::memory_order_acquire);
 
-  auto translate_pending_shader = [this](D3D12Shader::D3D12Translation* translation,
-                                         const char* shader_type) -> bool {
+  // The processor thread analyzed the ucode before queuing, so only translation is left.
+  auto translate_pending_shader = [&](D3D12Shader::D3D12Translation* translation,
+                                      const char* shader_type) -> bool {
     if (!translation) {
       return true;
     }
-    if (!translation->IsTranslated()) {
-      std::lock_guard<std::mutex> lock(translation_request_lock_);
-      if (!translation->IsTranslated()) {
-        string::StringBuffer ucode_disasm_buffer;
-        translation->GetShader().AnalyzeUcode(
-            ucode_disasm_buffer, command_processor_.GetXenosSettings().dump_shaders.Get());
-        if (!TranslateAnalyzedShader(*shader_translator_, *translation, dxbc_converter_, dxc_utils_,
-                                     dxc_compiler_)) {
-          REXGPU_FAIL(false, "Failed to translate queued {} shader", shader_type);
-        }
-        if (storage_.shader_file.is_open() &&
-            translation->GetShader().GetUcodeStorageIndex() != storage_.shader_index) {
-          translation->GetShader().SetUcodeStorageIndex(storage_.shader_index);
-          REX_ASSERT(storage_.write_thread != nullptr);
-          storage_.shader_file_flush_needed = true;
-          {
-            std::lock_guard<std::mutex> storage_lock(storage_.write_request_lock);
-            storage_.write_shader_queue.push_back(&translation->GetShader());
-          }
-          storage_.write_request_cond.notify_all();
-        }
-      }
+    REX_ASSERT(translation->GetShader().IsUcodeAnalyzed());
+    if (!translator) {
+      translator = CreateShaderTranslator();
+      CreateThreadDXILInterfaces(dxil_interfaces);
     }
-    return translation->IsValid();
+    // A translation that already failed elsewhere was logged there.
+    bool translated_here = false;
+    if (!TranslateClaimed(*translator, *translation, dxil_interfaces, &translated_here)) {
+      if (translated_here) {
+        REXGPU_FAIL(false, "Failed to translate queued {} shader", shader_type);
+      }
+      return false;
+    }
+    return true;
   };
 
   if (pipeline->pending_vertex_shader) {
@@ -2964,8 +3009,12 @@ bool PipelineCache::PrepareRuntimeDescriptionForQueuedCreation(
 }
 
 void PipelineCache::CreationThread(size_t thread_index) {
+  // Created on first translation, so threads that only create stored pipelines never make one.
+  std::unique_ptr<DXBCShaderTranslator> translator;
+  DXILInterfaces dxil_interfaces;
   while (true) {
     Pipeline* pipeline_to_create = nullptr;
+    bool counted = false;
 
     {
       std::unique_lock<std::mutex> lock(creation_request_lock_);
@@ -2983,42 +3032,19 @@ void PipelineCache::CreationThread(size_t thread_index) {
       // The busy count stays raised until creation completes so the event is not set early.
       pipeline_to_create = creation_queue_.top();
       creation_queue_.pop();
-      // A draw that could not wait already created it.
-      if (!pipeline_to_create->creation.TakeForWorker()) {
-        continue;
-      }
+      counted = std::exchange(pipeline_to_create->counted_by_storage_warmup, false);
       ++creation_threads_busy_;
     }
 
-    CreateQueuedPipeline(pipeline_to_create);
+    CreateQueuedPipeline(pipeline_to_create, translator, dxil_interfaces);
+    if (counted) {
+      storage_warmup_.FinishPending();
+    }
 
     {
       std::lock_guard<std::mutex> lock(creation_request_lock_);
-      pipeline_to_create->creation.MarkDone();
       --creation_threads_busy_;
     }
-    creation_done_cond_.notify_all();
-  }
-}
-
-ID3D12PipelineState* PipelineCache::CreateQueuedPipeline(Pipeline* pipeline) {
-  PipelineRuntimeDescription runtime_description;
-  ID3D12PipelineState* state = nullptr;
-  if (PrepareRuntimeDescriptionForQueuedCreation(pipeline, runtime_description)) {
-    state = CreateD3D12Pipeline(runtime_description);
-  }
-  pipeline->state.store(state, std::memory_order_release);
-  return state;
-}
-
-void PipelineCache::AwaitPendingPipeline(Pipeline* pipeline) {
-  if (AwaitAsyncPipelineForDraw(pipeline->creation, creation_request_lock_, creation_done_cond_,
-                                [&]() {
-                                  if (CreateQueuedPipeline(pipeline)) {
-                                    REX_PERF_INC("pipelines_created_on_gpu_thread");
-                                  }
-                                })) {
-    ++draw_pipeline_awaits_;
   }
 }
 
@@ -3027,6 +3053,7 @@ size_t PipelineCache::CreateQueuedPipelinesOnProcessorThread() {
   size_t created_count = 0;
   while (true) {
     Pipeline* pipeline_to_create;
+    bool counted = false;
     {
       std::lock_guard<std::mutex> lock(creation_request_lock_);
       if (creation_queue_.empty()) {
@@ -3034,17 +3061,90 @@ size_t PipelineCache::CreateQueuedPipelinesOnProcessorThread() {
       }
       pipeline_to_create = creation_queue_.top();
       creation_queue_.pop();
-      if (!pipeline_to_create->creation.TakeForWorker()) {
-        continue;
-      }
+      counted = std::exchange(pipeline_to_create->counted_by_storage_warmup, false);
     }
-    if (CreateQueuedPipeline(pipeline_to_create)) {
+    if (CreateQueuedPipeline(pipeline_to_create, shader_translator_, dxil_interfaces_) &&
+        GetD3D12PipelineByHandle(pipeline_to_create)) {
       ++created_count;
     }
-    FinishAsyncPipelineCreation(pipeline_to_create->creation, creation_request_lock_,
-                                creation_done_cond_);
+    if (counted) {
+      storage_warmup_.FinishPending();
+    }
   }
   return created_count;
+}
+
+bool PipelineCache::CreateNextQueuedPipeline(std::unique_ptr<DXBCShaderTranslator>& translator,
+                                             DXILInterfaces& dxil_interfaces) {
+  Pipeline* pipeline_to_create;
+  bool counted = false;
+  {
+    std::lock_guard<std::mutex> lock(creation_request_lock_);
+    if (creation_queue_.empty()) {
+      return false;
+    }
+    pipeline_to_create = creation_queue_.top();
+    creation_queue_.pop();
+    counted = std::exchange(pipeline_to_create->counted_by_storage_warmup, false);
+  }
+  CreateQueuedPipeline(pipeline_to_create, translator, dxil_interfaces);
+  if (counted) {
+    storage_warmup_.FinishPending();
+  }
+  return true;
+}
+
+bool PipelineCache::CreateQueuedPipeline(Pipeline* pipeline,
+                                         std::unique_ptr<DXBCShaderTranslator>& translator,
+                                         DXILInterfaces& dxil_interfaces) {
+  // A pipeline taken early by AwaitD3D12PipelineByHandle stays in the queue.
+  if (pipeline->creation_taken.test_and_set(std::memory_order_acq_rel)) {
+    return false;
+  }
+  PipelineRuntimeDescription runtime_description;
+  ID3D12PipelineState* state = nullptr;
+  if (PrepareRuntimeDescriptionForQueuedCreation(pipeline, runtime_description, translator,
+                                                 dxil_interfaces)) {
+    state = CreateD3D12Pipeline(runtime_description);
+  }
+  if (!state) {
+    // Before the pending flag is cleared, so a draw seeing it clear sees the failure.
+    pipeline->failure.MarkFailed();
+  }
+  pipeline->state.store(state, std::memory_order_release);
+  pipeline->creation_pending.store(false, std::memory_order_release);
+  pipeline->creation_pending.notify_all();
+  return true;
+}
+
+bool PipelineCache::TakeFailedPipelineRebuild(Pipeline& pipeline) {
+  // Pending first: the failure is marked before the pending flag is cleared.
+  bool pending = pipeline.creation_pending.load(std::memory_order_acquire);
+  bool created = pipeline.state.load(std::memory_order_acquire) != nullptr;
+  return pipeline.failure.Resolve(pending, created) == FailedPipelineAction::kRebuild;
+}
+
+void PipelineCache::AwaitPendingPipeline(Pipeline* pipeline) {
+  if (pipeline->creation_pending.load(std::memory_order_acquire)) {
+    AwaitD3D12PipelineByHandle(pipeline);
+    ++draw_pipeline_awaits_;
+  }
+}
+
+ID3D12PipelineState* PipelineCache::AwaitD3D12PipelineByHandle(void* handle) {
+  Pipeline* pipeline = static_cast<Pipeline*>(handle);
+  if (pipeline->creation_pending.load(std::memory_order_acquire)) {
+    if (CreateQueuedPipeline(pipeline, shader_translator_, dxil_interfaces_)) {
+      if (pipeline->state.load(std::memory_order_relaxed)) {
+        REX_PERF_INC("pipelines_created_on_gpu_thread");
+      }
+    } else {
+      while (pipeline->creation_pending.load(std::memory_order_acquire)) {
+        pipeline->creation_pending.wait(true, std::memory_order_acquire);
+      }
+    }
+  }
+  return pipeline->state.load(std::memory_order_acquire);
 }
 
 }  // namespace rex::gpu::d3d12

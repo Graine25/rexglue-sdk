@@ -446,6 +446,15 @@ void CommandProcessor::UpdateWritePointer(u32 value) {
 }
 
 u32 CommandProcessor::ReadRegisterValue(u32 index) const {
+  // Register waits and copies see the same moving line counter as CPU reads.
+  if (index == std::to_underlying(xenos::Register::D1MODE_V_COUNTER) &&
+      GetXenosSettings().v_counter_scanout.Get()) {
+    return graphics_system_->ReadVCounter();
+  }
+  // Registers the CPU always reads as one value read the same here.
+  if (const auto constant = xenos::ReadConstantRegister(index)) {
+    return *constant;
+  }
   if (index < xenos::RegisterFile::kRegisterCount) {
     return register_file_->values[index];
   }
@@ -914,6 +923,8 @@ bool CommandProcessor::ExecutePacketType3(memory::RingBuffer* reader, u32 packet
       result = ExecutePacketType3_EVENT_WRITE(reader, packet, count);
       break;
     case PM4_EVENT_WRITE_SHD:
+    // Cache flush done: the same initiator, address and data layout as SHD.
+    case PM4_EVENT_WRITE_CFL:
       result = ExecutePacketType3_EVENT_WRITE_SHD(reader, packet, count);
       break;
     case PM4_EVENT_WRITE_EXT:
@@ -1005,6 +1016,12 @@ bool CommandProcessor::ExecutePacketType3(memory::RingBuffer* reader, u32 packet
       result = true;
       break;
     }
+    case PM4_WAIT_IB_PFD_COMPLETE: {
+      // Indirect buffers run synchronously, so earlier IB_PFD writes are done.
+      reader->AdvanceRead(count * sizeof(u32));
+      result = true;
+      break;
+    }
 
     default:
       REXGPU_DEV("Unimplemented GPU opcode 0x{:02X} with count {}\n", opcode, count);
@@ -1087,7 +1104,10 @@ bool CommandProcessor::ExecutePacketType3_XE_SWAP(memory::RingBuffer* reader,
     graphics_system_->NotifySwap();
   }
 
-  ++counter_;
+  // The vblank already advances the counter; a swap is not a hardware event.
+  if (!GetXenosSettings().cp_counter_vblank_only.Get()) {
+    ++counter_;
+  }
   return true;
 }
 

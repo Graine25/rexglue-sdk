@@ -419,16 +419,11 @@ ID3D12RootSignature* D3D12CommandProcessor::GetRootSignature(const DXBCShader* v
   D3D12_SHADER_VISIBILITY vertex_visibility =
       tessellated ? D3D12_SHADER_VISIBILITY_DOMAIN : D3D12_SHADER_VISIBILITY_VERTEX;
 
-  u32 texture_count_vertex =
-      static_cast<u32>(vertex_shader->GetTextureBindingsAfterTranslation().size());
-  u32 sampler_count_vertex =
-      static_cast<u32>(vertex_shader->GetSamplerBindingsAfterTranslation().size());
-  u32 texture_count_pixel =
-      pixel_shader ? static_cast<u32>(pixel_shader->GetTextureBindingsAfterTranslation().size())
-                   : 0;
-  u32 sampler_count_pixel =
-      pixel_shader ? static_cast<u32>(pixel_shader->GetSamplerBindingsAfterTranslation().size())
-                   : 0;
+  // A placeholder for an async pipeline may pass shaders another thread is still translating.
+  u32 texture_count_vertex = vertex_shader->GetPublishedTextureBindingCount();
+  u32 sampler_count_vertex = vertex_shader->GetPublishedSamplerBindingCount();
+  u32 texture_count_pixel = pixel_shader ? pixel_shader->GetPublishedTextureBindingCount() : 0;
+  u32 sampler_count_pixel = pixel_shader ? pixel_shader->GetPublishedSamplerBindingCount() : 0;
 
   // Pixel texture and sampler counts go in the lower bits as they change often.
   u32 index = 0;
@@ -445,6 +440,8 @@ ID3D12RootSignature* D3D12CommandProcessor::GetRootSignature(const DXBCShader* v
   ++index_offset;
   REX_ASSERT(index_offset <= 32);
 
+  // Creation threads of the pipeline cache look up root signatures too.
+  std::lock_guard<std::mutex> lock(root_signatures_bindful_mutex_);
   auto it = root_signatures_bindful_.find(index);
   if (it != root_signatures_bindful_.end()) {
     return it->second;
@@ -2305,8 +2302,7 @@ void D3D12CommandProcessor::IssueSwap([[maybe_unused]] u32 frontbuffer_ptr, u32 
 }
 
 void D3D12CommandProcessor::OnPrimaryBufferEnd() {
-  if (GetD3D12Settings().submit_on_primary_buffer_end.Get() && submission_open_ &&
-      CanEndSubmissionImmediately()) {
+  if (GetD3D12Settings().submit_on_primary_buffer_end.Get() && submission_open_) {
     EndSubmission(false);
   }
 }
@@ -2455,9 +2451,15 @@ bool D3D12CommandProcessor::IssueDraw([[maybe_unused]] xenos::PrimitiveType prim
   if (!skip_allowed && pipeline_cache_->GetDrawPipelineAwaitCount() != pipeline_awaits) {
     zpd_lifecycle_.CountPipelineAwait();
   }
-  if (pipeline_cache_->GetD3D12PipelineByHandle(pipeline_handle) == nullptr) {
+  // Without async compilation or during the storage warm-up, a draw waits for a pipeline still
+  // being created instead of skipping.
+  if (pipeline_cache_->GetD3D12PipelineByHandle(pipeline_handle) == nullptr &&
+      (pipeline_cache_->MayDrawSkipPendingPipeline() ||
+       pipeline_cache_->AwaitD3D12PipelineByHandle(pipeline_handle) == nullptr)) {
     return true;
   }
+  // The async placeholder root signature may have been replaced since ConfigurePipeline read it.
+  root_signature = pipeline_cache_->GetRootSignatureByHandle(pipeline_handle);
 
   // Updating textures may bind pipelines.
   u32 used_texture_mask =
@@ -3836,11 +3838,6 @@ bool D3D12CommandProcessor::EndSubmission(bool is_swap) {
   }
 
   return true;
-}
-
-bool D3D12CommandProcessor::CanEndSubmissionImmediately() const {
-  return !submission_open_ || GetXenosSettings().async_shader_compilation.Get() ||
-         !pipeline_cache_->IsCreatingPipelines();
 }
 
 void D3D12CommandProcessor::ClearCommandAllocatorCache() {

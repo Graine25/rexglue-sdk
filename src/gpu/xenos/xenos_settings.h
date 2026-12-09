@@ -111,6 +111,15 @@ class XenosSettings : public SettingOwner {
               "Screen extent queries report the empty box when nothing was drawn since they began, "
               "and the full screen and Z range otherwise. Off reports the full screen with Z 0 to "
               "1 every time");
+  REX_SETTING(bool, cp_counter_vblank_only, false,
+              "Advance the command processor counter only on vblank, not also on each swap");
+  REX_SETTING(bool, v_counter_scanout, false,
+              "Advance the D1MODE_V_COUNTER display line through each frame from the vblank "
+              "timing, instead of always reading the first blank line");
+  REX_SETTING(bool, register_reset_defaults, false,
+              "Start the context registers that reset to non-zero values on the console at those "
+              "values when a title attaches, instead of at 0",
+              kRequiresRestart);
   REX_SETTING(bool, readback_resolve_half_pixel_offset, false,
               "When draw resolution scaling is active, sample from the center of each scaled block "
               "during resolve readback downscale");
@@ -150,6 +159,11 @@ class XenosSettings : public SettingOwner {
               "When a draw that must not be skipped needs a pipeline still queued for a background "
               "thread, create that pipeline at the draw, or wait only for the thread building it, "
               "instead of waiting for every queued pipeline. Applies to async_memexport_sync");
+  REX_SETTING(bool, pipeline_storage_background_warmup, false,
+              "Create the pipelines loaded from the shader storage on background threads while the "
+              "title starts, instead of before the first draw. Draws wait for a stored pipeline "
+              "still being created, and no draw is skipped while the warm-up runs",
+              kRequiresRestart);
   REX_SETTING(bool, native_2x_msaa, true, "Enable native 2x MSAA");
   REX_SETTING(bool, depth_float24_round, false, "Round float24 depth values");
   REX_SETTING(bool, depth_float24_convert_in_pixel_shader, false,

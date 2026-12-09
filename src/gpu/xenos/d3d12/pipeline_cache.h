@@ -27,10 +27,10 @@
 #include <vector>
 
 #include <rex/assert.h>
-#include "gpu/xenos/async_pipeline_creation.h"
 #include "gpu/xenos/d3d12/render_target_cache.h"
 #include "gpu/xenos/d3d12/shader.h"
 #include "gpu/xenos/pipeline/shader/dxbc_translator.h"
+#include "gpu/xenos/pipeline/shader/translation_claims.h"
 #include "gpu/xenos/pipeline_creation_queue.h"
 #include "gpu/xenos/primitive_processor.h"
 #include <rex/xenos/register.h>
@@ -44,6 +44,8 @@
 #include <rex/platform/sync.h>
 #include "gpu/xenos/host/d3d12/d3d12_api.h"
 #include "gpu/xenos/host/shader_storage.h"
+#include "gpu/xenos/pipeline_creation_failure.h"
+#include "gpu/xenos/pipeline_storage_warmup.h"
 
 namespace rex::gpu::d3d12 {
 
@@ -65,7 +67,10 @@ class PipelineCache {
   void ShutdownShaderStorage();
 
   void EndSubmission();
-  bool IsCreatingPipelines();
+  /** Whether the background storage warm-up still has stored pipelines to create. */
+  bool IsStorageWarmUpRunning() const { return storage_warmup_.IsRunning(); }
+  /** Whether a draw may skip a pipeline still being created instead of awaiting it. */
+  bool MayDrawSkipPendingPipeline() const;
 
   D3D12Shader* LoadShader(xenos::ShaderType shader_type, const u32* host_address, u32 dword_count);
   /** Analyzes shader microcode on the translator thread. */
@@ -116,6 +121,19 @@ class PipelineCache {
   ID3D12PipelineState* GetD3D12PipelineByHandle(void* handle) const {
     return reinterpret_cast<const Pipeline*>(handle)->state.load(std::memory_order_acquire);
   }
+  /**
+   * The root signature of the pipeline. Async creation replaces it before publishing the state, so
+   * read it again after GetD3D12PipelineByHandle returns non-null.
+   */
+  ID3D12RootSignature* GetRootSignatureByHandle(void* handle) const {
+    return reinterpret_cast<const Pipeline*>(handle)->root_signature.load(
+        std::memory_order_acquire);
+  }
+  /**
+   * Returns the pipeline once created, creating it here if no creation thread has taken it yet,
+   * else waiting for that thread. Null when creation failed. Processor thread only.
+   */
+  ID3D12PipelineState* AwaitD3D12PipelineByHandle(void* handle);
 
  private:
   REX_PACKED_STRUCT(ShaderStoredHeader, {
@@ -289,6 +307,23 @@ class PipelineCache {
   };
 
   DXBCOptions GetDXBCOptions() const;
+  /** Creates a translator for this device and render target path. */
+  std::unique_ptr<DXBCShaderTranslator> CreateShaderTranslator() const;
+
+  /** DXIL conversion interfaces of one thread, all null unless DXIL disassembly is on. */
+  struct DXILInterfaces {
+    IDxbcConverter* dxbc_converter = nullptr;
+    IDxcUtils* dxc_utils = nullptr;
+    IDxcCompiler* dxc_compiler = nullptr;
+
+    DXILInterfaces() = default;
+    DXILInterfaces(const DXILInterfaces&) = delete;
+    DXILInterfaces& operator=(const DXILInterfaces&) = delete;
+    ~DXILInterfaces() { Release(); }
+    void Release();
+  };
+  /** Creates the interfaces of a thread when the processor thread has them. */
+  void CreateThreadDXILInterfaces(DXILInterfaces& interfaces) const;
 
   D3D12Shader* LoadShader(xenos::ShaderType shader_type, const u32* host_address, u32 dword_count,
                           u64 data_hash);
@@ -339,12 +374,23 @@ class PipelineCache {
 
   /** Creates the pipeline state object, or returns null on failure. */
   ID3D12PipelineState* CreateD3D12Pipeline(const PipelineRuntimeDescription& runtime_description);
+  /**
+   * Translates under the claim on its shader, waiting while another thread translates that shader.
+   *
+   * @param translated_here Set to whether this call ran the translation, so a failure is logged
+   *     only once.
+   * @return True if the translation is translated and valid.
+   */
+  bool TranslateClaimed(DXBCShaderTranslator& translator,
+                        D3D12Shader::D3D12Translation& translation,
+                        const DXILInterfaces& dxil_interfaces, bool* translated_here = nullptr);
+  /** Queues the shader ucode for the storage file. Processor thread only. */
+  void QueueShaderForStorage(Shader& shader);
+  /** Translates the pending shaders with translator, which is created when null. */
   bool PrepareRuntimeDescriptionForQueuedCreation(Pipeline* pipeline,
-                                                  PipelineRuntimeDescription& runtime_description);
-  /** Translates and creates a queued pipeline and stores its state or null. */
-  ID3D12PipelineState* CreateQueuedPipeline(Pipeline* pipeline);
-  /** Creates a pipeline still queued on this thread, or waits for the creation thread. */
-  void AwaitPendingPipeline(Pipeline* pipeline);
+                                                  PipelineRuntimeDescription& runtime_description,
+                                                  std::unique_ptr<DXBCShaderTranslator>& translator,
+                                                  DXILInterfaces& dxil_interfaces);
 
   D3D12CommandProcessor& command_processor_;
   const xenos::RegisterFile& register_file_;
@@ -355,14 +401,13 @@ class PipelineCache {
   bool memexport_console_conversion_;
 
   string::StringBuffer ucode_disasm_buffer_;
-  /** Used on the processor thread and, under translation_request_lock_, the creation threads. */
+  /** Processor thread only; each creation thread has its own. */
   std::unique_ptr<DXBCShaderTranslator> shader_translator_;
-  std::mutex translation_request_lock_;
+  /** Lets one thread at a time translate the modifications of a shader. */
+  ShaderTranslationClaims translation_claims_;
 
-  /** Command processor thread DXIL conversion interfaces, null unless DXIL disassembly is on. */
-  IDxbcConverter* dxbc_converter_ = nullptr;
-  IDxcUtils* dxc_utils_ = nullptr;
-  IDxcCompiler* dxc_compiler_ = nullptr;
+  /** Command processor thread DXIL conversion interfaces. */
+  DXILInterfaces dxil_interfaces_;
 
   /** Keyed by ucode hash. */
   std::unordered_map<u64, std::unique_ptr<D3D12Shader>, rex::IdentityHasher<u64>> shaders_;
@@ -396,8 +441,18 @@ class PipelineCache {
     PipelineRuntimeDescription description;
     D3D12Shader::D3D12Translation* pending_vertex_shader = nullptr;
     D3D12Shader::D3D12Translation* pending_pixel_shader = nullptr;
+    /** True from queuing until the state is stored. */
+    std::atomic<bool> creation_pending{false};
+    /** Set by the one thread that creates a queued pipeline. */
+    std::atomic_flag creation_taken;
+    /** Set when creation failed, so draws stop retrying it. */
+    PipelineCreationFailure failure;
     u8 priority = 0;
-    AsyncPipelineCreation creation;
+    /**
+     * A stored pipeline the warm-up counts until the thread that pops it is done. Guarded by
+     * creation_request_lock_.
+     */
+    bool counted_by_storage_warmup = false;
   };
   struct PipelineCreationPriorityComparator {
     bool operator()(const Pipeline* a, const Pipeline* b) const {
@@ -413,11 +468,26 @@ class PipelineCache {
   void StorageWriteThread();
   gpu::ShaderStorage<Shader, PipelineStoredDescription> storage_;
 
+  /** Whether a draw should create a failed stored pipeline again. Clears its failure if so. */
+  static bool TakeFailedPipelineRebuild(Pipeline& pipeline);
+
   void CreationThread(size_t thread_index);
+  /**
+   * Creates a queued pipeline unless another thread took it, and stores its state.
+   *
+   * @return True if this call took the pipeline.
+   */
+  bool CreateQueuedPipeline(Pipeline* pipeline, std::unique_ptr<DXBCShaderTranslator>& translator,
+                            DXILInterfaces& dxil_interfaces);
+  /** Pops one queued pipeline and creates it. Returns false when the queue is empty. */
+  bool CreateNextQueuedPipeline(std::unique_ptr<DXBCShaderTranslator>& translator,
+                                DXILInterfaces& dxil_interfaces);
   // Returns the number of pipelines created.
   size_t CreateQueuedPipelinesOnProcessorThread();
   /** Waits until the creation threads have created every queued pipeline. */
   void AwaitPipelineCreation();
+  /** Creates a pipeline still queued on this thread, or waits for the thread creating it. */
+  void AwaitPendingPipeline(Pipeline* pipeline);
   std::mutex creation_request_lock_;
   std::condition_variable creation_request_cond_;
   /** Protected with creation_request_lock_, notify_one creation_request_cond_ when set. */
@@ -427,8 +497,6 @@ class PipelineCache {
    * not trigger before this is 0. Protected with creation_request_lock_.
    */
   size_t creation_threads_busy_ = 0;
-  /** Notified with creation_request_lock_ when a pipeline's creation is done. */
-  std::condition_variable creation_done_cond_;
   u64 draw_pipeline_awaits_ = 0;
   /** Manual reset event set by the thread creating the last queued pipeline. */
   std::unique_ptr<rex::platform::Event> creation_completion_event_;
@@ -443,6 +511,10 @@ class PipelineCache {
    */
   size_t creation_threads_shutdown_from_ = SIZE_MAX;
   std::vector<std::unique_ptr<rex::platform::Thread>> creation_threads_;
+
+  /** Last, so its threads are joined before the queue and the pipelines go away. */
+  pipeline_storage::StorageWarmUp storage_warmup_;
+  u64 storage_warmup_start_ = 0;
 };
 
 }  // namespace rex::gpu::d3d12
