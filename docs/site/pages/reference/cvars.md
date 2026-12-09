@@ -247,6 +247,7 @@ Leave these at the default. Change one only to test whether it removes a renderi
 | `gpu.xenos.occlusion_query_enable` | `bool` | `true` |  | Handle occlusion queries on the host. |
 | `gpu.xenos.cp_counter_vblank_only` | `bool` | `false` |  | Advance the command processor counter, which event writes with the use counter bit store, only on vblank. When off, each swap advances it too, so it counts both vblanks and swaps. |
 | `gpu.xenos.v_counter_scanout` | `bool` | `false` |  | Make the display line counter register (D1MODE_V_COUNTER) run through the lines of each frame, blanking included, at the vblank rate in effect, with the blank starting on the line past the last active one. When off, every read returns that first blank line. |
+| `gpu.xenos.register_reset_defaults` | `bool` | `false` |  | When a title attaches, set the context registers that the console resets to non-zero values (maximum vertex index, primitive reset index, screen scissor, back face stencil masks, point and line size, vertex reuse depth, guard band adjust, AA mask) to those values. When off, they start at 0 until the title writes them. Tessellation levels stay at 0. |
 | `gpu.xenos.native_2x_msaa` | `bool` | `true` |  | Use native 2x MSAA. |
 | `gpu.xenos.depth_float24_round` | `bool` | `false` |  | Round float24 depth values. |
 | `gpu.xenos.depth_float24_convert_in_pixel_shader` | `bool` | `false` |  | Convert float24 depth in the pixel shader. |

@@ -67,6 +67,7 @@ add_executable(
   gpu/geometry_shader_distances_test.cpp
   gpu/pipeline_storage_test.cpp
   gpu/register_run_test.cpp
+  gpu/register_reset_defaults_test.cpp
   gpu/render_target_cache_test.cpp
   kernel/be_ptr_test.cpp
   kernel/exit_title_test.cpp
