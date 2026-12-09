@@ -307,6 +307,35 @@ REX_GPU_XENOS_API InterlockPixelShaderState GetInterlockPixelShaderState(
     const xenos::RegisterFile& regs, xenos::reg::RB_DEPTHCONTROL normalized_depth_control,
     u32 normalized_color_mask);
 
+/** The RB_BLENDCONTROL bits of the blend factors and operations. */
+constexpr u32 kBlendControlFactorsOpsMask = 0x1FFF1FFF;
+/** The RB_BLENDCONTROL factors and operations of no blending: ONE, ZERO, ADD for color and alpha.
+ */
+constexpr u32 kBlendControlNoBlend = 0x00010001;
+
+/** Fixed function state that an interlock (ROV or FSI) pixel shader can be specialized for. */
+struct InterlockPixelShaderSpecialization {
+  /** The draw neither tests nor writes depth and stencil. */
+  bool depth_stencil_disabled = false;
+  /** The guest sample count, nullopt for an invalid RB_SURFACE_INFO value. */
+  std::optional<xenos::MSAASamples> msaa_samples;
+  /** The format of each render target the draw writes, nullopt for the others. */
+  std::array<std::optional<xenos::ColorRenderTargetFormat>, xenos::kMaxColorRenderTargets>
+      color_formats;
+  /** No render target the draw writes blends, also true when it writes none. */
+  bool no_blend = true;
+};
+
+/**
+ * Returns the draw state that an interlock pixel shader can be specialized for.
+ *
+ * @param normalized_depth_control The draw's depth control from GetNormalizedDepthControl.
+ * @param normalized_color_mask The draw's color mask from GetNormalizedColorMask.
+ */
+REX_GPU_XENOS_API InterlockPixelShaderSpecialization GetInterlockPixelShaderSpecialization(
+    const xenos::RegisterFile& regs, xenos::reg::RB_DEPTHCONTROL normalized_depth_control,
+    u32 normalized_color_mask);
+
 /**
  * Converts a title 2x MSAA sample index to a host sample index.
  *
