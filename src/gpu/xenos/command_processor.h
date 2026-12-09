@@ -38,6 +38,7 @@
 #include <rex/utility.h>
 #include <rex/platform/sync.h>
 #include "gpu/xenos/host/presenter.h"
+#include "gpu/xenos/readback_policy.h"
 #include "gpu/xenos/xenos_export.h"
 
 namespace rex::gpu {
@@ -45,13 +46,6 @@ namespace rex::gpu {
 class XenosGraphicsDriverBase;
 class XenosSettings;
 class Shader;
-
-enum class ReadbackResolveMode : u8 {
-  kDisabled,
-  kFast,
-  kSome,
-  kFull,
-};
 
 struct SwapState {
   // Lock must be held when changing data in this structure.
