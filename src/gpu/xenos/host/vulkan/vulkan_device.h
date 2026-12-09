@@ -180,6 +180,17 @@ class VulkanDevice : public rex::NonCopyable {
     // VK_EXT_robustness2
 
     bool nullDescriptor = false;
+
+    // VK_EXT_depth_bias_control (#284)
+
+    bool depthBiasControl = false;
+    bool leastRepresentableValueForceUnormRepresentation = false;
+    bool depthBiasExact = false;
+
+    /** Whether vkCmdSetDepthBias2EXT can apply an exact bias in constant UNORM-like units. */
+    bool SupportsExactForceUnormDepthBias() const {
+      return depthBiasControl && leastRepresentableValueForceUnormRepresentation && depthBiasExact;
+    }
   };
 
   /**
@@ -211,6 +222,8 @@ class VulkanDevice : public rex::NonCopyable {
     bool ext_EXT_robustness2 = false;
     bool ext_1_3_KHR_maintenance4 = false;
     bool ext_1_3_KHR_dynamic_rendering = false;
+    // Optional features need their own flags.
+    bool ext_EXT_depth_bias_control = false;
   };
 
   const Extensions& GetExtensions() const { return extensions_; }
@@ -236,6 +249,7 @@ class VulkanDevice : public rex::NonCopyable {
 #include "gpu/xenos/host/vulkan/functions/device_1_1_khr_bind_memory2.inc"
 #include "gpu/xenos/host/vulkan/functions/device_1_3_khr_maintenance4.inc"
 #include "gpu/xenos/host/vulkan/functions/device_1_3_khr_dynamic_rendering.inc"
+#include "gpu/xenos/host/vulkan/functions/device_ext_depth_bias_control.inc"
 #undef REX_VK_FUNCTION_PROMOTED
 #undef REX_VK_FUNCTION
   };
