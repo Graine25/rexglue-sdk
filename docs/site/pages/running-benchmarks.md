@@ -64,7 +64,7 @@ The GPU cases time code of the graphics drivers on the CPU alone, with no GPU an
 | Cases | What they time | Changes they serve |
 | --- | --- | --- |
 | The four `[shared_memory]` cases | `RequestRange` of valid ranges and of invalid ranges that upload, 4 and 16 valid ranges, alone and with one invalid page, in one batch and one by one, CPU writes that invalidate pages with and without watches, and requests on one thread while three other threads take write faults | A lock-free check for ranges that are all valid, exact invalidation of the written pages, one range request for each draw, and shared memory uploads before the main command buffer |
-| `SPIR-V translation of the synthetic corpus` | Translation of a vertex shader, of a pixel shader for host render targets and for fragment shader interlock (FSI), of a loop pixel shader for FSI, and of a corpus of 64 shaders on one thread | A late interlock and no depth code for FSI draws without depth, the MSAA sample count, render target formats and blending built into FSI shaders, and translation of the stored shaders on several threads at startup |
+| `SPIR-V translation of the synthetic corpus` | Translation of a vertex shader, of a pixel shader for host render targets and for fragment shader interlock (FSI), of a loop pixel shader for FSI, and of a corpus of 64 shaders on one thread and on N threads, with a baseline that releases and joins N idle threads | A late interlock and no depth code for FSI draws without depth, the MSAA sample count, render target formats and blending built into FSI shaders, and translation of the stored shaders on several threads at startup |
 | `DXBC translation of the synthetic corpus` | Translation of a vertex shader, of a pixel shader for render target views (RTV) and rasterizer ordered views (ROV), and of a loop pixel shader for ROV | A late interlock and no depth code for ROV draws without depth, and the MSAA sample count, render target formats and blending built into ROV shaders |
 | `Choosing whether to analyze a shader that is already analyzed` | The old and the new check on the draw path | None planned. It keeps the check that skips the analysis of an analyzed shader fast |
 | `Vulkan texture descriptor reuse check` | The check of 16 image infos against the kept texture descriptor set when all match and when the last info differs, and keeping 16 infos | Keeping a Vulkan texture descriptor set while its views and samplers match |
@@ -74,6 +74,8 @@ The GPU cases time code of the graphics drivers on the CPU alone, with no GPU an
 Each case starts with a baseline, `baseline: an empty call` or a similar empty body, that no change alters, so a moved baseline shows that the machine was busy.
 
 A case that comes in the same commit as the change it serves, such as the Vulkan cases, has no figures before that change, so `bench_compare.py rextest` gives `rerun` for its rows. Read such a case within one build, against its baseline, and compare the commit that adds it with a later commit to find a regression.
+
+In `SPIR-V translation of the synthetic corpus`, N is the number of logical processors minus one, and at least 1, so it differs between machines, and the case prints it. The N threads start before the timing. Each has its own translator and takes the next shader from a shared index, as the driver does when it translates the stored shaders at startup. `bench_compare.py` compares a row only with the same row of the other build, so it gives no verdict for this. Divide the median of the one-thread row by the median of the N-thread row of the same build instead. The ratio is an upper bound for the gain at startup, which also starts its threads and keeps the translations of one shader on one thread.
 
 ## The Result
 
@@ -307,6 +309,16 @@ Give every run of A and B these settings, with its own folder for the CSV:
     - `--vary <setting>` compares two values of one setting on one build, for example `--vary perf.gpu_timing`.
 
 A change to a GPU case of [The Benchmark Cases](#the-benchmark-cases) also reports the Release figures of its cases, taken as [Compare Two Builds](#compare-two-builds) shows, with the filter of its cases.
+
+### Translation of the Stored Shaders at Startup
+
+A change to the translation of the stored shaders at startup is measured by the log line `Translated <n> shaders from the Vulkan storage in <t> milliseconds`. No counter holds this time, so `bench_compare.py` gives no verdict for it.
+
+1. Fill one cache folder: run B once with `--app.cache_root=<warm folder>` through the scene, and do not change the folder after that.
+2. A and B must have the same pipeline storage version, the larger of `PipelineDescription::kVersion` in `vulkan/pipeline_cache.h` and `SPIRVShaderTranslator::Modification::kVersion`. A build with another version discards the stored pipelines, translates nothing and prints no line.
+3. Each run adds the shaders and pipelines it creates to the storage. Before each run, copy the warm folder to a new folder and give that copy as `--app.cache_root`.
+4. Run A and B five times each, alternating them, with the launch settings above and the same render path.
+5. Check that `<n>` is the same in every run, then compare the median of `<t>` over the runs of each build.
 
 ### Render Paths on Each Machine
 
