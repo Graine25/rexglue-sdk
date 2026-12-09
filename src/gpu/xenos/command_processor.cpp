@@ -1052,7 +1052,10 @@ bool CommandProcessor::ExecutePacketType3_XE_SWAP(memory::RingBuffer* reader,
     graphics_system_->NotifySwap();
   }
 
-  ++counter_;
+  // The vblank already advances the counter; a swap is not a hardware event.
+  if (!GetXenosSettings().cp_counter_vblank_only.Get()) {
+    ++counter_;
+  }
   return true;
 }
 
