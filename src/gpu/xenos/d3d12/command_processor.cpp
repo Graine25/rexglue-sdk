@@ -2876,6 +2876,8 @@ void D3D12CommandProcessor::StageMemexportReadback(u32 total_size, bool changed_
     const readback::DeferredReadback* staged = memexport_deferred_.Find(key);
     if ((staged && staged->ranges != ranges) ||
         !AcquireMemexportReadbackSlot(readback, 0, AlignReadbackBufferSize(slot_length))) {
+      // The full path writes guest memory now, so older staged output must land first.
+      FlushDeferredMemexportReadback();
       IssueDrawMemexportReadbackFullPath(total_size);
       return;
     }
