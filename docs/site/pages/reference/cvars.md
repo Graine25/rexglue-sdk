@@ -209,6 +209,7 @@ Copies of GPU results back to guest memory, for games that read what they render
 | `gpu.xenos.readback_resolve` | `string` | `"none"` |  | Copies the result of each render to texture resolve back to guest memory, for games that read it. `none` is off. `fast` and `some` read the result one frame late without waiting for the GPU, and `some` copies less often. `full` waits for the GPU and copies every resolve, which is slow. See [Readback Settings](#readback-settings). |
 | `gpu.xenos.readback_memexport` | `bool` | `true` |  | Copies data that shaders write with memory export back to guest memory, which keeps guest memory coherent and costs GPU and CPU synchronization. See [Readback Settings](#readback-settings). |
 | `gpu.xenos.readback_memexport_fast` | `bool` | `true` |  | Use the fast double buffered memexport readback when possible. It falls back to the full synchronous readback. |
+| `gpu.xenos.readback_resolve_mirror` | `bool` | `false` |  | With draw resolution scaling and `gpu.xenos.readback_resolve` on, also write each resolve, scaled down, to the GPU copy of guest memory. A CPU write into part of such a resolve then makes textures over any of it load that copy with the write, instead of the scaled data without it. |
 | `gpu.xenos.readback_resolve_half_pixel_offset` | `bool` | `false` |  | With draw resolution scaling active, sample from the center of each scaled block when a resolve readback scales down. |
 
 #### Shaders and Caches
