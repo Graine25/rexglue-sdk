@@ -378,6 +378,7 @@ These settings exist while the `rexkernel` SDK module is connected. Declared by 
 | `runtime.protect_zero` | `bool` | `true` | locked in game | Any access to the first 64 KiB of guest memory faults, which catches null pointers. |
 | `runtime.protect_on_release` | `bool` | `false` | locked in game | Released memory faults on access. |
 | `runtime.scribble_heap` | `bool` | `false` | locked in game | Fill new heap memory with a pattern. |
+| `runtime.invalidate_physical_on_alloc` | `bool` | `false` | locked in game | A physical allocation drops the GPU's copy of the pages it newly commits, so the GPU reads what the title writes to them. The GPU can mark pages valid that no allocation owns, for example a texture or vertex range that runs past its allocation, and cannot watch those pages for writes. Off keeps the earlier behavior, where only a release or decommit drops the copy. |
 | `runtime.ignore_thread_priorities` | `bool` | `true` |  | Ignore the priorities that guest threads set. |
 | `runtime.ignore_thread_affinities` | `bool` | `true` |  | Ignore the affinities that guest threads set. |
 | `runtime.ffmpeg_verbose` | `bool` | `false` |  | Log FFmpeg messages during XMA decoding. |

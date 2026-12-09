@@ -614,6 +614,13 @@ class REX_KERNEL_API PhysicalHeap : public BaseHeap {
    */
   void ArmPendingWatchesLocked(u32 start_page_number, u32 end_page_number);
 
+  /**
+   * With runtime.invalidate_physical_on_alloc, invalidates the GPU data of a range an allocation
+   * newly committed, which the GPU may have marked valid while no allocation owned it and so could
+   * not watch. Called without the heap locks.
+   */
+  void InvalidateNewlyCommitted(u32 address, u32 size);
+
   /** Watch flags for 64 system pages. */
   struct SystemPageFlagsBlock {
     /** Set bits mark the pages whose writes trigger invalidation callbacks. */
