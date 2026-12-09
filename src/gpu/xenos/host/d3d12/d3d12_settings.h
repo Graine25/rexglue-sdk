@@ -49,6 +49,9 @@ class D3D12Settings : public SettingOwner {
               "Scale texture offsets with draw resolution");
   REX_SETTING(bool, native_stencil_value_output_intel, false,
               "Native stencil value output for Intel");
+  REX_SETTING(bool, draw_depth_clears, false,
+              "Clear depth and stencil of render target views by drawing, as always on Intel",
+              kInitOnly);
   REX_SETTING(std::string, render_target_path, "",
               "Render target implementation path. When empty, the driver chooses by the adapter",
               Allowed("", "rtv", "rov"), kInitOnly);
