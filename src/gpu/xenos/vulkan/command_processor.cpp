@@ -4850,6 +4850,7 @@ void VulkanCommandProcessor::CheckSubmissionFenceAndDeviceLoss(u64 await_submiss
     ++fences_awaited;
   }
   if (device_lost_) {
+    vulkan_device->LogFaultInfo();
     if (graphics_system_) {
       graphics_system_->OnHostGPULossFromAnyThread(true);
     }
@@ -5279,6 +5280,7 @@ bool VulkanCommandProcessor::EndSubmission(bool is_swap) {
       REXGPU_ERROR("Failed to submit a Vulkan command buffer");
       if (submit_result == VK_ERROR_DEVICE_LOST && !device_lost_) {
         device_lost_ = true;
+        vulkan_device->LogFaultInfo();
         if (graphics_system_) {
           graphics_system_->OnHostGPULossFromAnyThread(true);
         }
