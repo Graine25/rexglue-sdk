@@ -71,6 +71,7 @@ add_executable(
   gpu/pipeline_storage_test.cpp
   gpu/register_run_test.cpp
   gpu/render_target_cache_test.cpp
+  gpu/edram_dump_shader_test.cpp
   kernel/be_ptr_test.cpp
   kernel/exit_title_test.cpp
   kernel/xam_input_test.cpp
@@ -327,6 +328,7 @@ target_sources(
           ${PROJECT_SOURCE_DIR}/src/gpu/xenos/pipeline/shader/spirv_translator_fetch.cpp
           ${PROJECT_SOURCE_DIR}/src/gpu/xenos/pipeline/shader/spirv_translator_memexport.cpp
           ${PROJECT_SOURCE_DIR}/src/gpu/xenos/pipeline/shader/spirv_translator_rb.cpp
+          ${PROJECT_SOURCE_DIR}/src/gpu/xenos/pipeline/render_target/edram_dump_shader.cpp
           $<TARGET_OBJECTS:rexglue-objects>
           $<TARGET_OBJECTS:rexcodegen-objects>
           $<TARGET_OBJECTS:rexkernel-objects>
