@@ -11,6 +11,7 @@
 
 #pragma once
 
+#include <atomic>
 #include <bit>
 #include <memory>
 #include <mutex>
@@ -353,6 +354,12 @@ class VulkanDevice : public rex::NonCopyable {
 
   const MemoryTypes& GetMemoryTypes() const { return memory_types_; }
 
+  /**
+   * Logs the driver's fault report with VK_EXT_device_fault once the device is lost, only the first
+   * time and only with Properties::deviceFault. Call after a function returns VK_ERROR_DEVICE_LOST.
+   */
+  void LogFaultInfo() const;
+
   /** Reports whether vulkan.require_geometry_shader was set at creation. */
   bool IsGeometryShaderRequired() const { return requires_geometry_shader_; }
   /** Reports whether vulkan.require_fill_mode_non_solid was set at creation. */
@@ -377,6 +384,8 @@ class VulkanDevice : public rex::NonCopyable {
   u32 queue_family_sparse_binding_ = UINT32_MAX;
 
   MemoryTypes memory_types_;
+
+  mutable std::atomic<bool> fault_info_logged_{false};
 };
 
 }  // namespace vulkan
