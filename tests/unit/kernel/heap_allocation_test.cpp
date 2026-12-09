@@ -19,10 +19,12 @@
 
 #include <rex/logging/log_category.h>
 #include <rex/kernel/heap.h>
+#include <rex/kernel/runtime_settings.h>
 #include <rex/memory/virtual_memory.h>
 #include <rex/utility.h>
 
 #include "kernel/physical_heap_observer.h"
+#include "kernel/settings_access.h"
 #include "test_memory.h"
 
 namespace {
@@ -867,6 +869,86 @@ REX_TEST_CASE("A release invalidates an unwatched physical range", "[kernel][phy
   CHECK(range.Seen().count == 1);
   CHECK(range.Seen().start == physical);
   CHECK(range.Seen().length == kViewRangeSize);
+}
+
+namespace {
+
+/** Sets runtime.invalidate_physical_on_alloc for a scope. */
+class InvalidateOnAllocScope {
+ public:
+  explicit InvalidateOnAllocScope(bool enabled) {
+    REQUIRE(rex::kernel::GetRuntimeSettings().invalidate_physical_on_alloc.Set(enabled));
+  }
+  ~InvalidateOnAllocScope() {
+    static_cast<void>(rex::kernel::GetRuntimeSettings().invalidate_physical_on_alloc.Reset());
+  }
+  InvalidateOnAllocScope(const InvalidateOnAllocScope&) = delete;
+  InvalidateOnAllocScope& operator=(const InvalidateOnAllocScope&) = delete;
+};
+
+/** Allocates in the 0xA0000000 view and counts the invalidations the allocation runs. */
+Invalidations CountAllocInvalidations(u32* out_address, u32* out_physical) {
+  auto& memory = GetTestMemory();
+  auto* view = static_cast<rex::kernel::PhysicalHeap*>(memory.LookupHeap(0xA0000000));
+  REQUIRE(view != nullptr);
+  Invalidations invalidations;
+  void* handle =
+      memory.RegisterPhysicalMemoryInvalidationCallback(CountInvalidation, &invalidations);
+  u32 address = 0;
+  const bool allocated = view->Alloc(kViewRangeSize, kViewRangeSize, kViewReserveCommit,
+                                     kViewReadWrite, true, &address);
+  memory.UnregisterPhysicalMemoryInvalidationCallback(handle);
+  REQUIRE(allocated);
+  *out_address = address;
+  *out_physical = view->GetPhysicalAddress(address);
+  CHECK(view->Release(address));
+  return invalidations;
+}
+
+}  // namespace
+
+REX_TEST_CASE("A physical allocation keeps the GPU data of its pages by default",
+              "[kernel][physical]") {
+  u32 address = 0;
+  u32 physical = 0;
+  const Invalidations seen = CountAllocInvalidations(&address, &physical);
+  CHECK(seen.count == 0);
+}
+
+REX_TEST_CASE("A physical allocation invalidates its pages with invalidate_physical_on_alloc",
+              "[kernel][physical]") {
+  InvalidateOnAllocScope setting(true);
+  u32 address = 0;
+  u32 physical = 0;
+  const Invalidations seen = CountAllocInvalidations(&address, &physical);
+  CHECK(seen.count == 1);
+  CHECK(seen.start == physical);
+  CHECK(seen.length == kViewRangeSize);
+}
+
+REX_TEST_CASE("A fixed commit with invalidate_physical_on_alloc invalidates only new pages",
+              "[kernel][physical]") {
+  InvalidateOnAllocScope setting(true);
+  auto& memory = GetTestMemory();
+  auto* view = static_cast<rex::kernel::PhysicalHeap*>(memory.LookupHeap(0xA0000000));
+  REQUIRE(view != nullptr);
+  u32 address = 0;
+  REQUIRE(view->Alloc(2 * kViewRangeSize, kViewRangeSize, kViewReserveCommit, kViewReadWrite, true,
+                      &address));
+  const rex::ScopeGuard cleanup([&] { view->Release(address); });
+  REQUIRE(view->Decommit(address + kViewRangeSize, kViewRangeSize));
+
+  Invalidations invalidations;
+  void* handle =
+      memory.RegisterPhysicalMemoryInvalidationCallback(CountInvalidation, &invalidations);
+  const bool committed = view->AllocFixed(address, 2 * kViewRangeSize, kViewRangeSize,
+                                          rex::kernel::kMemoryAllocationCommit, kViewReadWrite);
+  memory.UnregisterPhysicalMemoryInvalidationCallback(handle);
+  REQUIRE(committed);
+  // The first page stayed committed, so its GPU data stays valid.
+  CHECK(invalidations.count == 1);
+  CHECK(invalidations.start == view->GetPhysicalAddress(address) + kViewRangeSize);
+  CHECK(invalidations.length == kViewRangeSize);
 }
 
 REX_TEST_CASE("A protect to read write keeps the other watched host pages of its page read only",

@@ -70,6 +70,7 @@ constexpr Expected kSettings[] = {
     {"runtime.protect_zero", "true"},
     {"runtime.protect_on_release", "false"},
     {"runtime.scribble_heap", "false"},
+    {"runtime.invalidate_physical_on_alloc", "false"},
     {"runtime.ignore_thread_priorities", "true"},
     {"runtime.ignore_thread_affinities", "true"},
     {"runtime.ffmpeg_verbose", "false"},

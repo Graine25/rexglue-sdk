@@ -1929,32 +1929,38 @@ bool PhysicalHeap::Alloc(u32 size, u32 alignment, u32 allocation_type, u32 prote
 
   PendingScribble scribble(allocation_type, protect);
   const DeferredLogScope deferred_logs;
-  auto reconcile_lock = AcquireHostPageReconcileLock();
-  std::lock_guard<std::recursive_mutex> heap_lock(heap_mutex_);
+  u32 address;
+  {
+    auto reconcile_lock = AcquireHostPageReconcileLock();
+    std::lock_guard<std::recursive_mutex> heap_lock(heap_mutex_);
 
-  // The parent heap allocation gives a physical address in the first 512MB.
-  u32 parent_heap_start = GetPhysicalAddress(heap_base_);
-  u32 parent_heap_end = GetPhysicalAddress(heap_base_ + (heap_size_ - 1));
-  u32 parent_address;
-  if (!parent_heap_->AllocRangeLocked(parent_heap_start, parent_heap_end, size, alignment,
-                                      allocation_type, protect, top_down, &parent_address)) {
-    DeferLog(rex::log::Level::kError,
-             "PhysicalHeap::Alloc unable to alloc physical memory in parent heap");
-    return false;
-  }
+    // The parent heap allocation gives a physical address in the first 512MB.
+    u32 parent_heap_start = GetPhysicalAddress(heap_base_);
+    u32 parent_heap_end = GetPhysicalAddress(heap_base_ + (heap_size_ - 1));
+    u32 parent_address;
+    if (!parent_heap_->AllocRangeLocked(parent_heap_start, parent_heap_end, size, alignment,
+                                        allocation_type, protect, top_down, &parent_address)) {
+      DeferLog(rex::log::Level::kError,
+               "PhysicalHeap::Alloc unable to alloc physical memory in parent heap");
+      return false;
+    }
 
-  u32 address = heap_base_ + parent_address - parent_heap_start;
-  if (!BaseHeap::AllocFixedLocked(
-          address, size, alignment,
-          allocation_type & ~static_cast<u32>(kernel::kMemoryAllocationTitle), protect)) {
-    DeferLog(rex::log::Level::kError,
-             "PhysicalHeap::Alloc unable to pin physical memory in physical heap");
-    parent_heap_->ReleaseLocked(parent_address, nullptr);
-    return false;
+    address = heap_base_ + parent_address - parent_heap_start;
+    if (!BaseHeap::AllocFixedLocked(
+            address, size, alignment,
+            allocation_type & ~static_cast<u32>(kernel::kMemoryAllocationTitle), protect)) {
+      DeferLog(rex::log::Level::kError,
+               "PhysicalHeap::Alloc unable to pin physical memory in physical heap");
+      parent_heap_->ReleaseLocked(parent_address, nullptr);
+      return false;
+    }
+    scribble.Add(*parent_heap_, parent_address, size);
+    scribble.Add(*this, address, size);
+    *out_address = address;
   }
-  scribble.Add(*parent_heap_, parent_address, size);
-  scribble.Add(*this, address, size);
-  *out_address = address;
+  if (allocation_type & kernel::kMemoryAllocationCommit) {
+    InvalidateNewlyCommitted(address, size);
+  }
   return true;
 }
 
@@ -1965,52 +1971,77 @@ bool PhysicalHeap::AllocFixed(u32 base_address, u32 size, u32 alignment, u32 all
 
   PendingScribble scribble(allocation_type, protect);
   const DeferredLogScope deferred_logs;
-  auto reconcile_lock = AcquireHostPageReconcileLock();
-  std::lock_guard<std::recursive_mutex> heap_lock(heap_mutex_);
+  // Runs of physical pages no allocation had committed, as view address and length.
+  std::vector<std::pair<u32, u32>> new_commit_runs;
+  {
+    auto reconcile_lock = AcquireHostPageReconcileLock();
+    std::lock_guard<std::recursive_mutex> heap_lock(heap_mutex_);
 
-  // The parent heap allocation gives a physical address in the first 512MB.
-  u32 parent_base_address = GetPhysicalAddress(base_address);
-  std::lock_guard<std::recursive_mutex> parent_lock(parent_heap_->heap_mutex_);
-  const u32 parent_size =
-      parent_base_address % alignment == 0 ? rex::RoundUpPow2(size, alignment) : size;
-  const u32 parent_first =
-      (parent_base_address - parent_heap_->heap_base_) >> parent_heap_->page_size_shift_;
-  const u32 parent_count = parent_size >> parent_heap_->page_size_shift_;
-  const bool parent_in_range = parent_first + parent_count <= parent_heap_->page_table_.size();
-  const auto parent_pages =
-      parent_in_range ? std::span(parent_heap_->page_table_).subspan(parent_first, parent_count)
-                      : std::span<PageEntry>();
-  const bool parent_was_free =
-      parent_in_range && std::ranges::all_of(parent_pages, [](const PageEntry& page_entry) {
-        return page_entry.state == 0;
-      });
-  if (parent_in_range && !parent_was_free &&
-      std::ranges::any_of(parent_pages,
-                          [](const PageEntry& page_entry) { return page_entry.state == 0; })) {
-    DeferLog(rex::log::Level::kError, "PhysicalHeap::AllocFixed range at {:08X} is partly in use",
-             base_address);
-    return false;
-  }
-  if (!parent_heap_->AllocFixedLocked(parent_base_address, size, alignment, allocation_type,
-                                      protect)) {
-    DeferLog(rex::log::Level::kError,
-             "PhysicalHeap::AllocFixed unable to alloc physical memory in parent heap");
-    return false;
-  }
-
-  u32 address = heap_base_ + parent_base_address - GetPhysicalAddress(heap_base_);
-  if (!BaseHeap::AllocFixedLocked(
-          address, size, page_size_,
-          allocation_type & ~static_cast<u32>(kernel::kMemoryAllocationTitle), protect)) {
-    DeferLog(rex::log::Level::kError,
-             "PhysicalHeap::AllocFixed unable to pin physical memory in physical heap");
-    if (parent_was_free) {
-      parent_heap_->ReleaseLocked(parent_base_address, nullptr);
+    // The parent heap allocation gives a physical address in the first 512MB.
+    u32 parent_base_address = GetPhysicalAddress(base_address);
+    std::lock_guard<std::recursive_mutex> parent_lock(parent_heap_->heap_mutex_);
+    const u32 parent_size =
+        parent_base_address % alignment == 0 ? rex::RoundUpPow2(size, alignment) : size;
+    const u32 parent_first =
+        (parent_base_address - parent_heap_->heap_base_) >> parent_heap_->page_size_shift_;
+    const u32 parent_count = parent_size >> parent_heap_->page_size_shift_;
+    const bool parent_in_range = parent_first + parent_count <= parent_heap_->page_table_.size();
+    const auto parent_pages =
+        parent_in_range ? std::span(parent_heap_->page_table_).subspan(parent_first, parent_count)
+                        : std::span<PageEntry>();
+    const bool parent_was_free =
+        parent_in_range && std::ranges::all_of(parent_pages, [](const PageEntry& page_entry) {
+          return page_entry.state == 0;
+        });
+    if (parent_in_range && !parent_was_free &&
+        std::ranges::any_of(parent_pages,
+                            [](const PageEntry& page_entry) { return page_entry.state == 0; })) {
+      DeferLog(rex::log::Level::kError, "PhysicalHeap::AllocFixed range at {:08X} is partly in use",
+               base_address);
+      return false;
     }
-    return false;
+    if ((allocation_type & kernel::kMemoryAllocationCommit) &&
+        GetRuntimeSettings().invalidate_physical_on_alloc.Get()) {
+      const u32 parent_page_size = parent_heap_->page_size_;
+      for (u32 i = 0; i < static_cast<u32>(parent_pages.size()) && i * parent_page_size < size;
+           ++i) {
+        if (parent_pages[i].state & kernel::kMemoryAllocationCommit) {
+          continue;
+        }
+        const u32 run_address = base_address + i * parent_page_size;
+        const u32 run_length = std::min(parent_page_size, size - i * parent_page_size);
+        if (!new_commit_runs.empty() &&
+            new_commit_runs.back().first + new_commit_runs.back().second == run_address) {
+          new_commit_runs.back().second += run_length;
+        } else {
+          new_commit_runs.emplace_back(run_address, run_length);
+        }
+      }
+    }
+    if (!parent_heap_->AllocFixedLocked(parent_base_address, size, alignment, allocation_type,
+                                        protect)) {
+      DeferLog(rex::log::Level::kError,
+               "PhysicalHeap::AllocFixed unable to alloc physical memory in parent heap");
+      return false;
+    }
+
+    u32 address = heap_base_ + parent_base_address - GetPhysicalAddress(heap_base_);
+    if (!BaseHeap::AllocFixedLocked(
+            address, size, page_size_,
+            allocation_type & ~static_cast<u32>(kernel::kMemoryAllocationTitle), protect)) {
+      DeferLog(rex::log::Level::kError,
+               "PhysicalHeap::AllocFixed unable to pin physical memory in physical heap");
+      if (parent_was_free) {
+        parent_heap_->ReleaseLocked(parent_base_address, nullptr);
+      }
+      return false;
+    }
+    scribble.Add(*parent_heap_, parent_base_address, size);
+    scribble.Add(*this, address, size);
   }
-  scribble.Add(*parent_heap_, parent_base_address, size);
-  scribble.Add(*this, address, size);
+  for (const auto& [run_address, run_length] : new_commit_runs) {
+    InvalidateNewlyCommitted(run_address, run_length);
+  }
 
   return true;
 }
@@ -2024,35 +2055,50 @@ bool PhysicalHeap::AllocRange(u32 low_address, u32 high_address, u32 size, u32 a
 
   PendingScribble scribble(allocation_type, protect);
   const DeferredLogScope deferred_logs;
-  auto reconcile_lock = AcquireHostPageReconcileLock();
-  std::lock_guard<std::recursive_mutex> heap_lock(heap_mutex_);
+  u32 address;
+  {
+    auto reconcile_lock = AcquireHostPageReconcileLock();
+    std::lock_guard<std::recursive_mutex> heap_lock(heap_mutex_);
 
-  // The parent heap allocation gives a physical address in the first 512MB.
-  low_address = std::max(heap_base_, low_address);
-  high_address = std::min(heap_base_ + (heap_size_ - 1), high_address);
-  u32 parent_low_address = GetPhysicalAddress(low_address);
-  u32 parent_high_address = GetPhysicalAddress(high_address);
-  u32 parent_address;
-  if (!parent_heap_->AllocRangeLocked(parent_low_address, parent_high_address, size, alignment,
-                                      allocation_type, protect, top_down, &parent_address)) {
-    DeferLog(rex::log::Level::kError,
-             "PhysicalHeap::AllocRange unable to alloc physical memory in parent heap");
-    return false;
-  }
+    // The parent heap allocation gives a physical address in the first 512MB.
+    low_address = std::max(heap_base_, low_address);
+    high_address = std::min(heap_base_ + (heap_size_ - 1), high_address);
+    u32 parent_low_address = GetPhysicalAddress(low_address);
+    u32 parent_high_address = GetPhysicalAddress(high_address);
+    u32 parent_address;
+    if (!parent_heap_->AllocRangeLocked(parent_low_address, parent_high_address, size, alignment,
+                                        allocation_type, protect, top_down, &parent_address)) {
+      DeferLog(rex::log::Level::kError,
+               "PhysicalHeap::AllocRange unable to alloc physical memory in parent heap");
+      return false;
+    }
 
-  u32 address = heap_base_ + parent_address - GetPhysicalAddress(heap_base_);
-  if (!BaseHeap::AllocFixedLocked(
-          address, size, page_size_,
-          allocation_type & ~static_cast<u32>(kernel::kMemoryAllocationTitle), protect)) {
-    DeferLog(rex::log::Level::kError,
-             "PhysicalHeap::AllocRange unable to pin physical memory in physical heap");
-    parent_heap_->ReleaseLocked(parent_address, nullptr);
-    return false;
+    address = heap_base_ + parent_address - GetPhysicalAddress(heap_base_);
+    if (!BaseHeap::AllocFixedLocked(
+            address, size, page_size_,
+            allocation_type & ~static_cast<u32>(kernel::kMemoryAllocationTitle), protect)) {
+      DeferLog(rex::log::Level::kError,
+               "PhysicalHeap::AllocRange unable to pin physical memory in physical heap");
+      parent_heap_->ReleaseLocked(parent_address, nullptr);
+      return false;
+    }
+    scribble.Add(*parent_heap_, parent_address, size);
+    scribble.Add(*this, address, size);
+    *out_address = address;
   }
-  scribble.Add(*parent_heap_, parent_address, size);
-  scribble.Add(*this, address, size);
-  *out_address = address;
+  if (allocation_type & kernel::kMemoryAllocationCommit) {
+    InvalidateNewlyCommitted(address, size);
+  }
   return true;
+}
+
+void PhysicalHeap::InvalidateNewlyCommitted(u32 address, u32 size) {
+  if (!GetRuntimeSettings().invalidate_physical_on_alloc.Get()) {
+    return;
+  }
+  // The GPU can mark pages valid that no allocation owns, with no watch on them.
+  std::lock_guard lock(memory_->watch_mutex_);
+  TriggerCallbacksLocked(address, size, true, true, true, true);
 }
 
 bool PhysicalHeap::AllocSystemHeap(u32 size, u32 alignment, u32 allocation_type, u32 protect,
