@@ -244,6 +244,7 @@ Leave these at the default. Change one only to test whether it removes a renderi
 | `gpu.xenos.execute_unclipped_draw_vs_on_cpu_with_scissor` | `bool` | `false` |  | Run the vertex shader of an unclipped draw on the CPU, with the scissor applied. |
 | `gpu.xenos.clear_memory_page_state` | `bool` | `true` |  | Refresh page valid state from GPU written memory each frame. Turning it off can break coherency. |
 | `gpu.xenos.exact_write_invalidation` | `bool` | `false` | requires restart | Invalidate only the pages a CPU write touches, instead of widening up to the nearest GPU written pages within 64 pages. Fewer texture reloads and uploads, more write faults. |
+| `gpu.xenos.memexport_unknown_streams` | `bool` | `false` | requires restart | Do the memory exports of a shader whose eA is not a MAD with a stream constant addend, such as an eA from a relatively addressed constant. The driver cannot know where these write, so each draw that may do one marks all of guest memory as GPU written, which can reload many textures. Off drops those exports. The `memexport_whole_memory_draws` counter counts such draws. |
 | `gpu.xenos.occlusion_query_enable` | `bool` | `true` |  | Handle occlusion queries on the host. |
 | `gpu.xenos.native_2x_msaa` | `bool` | `true` |  | Use native 2x MSAA. |
 | `gpu.xenos.depth_float24_round` | `bool` | `false` |  | Round float24 depth values. |
