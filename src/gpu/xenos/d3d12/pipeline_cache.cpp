@@ -712,33 +712,7 @@ void PipelineCache::EndSubmission() {
     storage_.shader_file_flush_needed = false;
     storage_.pipeline_file_flush_needed = false;
   }
-  if (!creation_threads_.empty() &&
-      !command_processor_.GetXenosSettings().async_shader_compilation.Get()) {
-    [[maybe_unused]] size_t created_count = CreateQueuedPipelinesOnProcessorThread();
-    REX_PERF_ADD("pipelines_created_on_gpu_thread", static_cast<i64>(created_count));
-    bool await_creation_completion_event;
-    {
-      std::lock_guard<std::mutex> lock(creation_request_lock_);
-      // The queue is empty as the processor thread created the leftovers.
-      await_creation_completion_event = creation_threads_busy_ != 0;
-      if (await_creation_completion_event) {
-        creation_completion_event_->Reset();
-        creation_completion_set_event_ = true;
-      }
-    }
-    if (await_creation_completion_event) {
-      creation_request_cond_.notify_one();
-      rex::platform::Wait(creation_completion_event_.get(), false);
-    }
-  }
-}
-
-bool PipelineCache::IsCreatingPipelines() {
-  if (creation_threads_.empty()) {
-    return false;
-  }
-  std::lock_guard<std::mutex> lock(creation_request_lock_);
-  return !creation_queue_.empty() || creation_threads_busy_ != 0;
+  // Draws wait for or skip their own pipelines, so the submission does not wait for creation.
 }
 
 D3D12Shader* PipelineCache::LoadShader(xenos::ShaderType shader_type, const u32* host_address,
