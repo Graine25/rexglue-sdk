@@ -48,6 +48,7 @@
 #include <rex/string/text.h>
 #include <rex/xenos/register.h>
 #include "gpu/xenos/vulkan/command_processor.h"
+#include "gpu/xenos/vulkan/geometry_shader_distances.h"
 #include "gpu/xenos/vulkan/pipeline_cache.h"
 #include "gpu/xenos/vulkan/shader.h"
 #include "gpu/xenos/vulkan/tessellation_glsl.h"
@@ -1525,17 +1526,14 @@ VkShaderModule VulkanPipelineCache::GetGeometryShader(GeometryShaderKey key) {
       REX_UNHANDLED_CASE(key.type);
   }
 
-  u32 clip_distance_count = key.user_clip_plane_cull ? 0 : key.user_clip_plane_count;
-  u32 point_user_cull_distance_count =
-      key.type == PipelineGeometryShader::kPointList && key.user_clip_plane_cull
-          ? key.user_clip_plane_count
-          : 0;
-  u32 cull_distance_count = point_user_cull_distance_count + key.has_vertex_kill_and;
-  bool point_recalculate_clip_distances = key.type == PipelineGeometryShader::kPointList &&
-                                          clip_distance_count && key.point_ps_ucp_mode >= 2;
-  bool point_recalculate_cull_distances = key.type == PipelineGeometryShader::kPointList &&
-                                          point_user_cull_distance_count &&
-                                          key.point_ps_ucp_mode >= 3;
+  const GeometryShaderDistanceCounts distance_counts = GetGeometryShaderDistanceCounts(
+      key.type == PipelineGeometryShader::kPointList, key.user_clip_plane_count,
+      key.user_clip_plane_cull != 0, key.has_vertex_kill_and != 0, key.point_ps_ucp_mode);
+  u32 clip_distance_count = distance_counts.clip_distance_count;
+  u32 user_cull_distance_count = distance_counts.user_cull_distance_count;
+  u32 cull_distance_count = distance_counts.cull_distance_count;
+  bool point_recalculate_clip_distances = distance_counts.point_recalculate_clip_distances;
+  bool point_recalculate_cull_distances = distance_counts.point_recalculate_cull_distances;
 
   const gpu::vulkan::VulkanDevice* const vulkan_device = command_processor_.GetVulkanDevice();
   const gpu::vulkan::VulkanDevice::Properties& device_properties = vulkan_device->GetProperties();
@@ -1844,34 +1842,30 @@ VkShaderModule VulkanPipelineCache::GetGeometryShader(GeometryShaderKey key) {
     builder.setBuildPoint(&discard_merge_block);
   }
 
-  // Point lists with ps_ucp_mode 3 compute user cull plane distances per expanded vertex later.
+  // Cull if any one cull distance is < 0 at every vertex. Point lists with ps_ucp_mode 3 compute
+  // user cull plane distances per expanded vertex later. Rectangle lists test only their 3 input
+  // vertices, not the derived v3, so one inside a user plane only at v3 is culled (as on D3D12).
   if (cull_distance_count) {
     spv::Id const_member_in_gl_per_vertex_cull_distance =
         builder.makeIntConstant(member_in_gl_per_vertex_cull_distance);
     spv::Id const_float_0 = builder.makeFloatConstant(0.0f);
     spv::Id cull_condition = spv::NoResult;
-    u32 cull_distance_start = point_recalculate_cull_distances ? point_user_cull_distance_count : 0;
+    u32 cull_distance_start = point_recalculate_cull_distances ? user_cull_distance_count : 0;
     if (cull_distance_start < cull_distance_count) {
-      for (u32 i = cull_distance_start; i < cull_distance_count; ++i) {
-        for (u32 j = 0; j < input_primitive_vertex_count; ++j) {
-          id_vector_temp.clear();
-          id_vector_temp.push_back(builder.makeIntConstant(static_cast<i32>(j)));
-          id_vector_temp.push_back(const_member_in_gl_per_vertex_cull_distance);
-          id_vector_temp.push_back(builder.makeIntConstant(static_cast<i32>(i)));
-          spv::Id cull_distance_is_negative = builder.createBinOp(
-              spv::OpFOrdLessThan, type_bool,
-              builder.createLoad(builder.createAccessChain(spv::StorageClassInput, in_gl_per_vertex,
-                                                           id_vector_temp),
-                                 spv::NoPrecision),
-              const_float_0);
-          if (cull_condition != spv::NoResult) {
-            cull_condition = builder.createBinOp(spv::OpLogicalAnd, type_bool, cull_condition,
-                                                 cull_distance_is_negative);
-          } else {
-            cull_condition = cull_distance_is_negative;
-          }
-        }
-      }
+      cull_condition = BuildPrimitiveCullCondition(
+          builder, cull_distance_start, cull_distance_count, input_primitive_vertex_count,
+          [&](u32 i, u32 j) {
+            id_vector_temp.clear();
+            id_vector_temp.push_back(builder.makeIntConstant(static_cast<i32>(j)));
+            id_vector_temp.push_back(const_member_in_gl_per_vertex_cull_distance);
+            id_vector_temp.push_back(builder.makeIntConstant(static_cast<i32>(i)));
+            return builder.createBinOp(
+                spv::OpFOrdLessThan, type_bool,
+                builder.createLoad(builder.createAccessChain(spv::StorageClassInput,
+                                                             in_gl_per_vertex, id_vector_temp),
+                                   spv::NoPrecision),
+                const_float_0);
+          });
       REX_ASSERT(cull_condition != spv::NoResult);
       spv::Block& discard_predecessor = *builder.getBuildPoint();
       spv::Block& discard_then_block = builder.makeNewBlock();
@@ -2028,7 +2022,7 @@ VkShaderModule VulkanPipelineCache::GetGeometryShader(GeometryShaderKey key) {
                                                          uniform_system_constants, id_vector_temp),
                                spv::NoPrecision);
         u32 point_user_clip_plane_count =
-            point_recalculate_cull_distances ? point_user_cull_distance_count : clip_distance_count;
+            point_recalculate_cull_distances ? user_cull_distance_count : clip_distance_count;
         for (u32 i = 0; i < point_user_clip_plane_count; ++i) {
           id_vector_temp.clear();
           id_vector_temp.push_back(
@@ -2086,7 +2080,7 @@ VkShaderModule VulkanPipelineCache::GetGeometryShader(GeometryShaderKey key) {
           point_guest_positions[i] = builder.createCompositeConstruct(type_float4, id_vector_temp);
         }
         spv::Id point_cull_condition = spv::NoResult;
-        for (u32 i = 0; i < point_user_cull_distance_count; ++i) {
+        for (u32 i = 0; i < user_cull_distance_count; ++i) {
           spv::Id point_plane_cull_condition = spv::NoResult;
           for (u32 j = 0; j < 4; ++j) {
             spv::Id point_distance_is_negative = builder.createBinOp(
