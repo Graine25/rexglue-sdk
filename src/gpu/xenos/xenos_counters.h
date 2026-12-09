@@ -70,6 +70,7 @@ inline constexpr auto kXenosCounters = std::to_array<XenosCounter>({
     {"pm4_burst_dwords"},
     {"host_viewport_recomputed"},
     {"memexport_whole_memory_draws"},
+    {"memexport_readback_changed_bytes"},
 });
 
 /**
