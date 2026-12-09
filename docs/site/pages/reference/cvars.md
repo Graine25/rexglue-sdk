@@ -298,6 +298,7 @@ Compatibility and debugging switches. Leave these at the default. Change one onl
 | `gpu.vulkan.force_convert_quad_lists_to_triangle_lists` | `bool` | `false` | init only | Convert quad lists to triangle lists in primitive processing even when geometry shaders are available. |
 | `gpu.vulkan.render_target_path` | `string` | `""` | init only | How render targets are emulated, not a folder. `fsi` uses fragment shader interlock, and `fbo` uses framebuffer objects. When empty, the driver uses framebuffer objects. Any other value is refused. |
 | `gpu.vulkan.sparse_shared_memory` | `bool` | `true` | requires restart | Use sparse shared memory. |
+| `gpu.vulkan.depth_bias_control` | `bool` | `false` |  | Apply the polygon offset of the game in constant depth units with VK_EXT_depth_bias_control, where the device supports its force UNORM and exact depth bias features. With float depth, the usual bias unit shrinks at lower depths, so decals can Z-fight far from the near plane, mostly with reversed depth. Off, or without the features, the bias is applied as before. |
 | `gpu.vulkan.cube_map_edge_filtering_off` | `bool` | `false` |  | Sample cube maps without filtering across the edges of faces. |
 | `gpu.vulkan.log_debug_messages` | `bool` | `true` |  | Log Vulkan debug messages. |
 | `gpu.vulkan.render_pass_clear` | `bool` | `true` |  | Clear the render pass during presentation. |
