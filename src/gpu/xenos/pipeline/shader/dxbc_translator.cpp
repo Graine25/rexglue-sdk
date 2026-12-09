@@ -2516,10 +2516,12 @@ void DXBCShaderTranslator::WriteOutputSignature() {
   } else if (IsPixelShader()) {
     if (!edram_rov_used_) {
       u32 color_targets_written = GetCurrentShader().GetWritesColorTargets();
+      // SV_Target1 is the second input of RT0's blend with dual-source blending.
+      const u32 color_outputs = GetPixelShaderColorOutputs();
 
       size_t target_position = SIZE_MAX;
-      u32 color_targets_written_count = rex::BitCount(color_targets_written);
-      if (color_targets_written) {
+      u32 color_targets_written_count = rex::BitCount(color_outputs);
+      if (color_outputs) {
         target_position = shader_object_.size();
         shader_object_.resize(shader_object_.size() +
                               color_targets_written_count * kParameterDwords);
@@ -2528,7 +2530,7 @@ void DXBCShaderTranslator::WriteOutputSignature() {
             reinterpret_cast<dxbc::SignatureParameter*>(shader_object_.data() + target_position);
         u32 target_index = 0;
         for (u32 i = 0; i < xenos::kMaxColorRenderTargets; ++i) {
-          if (!(color_targets_written & (static_cast<u32>(1) << i))) {
+          if (!(color_outputs & (static_cast<u32>(1) << i))) {
             continue;
           }
           dxbc::SignatureParameter& target = targets[target_index++];
@@ -2871,8 +2873,9 @@ void DXBCShaderTranslator::WriteShaderCode() {
         ao_.OpDclInput(dxbc::Dest::VCoverage());
       }
       u32 color_targets_written = GetCurrentShader().GetWritesColorTargets();
+      const u32 color_outputs = GetPixelShaderColorOutputs();
       for (u32 i = 0; i < xenos::kMaxColorRenderTargets; ++i) {
-        if (color_targets_written & (static_cast<u32>(1) << i)) {
+        if (color_outputs & (static_cast<u32>(1) << i)) {
           ao_.OpDclOutput(dxbc::Dest::O(i));
         }
       }
