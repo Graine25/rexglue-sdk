@@ -120,6 +120,9 @@ class XenosSettings : public SettingOwner {
               "Start the context registers that reset to non-zero values on the console at those "
               "values when a title attaches, instead of at 0",
               kRequiresRestart);
+  REX_SETTING(bool, readback_resolve_mirror, false,
+              "With draw resolution scaling and resolve readback, also write the scaled down "
+              "resolve to GPU shared memory, so a CPU write into part of it reloads all of it");
   REX_SETTING(bool, readback_resolve_half_pixel_offset, false,
               "When draw resolution scaling is active, sample from the center of each scaled block "
               "during resolve readback downscale");
@@ -172,11 +175,24 @@ class XenosSettings : public SettingOwner {
               "Use the not equal test for depth transfer");
   REX_SETTING(bool, gamma_render_target_as_unorm16, true,
               "Use R16G16B16A16_UNORM for gamma render targets (more accurate than sRGB)");
+  REX_SETTING(bool, resolve_pwl_gamma_decode, false,
+              "Full resolves of 8_8_8_8_GAMMA render targets decode the samples to linear before "
+              "averaging, and encode back to gamma only for 8_8_8_8 destinations");
   REX_SETTING(bool, snorm16_render_target_full_range, true,
               "Use full range for SNORM16 render targets");
-  REX_SETTING(bool, direct_host_resolve, true,
+  REX_SETTING(bool, direct_host_resolve, false,
               "Resolve from host render targets to shared memory when possible");
+  REX_SETTING(bool, direct_host_resolve_scaled, false,
+              "With direct_host_resolve and draw resolution scaling, also resolve from host "
+              "render targets straight into the resolution-scaled resolve memory");
   REX_SETTING(bool, texture_3d_to_2d, true, "Sample 3D textures as 2D textures");
+  REX_SETTING(bool, resolution_scale_mips, false,
+              "With draw resolution scaling, generate the mips of a scaled texture from its base "
+              "where the title did not resolve them, instead of loading unresolved memory");
+  REX_SETTING(bool, texture_packed_mip_2x1_along_x, false,
+              "Place the packed mip tail levels of 2x1 textures along X like square textures, "
+              "instead of along Y as XGraphics does",
+              kRequiresRestart);
 
  protected:
   XenosSettings() : SettingOwner("gpu.xenos") {}

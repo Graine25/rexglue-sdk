@@ -33,6 +33,10 @@ add_executable(
   gpu/texture_info_test.cpp
   gpu/texture_layout_test.cpp
   gpu/texture_cache_test.cpp
+  gpu/texture_host_extent_test.cpp
+  gpu/texture_host_formats_test.cpp
+  gpu/texture_upload_blit_test.cpp
+  gpu/resolve_downscale_test.cpp
   gpu/primitive_processor_simd_test.cpp
   gpu/xenos_provider_test.cpp
   gpu/imgui_overlay_test.cpp
@@ -90,6 +94,10 @@ add_executable(
   gpu/vertex_buffer_sync_test.cpp
   gpu/index_range_requests_test.cpp
   gpu/pipeline_creation_queue_test.cpp
+  gpu/edram_dump_shader_test.cpp
+  gpu/direct_resolve_test.cpp
+  gpu/pwl_gamma_test.cpp
+  gpu/gamma_resolve_test.cpp
   kernel/be_ptr_test.cpp
   kernel/exit_title_test.cpp
   kernel/xam_input_test.cpp
@@ -346,6 +354,7 @@ target_sources(
           ${PROJECT_SOURCE_DIR}/src/gpu/xenos/pipeline/shader/spirv_translator_fetch.cpp
           ${PROJECT_SOURCE_DIR}/src/gpu/xenos/pipeline/shader/spirv_translator_memexport.cpp
           ${PROJECT_SOURCE_DIR}/src/gpu/xenos/pipeline/shader/spirv_translator_rb.cpp
+          ${PROJECT_SOURCE_DIR}/src/gpu/xenos/pipeline/render_target/edram_dump_shader.cpp
           $<TARGET_OBJECTS:rexglue-objects>
           $<TARGET_OBJECTS:rexcodegen-objects>
           $<TARGET_OBJECTS:rexkernel-objects>
@@ -369,8 +378,11 @@ if (REXGLUE_GPU_D3D12)
             ${PROJECT_SOURCE_DIR}/src/gpu/xenos/pipeline/shader/dxbc_translator_fetch.cpp
             ${PROJECT_SOURCE_DIR}/src/gpu/xenos/pipeline/shader/dxbc_translator_memexport.cpp
             ${PROJECT_SOURCE_DIR}/src/gpu/xenos/pipeline/shader/dxbc_translator_om.cpp
+            ${PROJECT_SOURCE_DIR}/src/gpu/xenos/pipeline/render_target/edram_dump_shader_dxbc.cpp
             ${_dxbc_checksum}
             gpu/dxbc_translator_test.cpp
+            gpu/edram_dump_shader_dxbc_test.cpp
+            gpu/dxbc_pwl_gamma_test.cpp
             gpu/dxbc_translation_benchmark_test.cpp
             gpu/dxbc_rov_specialization_test.cpp
             gpu/dxbc_shader_bindings_test.cpp

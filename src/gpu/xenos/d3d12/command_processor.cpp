@@ -3309,10 +3309,17 @@ bool D3D12CommandProcessor::IssueCopyReadbackResolvePath() {
       return true;
     }
     u64 scaled_buffer_base = static_cast<u64>(scaled_resolve_buffer_index) << 30;
-    if (scaled_address < scaled_buffer_base) {
+    // The current range starts at the copy destination base, which may precede the written range.
+    u32 scale_area =
+        texture_cache_->GetDrawResolutionScaleX() * texture_cache_->GetDrawResolutionScaleY();
+    u64 written_scaled_address = static_cast<u64>(written_address) * scale_area;
+    u64 source_length = static_cast<u64>(tile_count) * tile_size_1x * scale_area;
+    if (scaled_address < scaled_buffer_base || written_scaled_address < scaled_address ||
+        written_scaled_address + source_length > scaled_address + scaled_length ||
+        (written_scaled_address & (D3D12_RAW_UAV_SRV_BYTE_ALIGNMENT - 1))) {
       return true;
     }
-    u64 source_offset = scaled_address - scaled_buffer_base;
+    u64 source_offset = written_scaled_address - scaled_buffer_base;
 
     gpu::d3d12::objects::DescriptorCPUGPUHandlePair downscale_descriptors[2];
     if (!RequestOneUseSingleViewDescriptors(2, downscale_descriptors)) {
@@ -3321,10 +3328,10 @@ bool D3D12CommandProcessor::IssueCopyReadbackResolvePath() {
 
     const gpu::d3d12::D3D12Provider& provider = GetD3D12Provider();
     ID3D12Device* device = provider.GetDevice();
-    u32 aligned_scaled_length =
-        rex::RoundUpPow2(scaled_length, static_cast<u32>(D3D12_RAW_UAV_SRV_BYTE_ALIGNMENT));
+    u32 aligned_source_length = rex::RoundUpPow2(
+        static_cast<u32>(source_length), static_cast<u32>(D3D12_RAW_UAV_SRV_BYTE_ALIGNMENT));
     gpu::d3d12::objects::CreateBufferRawSRV(device, downscale_descriptors[0].first,
-                                            scaled_resolve_buffer, aligned_scaled_length,
+                                            scaled_resolve_buffer, aligned_source_length,
                                             source_offset);
     u32 aligned_written_length =
         rex::RoundUpPow2(written_length, static_cast<u32>(D3D12_RAW_UAV_SRV_BYTE_ALIGNMENT));
@@ -3364,6 +3371,17 @@ bool D3D12CommandProcessor::IssueCopyReadbackResolvePath() {
     SubmitBarriers();
     deferred_command_list_.D3DCopyBufferRegion(rb.buffers[write_index], 0,
                                                resolve_downscale_buffer_.Get(), 0, written_length);
+    // Shared memory gets the 1x output too, where an unscaled resolve would have written it.
+    u32 mirrored_length = tile_count * tile_size_1x;
+    if (GetXenosSettings().readback_resolve_mirror.Get() &&
+        shared_memory_->RequestRange(written_address, mirrored_length)) {
+      shared_memory_->UseAsCopyDestination();
+      SubmitBarriers();
+      deferred_command_list_.D3DCopyBufferRegion(shared_memory_->GetBuffer(), written_address,
+                                                 resolve_downscale_buffer_.Get(), 0,
+                                                 mirrored_length);
+      texture_cache_->MarkScaledResolveMirrored(written_address, mirrored_length);
+    }
     PushTransitionBarrier(resolve_downscale_buffer_.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE,
                           D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     texture_cache_->TransitionCurrentScaledResolveRange(D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
