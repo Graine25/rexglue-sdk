@@ -157,6 +157,8 @@ inline DeviceRequest ResolveDeviceRequest(const DeviceRequestInput& input,
       REX_VK_STRUCT_EXTENSION(EXT_custom_border_color)
       // Required for true null descriptors in bindless texture bindings.
       REX_VK_STRUCT_EXTENSION(EXT_robustness2)
+      // Exact depth bias in constant units on floating point depth buffers.
+      REX_VK_STRUCT_EXTENSION(EXT_depth_bias_control)
     }
     if (api_version >= VK_MAKE_API_VERSION(0, 1, 1, 0)) {
       REX_VK_STRUCT_PROMOTED_EXTENSION(KHR_spirv_1_4, 1, 2)
