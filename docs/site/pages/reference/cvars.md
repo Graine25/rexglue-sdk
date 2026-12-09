@@ -217,6 +217,7 @@ Copies of GPU results back to guest memory, for games that read what they render
 |---|---|---|---|---|
 | `gpu.xenos.store_shaders` | `bool` | `true` |  | Cache compiled shaders on disk. |
 | `gpu.xenos.async_shader_compilation` | `bool` | `true` |  | Compile shaders and pipelines on background threads. Brief artifacts can appear until compilation finishes. |
+| `gpu.xenos.pipeline_storage_background_warmup` | `bool` | `false` | requires restart | Create the pipelines loaded from the shader storage on background threads while the title starts, instead of before the first draw. A draw waits for its stored pipeline if that one is not created yet, and no draw is skipped while the warm-up runs. On Vulkan the stored shaders are also translated on those threads. When off, the storage is loaded in full before the command processor goes on. |
 | `gpu.xenos.dump_shaders` | `string` | `""` |  | Shader dump folder. When empty, the driver dumps no shaders. |
 | `gpu.xenos.texture_cache_memory_limit_render_to_texture` | `i32` | `24` | requires restart | The texture cache memory limit for render to texture, in MB. 1 to 256. |
 | `gpu.xenos.texture_cache_memory_limit_soft` | `i32` | `384` | requires restart | The soft texture cache memory limit in MB. 64 to 4096. |
