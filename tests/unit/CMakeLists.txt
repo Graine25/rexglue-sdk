@@ -68,6 +68,7 @@ add_executable(
   gpu/register_run_test.cpp
   gpu/render_target_cache_test.cpp
   gpu/readback_policy_test.cpp
+  gpu/memexport_destinations_test.cpp
   kernel/be_ptr_test.cpp
   kernel/exit_title_test.cpp
   kernel/xam_input_test.cpp
