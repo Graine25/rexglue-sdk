@@ -27,6 +27,7 @@
 #include <rex/chrono.h>
 #include "gpu/xenos/command_processor.h"
 #include "gpu/xenos/xenos_graphics_driver_base.h"
+#include "gpu/xenos/guest_endian.h"
 #include "gpu/xenos/physical_memory.h"
 #include "gpu/xenos/xenos_counters.h"
 #include <rex/xenos/texture.h>
@@ -63,21 +64,25 @@ ReadbackResolveMode ParseReadbackResolveMode(std::string_view value) {
 
 log::OncePerKey<1> store_failed_once;
 
-void StoreReleaseHost(IPhysicalMemory& memory, u32 address, u32 value) {
-  const u32 physical = address & kPhysicalAddressMask;
-  if (auto stored = memory.StoreRelease32(physical, value); !stored) {
-    REXGPU_WARN_ONCE(store_failed_once, 0, "GPU: Store to physical {:08X} failed, {}", physical,
-                     stored.error().message);
+void WarnIfStoreFailed(const Result<void>& stored, u32 address) {
+  if (!stored) {
+    REXGPU_WARN_ONCE(store_failed_once, 0, "GPU: Store to physical {:08X} failed, {}",
+                     address & kPhysicalAddressMask, stored.error().message);
   }
 }
 
-void StoreRelease(IPhysicalMemory& memory, u32 address, u32 value) {
-  StoreReleaseHost(memory, address, rex::byte_swap(value));
+void StoreReleaseHost(IPhysicalMemory& memory, u32 address, u32 value) {
+  WarnIfStoreFailed(memory.StoreRelease32(address & kPhysicalAddressMask, value), address);
 }
 
-u32 LoadAcquire(IPhysicalMemory& memory, u32 address) {
-  auto value = memory.LoadAcquire32(address & kPhysicalAddressMask);
-  return value ? rex::byte_swap(*value) : 0;
+/** Stores a GPU dword with the swap in the operand's low 2 bits. */
+void StoreReleaseSwapped(IPhysicalMemory& memory, u32 operand, u32 value) {
+  WarnIfStoreFailed(StoreReleaseWithEndian(memory, operand, value), operand & ~u32(3));
+}
+
+/** Loads a GPU dword with the swap in the operand's low 2 bits, or 0 past physical memory. */
+u32 LoadAcquireSwapped(IPhysicalMemory& memory, u32 operand) {
+  return LoadAcquireWithEndian(memory, operand).value_or(0);
 }
 
 constexpr u32 kRegisterCount = static_cast<u32>(xenos::RegisterFile::kRegisterCount);
@@ -195,6 +200,15 @@ void CommandProcessor::Shutdown() {
 void CommandProcessor::InitializeShaderStorage(
     [[maybe_unused]] const std::filesystem::path& cache_root, [[maybe_unused]] u32 title_id,
     [[maybe_unused]] bool blocking) {}
+
+void CommandProcessor::RunOnGpuCompletion(GpuCompletionQueue::Work work) {
+  const u64 submission = GetGpuSubmissionOfRecordedWork();
+  if (submission <= GetGpuCompletedSubmission() && gpu_completion_queue_.empty()) {
+    work(true);
+    return;
+  }
+  gpu_completion_queue_.Enqueue(submission, std::move(work));
+}
 
 bool CommandProcessor::AcquireOcclusionQueryIndex(u32& host_index_out) {
   if (occlusion_query_cursor_ >= kMaxOcclusionQueries) {
@@ -343,7 +357,12 @@ void CommandProcessor::WorkerThreadMain() {
 #endif
       PrepareForWait();
       do {
-        const int wait_time_ms = 5;
+        // Completion work waiting for the GPU is polled more often.
+        const bool gpu_completions = HasPendingGpuCompletions();
+        if (gpu_completions) {
+          PollGpuCompletions();
+        }
+        const int wait_time_ms = gpu_completions ? 1 : 5;
         rex::platform::Wait(write_ptr_index_event_.get(), true,
                             std::chrono::milliseconds(wait_time_ms));
         write_ptr_index = write_ptr_index_.load();
@@ -379,7 +398,10 @@ bool CommandProcessor::SetupContext() {
   return true;
 }
 
-void CommandProcessor::ShutdownContext() {}
+void CommandProcessor::ShutdownContext() {
+  // Backends retire what completed before this; what is left never runs.
+  gpu_completion_queue_.Clear();
+}
 
 void CommandProcessor::InitializeRingBuffer(u32 ptr, u32 size_log2) {
   CallInThreadNoWait([this, ptr, size_log2]() {
@@ -445,6 +467,7 @@ void CommandProcessor::WriteRegister(u32 index, u32 value) {
     if ((1 << scratch_reg) & regs.values[std::to_underlying(xenos::Register::SCRATCH_UMSK)]) {
       u32 scratch_addr = regs.values[std::to_underlying(xenos::Register::SCRATCH_ADDR)];
       u32 mem_addr = scratch_addr + (scratch_reg * 4);
+      AwaitGpuCompletionsBeforeGuestWrite();
       StoreReleaseHost(physical_memory_, mem_addr, value);
     }
   } else {
@@ -882,9 +905,11 @@ bool CommandProcessor::ExecutePacketType3(memory::RingBuffer* reader, u32 packet
       result = ExecutePacketType3_EVENT_WRITE_SHD(reader, packet, count);
       break;
     case PM4_EVENT_WRITE_EXT:
+      REX_PERF_INC("extent_events");
       result = ExecutePacketType3_EVENT_WRITE_EXT(reader, packet, count);
       break;
     case PM4_EVENT_WRITE_ZPD:
+      REX_PERF_INC("zpd_events");
       result = ExecutePacketType3_EVENT_WRITE_ZPD(reader, packet, count);
       break;
     case PM4_DRAW_INDX:
@@ -915,6 +940,7 @@ bool CommandProcessor::ExecutePacketType3(memory::RingBuffer* reader, u32 packet
       result = ExecutePacketType3_INVALIDATE_STATE(reader, packet, count);
       break;
     case PM4_VIZ_QUERY:
+      REX_PERF_INC("viz_query_events");
       result = ExecutePacketType3_VIZ_QUERY(reader, packet, count);
       break;
 
@@ -1002,6 +1028,7 @@ bool CommandProcessor::ExecutePacketType3_INTERRUPT(memory::RingBuffer* reader,
   REX_PROFILE_SCOPE("gpu");
 
   u32 cpu_mask = reader->ReadAndSwap<u32>();
+  AwaitGpuCompletionsBeforeGuestWrite();
   for (int n = 0; n < 6; n++) {
     if (cpu_mask & (1 << n)) {
       if (graphics_system_) {
@@ -1089,8 +1116,7 @@ bool CommandProcessor::ExecutePacketType3_WAIT_REG_MEM(memory::RingBuffer* reade
   do {
     u32 value = 0;
     if (is_memory) {
-      value = LoadAcquire(physical_memory_, poll_reg_addr & ~static_cast<u32>(0x3));
-      value = xenos::GPUSwap(value, static_cast<xenos::Endian>(poll_reg_addr & 0x3));
+      value = LoadAcquireSwapped(physical_memory_, poll_reg_addr);
     } else {
       value = ReadRegisterValue(poll_reg_addr);
       if (poll_reg_addr == std::to_underlying(xenos::Register::COHER_STATUS_HOST)) {
@@ -1136,6 +1162,9 @@ bool CommandProcessor::ExecutePacketType3_WAIT_REG_MEM(memory::RingBuffer* reade
                                ? static_cast<u32>(reader->GetReadOffset() / sizeof(u32))
                                : primary_packet_start_);
       }
+      if (HasPendingGpuCompletions()) {
+        PollGpuCompletions();
+      }
       PrepareForWait(is_memory, poll_reg_addr, attempts);
       back_off();
       if (wait >= 0x100) {
@@ -1180,10 +1209,8 @@ bool CommandProcessor::ExecutePacketType3_REG_TO_MEM(memory::RingBuffer* reader,
 
   u32 reg_val = ReadRegisterValue(reg_addr);
 
-  auto endianness = static_cast<xenos::Endian>(mem_addr & 0x3);
-  mem_addr &= ~0x3;
-  reg_val = GPUSwap(reg_val, endianness);
-  StoreRelease(physical_memory_, mem_addr, reg_val);
+  AwaitGpuCompletionsBeforeGuestWrite();
+  StoreReleaseSwapped(physical_memory_, mem_addr, reg_val);
 
   return true;
 }
@@ -1191,13 +1218,10 @@ bool CommandProcessor::ExecutePacketType3_REG_TO_MEM(memory::RingBuffer* reader,
 bool CommandProcessor::ExecutePacketType3_MEM_WRITE(memory::RingBuffer* reader,
                                                     [[maybe_unused]] u32 packet, u32 count) {
   u32 write_addr = reader->ReadAndSwap<u32>();
+  AwaitGpuCompletionsBeforeGuestWrite();
   for (u32 i = 0; i < count - 1; i++) {
     u32 write_data = reader->ReadAndSwap<u32>();
-
-    auto endianness = static_cast<xenos::Endian>(write_addr & 0x3);
-    auto addr = write_addr & ~0x3;
-    write_data = GPUSwap(write_data, endianness);
-    StoreRelease(physical_memory_, addr, write_data);
+    StoreReleaseSwapped(physical_memory_, write_addr, write_data);
     write_addr += 4;
   }
 
@@ -1215,10 +1239,7 @@ bool CommandProcessor::ExecutePacketType3_COND_WRITE(memory::RingBuffer* reader,
   u32 write_data = reader->ReadAndSwap<u32>();
   u32 value;
   if (wait_info & 0x10) {
-    auto endianness = static_cast<xenos::Endian>(poll_reg_addr & 0x3);
-    poll_reg_addr &= ~0x3;
-    value = LoadAcquire(physical_memory_, poll_reg_addr);
-    value = GPUSwap(value, endianness);
+    value = LoadAcquireSwapped(physical_memory_, poll_reg_addr);
   } else {
     value = ReadRegisterValue(poll_reg_addr);
   }
@@ -1255,10 +1276,8 @@ bool CommandProcessor::ExecutePacketType3_COND_WRITE(memory::RingBuffer* reader,
   }
   if (matched) {
     if (wait_info & 0x100) {
-      auto endianness = static_cast<xenos::Endian>(write_reg_addr & 0x3);
-      write_reg_addr &= ~0x3;
-      write_data = GPUSwap(write_data, endianness);
-      StoreRelease(physical_memory_, write_reg_addr, write_data);
+      AwaitGpuCompletionsBeforeGuestWrite();
+      StoreReleaseSwapped(physical_memory_, write_reg_addr, write_data);
     } else {
       WriteRegister(write_reg_addr, write_data);
     }
@@ -1270,6 +1289,7 @@ bool CommandProcessor::ExecutePacketType3_EVENT_WRITE(memory::RingBuffer* reader
                                                       [[maybe_unused]] u32 packet, u32 count) {
   u32 initiator = reader->ReadAndSwap<u32>();
   WriteRegister(std::to_underlying(xenos::Register::VGT_EVENT_INITIATOR), initiator & 0x3F);
+  OnEventInitiator(initiator & 0x3F);
   if (count == 1) {
   } else {
     REX_ASSERT_ALWAYS();
@@ -1286,16 +1306,15 @@ bool CommandProcessor::ExecutePacketType3_EVENT_WRITE_SHD(memory::RingBuffer* re
   u32 value = reader->ReadAndSwap<u32>();
 
   WriteRegister(std::to_underlying(xenos::Register::VGT_EVENT_INITIATOR), initiator & 0x3F);
+  OnEventInitiator(initiator & 0x3F);
   u32 data_value;
   if ((initiator >> 31) & 0x1) {
     data_value = counter_;
   } else {
     data_value = value;
   }
-  auto endianness = static_cast<xenos::Endian>(address & 0x3);
-  address &= ~0x3;
-  data_value = GPUSwap(data_value, endianness);
-  StoreRelease(physical_memory_, address, data_value);
+  AwaitGpuCompletionsBeforeGuestWrite();
+  StoreReleaseSwapped(physical_memory_, address, data_value);
   return true;
 }
 
@@ -1305,23 +1324,13 @@ bool CommandProcessor::ExecutePacketType3_EVENT_WRITE_EXT(memory::RingBuffer* re
   u32 initiator = reader->ReadAndSwap<u32>();
   u32 address = reader->ReadAndSwap<u32>();
   WriteRegister(std::to_underlying(xenos::Register::VGT_EVENT_INITIATOR), initiator & 0x3F);
-  auto endianness = static_cast<xenos::Endian>(address & 0x3);
-  address &= ~0x3;
 
-  u16 extents[] = {
-      0 >> 3,                                    // min x
-      xenos::kTexture2DCubeMaxWidthHeight >> 3,  // max x
-      0 >> 3,                                    // min y
-      xenos::kTexture2DCubeMaxWidthHeight >> 3,  // max y
-      0,                                         // min z
-      1,                                         // max z
-  };
-  REX_ASSERT(endianness == xenos::Endian::k8in16);
-  u8* extents_destination = GetPhysicalForWrite(physical_memory_, address, sizeof(extents));
-  if (!extents_destination) {
-    return true;
-  }
-  memory::copy_and_swap_16_unaligned(extents_destination, extents, rex::CountOf(extents));
+  const ScreenExtentReport extents =
+      screen_extent_.Report(GetXenosSettings().screen_extent_init_empty.Get());
+  AwaitGpuCompletionsBeforeGuestWrite();
+  // GPU_SCREENEXTENT words, swapped by the packet's GPUENDIAN (D3D uses k8in16).
+  WarnIfStoreFailed(StoreReleaseWordsWithEndian(physical_memory_, address, extents),
+                    address & ~u32(3));
   return true;
 }
 
@@ -1334,6 +1343,24 @@ void CommandProcessor::WriteSampleCounts(xenos::DepthSampleCounts& counts, u32 s
   counts.ZFail_A.Store(0, std::memory_order_release);
   counts.ZPass_B.Store(0, std::memory_order_release);
   counts.ZPass_A.Store(samples, std::memory_order_release);
+}
+
+void CommandProcessor::WriteFakeSampleCounts(xenos::DepthSampleCounts& counts, bool is_end) const {
+  auto fake_sample_count = GetXenosSettings().query_occlusion_fake_sample_count.Get();
+  if (fake_sample_count < 0) {
+    return;
+  }
+  WriteSampleCounts(counts, is_end ? static_cast<u32>(fake_sample_count) : 0);
+}
+
+xenos::DepthSampleCounts* CommandProcessor::ReadZpdEvent(memory::RingBuffer* reader, u32 count,
+                                                         u32& address_out) {
+  REX_ASSERT(count == 1);
+  u32 initiator = reader->ReadAndSwap<u32>();
+  WriteRegister(std::to_underlying(xenos::Register::VGT_EVENT_INITIATOR), initiator & 0x3F);
+  address_out = register_file_->values[std::to_underlying(xenos::Register::RB_SAMPLE_COUNT_ADDR)];
+  return GetPhysicalForWrite<xenos::DepthSampleCounts>(physical_memory_, address_out,
+                                                       sizeof(xenos::DepthSampleCounts));
 }
 
 bool CommandProcessor::ExecutePacketType3_EVENT_WRITE_ZPD(memory::RingBuffer* reader,
@@ -1365,18 +1392,57 @@ bool CommandProcessor::ExecutePacketType3_EVENT_WRITE_ZPD(memory::RingBuffer* re
   return true;
 }
 
+class CommandProcessor::VizHost {
+ public:
+  explicit VizHost(CommandProcessor& command_processor) : cp_(command_processor) {}
+  bool OpenSurvey(u32 id) { return cp_.OpenVizSurvey(id); }
+  bool CloseSurvey(u32 id, bool keep) { return cp_.CloseVizSurvey(id, keep); }
+
+ private:
+  CommandProcessor& cp_;
+};
+
+void CommandProcessor::InterruptVizSurvey() {
+  if (viz_tracker_.IsMeasuring()) {
+    VizHost host(*this);
+    viz_tracker_.Interrupt(host);
+  }
+}
+
+bool CommandProcessor::UpdateVizPredication() {
+  const bool enabled = GetXenosSettings().viz_predication.Get() && IsVizPredicationAvailable();
+  if (enabled != viz_predication_) {
+    // Applied on the command processor thread; every ID starts visible.
+    InterruptVizSurvey();
+    viz_tracker_.Reset();
+    viz_predication_ = enabled;
+  }
+  return enabled;
+}
+
+void CommandProcessor::DropVizDraw() {
+  if (UpdateVizPredication()) {
+    auto viz_query = register_file_->Get<xenos::reg::PA_SC_VIZ_QUERY>();
+    viz_tracker_.OnDroppedDraw(viz_query.viz_query_ena, viz_query.viz_query_id);
+  }
+}
+
 bool CommandProcessor::ExecutePacketType3Draw(memory::RingBuffer* reader,
                                               [[maybe_unused]] u32 packet, const char* opcode_name,
-                                              [[maybe_unused]] u32 viz_query_condition,
-                                              u32 count_remaining) {
+                                              u32 viz_query_condition, u32 count_remaining) {
   REX_ASSERT(count_remaining != 0);
   if (!count_remaining) {
+    DropVizDraw();
     REXGPU_FAIL(false, "{} packet is too small to read VGT_DRAW_INITIATOR", opcode_name);
   }
   xenos::reg::VGT_DRAW_INITIATOR vgt_draw_initiator;
   vgt_draw_initiator.value = reader->ReadAndSwap<u32>();
   --count_remaining;
   WriteRegister(std::to_underlying(xenos::Register::VGT_DRAW_INITIATOR), vgt_draw_initiator.value);
+  // Any draw counts, even one skipped or dropped later, so the extent is never too small.
+  if (vgt_draw_initiator.num_indices) {
+    screen_extent_.OnDraw();
+  }
 
   bool draw_succeeded = true;
   bool is_indexed = false;
@@ -1388,6 +1454,7 @@ bool CommandProcessor::ExecutePacketType3Draw(memory::RingBuffer* reader,
       // Check bounds separately so a single missing value skips 1 word, not 2.
       REX_ASSERT(count_remaining != 0);
       if (!count_remaining) {
+        DropVizDraw();
         REXGPU_FAIL(false, "{} packet is too small to read VGT_DMA_BASE", opcode_name);
       }
       u32 vgt_dma_base = reader->ReadAndSwap<u32>();
@@ -1396,6 +1463,7 @@ bool CommandProcessor::ExecutePacketType3Draw(memory::RingBuffer* reader,
       xenos::reg::VGT_DMA_SIZE vgt_dma_size;
       REX_ASSERT(count_remaining != 0);
       if (!count_remaining) {
+        DropVizDraw();
         REXGPU_FAIL(false, "{} packet is too small to read VGT_DMA_SIZE", opcode_name);
       }
       vgt_dma_size.value = reader->ReadAndSwap<u32>();
@@ -1432,11 +1500,49 @@ bool CommandProcessor::ExecutePacketType3Draw(memory::RingBuffer* reader,
 
   if (draw_succeeded) {
     auto viz_query = register_file_->Get<xenos::reg::PA_SC_VIZ_QUERY>();
-    if (!(viz_query.viz_query_ena && viz_query.kill_pix_post_hi_z)) {
+    VizQueryTracker::DrawRole viz_role = VizQueryTracker::DrawRole::kNone;
+    bool issue;
+    if (UpdateVizPredication()) {
+      viz_role = viz_tracker_.ClassifyDraw(viz_query.viz_query_ena, viz_query.viz_query_id,
+                                           viz_query.kill_pix_post_hi_z);
+      issue = viz_role != VizQueryTracker::DrawRole::kSkip;
+    } else {
+      issue = !(viz_query.viz_query_ena && viz_query.kill_pix_post_hi_z);
+    }
+    if (issue) {
       bool major_mode_explicit =
           xenos::IsMajorModeExplicit(vgt_draw_initiator.major_mode, vgt_draw_initiator.prim_type);
+      const bool viz_survey_draw = viz_role == VizQueryTracker::DrawRole::kSurveyed ||
+                                   viz_role == VizQueryTracker::DrawRole::kSurveyOnly;
+      if (viz_predication_) {
+        viz_draw_predicate_ = viz_tracker_.PredicateFor(
+            viz_query_condition, GetVizTokenLayout(vgt_draw_initiator.source_select));
+        viz_draw_recorded_ = false;
+      }
+      u32* const modecontrol =
+          &register_file_->values[std::to_underlying(xenos::Register::RB_MODECONTROL)];
+      u32* const depthcontrol =
+          &register_file_->values[std::to_underlying(xenos::Register::RB_DEPTHCONTROL)];
+      const u32 saved_modecontrol = *modecontrol;
+      const u32 saved_depthcontrol = *depthcontrol;
+      if (viz_role == VizQueryTracker::DrawRole::kSurveyOnly) {
+        // Only the survey sees it, as pixels are killed after hierarchical Z.
+        const VizSurveyOnlyRegisters survey_only =
+            MakeVizSurveyOnlyRegisters(register_file_->Get<xenos::reg::RB_MODECONTROL>(),
+                                       register_file_->Get<xenos::reg::RB_DEPTHCONTROL>());
+        *modecontrol = survey_only.rb_modecontrol;
+        *depthcontrol = survey_only.rb_depthcontrol;
+      }
       draw_succeeded = IssueDraw(vgt_draw_initiator.prim_type, vgt_draw_initiator.num_indices,
                                  is_indexed ? &index_buffer_info : nullptr, major_mode_explicit);
+      if (viz_role == VizQueryTracker::DrawRole::kSurveyOnly) {
+        *modecontrol = saved_modecontrol;
+        *depthcontrol = saved_depthcontrol;
+      }
+      if (viz_survey_draw) {
+        viz_tracker_.OnSurveyDraw(draw_succeeded && viz_draw_recorded_);
+      }
+      viz_draw_predicate_ = kNoVizPredicate;
       if (!draw_succeeded) {
         auto vgt_output_path_cntl = register_file_->Get<xenos::reg::VGT_OUTPUT_PATH_CNTL>();
         auto vgt_hos_cntl = register_file_->Get<xenos::reg::VGT_HOS_CNTL>();
@@ -1452,6 +1558,8 @@ bool CommandProcessor::ExecutePacketType3Draw(memory::RingBuffer* reader,
             static_cast<u32>(vgt_hos_cntl.tess_mode), static_cast<u32>(rb_modecontrol.edram_mode));
       }
     }
+  } else {
+    DropVizDraw();
   }
 
   // Keep processing after a skipped draw, as ending the buffer early breaks the title more often.
@@ -1463,6 +1571,7 @@ bool CommandProcessor::ExecutePacketType3_DRAW_INDX(memory::RingBuffer* reader, 
   u32 count_remaining = count;
   REX_ASSERT(count_remaining != 0);
   if (!count_remaining) {
+    DropVizDraw();
     REXGPU_FAIL(false, "PM4_DRAW_INDX packet is too small to read the viz query token");
   }
   u32 viz_query_condition = reader->ReadAndSwap<u32>();
@@ -1644,16 +1753,21 @@ bool CommandProcessor::ExecutePacketType3_VIZ_QUERY(memory::RingBuffer* reader,
   if (!end) {
     WriteRegister(std::to_underlying(xenos::Register::VGT_EVENT_INITIATOR), VIZQUERY_START);
     REXGPU_TRACE("Begin viz query ID {:02X}", id);
+    if (UpdateVizPredication()) {
+      VizHost host(*this);
+      viz_tracker_.OnBegin(host, id, !IsZpdHostQueryOpen());
+    }
   } else {
     WriteRegister(std::to_underlying(xenos::Register::VGT_EVENT_INITIATOR), VIZQUERY_END);
     REXGPU_TRACE("End viz query ID {:02X}", id);
-    if (id < 32) {
-      register_file_->values[std::to_underlying(xenos::Register::PA_SC_VIZ_QUERY_STATUS_0)] |=
-          static_cast<u32>(1) << id;
-    } else {
-      register_file_->values[std::to_underlying(xenos::Register::PA_SC_VIZ_QUERY_STATUS_1)] |=
-          static_cast<u32>(1) << (id - 32);
+    if (UpdateVizPredication()) {
+      VizHost host(*this);
+      viz_tracker_.OnEnd(host, id);
     }
+    // The register keeps reading visible; the host result stays on the GPU.
+    SetVizQueryStatusBit(
+        register_file_->values[std::to_underlying(xenos::Register::PA_SC_VIZ_QUERY_STATUS_0)],
+        register_file_->values[std::to_underlying(xenos::Register::PA_SC_VIZ_QUERY_STATUS_1)], id);
   }
 
   return true;

@@ -69,6 +69,12 @@ inline constexpr auto kXenosCounters = std::to_array<XenosCounter>({
     {"pm4_read_ptr_writebacks"},
     {"pm4_burst_dwords"},
     {"host_viewport_recomputed"},
+    {"zpd_events"},
+    {"zpd_host_results"},
+    {"zpd_query_splits"},
+    {"viz_query_events"},
+    {"viz_predicated_draws"},
+    {"extent_events"},
 });
 
 /**
