@@ -69,6 +69,7 @@ add_executable(
   gpu/render_target_cache_test.cpp
   gpu/occlusion_samples_test.cpp
   gpu/query_events_test.cpp
+  gpu/zpd_query_lifecycle_test.cpp
   kernel/be_ptr_test.cpp
   kernel/exit_title_test.cpp
   kernel/xam_input_test.cpp
