@@ -106,6 +106,10 @@ class XenosSettings : public SettingOwner {
   REX_SETTING(bool, direct_host_resolve, true,
               "Resolve from host render targets to shared memory when possible");
   REX_SETTING(bool, texture_3d_to_2d, true, "Sample 3D textures as 2D textures");
+  REX_SETTING(bool, guard_band, false,
+              "Clip X and Y at the guest guard band rather than at the viewport, cull past the "
+              "discard band, clip Z before the vertex position format conversion, and draw "
+              "rectangle lists unclipped with clamped depth");
 
  protected:
   XenosSettings() : SettingOwner("gpu.xenos") {}
