@@ -358,6 +358,7 @@ if (REXGLUE_GPU_D3D12)
             ${_dxbc_checksum}
             gpu/dxbc_translator_test.cpp
             gpu/edram_dump_shader_dxbc_test.cpp
+            gpu/dxbc_pwl_gamma_test.cpp
             gpu/dxbc_translation_benchmark_test.cpp
             gpu/dxbc_rov_specialization_test.cpp
   )
