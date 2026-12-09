@@ -253,6 +253,7 @@ Leave these at the default. Change one only to test whether it removes a renderi
 | `gpu.xenos.snorm16_render_target_full_range` | `bool` | `true` |  | Use the full range for SNORM16 render targets. |
 | `gpu.xenos.direct_host_resolve` | `bool` | `true` |  | Resolve from host render targets to shared memory when possible. |
 | `gpu.xenos.texture_3d_to_2d` | `bool` | `true` |  | Sample 3D textures as 2D textures. |
+| `gpu.xenos.scalar_b_from_z_with_3src_vector` | `bool` | `false` | requires restart | In an ALU instruction whose vector operation reads three sources (`mad`, `cndeq`, `cndge`, `cndgt`, `dp2add`), read the second component of a two component scalar operation (such as `adds`, `muls`, `maxs`) from the Z swizzle of the shared third source instead of X. Not confirmed on the console, and the XDK compiler does not emit this pairing. |
 
 ### gpu.vulkan
 

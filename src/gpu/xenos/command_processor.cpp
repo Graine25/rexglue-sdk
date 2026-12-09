@@ -29,6 +29,7 @@
 #include "gpu/xenos/xenos_graphics_driver_base.h"
 #include "gpu/xenos/physical_memory.h"
 #include "gpu/xenos/xenos_counters.h"
+#include "gpu/xenos/pipeline/shader/shader.h"
 #include <rex/xenos/texture.h>
 #include "gpu/xenos/sampler_info.h"
 #include <rex/xenos/fetch.h>
@@ -156,6 +157,7 @@ CommandProcessor::CommandProcessor(XenosGraphicsDriverBase* graphics_system, con
 CommandProcessor::~CommandProcessor() = default;
 
 bool CommandProcessor::Initialize() {
+  SetScalarBFromZWith3SrcVector(GetXenosSettings().scalar_b_from_z_with_3src_vector.Get());
   for (u32 i = 0; i < 256; ++i) {
     u32 value = i * 0x3FF / 0xFF;
     xenos::reg::DC_LUT_30_COLOR& gamma_ramp_entry = gamma_ramp_256_entry_table_[i];
