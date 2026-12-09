@@ -19,9 +19,23 @@ The branch adds a device-free `HostViewportKey` and `HostViewportCache` in `draw
 - the scales and the maxima;
 - the five bool arguments, the setting and the `z_enable` bit, packed as 7 flag bits.
 
-The cache reads the setting once and passes that value to both the key and the compute. Vulkan uses it with no invalidation. D3D12 switches to the shared cache and invalidates it when a submission opens. A new counter, `host_viewport_recomputed`, counts misses. It counts on Vulkan from its own commit, and on D3D12 from the last commit.
+The cache reads the setting once and passes that value to both the key and the compute. Vulkan uses it with no invalidation. D3D12 switches to the shared cache and invalidates it when a submission opens.
+
+A new counter, `host_viewport_recomputed`, counts misses. Vulkan counts from 23b63c0f. D3D12 counts from f965ab7c.
+
+## Xenia edge origin
+
+Edge commits are listed for reference only. They are not credited in the commit messages.
+
+| Item | Edge commit | What was taken |
+|---|---|---|
+| #15 | [b308af27c](https://github.com/has207/xenia-edge/commit/b308af27c) [Vulkan] Cache host viewport info across draws | The idea only (adapted). Edge compares canary's `GetViewportInfoArgs`. rexglue has no args struct, so the key is built from what `GetHostViewport` reads. |
+
+The D3D12 key fix (F2/F2b) has no edge commit. It is new here.
 
 ## Commits
+
+Base: 9c4591aa.
 
 | SHA | Subject |
 |---|---|
@@ -51,9 +65,14 @@ All new tests are in `tests/unit/gpu/draw_state_test.cpp`.
 - Randomized test (fixed seed, 2000 iterations): a cache hit is bit-identical to a direct `GetHostViewport`. Recomputes equal key changes + 1.
 - A separate case checks that `Invalidate()` forces a recompute.
 
-Benchmarks are in `draw_path_benchmark_test.cpp`: a baseline, per-draw compute, a cache hit and alternating keys.
+Benchmarks are in `tests/unit/gpu/draw_path_benchmark_test.cpp`, case "Computing the host viewport of a draw": a baseline, per-draw compute, a cache hit and alternating keys.
 
-Mutation checks were done. Dropping the depth format and the half pixel offset flag from the key fails the sweep and guard tests. Passing a constant setting value to the compute fails the randomized test.
+Mutation checks were done:
+
+- Dropping the depth format and the half pixel offset flag from the key fails the sweep and guard tests.
+- Passing a constant setting value to the compute fails the randomized test.
+
+Windows unit_tests pass in declaration order and with seed 1. clang-format and clang-tidy are clean.
 
 ## Review focus
 
@@ -63,17 +82,61 @@ Mutation checks were done. Dropping the depth format and the half pixel offset f
 - `d3d12/command_processor.cpp/.h`: the old key is removed. The key now holds only `z_enable`, not the full depth control, so depth func and stencil changes no longer cause misses. Depth format and setting changes now do miss, which fixes F2/F2b. This is a behavior change on D3D12.
 - `running-benchmarks.md`: the counter row says "both drivers", which is only true with the last commit.
 
+## Benchmark on Mac and Linux
+
+Base 9c4591aa. Commits:
+
+- 5847522c bench case
+- 23b63c0f counter (Vulkan)
+- 7e6fe84c key
+- b4189a0f cache
+- b3a5d35c Vulkan uses the cache
+- f965ab7c D3D12 (Windows only)
+
+Presets: `mac-arm64` on Mac, `linux-amd64` on Linux.
+
+1. **Correctness first** (head f965ab7c, both systems). Build unit_tests and run:
+   `unit_tests "[draw_state]" --benchmark-samples 1 --benchmark-warmup-time 0`
+   Expect the 5 new key/cache cases and the bench case to pass. Also run `unit_tests "[perf]" --order decl`. That covers the counter tests. Its base counter suite has a known order-dependent failure with some random seeds.
+
+2. **Microbenchmark**, A = 5847522c, B = b3a5d35c. Use one worktree per commit. Configure each with:
+   `cmake --fresh --preset <preset> -DREXTEST_BENCHMARK_FILTER="[draw_state][benchmark]"`
+   This selects only "Computing the host viewport of a draw". Then build:
+   `cmake --build out/build/<preset> --config Release --target rextest_benchmark_all`
+   Run A, B, A, B... until each side has 5 runs.
+
+3. **Compare**:
+   `python tools/bench_compare.py rextest --a "<A>/out/build/<preset>/rextest/rextest-benchmark-5847522*-Release-*.csv" --b "<B>/out/build/<preset>/rextest/rextest-benchmark-b3a5d35*-Release-*.csv"`
+   - "GetHostViewport on every draw" is on both sides and must say "no regression". At B it is a wrapper.
+   - "HostViewportCache::Get with an unchanged key" and "HostViewportCache::Get with alternating keys" exist only at B. The script warns that A lacks them. Judge them inside B against "GetHostViewport on every draw":
+     - unchanged key should be well under every-draw (Windows smoke run: about 8 ns vs 15 ns);
+     - alternating keys is the miss cost (about 27 ns).
+   - "baseline: an empty loop body" must stay flat.
+
+4. **Hit rate end to end** (Vulkan: MoltenVK on Mac, native on Linux). A = 23b63c0f, where the counter counts every draw. B = b3a5d35c. Build both with `--config RelWithDebInfo`, because Release writes no counters CSV. Run the same title with the same settings on each build. Leave `half_pixel_offset` at its default. Flags:
+   `--perf.counters_csv=<run dir>/counters.csv --perf.exit_after_seconds=60 --perf.exit_after_frames=<large>`
+   Do 5 alternating runs per side.
+
+5. **Compare**:
+   `python tools/bench_compare.py counters --a "<A runs>/*/counters.csv" --b "<B runs>/*/counters.csv" --metric total:host_viewport_recomputed --metric median:host_viewport_recomputed`
+   - At A, `host_viewport_recomputed` should match `draw_calls`. It can be slightly higher, because a draw that fails after the viewport step still counts.
+   - At B it should be far lower. That is the hit rate.
+   - Frame time should say "no regression". The gain is about (every-draw ns minus hit ns) x (draw_calls minus host_viewport_recomputed) per frame. That is a few microseconds, likely under noise.
+
+6. Do not use 5847522c as A for counters. The counter does not exist there.
+
+7. **Not measurable on Mac/Linux**: f965ab7c (D3D12 key fix, F2/F2b, D3D12 counting). On Mac/Linux it changes only D3D12 files and a docs row, so its Vulkan build equals b3a5d35c. Its A/B (A = b3a5d35c, B = f965ab7c, frame time only) is Windows only. 7e6fe84c and b4189a0f change no driver behavior. Step 1 and the B-side cache rows of step 3 cover them.
+
 ## Still open
 
-- No Release A/B has been run yet. Only a RelWithDebInfo smoke run of the microbenchmarks exists: about 15 ns per draw computed, 8 ns per cache hit, 27 ns with alternating keys. These are not a verdict.
-- Microbenchmark A/B: A = 5847522c, B = b3a5d35c. The cache cases do not exist at A, so their verdict is the ratio to "GetHostViewport on every draw" inside the B run.
-- End to end on Vulkan host RT: A = 23b63c0f, B = b3a5d35c. Needs an A/B on the XDK samples on the Windows measurement machine. The Steam Deck run is optional.
-- D3D12: A = b3a5d35c, B = f965ab7c, checking for no regression. D3D12 has no counter values at A, so only frame time compares.
-- Expected gain is small, roughly (per-draw minus hit) times draw calls. It may sit under frame-time noise.
+- Measurements: no Release A/B yet. The only numbers are a RelWithDebInfo smoke run (about 15 ns computed, 8 ns hit, 27 ns alternating), which settles nothing.
+  - Microbenchmark A/B: A = 5847522c, B = b3a5d35c.
+  - Vulkan end to end: A = 23b63c0f, B = b3a5d35c, on a title.
+  - D3D12 no-regression check: A = b3a5d35c, B = f965ab7c.
+- macOS arm64 (Apple clang, libc++) and Linux x64 (clang, libstdc++): unit_tests and microbenchmarks have not been built or run. The new code uses only standard C++20: `std::bit_cast` from `<bit>`, defaulted `operator==`, `std::mt19937` and `std::array`, with no platform APIs. Both platforms still need to confirm it compiles, and that the byte-exact `bit_cast` of `HostViewport` to a 48-byte array holds under their ABIs.
 - Maintainer decisions:
-  - Agreement for the Vulkan command processor edits (counter and cache).
-  - Agreement for the D3D12 edits.
-  - Whether F2/F2b land through the last commit here or through a separate fix PR (that PR could not have a unit test).
+  - Agreement for the Vulkan and D3D12 command processor edits.
+  - Whether F2/F2b land through f965ab7c or a separate fix PR.
   - Whether the Vulkan change is worth it if the gain is under about 0.05 ms per frame.
-- Linux and macOS: unit tests and microbenchmarks have not been run. Windows unit_tests pass in declaration order and with seed 1. clang-format and clang-tidy are clean.
-- Known base issue, not from this branch: with some random seeds, two cases in `tests/unit/base/counter_test.cpp` fail. They run after a case that fills the 64-slot counter table, so the failure depends on test order.
+- PR credit: the PR text should credit Xenia edge b308af27c for the idea. The wording is the maintainer's call.
+- Known base issue, not from this branch: two `tests/unit/base/counter_test.cpp` cases fail with some random seeds, because the outcome depends on test order.
