@@ -246,6 +246,7 @@ Leave these at the default. Change one only to test whether it removes a renderi
 | `gpu.xenos.exact_write_invalidation` | `bool` | `false` | requires restart | Invalidate only the pages a CPU write touches, instead of widening up to the nearest GPU written pages within 64 pages. Fewer texture reloads and uploads, more write faults. |
 | `gpu.xenos.occlusion_query_enable` | `bool` | `true` |  | Handle occlusion queries on the host. |
 | `gpu.xenos.cp_counter_vblank_only` | `bool` | `false` |  | Advance the command processor counter, which event writes with the use counter bit store, only on vblank. When off, each swap advances it too, so it counts both vblanks and swaps. |
+| `gpu.xenos.v_counter_scanout` | `bool` | `false` |  | Make the display line counter register (D1MODE_V_COUNTER) run through the lines of each frame, blanking included, at the vblank rate in effect, with the blank starting on the line past the last active one. When off, every read returns that first blank line. |
 | `gpu.xenos.native_2x_msaa` | `bool` | `true` |  | Use native 2x MSAA. |
 | `gpu.xenos.depth_float24_round` | `bool` | `false` |  | Round float24 depth values. |
 | `gpu.xenos.depth_float24_convert_in_pixel_shader` | `bool` | `false` |  | Convert float24 depth in the pixel shader. |
