@@ -29,6 +29,7 @@
 #include <rex/assert.h>
 #include "gpu/xenos/d3d12/render_target_cache.h"
 #include "gpu/xenos/d3d12/shader.h"
+#include "gpu/xenos/draw_state.h"
 #include "gpu/xenos/pipeline/shader/dxbc_translator.h"
 #include "gpu/xenos/primitive_processor.h"
 #include <rex/xenos/register.h>
@@ -68,6 +69,11 @@ class PipelineCache {
   D3D12Shader* LoadShader(xenos::ShaderType shader_type, const u32* host_address, u32 dword_count);
   /** Analyzes shader microcode on the translator thread. */
   void AnalyzeShaderUCode(Shader& shader);
+
+  /** Host features the guard band clipping of draws may use, for the viewport and the shaders. */
+  static draw_state::DrawClippingHost GetDrawClippingHost() {
+    return draw_state::DrawClippingHost{true, false, false};
+  }
 
   /**
    * Returns the shader modification for the current state. The shader must have microcode

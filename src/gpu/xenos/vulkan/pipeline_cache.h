@@ -34,6 +34,7 @@
 #include <utility>
 #include <vector>
 
+#include "gpu/xenos/draw_state.h"
 #include "gpu/xenos/pipeline/shader/spirv_translator.h"
 #include <rex/hash.h>
 #include <rex/platform.h>
@@ -84,6 +85,9 @@ class VulkanPipelineCache {
   VulkanShader* LoadShader(xenos::ShaderType shader_type, const u32* host_address, u32 dword_count);
   // Analyze shader microcode on the translator thread.
   void AnalyzeShaderUCode(Shader& shader);
+
+  /** Host features the guard band clipping of draws may use, for the viewport and the shaders. */
+  draw_state::DrawClippingHost GetDrawClippingHost() const;
 
   // The shader must have microcode analyzed.
   SPIRVShaderTranslator::Modification GetCurrentVertexShaderModification(
