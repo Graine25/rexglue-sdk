@@ -66,7 +66,7 @@ class PipelineCache {
   void ShutdownShaderStorage();
 
   void EndSubmission();
-  /** Whether the background storage warm-up is still creating pipelines. */
+  /** Whether the background storage warm-up still has stored pipelines to create. */
   bool IsStorageWarmUpRunning() const { return storage_warmup_.IsRunning(); }
   /** Whether a draw may skip a pipeline still being created instead of awaiting it. */
   bool MayDrawSkipPendingPipeline() const;
@@ -438,6 +438,11 @@ class PipelineCache {
     /** Set when creation failed, so draws stop retrying it. */
     PipelineCreationFailure failure;
     u8 priority = 0;
+    /**
+     * A stored pipeline the warm-up counts until the thread that pops it is done. Guarded by
+     * creation_request_lock_.
+     */
+    bool counted_by_storage_warmup = false;
   };
   struct PipelineCreationPriorityComparator {
     bool operator()(const Pipeline* a, const Pipeline* b) const {

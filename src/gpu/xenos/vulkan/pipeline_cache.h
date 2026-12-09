@@ -116,7 +116,7 @@ class VulkanPipelineCache {
                          void** pipeline_handle_out = nullptr, bool translation_deferred = false);
   /** Waits until the creation and warm-up threads have created every queued pipeline. */
   void AwaitPipelineCreation();
-  /** Whether the background storage warm-up is still creating pipelines. */
+  /** Whether the background storage warm-up still has stored pipelines to create. */
   bool IsStorageWarmUpRunning() const { return storage_warmup_.IsRunning(); }
   void GetPipelineAndLayoutByHandle(void* handle, VkPipeline& pipeline_out,
                                     const IPipelineLayoutProvider*& pipeline_layout_out,
@@ -286,6 +286,8 @@ class VulkanPipelineCache {
     VkShaderModule geometry_shader = VK_NULL_HANDLE;
     /** VK_NULL_HANDLE when dynamic rendering is used. */
     VkRenderPass render_pass = VK_NULL_HANDLE;
+    /** A stored pipeline the warm-up counts until the thread that popped it is done. */
+    bool counted_by_storage_warmup = false;
   };
   struct PipelineCreationArgumentsPriorityComparator {
     bool operator()(const PipelineCreationArguments& a, const PipelineCreationArguments& b) const {
