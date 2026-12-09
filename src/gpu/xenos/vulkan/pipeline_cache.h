@@ -35,6 +35,7 @@
 #include <utility>
 #include <vector>
 
+#include "gpu/xenos/draw_state.h"
 #include "gpu/xenos/pipeline/shader/spirv_translator.h"
 #include "gpu/xenos/pipeline/shader/translation_claims.h"
 #include "gpu/xenos/pipeline_creation_queue.h"
@@ -91,6 +92,9 @@ class VulkanPipelineCache {
   void AnalyzeShaderUCode(Shader& shader);
   /** Whether translated shaders store eA writes without a stream constant addend. */
   bool AreUnknownMemExportStreamsWritten() const { return unknown_memexport_streams_written_; }
+
+  /** Host features the guard band clipping of draws may use, for the viewport and the shaders. */
+  draw_state::DrawClippingHost GetDrawClippingHost() const;
 
   // The shader must have microcode analyzed.
   SPIRVShaderTranslator::Modification GetCurrentVertexShaderModification(
@@ -325,6 +329,12 @@ class VulkanPipelineCache {
       u32 has_point_coordinates : 1;
       /** PA_CL_CLIP_CNTL::ps_ucp_mode for point primitives. */
       u32 point_ps_ucp_mode : 2;
+      /** The culling distances are input after the clip distances in gl_ClipDistance. */
+      u32 cull_distances_as_clip : 1;
+      /** Raw position clip and cull distances, see SPIRVShaderTranslator::Modification. */
+      u32 z_clip_distances : 1;
+      u32 guard_band_clip_distances : 1;
+      u32 discard_band_cull_distances : 1;
     };
 
     GeometryShaderKey() : key(0) { REX_STATIC_ASSERT_SIZE(*this, sizeof(key)); }

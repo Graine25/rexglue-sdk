@@ -29,6 +29,7 @@
 #include <rex/assert.h>
 #include "gpu/xenos/d3d12/render_target_cache.h"
 #include "gpu/xenos/d3d12/shader.h"
+#include "gpu/xenos/draw_state.h"
 #include "gpu/xenos/pipeline/shader/dxbc_translator.h"
 #include "gpu/xenos/pipeline/shader/translation_claims.h"
 #include "gpu/xenos/pipeline_creation_queue.h"
@@ -77,6 +78,11 @@ class PipelineCache {
   void AnalyzeShaderUCode(Shader& shader);
   /** Whether translated shaders store eA writes without a stream constant addend. */
   bool AreUnknownMemExportStreamsWritten() const { return unknown_memexport_streams_written_; }
+
+  /** Host features the guard band clipping of draws may use, for the viewport and the shaders. */
+  static draw_state::DrawClippingHost GetDrawClippingHost() {
+    return draw_state::DrawClippingHost{true, true, true};
+  }
 
   /**
    * Returns the shader modification for the current state. The shader must have microcode
@@ -134,6 +140,11 @@ class PipelineCache {
    * else waiting for that thread. Null when creation failed. Processor thread only.
    */
   ID3D12PipelineState* AwaitD3D12PipelineByHandle(void* handle);
+
+  /** Returns the host sample count of a pipeline by its handle from ConfigurePipeline. */
+  xenos::MSAASamples GetHostMSAASamplesByHandle(void* handle) const {
+    return reinterpret_cast<const Pipeline*>(handle)->description.description.host_msaa_samples;
+  }
 
  private:
   REX_PACKED_STRUCT(ShaderStoredHeader, {
@@ -297,6 +308,10 @@ class PipelineCache {
       u32 has_point_coordinates : 1;
       /** PA_CL_CLIP_CNTL::ps_ucp_mode for point primitives. */
       u32 point_ps_ucp_mode : 2;
+      /** Raw position clip and cull distances, see DXBCShaderTranslator::Modification. */
+      u32 z_clip_distances : 1;
+      u32 guard_band_clip_distances : 1;
+      u32 discard_band_cull_distances : 1;
     };
 
     GeometryShaderKey() : key(0) { REX_STATIC_ASSERT_SIZE(*this, sizeof(key)); }

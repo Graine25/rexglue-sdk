@@ -64,6 +64,24 @@ void DeferredCommandBuffer::Execute(VkCommandBuffer command_buffer) {
         } else {
           render_pass_begin_info.pClearValues = nullptr;
         }
+        VkAttachmentSampleLocationsEXT initial_sample_locations;
+        VkSubpassSampleLocationsEXT subpass_sample_locations;
+        VkRenderPassSampleLocationsBeginInfoEXT sample_locations_begin_info;
+        if (args.sample_locations) {
+          initial_sample_locations.attachmentIndex = 0;
+          initial_sample_locations.sampleLocationsInfo = *args.sample_locations;
+          subpass_sample_locations.subpassIndex = 0;
+          subpass_sample_locations.sampleLocationsInfo = *args.sample_locations;
+          sample_locations_begin_info.sType =
+              VK_STRUCTURE_TYPE_RENDER_PASS_SAMPLE_LOCATIONS_BEGIN_INFO_EXT;
+          sample_locations_begin_info.pNext = nullptr;
+          sample_locations_begin_info.attachmentInitialSampleLocationsCount =
+              args.has_depth_attachment ? 1 : 0;
+          sample_locations_begin_info.pAttachmentInitialSampleLocations = &initial_sample_locations;
+          sample_locations_begin_info.postSubpassSampleLocationsCount = 1;
+          sample_locations_begin_info.pPostSubpassSampleLocations = &subpass_sample_locations;
+          render_pass_begin_info.pNext = &sample_locations_begin_info;
+        }
         dfn.vkCmdBeginRenderPass(command_buffer, &render_pass_begin_info, args.contents);
       } break;
 
@@ -313,6 +331,21 @@ void DeferredCommandBuffer::Execute(VkCommandBuffer command_buffer) {
         auto& args = *reinterpret_cast<const ArgsVkSetDepthBias*>(stream);
         dfn.vkCmdSetDepthBias(command_buffer, args.depth_bias_constant_factor,
                               args.depth_bias_clamp, args.depth_bias_slope_factor);
+      } break;
+
+      case Command::kVkSetDepthBias2EXT: {
+        auto& args = *reinterpret_cast<const ArgsVkSetDepthBias2EXT*>(stream);
+        VkDepthBiasRepresentationInfoEXT representation_info = {};
+        representation_info.sType = VK_STRUCTURE_TYPE_DEPTH_BIAS_REPRESENTATION_INFO_EXT;
+        representation_info.depthBiasRepresentation = args.depth_bias_representation;
+        representation_info.depthBiasExact = args.depth_bias_exact;
+        VkDepthBiasInfoEXT depth_bias_info = {};
+        depth_bias_info.sType = VK_STRUCTURE_TYPE_DEPTH_BIAS_INFO_EXT;
+        depth_bias_info.pNext = &representation_info;
+        depth_bias_info.depthBiasConstantFactor = args.depth_bias_constant_factor;
+        depth_bias_info.depthBiasClamp = args.depth_bias_clamp;
+        depth_bias_info.depthBiasSlopeFactor = args.depth_bias_slope_factor;
+        dfn.vkCmdSetDepthBias2EXT(command_buffer, &depth_bias_info);
       } break;
 
       case Command::kVkSetScissor: {

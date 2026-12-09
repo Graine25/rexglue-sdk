@@ -75,6 +75,26 @@ namespace shaders {
 #include "../shaders/bytecode/d3d12_5_1/tessellation_indexed_vs.h"
 }  // namespace shaders
 
+namespace {
+
+/** Blend reading the pixel shader's o1 in place of one reading the source color or alpha. */
+D3D12_BLEND GetDualSourceBlend(D3D12_BLEND blend) {
+  switch (blend) {
+    case D3D12_BLEND_SRC_COLOR:
+      return D3D12_BLEND_SRC1_COLOR;
+    case D3D12_BLEND_INV_SRC_COLOR:
+      return D3D12_BLEND_INV_SRC1_COLOR;
+    case D3D12_BLEND_SRC_ALPHA:
+      return D3D12_BLEND_SRC1_ALPHA;
+    case D3D12_BLEND_INV_SRC_ALPHA:
+      return D3D12_BLEND_INV_SRC1_ALPHA;
+    default:
+      return blend;
+  }
+}
+
+}  // namespace
+
 DXBCOptions PipelineCache::GetDXBCOptions() const {
   const D3D12Settings& settings = command_processor_.GetD3D12Settings();
   DXBCOptions options;
@@ -833,6 +853,15 @@ DXBCShaderTranslator::Modification PipelineCache::GetCurrentVertexShaderModifica
       (shader.GetWritesPointSizeEdgeFlagKillVertex() & 0b001) &&
       regs.Get<xenos::reg::VGT_DRAW_INITIATOR>().prim_type == xenos::PrimitiveType::kPointList);
 
+  const draw_state::DrawClipping clipping = draw_state::GetDrawClipping(
+      regs, command_processor_.GetXenosSettings().guard_band.Get(), GetDrawClippingHost());
+  modification.vertex.z_clip_distances = static_cast<u32>(clipping.z_clip_distances);
+  modification.vertex.z_clip_near_at_minus_w = static_cast<u32>(clipping.z_clip_near_at_minus_w);
+  modification.vertex.guard_band_clip_distances =
+      static_cast<u32>(clipping.guard_band_clip_distances);
+  modification.vertex.discard_band_cull_distances =
+      static_cast<u32>(clipping.discard_band_cull_distances);
+
   return modification;
 }
 
@@ -889,6 +918,12 @@ DXBCShaderTranslator::Modification PipelineCache::GetCurrentPixelShaderModificat
             regs, draw_state::GetNormalizedColorMask(regs, shader.GetWritesColorTargets()));
     modification.pixel_rtv.premultiply_color_by_source_alpha = premultiply.color;
     modification.pixel_rtv.premultiply_alpha_by_source_alpha = premultiply.alpha;
+    // The command processor divides 16-bit fixed colors by 32 under the same condition.
+    const bool fixed16_remapped = !render_target_cache_.IsFixed16TruncatedToMinus1To1();
+    modification.pixel_rtv.rt0_dual_source_blend = static_cast<u32>(
+        command_processor_.GetD3D12Settings().dual_source_blend.Get() &&
+        draw_state::IsRT0DualSourceBlendNeeded(regs, shader.GetWritesColorTargets(),
+                                               fixed16_remapped, fixed16_remapped));
   } else if (render_target_cache_.GetPath() == RenderTargetCache::Path::kPixelShaderInterlock) {
     // The command processor computes the same mask after the modification.
     const draw_state::InterlockPixelShaderSpecialization specialization =
@@ -1455,7 +1490,10 @@ bool PipelineCache::GetCurrentStateDescription(
   if (tessellated && command_processor_.GetD3D12Settings().tessellation_wireframe.Get()) {
     description_out.fill_mode_wireframe = 1;
   }
-  description_out.depth_clip = !regs.Get<xenos::reg::PA_CL_CLIP_CNTL>().clip_disable;
+  description_out.depth_clip =
+      !draw_state::GetDrawClipping(regs, command_processor_.GetXenosSettings().guard_band.Get(),
+                                   GetDrawClippingHost(), false)
+           .depth_clamped;
   bool depth_stencil_bound_and_used = false;
   if (!edram_rov_used) {
     // No stencil, an always passing depth test and no depth writes mean depth is disabled.
@@ -1611,12 +1649,16 @@ bool PipelineCache::GetGeometryShaderKey(
   key.has_point_size = vertex_shader_modification.vertex.output_point_size;
   key.has_point_coordinates = pixel_shader_modification.pixel.param_gen_point;
   key.point_ps_ucp_mode = vertex_shader_modification.vertex.point_ps_ucp_mode;
+  key.z_clip_distances = vertex_shader_modification.vertex.z_clip_distances;
+  key.guard_band_clip_distances = vertex_shader_modification.vertex.guard_band_clip_distances;
+  key.discard_band_cull_distances = vertex_shader_modification.vertex.discard_band_cull_distances;
   key_out = key;
   return true;
 }
 
 void PipelineCache::CreateDXBCGeometryShader(GeometryShaderKey key, std::vector<u32>& shader_out) {
   shader_out.clear();
+  // User clip planes in clip mode, the first clip distances.
   u32 point_clip_distance_count = key.user_clip_plane_cull ? 0 : key.user_clip_plane_count;
   u32 point_user_cull_distance_count =
       key.type == PipelineGeometryShader::kPointList && key.user_clip_plane_cull
@@ -1796,9 +1838,13 @@ void PipelineCache::CreateDXBCGeometryShader(GeometryShaderKey key, std::vector<
                              shader_out[blob_offset_position_dwords++];
   }
 
-  u32 input_clip_distance_count = key.user_clip_plane_cull ? 0 : key.user_clip_plane_count;
-  u32 input_cull_distance_count =
-      (key.user_clip_plane_cull ? key.user_clip_plane_count : 0) + key.has_vertex_kill_and;
+  // User clip planes in clip mode, then the raw position Z and guard band distances.
+  u32 input_clip_distance_count = point_clip_distance_count + (key.z_clip_distances ? 2 : 0) +
+                                  (key.guard_band_clip_distances ? 4 : 0);
+  // User clip planes in cull mode, vertex kill, then the discard band distances.
+  u32 input_cull_distance_count = (key.user_clip_plane_cull ? key.user_clip_plane_count : 0) +
+                                  key.has_vertex_kill_and +
+                                  (key.discard_band_cull_distances ? 4 : 0);
   u32 input_clip_and_cull_distance_count = input_clip_distance_count + input_cull_distance_count;
 
   u32 isgn_parameter_count =
@@ -2319,7 +2365,13 @@ void PipelineCache::CreateDXBCGeometryShader(GeometryShaderKey key, std::vector<
           a.OpMAd(dxbc::Dest::R(1, 0b0100), -ndc_offset_z, dxbc::Src::R(1, dxbc::Src::kWWWW),
                   dxbc::Src::R(1, dxbc::Src::kZZZZ));
           a.OpDiv(dxbc::Dest::R(1, 0b0100), dxbc::Src::R(1, dxbc::Src::kZZZZ), ndc_scale_z);
-          for (u32 j = 0; j < input_clip_distance_count; ++j) {
+          // The raw position distances of the point center follow the user clip plane ones.
+          for (u32 j = point_clip_distance_count; j < input_clip_distance_count; ++j) {
+            a.OpMov(
+                dxbc::Dest::O(output_register_clip_distances + (j >> 2), UINT32_C(1) << (j & 3)),
+                dxbc::Src::V2D(0, input_register_clip_and_cull_distances + (j >> 2)).Select(j & 3));
+          }
+          for (u32 j = 0; j < point_clip_distance_count; ++j) {
             a.OpDP4(
                 dxbc::Dest::O(output_register_clip_distances + (j >> 2), UINT32_C(1) << (j & 3)),
                 dxbc::Src::R(1),
@@ -2806,6 +2858,18 @@ ID3D12PipelineState* PipelineCache::CreateD3D12Pipeline(
         D3D12_BLEND_OP_ADD, D3D12_BLEND_OP_SUBTRACT,     D3D12_BLEND_OP_MIN,
         D3D12_BLEND_OP_MAX, D3D12_BLEND_OP_REV_SUBTRACT, D3D12_BLEND_OP_ADD,
         D3D12_BLEND_OP_ADD, D3D12_BLEND_OP_ADD};
+    // RT0's source factors read the pixel shader's o1 when RT0 is the only bound target. With
+    // others bound, o1 goes to RT1, which has no writes, and the factors stay unchanged.
+    u32 bound_color_rts = 0;
+    for (u32 i = 0; i < xenos::kMaxColorRenderTargets; ++i) {
+      bound_color_rts |= static_cast<u32>(description.render_targets[i].used) << i;
+    }
+    const bool rt0_dual_source_blend =
+        runtime_description.pixel_shader != nullptr &&
+        description.cull_mode != PipelineCullMode::kDisableRasterization &&
+        DXBCShaderTranslator::Modification(description.pixel_shader_modification)
+            .pixel_rtv.rt0_dual_source_blend &&
+        draw_state::IsRT0DualSourceBlendBindable(bound_color_rts);
     for (u32 i = 0; i < xenos::kMaxColorRenderTargets; ++i) {
       const PipelineRenderTarget& rt = description.render_targets[i];
       if (!rt.used) {
@@ -2832,6 +2896,12 @@ ID3D12PipelineState* PipelineCache::CreateD3D12Pipeline(
         blend_desc.SrcBlendAlpha = kBlendFactorMap[static_cast<u32>(rt.src_blend_alpha)];
         blend_desc.DestBlendAlpha = kBlendFactorMap[static_cast<u32>(rt.dest_blend_alpha)];
         blend_desc.BlendOpAlpha = kBlendOpMap[static_cast<u32>(rt.blend_op_alpha)];
+        if (i == 0 && rt0_dual_source_blend) {
+          for (D3D12_BLEND* blend : {&blend_desc.SrcBlend, &blend_desc.DestBlend,
+                                     &blend_desc.SrcBlendAlpha, &blend_desc.DestBlendAlpha}) {
+            *blend = GetDualSourceBlend(*blend);
+          }
+        }
       }
       blend_desc.RenderTargetWriteMask = rt.write_mask;
     }

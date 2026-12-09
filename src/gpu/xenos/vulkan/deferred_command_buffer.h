@@ -33,9 +33,12 @@ class DeferredCommandBuffer {
   void Reset();
   void Execute(VkCommandBuffer command_buffer);
 
-  // render_pass_begin->pNext must be null.
+  // render_pass_begin->pNext must be null. sample_locations, for the subpass and the initial
+  // layout of the depth attachment 0 if has_depth_attachment, must outlive the execution.
   void CmdVkBeginRenderPass(const VkRenderPassBeginInfo* render_pass_begin,
-                            VkSubpassContents contents) {
+                            VkSubpassContents contents,
+                            const VkSampleLocationsInfoEXT* sample_locations = nullptr,
+                            bool has_depth_attachment = false) {
     REX_ASSERT(render_pass_begin->pNext == nullptr);
     size_t arguments_size = sizeof(ArgsVkBeginRenderPass);
     u32 clear_value_count = render_pass_begin->clearValueCount;
@@ -52,6 +55,8 @@ class DeferredCommandBuffer {
     args.render_area = render_pass_begin->renderArea;
     args.clear_value_count = clear_value_count;
     args.contents = contents;
+    args.sample_locations = sample_locations;
+    args.has_depth_attachment = has_depth_attachment;
     if (clear_value_count) {
       std::memcpy(args_ptr + clear_values_offset, render_pass_begin->pClearValues,
                   sizeof(VkClearValue) * clear_value_count);
@@ -332,7 +337,8 @@ class DeferredCommandBuffer {
     args.query_count = query_count;
   }
 
-  // pNext of all barriers must be null.
+  // pNext of all barriers must be null, except a VkSampleLocationsInfoEXT of an image barrier,
+  // which must outlive the execution.
   void CmdVkPipelineBarrier(VkPipelineStageFlags src_stage_mask,
                             VkPipelineStageFlags dst_stage_mask, VkDependencyFlags dependency_flags,
                             u32 memory_barrier_count, const VkMemoryBarrier* memory_barriers,
@@ -366,6 +372,20 @@ class DeferredCommandBuffer {
     args.depth_bias_constant_factor = depth_bias_constant_factor;
     args.depth_bias_clamp = depth_bias_clamp;
     args.depth_bias_slope_factor = depth_bias_slope_factor;
+  }
+
+  /** VK_EXT_depth_bias_control, needs vkCmdSetDepthBias2EXT. */
+  void CmdVkSetDepthBias2EXT(f32 depth_bias_constant_factor, f32 depth_bias_clamp,
+                             f32 depth_bias_slope_factor,
+                             VkDepthBiasRepresentationEXT depth_bias_representation,
+                             bool depth_bias_exact) {
+    auto& args = *reinterpret_cast<ArgsVkSetDepthBias2EXT*>(
+        WriteCommand(Command::kVkSetDepthBias2EXT, sizeof(ArgsVkSetDepthBias2EXT)));
+    args.depth_bias_constant_factor = depth_bias_constant_factor;
+    args.depth_bias_clamp = depth_bias_clamp;
+    args.depth_bias_slope_factor = depth_bias_slope_factor;
+    args.depth_bias_representation = depth_bias_representation;
+    args.depth_bias_exact = depth_bias_exact ? VK_TRUE : VK_FALSE;
   }
 
   void CmdVkSetScissor(u32 first_scissor, u32 scissor_count, const VkRect2D* scissors) {
@@ -436,6 +456,7 @@ class DeferredCommandBuffer {
     kVkResetQueryPool,
     kVkSetBlendConstants,
     kVkSetDepthBias,
+    kVkSetDepthBias2EXT,
     kVkSetScissor,
     kVkSetStencilCompareMask,
     kVkSetStencilReference,
@@ -455,6 +476,8 @@ class DeferredCommandBuffer {
     VkRect2D render_area;
     u32 clear_value_count;
     VkSubpassContents contents;
+    const VkSampleLocationsInfoEXT* sample_locations;
+    bool has_depth_attachment;
     // Followed by aligned optional VkClearValue[].
     static_assert(alignof(VkClearValue) <= alignof(uintmax_t));
   };
@@ -638,6 +661,14 @@ class DeferredCommandBuffer {
     f32 depth_bias_constant_factor;
     f32 depth_bias_clamp;
     f32 depth_bias_slope_factor;
+  };
+
+  struct ArgsVkSetDepthBias2EXT {
+    f32 depth_bias_constant_factor;
+    f32 depth_bias_clamp;
+    f32 depth_bias_slope_factor;
+    VkDepthBiasRepresentationEXT depth_bias_representation;
+    VkBool32 depth_bias_exact;
   };
 
   struct ArgsVkSetScissor {

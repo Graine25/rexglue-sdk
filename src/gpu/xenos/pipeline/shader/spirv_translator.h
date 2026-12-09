@@ -76,6 +76,16 @@ class SPIRVShaderTranslator : public ShaderTranslator {
       Shader::HostVertexShaderType host_vertex_shader_type : Shader::kHostVertexShaderTypeBitCount;
       /** Domain host vertex shader types only. */
       u32 tessellation_mode : 2;
+      /**
+       * Writes the cull distances as clip distances after the user clip plane ones, -1 for outside
+       * and kCullAsClipDistanceInside otherwise, for hosts without cull distances.
+       */
+      u32 cull_distances_as_clip : 1;
+      /** draw_state::DrawClipping fields, clip and cull distances from the raw position. */
+      u32 z_clip_distances : 1;
+      u32 z_clip_near_at_minus_w : 1;
+      u32 guard_band_clip_distances : 1;
+      u32 discard_band_cull_distances : 1;
     } vertex;
     struct PixelShaderModification {
       u32 interpolator_mask : xenos::kMaxInterpolators;
@@ -93,6 +103,18 @@ class SPIRVShaderTranslator : public ShaderTranslator {
        */
       u32 premultiply_color_by_source_alpha : xenos::kMaxColorRenderTargets;
       u32 premultiply_alpha_by_source_alpha : xenos::kMaxColorRenderTargets;
+      /**
+       * Host render targets, from draw_state::IsRT0DualSourceBlendNeeded. RT0 also outputs its
+       * source without the 16-bit fixed divide by 32 at index 1 for SRC1 blend factors.
+       */
+      u32 rt0_dual_source_blend : 1;
+      u32 : 5;
+      /**
+       * Bit 63 on both render target paths. Interpolates the non-centroid interpolators from their
+       * per-vertex values with the barycentric coordinates, needs
+       * Features::fragment_shader_barycentric. Filled triangles only.
+       */
+      u32 precise_interpolation : 1;
     } pixel;
     /**
      * Pixel modification on the fragment shader interlock. The fields after param_gen_point reuse
@@ -117,6 +139,8 @@ class SPIRVShaderTranslator : public ShaderTranslator {
       u32 rt0_format : xenos::kColorRenderTargetFormatBits;
       u32 rt1_format : xenos::kColorRenderTargetFormatBits;
       u32 rt2_format : xenos::kColorRenderTargetFormatBits;
+      /** As in pixel. */
+      u32 precise_interpolation : 1;
     } pixel_interlock;
     u64 value = 0;
 
@@ -124,14 +148,44 @@ class SPIRVShaderTranslator : public ShaderTranslator {
       REX_STATIC_ASSERT_SIZE(*this, sizeof(value));
     }
 
-    u32 GetVertexClipDistanceCount() const {
+    /** User clip planes in clip mode, the first clipping distances. */
+    u32 GetVertexUserClipDistanceCount() const {
       return vertex.user_clip_plane_cull ? 0 : vertex.user_clip_plane_count;
     }
-    u32 GetVertexCullDistanceCount() const {
+    /** Raw position Z, then guard band, clip distances after the user clip plane ones. */
+    u32 GetVertexRawClipDistanceCount() const {
+      return (vertex.z_clip_distances ? 2 : 0) + (vertex.guard_band_clip_distances ? 4 : 0);
+    }
+    /** Distances that clip: the user clip planes in clip mode, then the raw position ones. */
+    u32 GetVertexClippingDistanceCount() const {
+      return GetVertexUserClipDistanceCount() + GetVertexRawClipDistanceCount();
+    }
+    /**
+     * Distances that cull: the user clip planes in cull mode, the vertex kill one, then the
+     * discard band ones.
+     */
+    u32 GetVertexCullingDistanceCount() const {
       return (vertex.user_clip_plane_cull ? vertex.user_clip_plane_count : 0) +
-             vertex.vertex_kill_and;
+             vertex.vertex_kill_and + (vertex.discard_band_cull_distances ? 4 : 0);
+    }
+    /** Host gl_ClipDistance size, the culling distances follow with cull_distances_as_clip. */
+    u32 GetVertexClipDistanceCount() const {
+      return GetVertexClippingDistanceCount() +
+             (vertex.cull_distances_as_clip ? GetVertexCullingDistanceCount() : 0);
+    }
+    /** Host gl_CullDistance size. */
+    u32 GetVertexCullDistanceCount() const {
+      return vertex.cull_distances_as_clip ? 0 : GetVertexCullingDistanceCount();
     }
   };
+
+  /**
+   * Clip distances of a culling distance with Modification::cull_distances_as_clip. A primitive
+   * outside at every vertex is clipped whole, any other keeps all but a 2^-24 sliver at the
+   * outside vertices, though points exactly on an edge between two outside vertices are clipped.
+   */
+  static constexpr f32 kCullAsClipDistanceOutside = -1.0f;
+  static constexpr f32 kCullAsClipDistanceInside = 16777216.0f;
 
   enum : u32 {
     kSysFlagVertexIndexLoadShift,
@@ -174,6 +228,11 @@ class SPIRVShaderTranslator : public ShaderTranslator {
      * output.
      */
     kSysFlagFSIDepthStencilEarlyWriteShift,
+    /**
+     * Adaptive tessellation vertex shader only: the host index holds an edge factor encoded by
+     * PrimitiveProcessor::TessellationFactorTo24Bit, already endian swapped.
+     */
+    kSysFlagTessellationFactors24BitShift,
 
     kSysFlagCount,
 
@@ -220,6 +279,7 @@ class SPIRVShaderTranslator : public ShaderTranslator {
     kSysFlagFSIDepthWrite = 1u << kSysFlagFSIDepthWriteShift,
     kSysFlagFSIStencilTest = 1u << kSysFlagFSIStencilTestShift,
     kSysFlagFSIDepthStencilEarlyWrite = 1u << kSysFlagFSIDepthStencilEarlyWriteShift,
+    kSysFlagTessellationFactors24Bit = 1u << kSysFlagTessellationFactors24BitShift,
   };
   static_assert(kSysFlagCount <= 32, "Too many flags in the system constants");
 
@@ -333,6 +393,9 @@ class SPIRVShaderTranslator : public ShaderTranslator {
      * 5 bits per component: bits 0:3 = component bits - 1, bit 4 = signed. Zero means no scale.
      */
     alignas(16) u32 texture_integer_scale_bits[32];
+
+    /** PA_CL_GB_HORZ_CLIP_ADJ, PA_CL_GB_VERT_CLIP_ADJ, PA_CL_GB_HORZ_DISC_ADJ, VERT_DISC_ADJ. */
+    alignas(16) f32 guard_band_adj[4];
   };
 
   enum ConstantBuffer : u8 {
@@ -399,6 +462,8 @@ class SPIRVShaderTranslator : public ShaderTranslator {
 
     bool demote_to_helper_invocation;
     bool sample_rate_shading;
+
+    bool fragment_shader_barycentric;
   };
 
   SPIRVShaderTranslator(const Features& features, bool native_2x_msaa_with_attachments,
@@ -672,6 +737,22 @@ class SPIRVShaderTranslator : public ShaderTranslator {
   }
 
   /**
+   * Returns the PS interpolators read as float4[3] PerVertexKHR arrays and interpolated with the
+   * barycentric coordinates. Centroid interpolators keep the fixed-function interpolation.
+   */
+  u32 GetPerVertexInterpolatorMask() const {
+    if (!IsPixelShader() || is_depth_only_fragment_shader_ ||
+        !features_.fragment_shader_barycentric) {
+      return 0;
+    }
+    Modification modification = GetSPIRVShaderModification();
+    if (!modification.pixel.precise_interpolation) {
+      return 0;
+    }
+    return modification.pixel.interpolator_mask & ~modification.pixel.interpolators_centroid;
+  }
+
+  /**
    * Returns the index of the interpolator that PsParamGen is written to, or UINT32_MAX when
    * PsParamGen need not be written.
    */
@@ -702,6 +783,11 @@ class SPIRVShaderTranslator : public ShaderTranslator {
    * left, bottom left, top right, bottom right.
    */
   void CompleteVertexOrTessEvalShaderInMain();
+  /** Clip distance of a culling distance with Modification::cull_distances_as_clip. */
+  spv::Id MakeCullingDistanceAsClip(spv::Id is_outside);
+  /** gl_PerVertex member and first component of the culling distances, or UINT32_MAX. */
+  u32 GetOutputPerVertexMemberCullingDistance() const;
+  u32 GetOutputCullingDistanceFirst() const;
 
   void StartFragmentShaderBeforeMain();
   /**
@@ -1274,6 +1360,7 @@ class SPIRVShaderTranslator : public ShaderTranslator {
     kSystemConstantEDRAMRTClamp,
     kSystemConstantEDRAMBlendConstant,
     kSystemConstantTextureIntegerScaleBits,
+    kSystemConstantGuardBandAdj,
   };
   spv::Id uniform_system_constants_;
   spv::Id uniform_float_constants_;
@@ -1308,9 +1395,12 @@ class SPIRVShaderTranslator : public ShaderTranslator {
   spv::Id input_sample_id_;
   /** int[1], PS only when needed. */
   spv::Id input_sample_mask_;
+  /** float3 gl_BaryCoordKHR, PS only with per-vertex interpolators. */
+  spv::Id input_barycentric_coordinates_;
 
   /**
-   * float4 indexed by the guest interpolator index, spv::NoResult for unneeded ones. Adreno
+   * float4 indexed by the guest interpolator index, spv::NoResult for unneeded ones, or float4[3]
+   * for the PS interpolators in GetPerVertexInterpolatorMask. Adreno
    * requires separate variables in both stages, including the geometry shader, because it does not
    * link consecutive locations as array elements.
    */
@@ -1338,6 +1428,8 @@ class SPIRVShaderTranslator : public ShaderTranslator {
    * otherwise.
    */
   std::array<spv::Id, xenos::kMaxColorRenderTargets> output_or_var_fragment_data_;
+  /** Host render targets only: RT0's index 1 output for dual-source blending. */
+  spv::Id output_fragment_data_rt0_blend_source_;
   /** float, host render targets only when needed. */
   spv::Id output_fragment_depth_;
   /** int[1], host render targets only when needed. */

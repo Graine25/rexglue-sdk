@@ -46,7 +46,10 @@ add_executable(
   gpu/texture_cache_benchmark_test.cpp
   gpu/headless_test.cpp
   gpu/draw_state_test.cpp
+  gpu/guard_band_test.cpp
+  gpu/point_sprite_test.cpp
   gpu/vulkan_blend_factor_test.cpp
+  gpu/dual_source_blend_test.cpp
   gpu/draw_range_gather_test.cpp
   gpu/dxbc_operand_test.cpp
   gpu/present_policy_test.cpp
@@ -73,7 +76,13 @@ add_executable(
   gpu/vulkan_shared_memory_descriptor_test.cpp
   gpu/vulkan_shared_memory_usage_test.cpp
   gpu/vulkan_sampler_memo_test.cpp
+  gpu/depth_bias_factor_test.cpp
   gpu/vulkan_device_request_test.cpp
+  gpu/vulkan_device_fault_test.cpp
+  gpu/vulkan_rendering_attachments_test.cpp
+  gpu/vulkan_sample_locations_test.cpp
+  gpu/xenos_sample_positions_test.cpp
+  gpu/fragment_barycentric_test.cpp
   gpu/vulkan_binding_benchmark_test.cpp
   gpu/geometry_shader_distances_test.cpp
   gpu/pipeline_storage_test.cpp
@@ -394,6 +403,7 @@ if (REXGLUE_GPU_D3D12)
             gpu/dxbc_rov_specialization_test.cpp
             gpu/dxbc_shader_bindings_test.cpp
             gpu/dxbc_parallel_translation_test.cpp
+            gpu/dxbc_clip_distances_test.cpp
   )
   target_include_directories(unit_tests PRIVATE ${PROJECT_SOURCE_DIR})
   set_source_files_properties(

@@ -51,6 +51,7 @@
 #include "gpu/xenos/vulkan/command_processor.h"
 #include "gpu/xenos/vulkan/geometry_shader_distances.h"
 #include "gpu/xenos/vulkan/pipeline_cache.h"
+#include "gpu/xenos/vulkan/rendering_attachments.h"
 #include "gpu/xenos/vulkan/shader.h"
 #include "gpu/xenos/vulkan/tessellation_glsl.h"
 #include <rex/xenos/format.h>
@@ -649,6 +650,13 @@ VulkanShader* VulkanPipelineCache::LoadShader(xenos::ShaderType shader_type,
   return raw;
 }
 
+draw_state::DrawClippingHost VulkanPipelineCache::GetDrawClippingHost() const {
+  const auto& device_properties = command_processor_.GetVulkanDevice()->GetProperties();
+  return draw_state::DrawClippingHost{device_properties.depthClamp != 0,
+                                      device_properties.shaderClipDistance != 0,
+                                      device_properties.shaderCullDistance != 0};
+}
+
 SPIRVShaderTranslator::Modification VulkanPipelineCache::GetCurrentVertexShaderModification(
     const Shader& shader, Shader::HostVertexShaderType host_vertex_shader_type,
     u32 interpolator_mask, bool ps_param_gen_used) const {
@@ -672,22 +680,28 @@ SPIRVShaderTranslator::Modification VulkanPipelineCache::GetCurrentVertexShaderM
   }
 
   auto pa_cl_clip_cntl = regs.Get<xenos::reg::PA_CL_CLIP_CNTL>();
-  u32 user_clip_planes = pa_cl_clip_cntl.clip_disable ? 0 : pa_cl_clip_cntl.ucp_ena;
-  if (user_clip_planes) {
-    if (device_properties.shaderCullDistance &&
-        (pa_cl_clip_cntl.ucp_cull_only_ena || !device_properties.shaderClipDistance)) {
-      modification.vertex.user_clip_plane_cull = 1;
-    } else if (!device_properties.shaderClipDistance) {
-      user_clip_planes = 0;
-      modification.vertex.user_clip_plane_cull = 0;
-    } else {
-      modification.vertex.user_clip_plane_cull = 0;
-    }
-  } else {
-    modification.vertex.user_clip_plane_cull = 0;
-  }
-  modification.vertex.user_clip_plane_count = rex::BitCount(user_clip_planes);
+  const VertexDistanceModes distance_modes = GetVertexDistanceModes(
+      pa_cl_clip_cntl.clip_disable ? 0 : pa_cl_clip_cntl.ucp_ena,
+      pa_cl_clip_cntl.ucp_cull_only_ena != 0,
+      (shader.GetWritesPointSizeEdgeFlagKillVertex() & 0b100) != 0,
+      pa_cl_clip_cntl.vtx_kill_or != 0, device_properties.shaderClipDistance,
+      device_properties.shaderCullDistance,
+      ParseCullDistanceEmulation(
+          command_processor_.GetVulkanSettings().cull_distance_emulation.Get()));
+  modification.vertex.user_clip_plane_cull = static_cast<u32>(distance_modes.user_clip_plane_cull);
+  modification.vertex.user_clip_plane_count = rex::BitCount(distance_modes.user_clip_planes);
   modification.vertex.point_ps_ucp_mode = pa_cl_clip_cntl.ps_ucp_mode;
+  modification.vertex.vertex_kill_and = static_cast<u32>(distance_modes.vertex_kill_and);
+  modification.vertex.cull_distances_as_clip =
+      static_cast<u32>(distance_modes.cull_distances_as_clip);
+  const draw_state::DrawClipping clipping = draw_state::GetDrawClipping(
+      regs, command_processor_.GetXenosSettings().guard_band.Get(), GetDrawClippingHost());
+  modification.vertex.z_clip_distances = static_cast<u32>(clipping.z_clip_distances);
+  modification.vertex.z_clip_near_at_minus_w = static_cast<u32>(clipping.z_clip_near_at_minus_w);
+  modification.vertex.guard_band_clip_distances =
+      static_cast<u32>(clipping.guard_band_clip_distances);
+  modification.vertex.discard_band_cull_distances =
+      static_cast<u32>(clipping.discard_band_cull_distances);
 
   if (host_vertex_shader_type == Shader::HostVertexShaderType::kPointListAsTriangleStrip) {
     modification.vertex.output_point_parameters = static_cast<u32>(ps_param_gen_used);
@@ -696,9 +710,6 @@ SPIRVShaderTranslator::Modification VulkanPipelineCache::GetCurrentVertexShaderM
         (shader.GetWritesPointSizeEdgeFlagKillVertex() & 0b001) &&
         regs.Get<xenos::reg::VGT_DRAW_INITIATOR>().prim_type == xenos::PrimitiveType::kPointList);
   }
-  modification.vertex.vertex_kill_and = static_cast<u32>(
-      device_properties.shaderCullDistance &&
-      (shader.GetWritesPointSizeEdgeFlagKillVertex() & 0b100) && !pa_cl_clip_cntl.vtx_kill_or);
 
   return modification;
 }
@@ -733,6 +744,15 @@ SPIRVShaderTranslator::Modification VulkanPipelineCache::GetCurrentPixelShaderMo
     modification.pixel.param_gen_point = 0;
   }
 
+  // Same bit on both render target paths.
+  const auto& vulkan_settings = command_processor_.GetVulkanSettings();
+  modification.pixel.precise_interpolation = static_cast<u32>(
+      vulkan_settings.fragment_barycentric.Get() &&
+      command_processor_.GetVulkanDevice()->GetProperties().fragmentShaderBarycentric &&
+      draw_state::IsRasterizedAsFilledTriangles(
+          regs, command_processor_.GetVulkanDevice()->GetProperties().fillModeNonSolid,
+          vulkan_settings.tessellation_wireframe.Get()));
+
   if (render_target_cache_.GetPath() == RenderTargetCache::Path::kHostRenderTargets) {
     using DepthStencilMode = SPIRVShaderTranslator::Modification::DepthStencilMode;
     if (render_target_cache_.IsDepthFloat24ConvertedInPixelShader() &&
@@ -756,6 +776,13 @@ SPIRVShaderTranslator::Modification VulkanPipelineCache::GetCurrentPixelShaderMo
             regs, draw_state::GetNormalizedColorMask(regs, shader.GetWritesColorTargets()));
     modification.pixel.premultiply_color_by_source_alpha = premultiply.color;
     modification.pixel.premultiply_alpha_by_source_alpha = premultiply.alpha;
+    modification.pixel.rt0_dual_source_blend = static_cast<u32>(
+        command_processor_.GetVulkanSettings().dual_source_blend.Get() &&
+        command_processor_.GetVulkanDevice()->GetProperties().SupportsDualSourceBlend() &&
+        draw_state::IsRT0DualSourceBlendNeeded(
+            regs, shader.GetWritesColorTargets(),
+            !render_target_cache_.IsFixedRG16TruncatedToMinus1To1(),
+            !render_target_cache_.IsFixedRGBA16TruncatedToMinus1To1()));
   } else {
     SPIRVShaderTranslator::SetInterlockPixelModification(
         modification,
@@ -1217,24 +1244,16 @@ void VulkanPipelineCache::WritePipelineRenderTargetDescription(
     PipelineRenderTarget& render_target_out) const {
   if (write_mask) {
     REX_ASSERT((write_mask & ~static_cast<u32>(0b1111)) == 0);
-    render_target_out.src_color_blend_factor = GetColorBlendFactor(blend_control.color_srcblend);
-    render_target_out.dst_color_blend_factor = GetColorBlendFactor(blend_control.color_destblend);
+    const bool constant_alpha_color_factors =
+        command_processor_.GetVulkanDevice()->GetProperties().constantAlphaColorBlendFactors;
+    render_target_out.src_color_blend_factor =
+        GetColorBlendFactor(blend_control.color_srcblend, constant_alpha_color_factors);
+    render_target_out.dst_color_blend_factor =
+        GetColorBlendFactor(blend_control.color_destblend, constant_alpha_color_factors);
     render_target_out.color_blend_op = blend_control.color_comb_fcn;
     render_target_out.src_alpha_blend_factor = GetAlphaBlendFactor(blend_control.alpha_srcblend);
     render_target_out.dst_alpha_blend_factor = GetAlphaBlendFactor(blend_control.alpha_destblend);
     render_target_out.alpha_blend_op = blend_control.alpha_comb_fcn;
-    if (!command_processor_.GetVulkanDevice()->GetProperties().constantAlphaColorBlendFactors) {
-      if (blend_control.color_srcblend == xenos::BlendFactor::kConstantAlpha) {
-        render_target_out.src_color_blend_factor = PipelineBlendFactor::kConstantColor;
-      } else if (blend_control.color_srcblend == xenos::BlendFactor::kOneMinusConstantAlpha) {
-        render_target_out.src_color_blend_factor = PipelineBlendFactor::kOneMinusConstantColor;
-      }
-      if (blend_control.color_destblend == xenos::BlendFactor::kConstantAlpha) {
-        render_target_out.dst_color_blend_factor = PipelineBlendFactor::kConstantColor;
-      } else if (blend_control.color_destblend == xenos::BlendFactor::kOneMinusConstantAlpha) {
-        render_target_out.dst_color_blend_factor = PipelineBlendFactor::kOneMinusConstantColor;
-      }
-    }
   } else {
     render_target_out.src_color_blend_factor = PipelineBlendFactor::kOne;
     render_target_out.dst_color_blend_factor = PipelineBlendFactor::kZero;
@@ -1343,7 +1362,10 @@ bool VulkanPipelineCache::GetCurrentStateDescription(
   description_out.primitive_restart = primitive_processing_result.host_primitive_reset_enabled;
 
   description_out.depth_clamp_enable =
-      device_properties.depthClamp && regs.Get<xenos::reg::PA_CL_CLIP_CNTL>().clip_disable;
+      device_properties.depthClamp &&
+      draw_state::GetDrawClipping(regs, command_processor_.GetXenosSettings().guard_band.Get(),
+                                  GetDrawClippingHost(), false)
+          .depth_clamped;
 
   // Tessellated patch draws are always polygonal, even when the major mode is not explicit.
   bool primitive_polygonal = tessellated ? true : draw_state::IsPrimitivePolygonal(regs);
@@ -1458,6 +1480,16 @@ bool VulkanPipelineCache::IsPipelineSupported(const PipelineDescription& descrip
     return false;
   }
 
+  // Stored pipelines may come from another device or cull distance emulation setting.
+  const SPIRVShaderTranslator::Modification vertex_shader_modification(
+      description.vertex_shader_modification);
+  if ((!device_properties.shaderClipDistance &&
+       vertex_shader_modification.GetVertexClipDistanceCount()) ||
+      (!device_properties.shaderCullDistance &&
+       vertex_shader_modification.GetVertexCullDistanceCount())) {
+    return false;
+  }
+
   if (description.primitive_topology == PipelinePrimitiveTopology::kTriangleFan) {
     return false;
   }
@@ -1476,6 +1508,13 @@ bool VulkanPipelineCache::IsPipelineSupported(const PipelineDescription& descrip
   }
 
   REX_ASSERT(device_properties.independentBlend);
+
+  if (!device_properties.SupportsDualSourceBlend() && description.pixel_shader_hash &&
+      render_target_cache_.GetPath() == RenderTargetCache::Path::kHostRenderTargets &&
+      SPIRVShaderTranslator::Modification(description.pixel_shader_modification)
+          .pixel.rt0_dual_source_blend) {
+    return false;
+  }
 
   if (!device_properties.constantAlphaColorBlendFactors) {
     u32 color_rts_remaining = description.render_pass_key.depth_and_color_used >> 1;
@@ -1639,6 +1678,10 @@ bool VulkanPipelineCache::GetGeometryShaderKey(
   key.has_point_size = vertex_shader_modification.vertex.output_point_parameters;
   key.has_point_coordinates = pixel_shader_modification.pixel.param_gen_point;
   key.point_ps_ucp_mode = vertex_shader_modification.vertex.point_ps_ucp_mode;
+  key.cull_distances_as_clip = vertex_shader_modification.vertex.cull_distances_as_clip;
+  key.z_clip_distances = vertex_shader_modification.vertex.z_clip_distances;
+  key.guard_band_clip_distances = vertex_shader_modification.vertex.guard_band_clip_distances;
+  key.discard_band_cull_distances = vertex_shader_modification.vertex.discard_band_cull_distances;
   key_out = key;
   return true;
 }
@@ -1681,10 +1724,17 @@ VkShaderModule VulkanPipelineCache::GetGeometryShader(GeometryShaderKey key) {
 
   const GeometryShaderDistanceCounts distance_counts = GetGeometryShaderDistanceCounts(
       key.type == PipelineGeometryShader::kPointList, key.user_clip_plane_count,
-      key.user_clip_plane_cull != 0, key.has_vertex_kill_and != 0, key.point_ps_ucp_mode);
+      key.user_clip_plane_cull != 0, key.has_vertex_kill_and != 0, key.point_ps_ucp_mode,
+      key.cull_distances_as_clip != 0,
+      (key.z_clip_distances ? 2 : 0) + (key.guard_band_clip_distances ? 4 : 0),
+      key.discard_band_cull_distances != 0);
   u32 clip_distance_count = distance_counts.clip_distance_count;
+  u32 user_clip_distance_count = distance_counts.user_clip_distance_count;
   u32 user_cull_distance_count = distance_counts.user_cull_distance_count;
   u32 cull_distance_count = distance_counts.cull_distance_count;
+  u32 input_clip_distance_count = distance_counts.input_clip_distance_count;
+  u32 input_cull_distance_count = distance_counts.input_cull_distance_count;
+  u32 input_cull_distance_first = distance_counts.input_cull_distance_first;
   bool point_recalculate_clip_distances = distance_counts.point_recalculate_clip_distances;
   bool point_recalculate_cull_distances = distance_counts.point_recalculate_cull_distances;
 
@@ -1707,10 +1757,10 @@ VkShaderModule VulkanPipelineCache::GetGeometryShader(GeometryShaderKey key) {
   SPIRVBuilder builder(spirv_version, (SPIRVShaderTranslator::kSPIRVMagicToolID << 16) | 1,
                        builder_logger_ptr);
   builder.addCapability(spv::CapabilityGeometry);
-  if (clip_distance_count) {
+  if (input_clip_distance_count) {
     builder.addCapability(spv::CapabilityClipDistance);
   }
-  if (cull_distance_count) {
+  if (input_cull_distance_count) {
     builder.addCapability(spv::CapabilityCullDistance);
   }
   bool denorm_flush_to_zero_float32 = device_properties.shaderDenormFlushToZeroFloat32;
@@ -1743,9 +1793,15 @@ VkShaderModule VulkanPipelineCache::GetGeometryShader(GeometryShaderKey key) {
       clip_distance_count
           ? builder.makeArrayType(type_float, builder.makeUintConstant(clip_distance_count), 0)
           : spv::NoType;
+  spv::Id type_in_clip_distances =
+      input_clip_distance_count == clip_distance_count
+          ? type_clip_distances
+          : builder.makeArrayType(type_float, builder.makeUintConstant(input_clip_distance_count),
+                                  0);
   spv::Id type_cull_distances =
-      cull_distance_count
-          ? builder.makeArrayType(type_float, builder.makeUintConstant(cull_distance_count), 0)
+      input_cull_distance_count
+          ? builder.makeArrayType(type_float, builder.makeUintConstant(input_cull_distance_count),
+                                  0)
           : spv::NoType;
 
   enum PointConstant : u8 {
@@ -1814,14 +1870,14 @@ VkShaderModule VulkanPipelineCache::GetGeometryShader(GeometryShaderKey key) {
       builder.makeIntConstant(member_in_gl_per_vertex_position);
   i32 member_in_gl_per_vertex_clip_distance = -1;
   spv::Id const_member_in_gl_per_vertex_clip_distance = spv::NoResult;
-  if (clip_distance_count) {
+  if (input_clip_distance_count) {
     member_in_gl_per_vertex_clip_distance = static_cast<i32>(id_vector_temp.size());
-    id_vector_temp.push_back(type_clip_distances);
+    id_vector_temp.push_back(type_in_clip_distances);
     const_member_in_gl_per_vertex_clip_distance =
         builder.makeIntConstant(member_in_gl_per_vertex_clip_distance);
   }
   i32 member_in_gl_per_vertex_cull_distance = -1;
-  if (cull_distance_count) {
+  if (input_cull_distance_count) {
     member_in_gl_per_vertex_cull_distance = static_cast<i32>(id_vector_temp.size());
     id_vector_temp.push_back(type_cull_distances);
   }
@@ -1830,13 +1886,13 @@ VkShaderModule VulkanPipelineCache::GetGeometryShader(GeometryShaderKey key) {
                         "gl_Position");
   builder.addMemberDecoration(type_struct_in_gl_per_vertex, member_in_gl_per_vertex_position,
                               spv::DecorationBuiltIn, spv::BuiltInPosition);
-  if (clip_distance_count) {
+  if (input_clip_distance_count) {
     builder.addMemberName(type_struct_in_gl_per_vertex, member_in_gl_per_vertex_clip_distance,
                           "gl_ClipDistance");
     builder.addMemberDecoration(type_struct_in_gl_per_vertex, member_in_gl_per_vertex_clip_distance,
                                 spv::DecorationBuiltIn, spv::BuiltInClipDistance);
   }
-  if (cull_distance_count) {
+  if (input_cull_distance_count) {
     builder.addMemberName(type_struct_in_gl_per_vertex, member_in_gl_per_vertex_cull_distance,
                           "gl_CullDistance");
     builder.addMemberDecoration(type_struct_in_gl_per_vertex, member_in_gl_per_vertex_cull_distance,
@@ -1848,6 +1904,29 @@ VkShaderModule VulkanPipelineCache::GetGeometryShader(GeometryShaderKey key) {
   spv::Id in_gl_per_vertex = builder.createVariable(spv::NoPrecision, spv::StorageClassInput,
                                                     type_array_in_gl_per_vertex, "gl_in");
   main_interface.push_back(in_gl_per_vertex);
+  // The input clip distances that clip, as the output gl_ClipDistance type.
+  auto load_input_clip_distances = [&](spv::Id vertex_index) {
+    if (input_clip_distance_count == clip_distance_count) {
+      id_vector_temp.clear();
+      id_vector_temp.push_back(vertex_index);
+      id_vector_temp.push_back(const_member_in_gl_per_vertex_clip_distance);
+      return builder.createLoad(
+          builder.createAccessChain(spv::StorageClassInput, in_gl_per_vertex, id_vector_temp),
+          spv::NoPrecision);
+    }
+    std::vector<spv::Id> clip_distances;
+    clip_distances.reserve(clip_distance_count);
+    for (u32 i = 0; i < clip_distance_count; ++i) {
+      id_vector_temp.clear();
+      id_vector_temp.push_back(vertex_index);
+      id_vector_temp.push_back(const_member_in_gl_per_vertex_clip_distance);
+      id_vector_temp.push_back(builder.makeIntConstant(static_cast<i32>(i)));
+      clip_distances.push_back(builder.createLoad(
+          builder.createAccessChain(spv::StorageClassInput, in_gl_per_vertex, id_vector_temp),
+          spv::NoPrecision));
+    }
+    return builder.createCompositeConstruct(type_clip_distances, clip_distances);
+  };
 
   u32 output_location = 0;
 
@@ -1999,8 +2078,10 @@ VkShaderModule VulkanPipelineCache::GetGeometryShader(GeometryShaderKey key) {
   // user cull plane distances per expanded vertex later. Rectangle lists test only their 3 input
   // vertices, not the derived v3, so one inside a user plane only at v3 is culled (as on D3D12).
   if (cull_distance_count) {
+    // With cull_distances_as_clip they follow the clip distances in gl_ClipDistance.
     spv::Id const_member_in_gl_per_vertex_cull_distance =
-        builder.makeIntConstant(member_in_gl_per_vertex_cull_distance);
+        builder.makeIntConstant(input_cull_distance_count ? member_in_gl_per_vertex_cull_distance
+                                                          : member_in_gl_per_vertex_clip_distance);
     spv::Id const_float_0 = builder.makeFloatConstant(0.0f);
     spv::Id cull_condition = spv::NoResult;
     u32 cull_distance_start = point_recalculate_cull_distances ? user_cull_distance_count : 0;
@@ -2011,7 +2092,8 @@ VkShaderModule VulkanPipelineCache::GetGeometryShader(GeometryShaderKey key) {
             id_vector_temp.clear();
             id_vector_temp.push_back(builder.makeIntConstant(static_cast<i32>(j)));
             id_vector_temp.push_back(const_member_in_gl_per_vertex_cull_distance);
-            id_vector_temp.push_back(builder.makeIntConstant(static_cast<i32>(i)));
+            id_vector_temp.push_back(
+                builder.makeIntConstant(static_cast<i32>(input_cull_distance_first + i)));
             return builder.createBinOp(
                 spv::OpFOrdLessThan, type_bool,
                 builder.createLoad(builder.createAccessChain(spv::StorageClassInput,
@@ -2157,7 +2239,7 @@ VkShaderModule VulkanPipelineCache::GetGeometryShader(GeometryShaderKey key) {
       spv::Id point_z = builder.createCompositeExtract(point_position, type_float, 2);
       spv::Id point_clip_distances = spv::NoResult;
       std::vector<spv::Id> point_user_clip_planes;
-      point_user_clip_planes.reserve(clip_distance_count);
+      point_user_clip_planes.reserve(6);
       spv::Id point_ndc_scale = spv::NoResult;
       spv::Id point_ndc_offset = spv::NoResult;
       if (point_recalculate_clip_distances || point_recalculate_cull_distances) {
@@ -2175,7 +2257,7 @@ VkShaderModule VulkanPipelineCache::GetGeometryShader(GeometryShaderKey key) {
                                                          uniform_system_constants, id_vector_temp),
                                spv::NoPrecision);
         u32 point_user_clip_plane_count =
-            point_recalculate_cull_distances ? user_cull_distance_count : clip_distance_count;
+            point_recalculate_cull_distances ? user_cull_distance_count : user_clip_distance_count;
         for (u32 i = 0; i < point_user_clip_plane_count; ++i) {
           id_vector_temp.clear();
           id_vector_temp.push_back(
@@ -2186,13 +2268,9 @@ VkShaderModule VulkanPipelineCache::GetGeometryShader(GeometryShaderKey key) {
                                         id_vector_temp),
               spv::NoPrecision));
         }
-      } else if (clip_distance_count) {
-        id_vector_temp.clear();
-        id_vector_temp.push_back(const_int_0);
-        id_vector_temp.push_back(const_member_in_gl_per_vertex_clip_distance);
-        point_clip_distances = builder.createLoad(
-            builder.createAccessChain(spv::StorageClassInput, in_gl_per_vertex, id_vector_temp),
-            spv::NoPrecision);
+      }
+      if (clip_distance_count && !point_recalculate_clip_distances) {
+        point_clip_distances = load_input_clip_distances(const_int_0);
       }
 
       if (point_recalculate_cull_distances) {
@@ -2331,12 +2409,28 @@ VkShaderModule VulkanPipelineCache::GetGeometryShader(GeometryShaderKey key) {
           id_vector_temp.push_back(point_w);
           spv::Id point_guest_position =
               builder.createCompositeConstruct(type_float4, id_vector_temp);
-          for (u32 j = 0; j < clip_distance_count; ++j) {
+          for (u32 j = 0; j < user_clip_distance_count; ++j) {
             id_vector_temp.clear();
             id_vector_temp.push_back(const_member_out_gl_per_vertex_clip_distance);
             id_vector_temp.push_back(builder.makeIntConstant(static_cast<i32>(j)));
             builder.createStore(builder.createBinOp(spv::OpDot, type_float, point_guest_position,
                                                     point_user_clip_planes[j]),
+                                builder.createAccessChain(spv::StorageClassOutput,
+                                                          out_gl_per_vertex, id_vector_temp));
+          }
+          // The raw position distances of the point center.
+          for (u32 j = user_clip_distance_count; j < clip_distance_count; ++j) {
+            id_vector_temp.clear();
+            id_vector_temp.push_back(const_int_0);
+            id_vector_temp.push_back(const_member_in_gl_per_vertex_clip_distance);
+            id_vector_temp.push_back(builder.makeIntConstant(static_cast<i32>(j)));
+            spv::Id point_raw_distance = builder.createLoad(
+                builder.createAccessChain(spv::StorageClassInput, in_gl_per_vertex, id_vector_temp),
+                spv::NoPrecision);
+            id_vector_temp.clear();
+            id_vector_temp.push_back(const_member_out_gl_per_vertex_clip_distance);
+            id_vector_temp.push_back(builder.makeIntConstant(static_cast<i32>(j)));
+            builder.createStore(point_raw_distance,
                                 builder.createAccessChain(spv::StorageClassOutput,
                                                           out_gl_per_vertex, id_vector_temp));
           }
@@ -2449,12 +2543,7 @@ VkShaderModule VulkanPipelineCache::GetGeometryShader(GeometryShaderKey key) {
             vertex_position,
             builder.createAccessChain(spv::StorageClassOutput, out_gl_per_vertex, id_vector_temp));
         if (clip_distance_count) {
-          id_vector_temp.clear();
-          id_vector_temp.push_back(vertex_index);
-          id_vector_temp.push_back(const_member_in_gl_per_vertex_clip_distance);
-          spv::Id vertex_clip_distances = builder.createLoad(
-              builder.createAccessChain(spv::StorageClassInput, in_gl_per_vertex, id_vector_temp),
-              spv::NoPrecision);
+          spv::Id vertex_clip_distances = load_input_clip_distances(vertex_index);
           id_vector_temp.clear();
           id_vector_temp.push_back(const_member_out_gl_per_vertex_clip_distance);
           builder.createStore(vertex_clip_distances,
@@ -2583,12 +2672,7 @@ VkShaderModule VulkanPipelineCache::GetGeometryShader(GeometryShaderKey key) {
             vertex_position,
             builder.createAccessChain(spv::StorageClassOutput, out_gl_per_vertex, id_vector_temp));
         if (clip_distance_count) {
-          id_vector_temp.clear();
-          id_vector_temp.push_back(const_vertex_index);
-          id_vector_temp.push_back(const_member_in_gl_per_vertex_clip_distance);
-          spv::Id vertex_clip_distances = builder.createLoad(
-              builder.createAccessChain(spv::StorageClassInput, in_gl_per_vertex, id_vector_temp),
-              spv::NoPrecision);
+          spv::Id vertex_clip_distances = load_input_clip_distances(const_vertex_index);
           id_vector_temp.clear();
           id_vector_temp.push_back(const_member_out_gl_per_vertex_clip_distance);
           builder.createStore(vertex_clip_distances,
@@ -2715,9 +2799,7 @@ bool VulkanPipelineCache::TryGetPipelineCreationArgumentsForDescription(
     }
   }
 
-  const gpu::vulkan::VulkanDevice* const vulkan_device = command_processor_.GetVulkanDevice();
-  bool use_dynamic_rendering = command_processor_.GetVulkanSettings().dynamic_rendering.Get() &&
-                               vulkan_device->GetProperties().dynamicRendering;
+  bool use_dynamic_rendering = command_processor_.IsDynamicRenderingUsed();
   VkRenderPass render_pass = VK_NULL_HANDLE;
   if (!use_dynamic_rendering) {
     render_pass =
@@ -3051,6 +3133,22 @@ bool VulkanPipelineCache::CreatePipeline(const PipelineCreationArguments& creati
     multisample_state.sampleShadingEnable = VK_TRUE;
     multisample_state.minSampleShading = 1.0f;
   }
+  // Xenos sample locations for host render targets, matching the render pass and depth barriers.
+  VkPipelineSampleLocationsStateCreateInfoEXT sample_locations_state = {};
+  const VkSampleLocationsInfoEXT* const sample_locations_info =
+      description.rasterizer_discard
+          ? nullptr
+          : render_target_cache_.GetSampleLocationsInfo(description.render_pass_key.msaa_samples,
+                                                        subpass_has_attachments);
+  if (sample_locations_info &&
+      sample_locations_info->sampleLocationsPerPixel == multisample_state.rasterizationSamples) {
+    sample_locations_state.sType =
+        VK_STRUCTURE_TYPE_PIPELINE_SAMPLE_LOCATIONS_STATE_CREATE_INFO_EXT;
+    sample_locations_state.pNext = nullptr;
+    sample_locations_state.sampleLocationsEnable = VK_TRUE;
+    sample_locations_state.sampleLocationsInfo = *sample_locations_info;
+    multisample_state.pNext = &sample_locations_state;
+  }
 
   VkPipelineDepthStencilStateCreateInfo depth_stencil_state = {};
   depth_stencil_state.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
@@ -3125,6 +3223,13 @@ bool VulkanPipelineCache::CreatePipeline(const PipelineCreationArguments& creati
                                               VK_BLEND_OP_ADD,
                                               VK_BLEND_OP_ADD};
       REX_ASSERT(vulkan_device->GetProperties().independentBlend);
+      // RT0's source factors read the pixel shader's second output when RT0 is the only bound
+      // target. With others bound, the factors stay unchanged and that output goes unused.
+      const bool rt0_dual_source_blend =
+          description.pixel_shader_hash &&
+          SPIRVShaderTranslator::Modification(description.pixel_shader_modification)
+              .pixel.rt0_dual_source_blend &&
+          draw_state::IsRT0DualSourceBlendBindable(color_rts_used);
       u32 color_rts_remaining = color_rts_used;
       u32 color_rt_index;
       while (rex::bit_scan_forward(color_rts_remaining, &color_rt_index)) {
@@ -3151,12 +3256,21 @@ bool VulkanPipelineCache::CreatePipeline(const PipelineCreationArguments& creati
               kBlendFactorMap[static_cast<u32>(color_rt.dst_alpha_blend_factor)];
           color_blend_attachment.alphaBlendOp =
               kBlendOpMap[static_cast<u32>(color_rt.alpha_blend_op)];
+          if (color_rt_index == 0 && rt0_dual_source_blend) {
+            for (VkBlendFactor* factor : {&color_blend_attachment.srcColorBlendFactor,
+                                          &color_blend_attachment.dstColorBlendFactor,
+                                          &color_blend_attachment.srcAlphaBlendFactor,
+                                          &color_blend_attachment.dstAlphaBlendFactor}) {
+              *factor = GetDualSourceBlendFactor(*factor);
+            }
+          }
         }
         color_blend_attachment.colorWriteMask =
             static_cast<VkColorComponentFlags>(color_rt.color_write_mask);
       }
     }
-    color_blend_state.attachmentCount = 32 - rex::lzcnt(color_rts_used);
+    color_blend_state.attachmentCount =
+        GetRenderingColorAttachmentCount(description.render_pass_key.depth_and_color_used);
     color_blend_state.pAttachments = color_blend_attachments;
   }
 
@@ -3186,22 +3300,20 @@ bool VulkanPipelineCache::CreatePipeline(const PipelineCreationArguments& creati
 
   VkPipelineRenderingCreateInfo pipeline_rendering_create_info = {};
   VkFormat color_attachment_formats[xenos::kMaxColorRenderTargets] = {};
-  bool use_dynamic_rendering = command_processor_.GetVulkanSettings().dynamic_rendering.Get() &&
-                               vulkan_device->GetProperties().dynamicRendering;
+  bool use_dynamic_rendering = command_processor_.IsDynamicRenderingUsed();
   if (use_dynamic_rendering) {
     pipeline_rendering_create_info.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO;
     pipeline_rendering_create_info.pNext = nullptr;
     pipeline_rendering_create_info.viewMask = 0;
 
-    u32 color_attachment_count = 0;
     const auto& key = description.render_pass_key;
+    u32 color_attachment_count = GetRenderingColorAttachmentCount(key.depth_and_color_used);
     xenos::ColorRenderTargetFormat color_formats[] = {
         key.color_0_view_format, key.color_1_view_format, key.color_2_view_format,
         key.color_3_view_format};
-    for (u32 i = 0; i < xenos::kMaxColorRenderTargets; ++i) {
+    for (u32 i = 0; i < color_attachment_count; ++i) {
       if (key.depth_and_color_used & (1 << (1 + i))) {
         color_attachment_formats[i] = render_target_cache_.GetColorVulkanFormat(color_formats[i]);
-        color_attachment_count = i + 1;
       }
     }
     pipeline_rendering_create_info.colorAttachmentCount = color_attachment_count;
