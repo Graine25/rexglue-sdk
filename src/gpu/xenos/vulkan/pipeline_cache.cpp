@@ -3271,6 +3271,9 @@ void VulkanPipelineCache::CreationThread(size_t thread_index) {
     }
 
     CreateQueuedPipeline(creation_arguments, translator);
+    if (creation_arguments.counted_by_storage_warmup) {
+      storage_warmup_.FinishPending();
+    }
 
     {
       std::lock_guard<std::mutex> lock(creation_request_lock_);
@@ -3311,6 +3314,9 @@ bool VulkanPipelineCache::CreateNextQueuedPipeline(
     creation_queue_.pop();
   }
   CreateQueuedPipeline(creation_arguments, translator);
+  if (creation_arguments.counted_by_storage_warmup) {
+    storage_warmup_.FinishPending();
+  }
   return true;
 }
 
@@ -3358,6 +3364,9 @@ void VulkanPipelineCache::StartStorageWarmUp(
       continue;
     }
     creation_arguments.priority = GetStoredPipelinePriority(description, creation_arguments);
+    // Counted before it is queued, as the persistent creation threads may pop it right away.
+    creation_arguments.counted_by_storage_warmup = true;
+    storage_warmup_.AddPending();
     QueuePipelineCreation(creation_arguments);
     ++queued_count;
   }

@@ -628,6 +628,11 @@ void PipelineCache::InitializeShaderStorage(const std::filesystem::path& cache_r
         {
           std::lock_guard<std::mutex> lock(creation_request_lock_);
           new_pipeline->creation_pending.store(true, std::memory_order_relaxed);
+          if (background_warmup) {
+            // Counted until popped and done, as the persistent creation threads may pop it too.
+            new_pipeline->counted_by_storage_warmup = true;
+            storage_warmup_.AddPending();
+          }
           creation_queue_.push(new_pipeline);
         }
         creation_request_cond_.notify_one();
@@ -2969,6 +2974,7 @@ void PipelineCache::CreationThread(size_t thread_index) {
   DXILInterfaces dxil_interfaces;
   while (true) {
     Pipeline* pipeline_to_create = nullptr;
+    bool counted = false;
 
     {
       std::unique_lock<std::mutex> lock(creation_request_lock_);
@@ -2986,10 +2992,14 @@ void PipelineCache::CreationThread(size_t thread_index) {
       // The busy count stays raised until creation completes so the event is not set early.
       pipeline_to_create = creation_queue_.top();
       creation_queue_.pop();
+      counted = std::exchange(pipeline_to_create->counted_by_storage_warmup, false);
       ++creation_threads_busy_;
     }
 
     CreateQueuedPipeline(pipeline_to_create, translator, dxil_interfaces);
+    if (counted) {
+      storage_warmup_.FinishPending();
+    }
 
     {
       std::lock_guard<std::mutex> lock(creation_request_lock_);
@@ -3003,6 +3013,7 @@ size_t PipelineCache::CreateQueuedPipelinesOnProcessorThread() {
   size_t created_count = 0;
   while (true) {
     Pipeline* pipeline_to_create;
+    bool counted = false;
     {
       std::lock_guard<std::mutex> lock(creation_request_lock_);
       if (creation_queue_.empty()) {
@@ -3010,10 +3021,14 @@ size_t PipelineCache::CreateQueuedPipelinesOnProcessorThread() {
       }
       pipeline_to_create = creation_queue_.top();
       creation_queue_.pop();
+      counted = std::exchange(pipeline_to_create->counted_by_storage_warmup, false);
     }
     if (CreateQueuedPipeline(pipeline_to_create, shader_translator_, dxil_interfaces_) &&
         GetD3D12PipelineByHandle(pipeline_to_create)) {
       ++created_count;
+    }
+    if (counted) {
+      storage_warmup_.FinishPending();
     }
   }
   return created_count;
@@ -3022,6 +3037,7 @@ size_t PipelineCache::CreateQueuedPipelinesOnProcessorThread() {
 bool PipelineCache::CreateNextQueuedPipeline(std::unique_ptr<DXBCShaderTranslator>& translator,
                                              DXILInterfaces& dxil_interfaces) {
   Pipeline* pipeline_to_create;
+  bool counted = false;
   {
     std::lock_guard<std::mutex> lock(creation_request_lock_);
     if (creation_queue_.empty()) {
@@ -3029,8 +3045,12 @@ bool PipelineCache::CreateNextQueuedPipeline(std::unique_ptr<DXBCShaderTranslato
     }
     pipeline_to_create = creation_queue_.top();
     creation_queue_.pop();
+    counted = std::exchange(pipeline_to_create->counted_by_storage_warmup, false);
   }
   CreateQueuedPipeline(pipeline_to_create, translator, dxil_interfaces);
+  if (counted) {
+    storage_warmup_.FinishPending();
+  }
   return true;
 }
 
