@@ -108,7 +108,13 @@ class SPIRVShaderTranslator : public ShaderTranslator {
        * source without the 16-bit fixed divide by 32 at index 1 for SRC1 blend factors.
        */
       u32 rt0_dual_source_blend : 1;
-      u32 : 5;
+      /**
+       * Host render targets, a bit per render target, from
+       * draw_state::GetMinMaxSourceAlphaPremultiplyMasks. The pre-multiply takes 32 times the
+       * source alpha, undoing the 16-bit fixed divide by 32.
+       */
+      u32 premultiply_source_alpha_fixed16_scaled : xenos::kMaxColorRenderTargets;
+      u32 : 1;
       /**
        * Bit 63 on both render target paths. Interpolates the non-centroid interpolators from their
        * per-vertex values with the barycentric coordinates, needs
