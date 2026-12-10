@@ -156,7 +156,7 @@ Edge commits are listed for reference only. They are not credited in the commit 
 **Test on Mac and Linux**
 
 - The unit test runs everywhere. The real path runs only where the driver has fragment shader interlock: Linux, and the Mac only if MoltenVK takes the FSI path.
-- Run `unit_tests "[gpu]"` and look for the late interlock case.
+- Run `unit_tests "The late interlock*"`. The path needs `--gpu.vulkan.render_target_path=fsi`; the default is the framebuffer path.
 - On an FSI device, compare depth-tested output of a killing, memory-exporting pixel shader before and after. Early-test and depth-writing shaders must produce the same SPIR-V as the base.
 
 ## minmax-alpha-srccolor
@@ -209,7 +209,7 @@ Edge commits are listed for reference only. They are not credited in the commit 
 **Test on Mac and Linux**
 
 - The Vulkan host render target path runs on Linux and on the Mac through MoltenVK. The D3D12 half is Windows only.
-- Run `unit_tests "[gpu]"` and look for the "MIN and MAX" cases and "RT1 to RT3 output is multiplied".
+- Run `unit_tests "MIN and MAX*,RT1 to RT3*"` (6 cases).
 - On a device, a MIN/MAX blend with SRC_COLOR or SRC_ALPHA, ONE should now match the FSI path, on any render target.
 
 ## rov-minmax

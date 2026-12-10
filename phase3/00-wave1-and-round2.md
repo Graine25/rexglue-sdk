@@ -337,7 +337,7 @@ Edge commits are listed for reference only. They are not credited in the commit 
 **Test on Mac and Linux**
 
 - The shared part runs everywhere. The Vulkan publish runs on Linux and on the Mac. The D3D12 publish, where the race was live, is Windows only.
-- Run `unit_tests "*published*"`, then `"[gpu][shader]"`.
+- Run `unit_tests "A SPIR-V translation is published*,A failed translation is not published*"`, then `"[gpu][shader]"`.
 - On a GPU run, shaders should translate once each, and no draw should stay missing. There is no setting.
 
 # Round 2
@@ -394,7 +394,7 @@ Edge commits are listed for reference only. They are not credited in the commit 
 **Test on Mac and Linux**
 
 - Kernel code: it runs on all three. The commit skip matters on Linux. The Mac has 16 KiB host pages.
-- Run `unit_tests "[physical_host_view]"`, then `"[kernel]"`.
+- Run `unit_tests "[kernel][physical_host_view]"`. `"[kernel]"` is the whole kernel suite (about 1000 cases), so run it only as a wider check.
 - There is no setting. The real check is a zero copy GPU run (next item).
 
 ## vk-zero-copy-shared-memory

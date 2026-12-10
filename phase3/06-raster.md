@@ -376,7 +376,7 @@ New here, no edge commit. It ports rexglue's own Direct3D 12 behavior to Vulkan.
 ### Test on Mac and Linux
 
 - Vulkan through MoltenVK on the Mac is the only expected device where this is active (waits on the Mac vulkaninfo check). On Linux desktop drivers nothing changes.
-- Run `unit_tests "*constant alpha*,*blend constant*"`.
+- Run `unit_tests "[gpu][vulkan],*constant alpha*,*blend constant*"`.
 - There is no setting. On the Mac, blends with a constant alpha factor should match Windows.
 
 ## vk-tess-adaptive-factors
