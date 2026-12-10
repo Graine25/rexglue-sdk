@@ -40,6 +40,11 @@ foreach (_timed_target IN LISTS _timed_targets)
     endif ()
   endif ()
 endforeach ()
+# The install of a static library runs ranlib on Apple, which stamps the time into the archive
+# unless ZERO_AR_DATE is set, so each install would give the archive new content.
+if (APPLE)
+  install(CODE "set(ENV{ZERO_AR_DATE} 1)")
+endif ()
 rexglue_install_times_begin(REPLACE ${_timed_replace} KEEP ${_timed_keep})
 
 set(_header_set_targets "")
