@@ -111,6 +111,10 @@ class XenosSettings : public SettingOwner {
               "Screen extent queries report the empty box when nothing was drawn since they began, "
               "and the full screen and Z range otherwise. Off reports the full screen with Z 0 to "
               "1 every time");
+  REX_SETTING(f64, depth_bias_decal_clamp, 0.0,
+              "Smallest positive polygon offset on host render targets, against z-fighting decals. "
+              "0 leaves the offset as the title sets it",
+              Range{0.0, 1.0});
   REX_SETTING(bool, cp_counter_vblank_only, false,
               "Advance the command processor counter only on vblank, not also on each swap");
   REX_SETTING(bool, v_counter_scanout, false,
