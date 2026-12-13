@@ -44,6 +44,7 @@ add_executable(
   gpu/xenos_base_test.cpp
   gpu/spirv_control_flow_test.cpp
   gpu/submission_history_test.cpp
+  gpu/texture_lacking_components_test.cpp
   gpu/shared_memory_benchmark_test.cpp
   gpu/texture_cache_benchmark_test.cpp
   gpu/headless_test.cpp

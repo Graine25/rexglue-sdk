@@ -111,6 +111,10 @@ class XenosSettings : public SettingOwner {
               "Screen extent queries report the empty box when nothing was drawn since they began, "
               "and the full screen and Z range otherwise. Off reports the full screen with Z 0 to "
               "1 every time");
+  REX_SETTING(bool, fill_lacking_components, false,
+              "Read the components 2- and 3-component texture formats lack from their own, as the "
+              "console does: 2-component formats as RGRG, 3-component ones as RGBR",
+              kRequiresRestart);
   REX_SETTING(f64, depth_bias_decal_clamp, 0.0,
               "Smallest positive polygon offset on host render targets, against z-fighting decals. "
               "0 leaves the offset as the title sets it",
