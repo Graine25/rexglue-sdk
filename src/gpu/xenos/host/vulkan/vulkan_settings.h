@@ -126,6 +126,10 @@ class VulkanSettings : public SettingOwner {
               "and, with geometry shaders, of draws of a single quad, such as full-screen passes, "
               "to guest pixel boundaries so they cover whole guest pixels, and skip the half pixel "
               "offset fill of resolves");
+  REX_SETTING(bool, flat_interpolation, false,
+              "Flat shade the pixel shader inputs with a clear SQ_INTERPOLATOR_CNTL param_shade "
+              "bit from the first vertex of each primitive, through Flat copies of the "
+              "interpolators. Not on the fragment shader interlock");
   REX_SETTING(std::string, cull_distance_emulation, "off",
               "Cull primitives by vertex kill with AND and by cull-only user clip planes with "
               "clip distances: auto on devices without cull distances, always on every device "
