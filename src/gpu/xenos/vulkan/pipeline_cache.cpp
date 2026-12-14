@@ -115,6 +115,7 @@ std::unique_ptr<SPIRVShaderTranslator> VulkanPipelineCache::CreateShaderTranslat
   translator->SetResolutionScaleVertexFetchGuestCenter(resolution_scale_vertex_fetch_guest_center_);
   translator->SetFloat16RenderTargetBits(render_target_cache_.IsFloat16RenderTargetBitsUsed());
   translator->SetFixed16S5_10(render_target_cache_.IsFixed16S5_10());
+  translator->SetFixed16RemapPerChannel(render_target_cache_.IsFixed16RemapPerChannel());
   return translator;
 }
 
@@ -891,7 +892,8 @@ SPIRVShaderTranslator::Modification VulkanPipelineCache::GetCurrentPixelShaderMo
         draw_state::GetMinMaxSourceAlphaPremultiplyMasks(
             regs, draw_state::GetNormalizedColorMask(regs, shader.GetWritesColorTargets()),
             !render_target_cache_.IsFixedRG16TruncatedToMinus1To1(),
-            !render_target_cache_.IsFixedRGBA16TruncatedToMinus1To1());
+            !render_target_cache_.IsFixedRGBA16TruncatedToMinus1To1(),
+            render_target_cache_.IsFixed16RemapPerChannel());
     modification.pixel.premultiply_color_by_source_alpha = premultiply.color;
     modification.pixel.premultiply_alpha_by_source_alpha = premultiply.alpha;
     modification.pixel.premultiply_source_alpha_fixed16_scaled = premultiply.fixed16_scaled;
@@ -901,7 +903,8 @@ SPIRVShaderTranslator::Modification VulkanPipelineCache::GetCurrentPixelShaderMo
         draw_state::IsRT0DualSourceBlendNeeded(
             regs, shader.GetWritesColorTargets(),
             !render_target_cache_.IsFixedRG16TruncatedToMinus1To1(),
-            !render_target_cache_.IsFixedRGBA16TruncatedToMinus1To1()));
+            !render_target_cache_.IsFixedRGBA16TruncatedToMinus1To1(),
+            render_target_cache_.IsFixed16RemapPerChannel()));
   } else {
     SPIRVShaderTranslator::SetInterlockPixelModification(
         modification,
