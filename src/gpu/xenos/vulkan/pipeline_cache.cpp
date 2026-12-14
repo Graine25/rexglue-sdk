@@ -119,6 +119,7 @@ std::unique_ptr<SPIRVShaderTranslator> VulkanPipelineCache::CreateShaderTranslat
   translator->SetFixed16S5_10(render_target_cache_.IsFixed16S5_10());
   translator->SetFixed16RemapPerChannel(render_target_cache_.IsFixed16RemapPerChannel());
   translator->SetSubgroupVoteControlFlow(subgroup_vote_control_flow_);
+  translator->SetWindowOffsetInEDRAMBase(render_target_cache_.IsWindowOffsetInEDRAMBase());
   return translator;
 }
 
