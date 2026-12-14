@@ -782,6 +782,13 @@ bool VulkanPipelineCache::IsGuestPixelSnapEnabled() const {
           render_target_cache_.GetDrawResolutionScaleY() > 1);
 }
 
+bool VulkanPipelineCache::IsQuadGuestPixelSnapped(
+    const PrimitiveProcessor::ProcessingResult& primitive_processing_result,
+    bool geometry_shader_supported) const {
+  return geometry_shader_supported && primitive_processing_result.IsQuadSized() &&
+         IsGuestPixelSnapEnabled();
+}
+
 SPIRVShaderTranslator::Modification VulkanPipelineCache::GetCurrentVertexShaderModification(
     const Shader& shader, Shader::HostVertexShaderType host_vertex_shader_type,
     u32 interpolator_mask, bool ps_param_gen_used) const {
@@ -1550,6 +1557,8 @@ bool VulkanPipelineCache::GetCurrentStateDescription(
           break;
         case xenos::PrimitiveType::kTriangleList:
           primitive_topology = PipelinePrimitiveTopology::kTriangleList;
+          description_out.guest_pixel_snap = static_cast<u32>(IsQuadGuestPixelSnapped(
+              primitive_processing_result, device_properties.geometryShader != 0));
           break;
         case xenos::PrimitiveType::kTriangleFan:
           // Primitive processing converts triangle fans to triangle lists.
@@ -1557,6 +1566,8 @@ bool VulkanPipelineCache::GetCurrentStateDescription(
           return false;
         case xenos::PrimitiveType::kTriangleStrip:
           primitive_topology = PipelinePrimitiveTopology::kTriangleStrip;
+          description_out.guest_pixel_snap = static_cast<u32>(IsQuadGuestPixelSnapped(
+              primitive_processing_result, device_properties.geometryShader != 0));
           break;
         case xenos::PrimitiveType::kRectangleList:
           geometry_shader = PipelineGeometryShader::kRectangleList;
@@ -1566,6 +1577,7 @@ bool VulkanPipelineCache::GetCurrentStateDescription(
         case xenos::PrimitiveType::kQuadList:
           geometry_shader = PipelineGeometryShader::kQuadList;
           primitive_topology = PipelinePrimitiveTopology::kLineListWithAdjacency;
+          description_out.guest_pixel_snap = static_cast<u32>(IsGuestPixelSnapEnabled());
           break;
         default:
           return false;
@@ -1880,7 +1892,10 @@ bool VulkanPipelineCache::GetGeometryShaderKey(
     SPIRVShaderTranslator::Modification vertex_shader_modification,
     SPIRVShaderTranslator::Modification pixel_shader_modification, GeometryShaderKey& key_out) {
   if (geometry_shader_type == PipelineGeometryShader::kNone) {
-    return false;
+    if (!guest_pixel_snap) {
+      return false;
+    }
+    geometry_shader_type = PipelineGeometryShader::kSnappedTriangles;
   }
   // AsTriangleStrip host vertex shaders are the fallback for hosts without geometry shaders.
   if (vertex_shader_modification.vertex.host_vertex_shader_type ==
