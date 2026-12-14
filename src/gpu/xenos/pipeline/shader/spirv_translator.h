@@ -86,6 +86,11 @@ class SPIRVShaderTranslator : public ShaderTranslator {
       u32 z_clip_near_at_minus_w : 1;
       u32 guard_band_clip_distances : 1;
       u32 discard_band_cull_distances : 1;
+      /**
+       * kRectangleListAsTriangleStrip only, moves the edges of screen-aligned rectangles to guest
+       * pixel boundaries with the snap system constants.
+       */
+      u32 guest_pixel_snap : 1;
     } vertex;
     struct PixelShaderModification {
       u32 interpolator_mask : xenos::kMaxInterpolators;
@@ -420,6 +425,12 @@ class SPIRVShaderTranslator : public ShaderTranslator {
      * 16-bit fixed render target may take without the remap.
      */
     alignas(16) f32 color_alpha_exp_bias[4];
+
+    /** GuestPixelSnapConstants, all zero when the draw is not snapped. */
+    alignas(16) f32 snap_ndc_to_guest_scale[2];
+    f32 snap_ndc_to_guest_offset[2];
+    f32 snap_quantization;
+    f32 snap_center_offset;
 
     /**
      * PA_SC_WINDOW_OFFSET added to the PsParamGen position, with the window offset in the EDRAM
@@ -1575,6 +1586,10 @@ class SPIRVShaderTranslator : public ShaderTranslator {
     kSystemConstantGuardBandAdj,
     kSystemConstantColorFloat16Bits,
     kSystemConstantColorAlphaExpBias,
+    kSystemConstantSnapNDCToGuestScale,
+    kSystemConstantSnapNDCToGuestOffset,
+    kSystemConstantSnapQuantization,
+    kSystemConstantSnapCenterOffset,
     kSystemConstantParamGenWindowOffset,
   };
   spv::Id uniform_system_constants_;

@@ -101,6 +101,11 @@ class VulkanPipelineCache {
 
   /** Host features the guard band clipping of draws may use, for the viewport and the shaders. */
   draw_state::DrawClippingHost GetDrawClippingHost() const;
+  /**
+   * Whether screen-aligned primitives are moved to guest pixel boundaries, with
+   * gpu.vulkan.cover_whole_guest_pixels and draw resolution scaling.
+   */
+  bool IsGuestPixelSnapEnabled() const;
 
   // The shader must have microcode analyzed.
   SPIRVShaderTranslator::Modification GetCurrentVertexShaderModification(
@@ -217,7 +222,9 @@ class VulkanPipelineCache {
     u32 sample_rate_shading : 1;
     /** Converts the depth to float24 in the depth-only fragment shader without a pixel shader. */
     u32 depth_float24_convert : 1;
-    u32 padding : 18;
+    /** The geometry shader moves the edges of screen-aligned primitives to guest pixels. */
+    u32 guest_pixel_snap : 1;
+    u32 padding : 17;
 
     /** Filled only for the attachments present in the render pass object. */
     PipelineRenderTarget render_targets[xenos::kMaxColorRenderTargets];
@@ -351,6 +358,7 @@ class VulkanPipelineCache {
   bool IsPipelineSupported(const PipelineDescription& description) const;
 
   static bool GetGeometryShaderKey(PipelineGeometryShader geometry_shader_type,
+                                   bool guest_pixel_snap,
                                    SPIRVShaderTranslator::Modification vertex_shader_modification,
                                    SPIRVShaderTranslator::Modification pixel_shader_modification,
                                    GeometryShaderKey& key_out);

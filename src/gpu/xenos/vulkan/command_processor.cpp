@@ -36,6 +36,7 @@
 #include "gpu/xenos/early_submission.h"
 #include "gpu/xenos/occlusion_samples.h"
 #include "gpu/xenos/pipeline/shader/shader.h"
+#include "gpu/xenos/pipeline/shader/spirv_guest_pixel_snap.h"
 #include "gpu/xenos/pipeline/shader/spirv_translator.h"
 #include <rex/title.h>
 #include <rex/xenos/register.h>
@@ -7619,6 +7620,26 @@ void VulkanCommandProcessor::UpdateSystemConstantValues(
     system_constants_.point_screen_diameter_to_ndc_radius[1] =
         point_screen_diameter_to_ndc_radius_y;
   }
+
+  // Guest pixel mapping for moving the edges of screen-aligned rectangles to guest pixels.
+  GuestPixelSnapConstants snap_constants = {};
+  if (vgt_draw_initiator.prim_type == xenos::PrimitiveType::kRectangleList &&
+      pipeline_cache_->IsGuestPixelSnapEnabled()) {
+    snap_constants = GetGuestPixelSnapConstants(viewport_info.xy_offset, viewport_info.xy_extent,
+                                                draw_resolution_scale_x, draw_resolution_scale_y,
+                                                regs.Get<xenos::reg::PA_SU_VTX_CNTL>(),
+                                                GetXenosSettings().half_pixel_offset.Get());
+  }
+  for (u32 i = 0; i < 2; ++i) {
+    dirty |= system_constants_.snap_ndc_to_guest_scale[i] != snap_constants.ndc_to_guest_scale[i];
+    dirty |= system_constants_.snap_ndc_to_guest_offset[i] != snap_constants.ndc_to_guest_offset[i];
+    system_constants_.snap_ndc_to_guest_scale[i] = snap_constants.ndc_to_guest_scale[i];
+    system_constants_.snap_ndc_to_guest_offset[i] = snap_constants.ndc_to_guest_offset[i];
+  }
+  dirty |= system_constants_.snap_quantization != snap_constants.quantization;
+  dirty |= system_constants_.snap_center_offset != snap_constants.center_offset;
+  system_constants_.snap_quantization = snap_constants.quantization;
+  system_constants_.snap_center_offset = snap_constants.center_offset;
 
   u32 textures_resolution_scaled = 0;
   {
