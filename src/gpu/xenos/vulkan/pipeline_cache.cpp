@@ -89,7 +89,9 @@ VulkanPipelineCache::VulkanPipelineCache(VulkanCommandProcessor& command_process
           command_processor.GetVulkanSettings().subgroup_vote_control_flow.Get()),
       interlock_fixed_point_blend_(
           command_processor.GetXenosSettings().interlock_fixed_point_blend.Get()),
-      interlock_zpd_counter_(command_processor.IsZpdInterlockCounterUsed()) {}
+      interlock_zpd_counter_(command_processor.IsZpdInterlockCounterUsed()),
+      host_render_target_exact_unorm_(
+          command_processor.GetXenosSettings().host_render_target_exact_unorm.Get()) {}
 
 void VulkanPipelineCache::AnalyzeShaderUCode(Shader& shader) {
   if (shader.IsUcodeAnalyzed()) {
@@ -125,6 +127,9 @@ std::unique_ptr<SPIRVShaderTranslator> VulkanPipelineCache::CreateShaderTranslat
   translator->SetWindowOffsetInEDRAMBase(render_target_cache_.IsWindowOffsetInEDRAMBase());
   translator->SetInterlockFixedPointBlend(interlock_fixed_point_blend_);
   translator->SetInterlockZpdCounter(interlock_zpd_counter_);
+  translator->SetHostRenderTargetExactUnorm(host_render_target_exact_unorm_ &&
+                                            render_target_cache_.GetPath() ==
+                                                RenderTargetCache::Path::kHostRenderTargets);
   return translator;
 }
 

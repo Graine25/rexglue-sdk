@@ -345,6 +345,7 @@ void SPIRVShaderTranslator::StartTranslation() {
       {"snap_quantization", offsetof(SystemConstants, snap_quantization), type_float},
       {"snap_center_offset", offsetof(SystemConstants, snap_center_offset), type_float},
       {"zpd_counter_index", offsetof(SystemConstants, zpd_counter_index), type_uint},
+      {"color_unorm_max", offsetof(SystemConstants, color_unorm_max), type_uint4},
       {"param_gen_window_offset", offsetof(SystemConstants, param_gen_window_offset), type_float2},
   };
   static_assert(

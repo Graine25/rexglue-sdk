@@ -465,6 +465,7 @@ class VulkanPipelineCache {
   bool subgroup_vote_control_flow_;
   bool interlock_fixed_point_blend_;
   bool interlock_zpd_counter_;
+  bool host_render_target_exact_unorm_;
 
   string::StringBuffer ucode_disasm_buffer_;
   std::unique_ptr<SPIRVShaderTranslator> shader_translator_;
