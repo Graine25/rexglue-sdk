@@ -72,6 +72,8 @@ struct SPIRVTranslateOptions {
   bool host_render_target_exact_unorm = false;
   /** Binds 3D textures for 2D fetches, fetched as 3D in modifications with fetch_2d_as_3d. */
   bool fetch_2d_as_3d = false;
+  /** Converts fixed-point fetches to the console's values. */
+  bool texture_fixed_guest_values = false;
 };
 
 /** A translator, an analyzed shader and its translation, built once and translated many times. */
@@ -151,6 +153,7 @@ class PreparedSPIRV {
     translator.SetInterlockZpdCounter(options.interlock_zpd_counter);
     translator.SetHostRenderTargetExactUnorm(options.host_render_target_exact_unorm);
     translator.SetFetch2DAs3D(options.fetch_2d_as_3d);
+    translator.SetTextureFixedGuestValues(options.texture_fixed_guest_values);
   }
 
   static rex::gpu::SPIRVShaderTranslator::Features MakeFeatures(

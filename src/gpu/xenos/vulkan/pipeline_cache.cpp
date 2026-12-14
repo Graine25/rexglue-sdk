@@ -93,7 +93,9 @@ VulkanPipelineCache::VulkanPipelineCache(VulkanCommandProcessor& command_process
       interlock_zpd_counter_(command_processor.IsZpdInterlockCounterUsed()),
       host_render_target_exact_unorm_(
           command_processor.GetXenosSettings().host_render_target_exact_unorm.Get()),
-      fetch_2d_as_3d_(command_processor.GetXenosSettings().texture_fetch_2d_as_3d.Get()) {}
+      fetch_2d_as_3d_(command_processor.GetXenosSettings().texture_fetch_2d_as_3d.Get()),
+      texture_fixed_guest_values_(
+          command_processor.GetXenosSettings().texture_fixed_guest_values.Get()) {}
 
 void VulkanPipelineCache::AnalyzeShaderUCode(Shader& shader) {
   if (shader.IsUcodeAnalyzed()) {
@@ -133,6 +135,7 @@ std::unique_ptr<SPIRVShaderTranslator> VulkanPipelineCache::CreateShaderTranslat
                                             render_target_cache_.GetPath() ==
                                                 RenderTargetCache::Path::kHostRenderTargets);
   translator->SetFetch2DAs3D(fetch_2d_as_3d_);
+  translator->SetTextureFixedGuestValues(texture_fixed_guest_values_);
   return translator;
 }
 
