@@ -64,6 +64,8 @@ struct SPIRVTranslateOptions {
   bool subgroup_vote_control_flow = false;
   /** Adds the window offset in the EDRAM bases to the PsParamGen position. */
   bool window_offset_in_edram_base = false;
+  /** Blends the fixed point formats in 10-bit integers on the interlock path. */
+  bool interlock_fixed_point_blend = false;
 };
 
 /** A translator, an analyzed shader and its translation, built once and translated many times. */
@@ -137,6 +139,7 @@ class PreparedSPIRV {
     translator.SetFixed16RemapPerChannel(options.fixed16_remap_per_channel);
     translator.SetSubgroupVoteControlFlow(options.subgroup_vote_control_flow);
     translator.SetWindowOffsetInEDRAMBase(options.window_offset_in_edram_base);
+    translator.SetInterlockFixedPointBlend(options.interlock_fixed_point_blend);
   }
 
   static rex::gpu::SPIRVShaderTranslator::Features MakeFeatures(

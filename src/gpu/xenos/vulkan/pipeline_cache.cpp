@@ -86,7 +86,9 @@ VulkanPipelineCache::VulkanPipelineCache(VulkanCommandProcessor& command_process
       resolution_scale_vertex_fetch_guest_center_(
           command_processor.GetXenosSettings().resolution_scale_vertex_fetch_guest_center.Get()),
       subgroup_vote_control_flow_(
-          command_processor.GetVulkanSettings().subgroup_vote_control_flow.Get()) {}
+          command_processor.GetVulkanSettings().subgroup_vote_control_flow.Get()),
+      interlock_fixed_point_blend_(
+          command_processor.GetXenosSettings().interlock_fixed_point_blend.Get()) {}
 
 void VulkanPipelineCache::AnalyzeShaderUCode(Shader& shader) {
   if (shader.IsUcodeAnalyzed()) {
@@ -120,6 +122,7 @@ std::unique_ptr<SPIRVShaderTranslator> VulkanPipelineCache::CreateShaderTranslat
   translator->SetFixed16RemapPerChannel(render_target_cache_.IsFixed16RemapPerChannel());
   translator->SetSubgroupVoteControlFlow(subgroup_vote_control_flow_);
   translator->SetWindowOffsetInEDRAMBase(render_target_cache_.IsWindowOffsetInEDRAMBase());
+  translator->SetInterlockFixedPointBlend(interlock_fixed_point_blend_);
   return translator;
 }
 
