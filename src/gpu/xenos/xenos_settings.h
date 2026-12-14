@@ -193,6 +193,33 @@ class XenosSettings : public SettingOwner {
               "Place the packed mip tail levels of 2x1 textures along X like square textures, "
               "instead of along Y as XGraphics does",
               kRequiresRestart);
+  REX_SETTING(bool, scalar_b_from_z_with_3src_vector, false,
+              "Read the second component of a two component scalar operation from the Z swizzle "
+              "instead of X when the co-issued vector operation reads three sources",
+              kRequiresRestart);
+  REX_SETTING(bool, alu_exact_scalar_estimates, false,
+              "Compute RCP, RSQ, SQRT, EXP and LOG in vertex shaders as the console's estimate "
+              "instead of the host result rounded to 21 mantissa bits",
+              kRequiresRestart);
+  REX_SETTING(bool, alu_round_toward_zero, false,
+              "Round vertex shader sums and products toward zero, unfused and with overflow "
+              "saturating, instead of to nearest even",
+              kRequiresRestart);
+  REX_SETTING(bool, alu_precision_all_vertex_results, false,
+              "Apply alu_exact_scalar_estimates and alu_round_toward_zero to every vertex shader "
+              "result, not only those that may reach an index, an address, a memory export, a "
+              "floor or the position's Z or W",
+              kRequiresRestart);
+  REX_SETTING(bool, float16_extended_range, false,
+              "Convert 16 bit floats of memory exports and vertex fetches with the console's "
+              "extended range, where the largest exponent holds finite values up to 131008 "
+              "instead of infinity and NaN",
+              kRequiresRestart);
+  REX_SETTING(bool, float16_extended_range_render_targets, false,
+              "With float16_extended_range, also use the extended range for float16 render "
+              "targets on the interlock path. Resolves that convert, average or bias the data "
+              "still read the largest exponent as infinity or NaN",
+              kRequiresRestart);
 
  protected:
   XenosSettings() : SettingOwner("gpu.xenos") {}
