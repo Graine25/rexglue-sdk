@@ -122,6 +122,10 @@ class VulkanPipelineCache {
   u32 GetCurrentFlatInterpolators(
       const PrimitiveProcessor::ProcessingResult& primitive_processing_result,
       u32 interpolator_mask) const;
+  /** Whether translated shaders of the type fetch 3D textures of 2D fetches as 3D. */
+  bool IsFetch2DAs3DPossible(bool is_pixel_shader) const {
+    return shader_translator_->IsFetch2DAs3DPossible(is_pixel_shader);
+  }
 
   // The shader must have microcode analyzed.
   SPIRVShaderTranslator::Modification GetCurrentVertexShaderModification(
@@ -466,6 +470,7 @@ class VulkanPipelineCache {
   bool interlock_fixed_point_blend_;
   bool interlock_zpd_counter_;
   bool host_render_target_exact_unorm_;
+  bool fetch_2d_as_3d_;
 
   string::StringBuffer ucode_disasm_buffer_;
   std::unique_ptr<SPIRVShaderTranslator> shader_translator_;

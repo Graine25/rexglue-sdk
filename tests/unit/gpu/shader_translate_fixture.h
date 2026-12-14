@@ -70,6 +70,8 @@ struct SPIRVTranslateOptions {
   bool interlock_zpd_counter = false;
   /** Converts fixed point host render target colors to their unorm value. */
   bool host_render_target_exact_unorm = false;
+  /** Binds 3D textures for 2D fetches, fetched as 3D in modifications with fetch_2d_as_3d. */
+  bool fetch_2d_as_3d = false;
 };
 
 /** A translator, an analyzed shader and its translation, built once and translated many times. */
@@ -128,6 +130,8 @@ class PreparedSPIRV {
 
   const rex::gpu::Shader::Translation& GetTranslation() const { return *translation_; }
 
+  const rex::gpu::SPIRVShader& GetShader() const { return shader_; }
+
  private:
   static void Configure(rex::gpu::SPIRVShaderTranslator& translator,
                         const SPIRVTranslateOptions& options) {
@@ -146,6 +150,7 @@ class PreparedSPIRV {
     translator.SetInterlockFixedPointBlend(options.interlock_fixed_point_blend);
     translator.SetInterlockZpdCounter(options.interlock_zpd_counter);
     translator.SetHostRenderTargetExactUnorm(options.host_render_target_exact_unorm);
+    translator.SetFetch2DAs3D(options.fetch_2d_as_3d);
   }
 
   static rex::gpu::SPIRVShaderTranslator::Features MakeFeatures(
