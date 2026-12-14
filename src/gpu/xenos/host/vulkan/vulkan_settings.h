@@ -124,7 +124,8 @@ class VulkanSettings : public SettingOwner {
   REX_SETTING(bool, cover_whole_guest_pixels, false,
               "With draw resolution scaling, move the edges of screen-aligned rectangle lists "
               "and, with geometry shaders, of draws of a single quad, such as full-screen passes, "
-              "to guest pixel boundaries so they cover whole guest pixels");
+              "to guest pixel boundaries so they cover whole guest pixels, and skip the half pixel "
+              "offset fill of resolves");
   REX_SETTING(std::string, cull_distance_emulation, "off",
               "Cull primitives by vertex kill with AND and by cull-only user clip planes with "
               "clip distances: auto on devices without cull distances, always on every device "
