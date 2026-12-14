@@ -102,6 +102,7 @@ add_executable(
   gpu/vulkan_sample_locations_test.cpp
   gpu/xenos_sample_positions_test.cpp
   gpu/fragment_barycentric_test.cpp
+  gpu/flat_interpolation_test.cpp
   gpu/vulkan_binding_benchmark_test.cpp
   gpu/geometry_shader_distances_test.cpp
   gpu/builtin_geometry_shader_test.cpp
