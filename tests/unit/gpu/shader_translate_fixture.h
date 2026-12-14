@@ -62,6 +62,8 @@ struct SPIRVTranslateOptions {
   bool fixed16_remap_per_channel = false;
   /** Decides predicated control flow for the whole subgroup where the features allow. */
   bool subgroup_vote_control_flow = false;
+  /** Adds the window offset in the EDRAM bases to the PsParamGen position. */
+  bool window_offset_in_edram_base = false;
 };
 
 /** A translator, an analyzed shader and its translation, built once and translated many times. */
@@ -134,6 +136,7 @@ class PreparedSPIRV {
     translator.SetFixed16S5_10(options.fixed16_s5_10);
     translator.SetFixed16RemapPerChannel(options.fixed16_remap_per_channel);
     translator.SetSubgroupVoteControlFlow(options.subgroup_vote_control_flow);
+    translator.SetWindowOffsetInEDRAMBase(options.window_offset_in_edram_base);
   }
 
   static rex::gpu::SPIRVShaderTranslator::Features MakeFeatures(

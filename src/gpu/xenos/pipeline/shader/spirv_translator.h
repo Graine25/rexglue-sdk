@@ -420,6 +420,12 @@ class SPIRVShaderTranslator : public ShaderTranslator {
      * 16-bit fixed render target may take without the remap.
      */
     alignas(16) f32 color_alpha_exp_bias[4];
+
+    /**
+     * PA_SC_WINDOW_OFFSET added to the PsParamGen position, with the window offset in the EDRAM
+     * bases, 0 with it in the viewport. Declared only with SetWindowOffsetInEDRAMBase.
+     */
+    f32 param_gen_window_offset[2];
   };
 
   enum ConstantBuffer : u8 {
@@ -598,6 +604,13 @@ class SPIRVShaderTranslator : public ShaderTranslator {
                ? supported_stages
                : 0;
   }
+
+  /**
+   * Adds the param_gen_window_offset system constant to the PsParamGen position, for draws with
+   * the window offset in the render target EDRAM bases. Off, the constant isn't declared.
+   */
+  void SetWindowOffsetInEDRAMBase(bool enabled) { window_offset_in_edram_base_ = enabled; }
+  bool IsWindowOffsetInEDRAMBase() const { return window_offset_in_edram_base_; }
 
   static constexpr u32 GetSharedMemoryStorageBufferCountLog2(u32 max_storage_buffer_range) {
     if (max_storage_buffer_range >= 512 * 1024 * 1024) {
@@ -1562,6 +1575,7 @@ class SPIRVShaderTranslator : public ShaderTranslator {
     kSystemConstantGuardBandAdj,
     kSystemConstantColorFloat16Bits,
     kSystemConstantColorAlphaExpBias,
+    kSystemConstantParamGenWindowOffset,
   };
   spv::Id uniform_system_constants_;
   spv::Id uniform_float_constants_;
@@ -1678,6 +1692,8 @@ class SPIRVShaderTranslator : public ShaderTranslator {
   bool fixed16_remap_per_channel_ = false;
   /** Set by SetSubgroupVoteControlFlow. */
   bool subgroup_vote_control_flow_ = false;
+  /** Set by SetWindowOffsetInEDRAMBase. */
+  bool window_offset_in_edram_base_ = false;
   /** Whether the result of the ALU operation being translated may reach a sensitive use. */
   bool alu_result_rounding_sensitive_ = false;
   spv::Id var_main_memexport_address_;
