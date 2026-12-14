@@ -56,6 +56,8 @@ struct SPIRVTranslateOptions {
   bool resolution_scale_vertex_fetch_guest_center = false;
   /** Host render targets: writes float16 bits to the targets the system constants select. */
   bool float16_render_target_bits = false;
+  /** 16-bit fixed render target components with 10 fraction bits. */
+  bool fixed16_s5_10 = false;
 };
 
 /** A translator, an analyzed shader and its translation, built once and translated many times. */
@@ -125,6 +127,7 @@ class PreparedSPIRV {
     translator.SetResolutionScaleVertexFetchGuestCenter(
         options.resolution_scale_vertex_fetch_guest_center);
     translator.SetFloat16RenderTargetBits(options.float16_render_target_bits);
+    translator.SetFixed16S5_10(options.fixed16_s5_10);
   }
 
   static rex::gpu::SPIRVShaderTranslator::Features MakeFeatures(
