@@ -60,6 +60,8 @@ struct SPIRVTranslateOptions {
   bool fixed16_s5_10 = false;
   /** Host render targets: the alpha takes its own exponent bias scale. */
   bool fixed16_remap_per_channel = false;
+  /** Decides predicated control flow for the whole subgroup where the features allow. */
+  bool subgroup_vote_control_flow = false;
 };
 
 /** A translator, an analyzed shader and its translation, built once and translated many times. */
@@ -131,6 +133,7 @@ class PreparedSPIRV {
     translator.SetFloat16RenderTargetBits(options.float16_render_target_bits);
     translator.SetFixed16S5_10(options.fixed16_s5_10);
     translator.SetFixed16RemapPerChannel(options.fixed16_remap_per_channel);
+    translator.SetSubgroupVoteControlFlow(options.subgroup_vote_control_flow);
   }
 
   static rex::gpu::SPIRVShaderTranslator::Features MakeFeatures(

@@ -84,7 +84,9 @@ VulkanPipelineCache::VulkanPipelineCache(VulkanCommandProcessor& command_process
       resolution_scale_param_gen_texel_fraction_(
           command_processor.GetXenosSettings().resolution_scale_param_gen_texel_fraction.Get()),
       resolution_scale_vertex_fetch_guest_center_(
-          command_processor.GetXenosSettings().resolution_scale_vertex_fetch_guest_center.Get()) {}
+          command_processor.GetXenosSettings().resolution_scale_vertex_fetch_guest_center.Get()),
+      subgroup_vote_control_flow_(
+          command_processor.GetVulkanSettings().subgroup_vote_control_flow.Get()) {}
 
 void VulkanPipelineCache::AnalyzeShaderUCode(Shader& shader) {
   if (shader.IsUcodeAnalyzed()) {
@@ -116,6 +118,7 @@ std::unique_ptr<SPIRVShaderTranslator> VulkanPipelineCache::CreateShaderTranslat
   translator->SetFloat16RenderTargetBits(render_target_cache_.IsFloat16RenderTargetBitsUsed());
   translator->SetFixed16S5_10(render_target_cache_.IsFixed16S5_10());
   translator->SetFixed16RemapPerChannel(render_target_cache_.IsFixed16RemapPerChannel());
+  translator->SetSubgroupVoteControlFlow(subgroup_vote_control_flow_);
   return translator;
 }
 
