@@ -243,7 +243,9 @@ class VulkanPipelineCache {
      * without a geometry shader of their own get a kSnappedTriangles one.
      */
     u32 guest_pixel_snap : 1;
-    u32 padding : 17;
+    /** Flat interpolators take the last vertex of each primitive, from VK_EXT_provoking_vertex. */
+    u32 provoking_vertex_last : 1;
+    u32 padding : 16;
 
     /** Filled only for the attachments present in the render pass object. */
     PipelineRenderTarget render_targets[xenos::kMaxColorRenderTargets];
