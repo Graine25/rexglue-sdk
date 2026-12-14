@@ -36,6 +36,7 @@
 
 #include "gpu/xenos/async_pipeline_creation.h"
 #include "gpu/xenos/pipeline/shader/spirv_translator.h"
+#include "gpu/xenos/pipeline_creation_queue.h"
 #include <rex/hash.h>
 #include <rex/platform.h>
 #include "gpu/xenos/host/shader_storage.h"
@@ -85,6 +86,8 @@ class VulkanPipelineCache {
   VulkanShader* LoadShader(xenos::ShaderType shader_type, const u32* host_address, u32 dword_count);
   // Analyze shader microcode on the translator thread.
   void AnalyzeShaderUCode(Shader& shader);
+  /** Whether translated shaders store eA writes without a stream constant addend. */
+  bool AreUnknownMemExportStreamsWritten() const { return unknown_memexport_streams_written_; }
 
   // The shader must have microcode analyzed.
   SPIRVShaderTranslator::Modification GetCurrentVertexShaderModification(
@@ -366,6 +369,9 @@ class VulkanPipelineCache {
   const xenos::RegisterFile& register_file_;
   VulkanRenderTargetCache& render_target_cache_;
   VkShaderStageFlags guest_shader_vertex_stages_;
+  // Read once so every translator and draw agree.
+  bool unknown_memexport_streams_written_;
+  bool memexport_console_conversion_;
 
   string::StringBuffer ucode_disasm_buffer_;
   std::unique_ptr<SPIRVShaderTranslator> shader_translator_;
@@ -409,8 +415,7 @@ class VulkanPipelineCache {
 
   mutable std::mutex creation_request_lock_;
   std::condition_variable creation_request_cond_;
-  std::priority_queue<PipelineCreationArguments, std::vector<PipelineCreationArguments>,
-                      PipelineCreationArgumentsPriorityComparator>
+  PipelineCreationQueue<PipelineCreationArguments, PipelineCreationArgumentsPriorityComparator>
       creation_queue_;
   size_t creation_threads_busy_ = 0;
   /** Notified with creation_request_lock_ when a pipeline's creation is done. */
