@@ -23,6 +23,7 @@
 #include <rex/types.h>
 #include "gpu/xenos/d3d12/shader.h"
 #include "gpu/xenos/d3d12/shared_memory.h"
+#include "gpu/xenos/d3d12/texture_host_formats.h"
 #include "gpu/xenos/pipeline/texture/cache.h"
 #include <rex/utility.h>
 #include <rex/xenos/texture.h>
@@ -46,11 +47,7 @@ class D3D12TextureCache final : public TextureCache {
                              D3D12CommandProcessor& command_processor,
                              bool bindless_resources_used);
 
-  struct TextureSRVKey {
-    TextureKey key;
-    u32 host_swizzle;
-    u8 swizzled_signs;
-  };
+  using TextureSRVKey = ActiveTextureBindingKey;
 
   union SamplerParameters {
     u32 value;
@@ -231,32 +228,19 @@ class D3D12TextureCache final : public TextureCache {
   void UpdateHostTextureBindings(u32 fetch_constant_mask) override;
 
  private:
-  struct HostFormat {
-    /** Typeless when the signedness or number representation differs. */
-    DXGI_FORMAT dxgi_format_resource;
-    DXGI_FORMAT dxgi_format_unsigned;
-    /** Used when the signed and decompressing shaders are not needed. */
-    LoadShaderIndex load_shader;
-    DXGI_FORMAT dxgi_format_signed;
-    /**
-     * Load shader for the signed version when it needs a different host bit representation.
-     * Otherwise load_shader is used.
-     */
-    LoadShaderIndex load_shader_signed;
+  class D3D12Texture;
+  /** Loads levels level_first to level_last, 0 being the base. */
+  bool LoadHostTextureLevelsFromResidentMemory(D3D12Texture& texture, u32 level_first,
+                                               u32 level_last);
+  /**
+   * Makes the mips in level_mask from the levels above them with unordered access, leaving the
+   * texture a non-pixel shader resource.
+   */
+  bool GenerateScaledMips(D3D12Texture& texture, u32 level_mask);
+  /** Whether views of the format can make mips: typed unordered access stores and loads. */
+  bool IsScaledMipGenerationSupported(DXGI_FORMAT view_format);
 
-    // No integer DXGI formats here, as they are not filterable and only readable with Load.
-
-    /** True when the DXGI format consists of blocks, so copy regions must align to them. */
-    bool is_block_compressed;
-    /**
-     * Used for unaligned sizes, as Direct3D on PC cannot create such block compressed textures.
-     * Supports unsigned normalized formats only.
-     */
-    DXGI_FORMAT dxgi_format_uncompressed;
-    LoadShaderIndex load_shader_decompress;
-
-    u32 swizzle;
-  };
+  using HostFormat = D3D12TextureHostFormat;
 
   class D3D12Texture final : public Texture {
    public:
@@ -276,6 +260,11 @@ class D3D12TextureCache final : public TextureCache {
     };
 
     ID3D12Resource* GetOrCreate3DAs2DResource(D3D12_RESOURCE_STATES end_state);
+    /**
+     * Reloads the 3D as 2D wrapper if its guest memory changed since it was loaded. Loading may
+     * bind compute pipelines and leaves the wrapper a copy destination.
+     */
+    bool Reload3DAs2DIfOutdated();
 
     explicit D3D12Texture(D3D12TextureCache& texture_cache, const TextureKey& key,
                           ID3D12Resource* resource, D3D12_RESOURCE_STATES resource_state,
@@ -299,9 +288,14 @@ class D3D12TextureCache final : public TextureCache {
       srv_descriptors_.emplace(descriptor_key, descriptor_index);
     }
 
+    /** The typed format mips are generated through, or unknown when they load. */
+    DXGI_FORMAT GetScaledMipFormat() const { return scaled_mip_format_; }
+    void SetScaledMipFormat(DXGI_FORMAT format) { scaled_mip_format_ = format; }
+
    private:
     Microsoft::WRL::ComPtr<ID3D12Resource> resource_;
     D3D12_RESOURCE_STATES resource_state_;
+    DXGI_FORMAT scaled_mip_format_ = DXGI_FORMAT_UNKNOWN;
     std::unique_ptr<D3D12Texture> texture_3d_as_2d_;
 
     /** Bindful uses the non shader visible cache, bindless the global shader visible heap. */
@@ -448,7 +442,7 @@ class D3D12TextureCache final : public TextureCache {
 
   xenos::ClampMode NormalizeClampMode(xenos::ClampMode clamp_mode) const;
 
-  static const HostFormat kHostFormats[64];
+  static constexpr const HostFormat (&kHostFormats)[64] = texture_host_formats::kHostFormats;
 
   D3D12CommandProcessor& command_processor_;
   bool bindless_resources_used_;
@@ -456,6 +450,11 @@ class D3D12TextureCache final : public TextureCache {
   Microsoft::WRL::ComPtr<ID3D12RootSignature> load_root_signature_;
   std::array<Microsoft::WRL::ComPtr<ID3D12PipelineState>, kLoadShaderCount> load_pipelines_;
   std::array<Microsoft::WRL::ComPtr<ID3D12PipelineState>, kLoadShaderCount> load_pipelines_scaled_;
+  /** With the load root signature, only with resolution scaling. */
+  Microsoft::WRL::ComPtr<ID3D12PipelineState> mip_generate_pipeline_;
+  Microsoft::WRL::ComPtr<ID3D12PipelineState> mip_generate_3d_pipeline_;
+  /** Per DXGI format: 0 not checked, 1 unsupported, 2 supported. */
+  std::array<u8, 256> scaled_mip_format_support_ = {};
 
   std::vector<SRVDescriptorCachePage> srv_descriptor_cache_;
   u32 srv_descriptor_cache_allocated_;

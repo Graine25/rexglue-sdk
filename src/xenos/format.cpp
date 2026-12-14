@@ -9,6 +9,7 @@
  * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
  */
 
+#include <algorithm>
 #include <bit>
 #include <cmath>
 
@@ -69,6 +70,55 @@ f32 LinearToPWLGamma(f32 linear) {
   }
   // Truncation maps 1.0 to exactly 1.0.
   return std::trunc(linear * scale) * (1.0f / 255.0f) + offset;
+}
+
+f32 PWLGammaByteToRoundTripLinear(u32 gamma) {
+  gamma &= 0xFF;
+  f32 scale, offset;
+  if (gamma >= 96) {
+    if (gamma >= 192) {
+      scale = 8.0f;
+      offset = -1024.0f;
+    } else {
+      scale = 4.0f;
+      offset = -256.0f;
+    }
+  } else {
+    if (gamma >= 64) {
+      scale = 2.0f;
+      offset = -64.0f;
+    } else {
+      scale = 1.0f;
+      offset = 0.0f;
+    }
+  }
+  // PWLGammaToLinear in 10 bit units, exact here since every step is a small integer.
+  f32 linear = static_cast<f32>(gamma) * scale + offset;
+  linear += std::trunc(linear * scale * (1.0f / 1024.0f));
+  // A value exactly on the lower edge of its range could round below it.
+  return std::min((linear + 0.125f) * (1.0f / 1023.0f), 1.0f);
+}
+
+u32 PWLGammaByteToLinearCode(u32 gamma) {
+  gamma &= 0xFF;
+  u32 scale, offset;
+  if (gamma >= 96) {
+    scale = gamma >= 192 ? 8 : 4;
+    offset = gamma >= 192 ? 1024 : 256;
+  } else {
+    scale = gamma >= 64 ? 2 : 1;
+    offset = gamma >= 64 ? 64 : 0;
+  }
+  u32 linear = gamma * scale - offset;
+  return linear + ((linear * scale) >> 10);
+}
+
+u32 LinearCodeToPWLGammaByte(u32 linear) {
+  linear = std::min(linear, u32(1023));
+  if (linear < 128) {
+    return linear < 64 ? linear : (linear + 64) >> 1;
+  }
+  return linear < 512 ? (linear + 256) >> 2 : (linear + 1024) >> 3;
 }
 
 f32 Float7e3To32(u32 f10) {
