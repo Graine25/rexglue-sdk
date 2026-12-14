@@ -449,6 +449,11 @@ class SPIRVShaderTranslator : public ShaderTranslator {
     f32 snap_center_offset;
 
     /**
+     * With SetInterlockZpdCounter, the zpd_interlock_counter slot the draw adds its samples to,
+     * zpd_interlock_counter::kNoSlot for none.
+     */
+    u32 zpd_counter_index;
+    /**
      * PA_SC_WINDOW_OFFSET added to the PsParamGen position, with the window offset in the EDRAM
      * bases, 0 with it in the viewport. Declared only with SetWindowOffsetInEDRAMBase.
      */
@@ -646,6 +651,14 @@ class SPIRVShaderTranslator : public ShaderTranslator {
    */
   void SetInterlockFixedPointBlend(bool enabled) { interlock_fixed_point_blend_ = enabled; }
   bool IsInterlockFixedPointBlend() const { return interlock_fixed_point_blend_; }
+
+  /**
+   * On the interlock path, adds the samples that pass the depth and stencil test to the slot of
+   * the zpd_counter_index system constant, as gpu/xenos/zpd_interlock_counter.h lays out the
+   * counter buffer at binding 2 of the shared memory and EDRAM set.
+   */
+  void SetInterlockZpdCounter(bool enabled) { interlock_zpd_counter_ = enabled; }
+  bool IsInterlockZpdCounter() const { return interlock_zpd_counter_; }
 
   static constexpr u32 GetSharedMemoryStorageBufferCountLog2(u32 max_storage_buffer_range) {
     if (max_storage_buffer_range >= 512 * 1024 * 1024) {
@@ -1508,6 +1521,14 @@ class SPIRVShaderTranslator : public ShaderTranslator {
       spv::Id dest_alpha, spv::Id constant_color_clamped, spv::Id constant_alpha_clamped,
       spv::Id equation, spv::Id source_factor, spv::Id dest_factor);
 
+  /** With SetInterlockZpdCounter, adds the samples that passed to var_main_fsi_zpd_samples_. */
+  void FSICountZpdSamples();
+  /**
+   * With SetInterlockZpdCounter, adds var_main_fsi_zpd_samples_ to the counter slot, after the
+   * interlock ends.
+   */
+  void FSIAddZpdSamples();
+
   /** Reports whether a format blends in 10-bit integers with SetInterlockFixedPointBlend. */
   bool FSIBlendsInFixed10(xenos::ColorRenderTargetFormat format) const;
   /**
@@ -1681,6 +1702,7 @@ class SPIRVShaderTranslator : public ShaderTranslator {
     kSystemConstantSnapNDCToGuestOffset,
     kSystemConstantSnapQuantization,
     kSystemConstantSnapCenterOffset,
+    kSystemConstantZpdCounterIndex,
     kSystemConstantParamGenWindowOffset,
   };
   spv::Id uniform_system_constants_;
@@ -1690,6 +1712,8 @@ class SPIRVShaderTranslator : public ShaderTranslator {
 
   spv::Id buffers_shared_memory_;
   spv::Id buffer_edram_;
+  /** With SetInterlockZpdCounter, the zpd_interlock_counter buffer. */
+  spv::Id buffer_zpd_counter_;
 
   /**
    * Separate images and samplers, as maxPerStageDescriptorSamplers is often lower than
@@ -1804,6 +1828,8 @@ class SPIRVShaderTranslator : public ShaderTranslator {
   bool window_offset_in_edram_base_ = false;
   /** Set by SetInterlockFixedPointBlend. */
   bool interlock_fixed_point_blend_ = false;
+  /** Set by SetInterlockZpdCounter. */
+  bool interlock_zpd_counter_ = false;
   /** Whether the result of the ALU operation being translated may reach a sensitive use. */
   bool alu_result_rounding_sensitive_ = false;
   spv::Id var_main_memexport_address_;
@@ -1845,6 +1871,8 @@ class SPIRVShaderTranslator : public ShaderTranslator {
    * buffers were written, since Direct3D 9 exports no unwritten color register.
    */
   spv::Id var_main_fsi_color_written_;
+  /** uint, with SetInterlockZpdCounter, the samples that passed, added after the interlock. */
+  spv::Id var_main_fsi_zpd_samples_;
   /**
    * Loaded by FSILoadSampleMask, modifiable only on the outermost control flow level of main.
    * Bits 0:3 are the per sample coverage at the current stage, affected by gl_SampleMaskIn, early

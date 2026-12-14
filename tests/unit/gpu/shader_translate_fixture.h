@@ -66,6 +66,8 @@ struct SPIRVTranslateOptions {
   bool window_offset_in_edram_base = false;
   /** Blends the fixed point formats in 10-bit integers on the interlock path. */
   bool interlock_fixed_point_blend = false;
+  /** Counts the occlusion samples in the interlock counter buffer. */
+  bool interlock_zpd_counter = false;
 };
 
 /** A translator, an analyzed shader and its translation, built once and translated many times. */
@@ -140,6 +142,7 @@ class PreparedSPIRV {
     translator.SetSubgroupVoteControlFlow(options.subgroup_vote_control_flow);
     translator.SetWindowOffsetInEDRAMBase(options.window_offset_in_edram_base);
     translator.SetInterlockFixedPointBlend(options.interlock_fixed_point_blend);
+    translator.SetInterlockZpdCounter(options.interlock_zpd_counter);
   }
 
   static rex::gpu::SPIRVShaderTranslator::Features MakeFeatures(
