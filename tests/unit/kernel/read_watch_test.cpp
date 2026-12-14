@@ -329,3 +329,40 @@ REX_TEST_CASE("An unregistered read callback is not called and the watch ends on
   CHECK(block.recorder().reads.empty());
   CHECK(HostAccess(block.host()) == rex::memory::PageAccess::kReadWrite);
 }
+
+REX_TEST_CASE("The edge pages of a host write get the read callbacks and stay watched",
+              "[kernel][read_watch]") {
+  WatchedBlock block(
+      std::max<rex::u32>(4 * kGuestPage, static_cast<rex::u32>(rex::memory::GetPageSize())));
+  block.ArmRead();
+  CHECK_FALSE(block.heap().ProvideReadWatchedEdgePages(block.address(), 2 * kGuestPage));
+  CHECK(block.recorder().reads.empty());
+
+  CHECK(block.heap().ProvideReadWatchedEdgePages(block.address() + kGuestPage / 2, kGuestPage));
+  const rex::u32 physical = block.physical();
+  const rex::u32 host_page = block.host_page();
+  if (host_page >= 2 * kGuestPage) {
+    CHECK(block.recorder().reads ==
+          std::vector<ReadCall>{{physical, host_page, PhysicalReadAccess::kWrite, true}});
+  } else {
+    CHECK(
+        block.recorder().reads ==
+        std::vector<ReadCall>{{physical, host_page, PhysicalReadAccess::kWrite, true},
+                              {physical + host_page, host_page, PhysicalReadAccess::kWrite, true}});
+  }
+  CHECK(HostAccess(block.host()) == rex::memory::PageAccess::kNoAccess);
+}
+
+REX_TEST_CASE(
+    "A host read runs the read callbacks without and then with the lock and ends the watch",
+    "[kernel][read_watch]") {
+  WatchedBlock block;
+  block.ArmRead();
+  CHECK(block.heap().TriggerReadCallbacks(block.address(), 8));
+  const ReadCall unlocked{block.physical(), block.host_page(), PhysicalReadAccess::kRead, true};
+  const ReadCall locked{block.physical(), block.host_page(), PhysicalReadAccess::kRead, false};
+  CHECK(block.recorder().reads == std::vector<ReadCall>{unlocked, locked});
+  CHECK(HostAccess(block.host()) == rex::memory::PageAccess::kReadWrite);
+  CHECK_FALSE(block.heap().TriggerReadCallbacks(block.address(), 8));
+  CHECK(block.recorder().reads.size() == 2);
+}
