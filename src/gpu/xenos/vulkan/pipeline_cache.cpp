@@ -857,7 +857,8 @@ SPIRVShaderTranslator::Modification VulkanPipelineCache::GetCurrentPixelShaderMo
 
   if (render_target_cache_.GetPath() == RenderTargetCache::Path::kHostRenderTargets) {
     using DepthStencilMode = SPIRVShaderTranslator::Modification::DepthStencilMode;
-    if (render_target_cache_.IsDepthFloat24ConvertedInPixelShader() &&
+    if ((render_target_cache_.IsDepthFloat24ConvertedInPixelShader() ||
+         render_target_cache_.IsDrawDepthFloat24Converted()) &&
         normalized_depth_control.z_enable &&
         regs.Get<xenos::reg::RB_DEPTH_INFO>().depth_format ==
             xenos::DepthRenderTargetFormat::kD24FS8) {
@@ -1463,6 +1464,11 @@ bool VulkanPipelineCache::GetCurrentStateDescription(
         pixel_shader->GetShader().IsDepthWritten());
   }
   description_out.render_pass_key = render_pass_key;
+  description_out.depth_float24_convert = static_cast<u32>(
+      !pixel_shader &&
+      render_target_cache_.GetPath() == RenderTargetCache::Path::kHostRenderTargets &&
+      (render_target_cache_.IsDepthFloat24ConvertedInPixelShader() ||
+       render_target_cache_.IsDrawDepthFloat24Converted()));
 
   bool tessellated = primitive_processing_result.IsTessellated();
   PipelineGeometryShader geometry_shader = PipelineGeometryShader::kNone;
@@ -3153,7 +3159,7 @@ bool VulkanPipelineCache::CreatePipeline(const PipelineCreationArguments& creati
   } else {
     if (edram_fragment_shader_interlock) {
       shader_stage_fragment.module = depth_only_fragment_shader_;
-    } else if (render_target_cache_.IsDepthFloat24ConvertedInPixelShader() &&
+    } else if (description.depth_float24_convert &&
                (description.render_pass_key.depth_and_color_used & 1) &&
                (description.depth_compare_op != xenos::CompareFunction::kAlways ||
                 description.depth_write_enable) &&
