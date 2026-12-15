@@ -59,7 +59,7 @@ struct Draw {
   IndexFormat format = IndexFormat::kInt16;
   Endian endian = Endian::kNone;
   /** Host values of DMA indices, swapped by endian in guest memory. */
-  std::vector<u32> indices;
+  std::vector<u32> indices = {};
   /** Auto indexed vertex count. */
   u32 count = 0;
   bool reset = false;
@@ -78,7 +78,7 @@ struct Outcome {
   bool processed = false;
   PrimitiveProcessor::ProcessingResult result{};
   /** Host indices, sequential for auto indexed draws without an index buffer. */
-  std::vector<u32> indices;
+  std::vector<u32> indices = {};
 };
 
 std::vector<u32> ReadHostIndices(const RecordingPrimitiveProcessor& processor,
