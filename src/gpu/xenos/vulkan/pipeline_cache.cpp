@@ -834,8 +834,6 @@ u32 VulkanPipelineCache::GetCurrentFlatInterpolators(
   }
   const auto& device_properties = command_processor_.GetVulkanDevice()->GetProperties();
   draw_state::FlatInterpolationHost host;
-  host.copies_supported =
-      render_target_cache_.GetPath() == RenderTargetCache::Path::kHostRenderTargets;
   host.max_output_locations =
       GetMaxInterpolatorLocations(primitive_processing_result.IsTessellated());
   host.max_input_locations = device_properties.maxFragmentInputComponents / 4;
@@ -988,6 +986,7 @@ SPIRVShaderTranslator::Modification VulkanPipelineCache::GetCurrentPixelShaderMo
     modification.pixel.fetch_2d_as_3d = static_cast<u32>(
         shader_translator_->IsFetch2DAs3DPossible(true) && IsShaderFetching2DFrom3D(shader, regs));
   } else {
+    modification.pixel_interlock.interpolators_flat = static_cast<u32>(interpolators_flat);
     SPIRVShaderTranslator::SetInterlockPixelModification(
         modification,
         draw_state::GetInterlockPixelShaderSpecialization(
