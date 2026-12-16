@@ -337,6 +337,13 @@ constexpr u32 kResolveSizeBits = 14;
 constexpr u32 kMaxResolveSize = (1 << kResolveSizeBits) - kResolveAlignmentPixels;
 
 // NOLINTNEXTLINE(performance-enum-size): Xenos bit field, MSVC packs per type
+/** D3DCOLORSPACE, with Cr in red, Y in green and Cb in blue if not RGB. */
+enum class FrontBufferColorSpace : u32 {
+  kRGB = 0,
+  kYCbCr601 = 1,
+  kYCbCr709 = 2,
+};
+
 enum class CopyCommand : u32 {
   kRaw = 0,
   kConvert = 1,
