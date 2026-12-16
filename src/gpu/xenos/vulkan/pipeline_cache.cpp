@@ -816,21 +816,15 @@ bool VulkanPipelineCache::IsQuadGuestPixelSnapped(
          IsGuestPixelSnapEnabled();
 }
 
-bool VulkanPipelineCache::IsGeometryShaderUsed(
-    const PrimitiveProcessor::ProcessingResult& primitive_processing_result) {
-  if (primitive_processing_result.IsTessellated() ||
-      primitive_processing_result.host_vertex_shader_type !=
-          Shader::HostVertexShaderType::kVertex) {
-    return false;
+u32 VulkanPipelineCache::GetMaxInterpolatorLocations(bool tessellated) const {
+  const auto& device_properties = command_processor_.GetVulkanDevice()->GetProperties();
+  u32 max_components = tessellated ? device_properties.maxTessellationEvaluationOutputComponents
+                                   : device_properties.maxVertexOutputComponents;
+  if (device_properties.geometryShader) {
+    max_components = std::min({max_components, device_properties.maxGeometryInputComponents,
+                               device_properties.maxGeometryOutputComponents});
   }
-  switch (primitive_processing_result.host_primitive_type) {
-    case xenos::PrimitiveType::kPointList:
-    case xenos::PrimitiveType::kRectangleList:
-    case xenos::PrimitiveType::kQuadList:
-      return true;
-    default:
-      return false;
-  }
+  return max_components / 4;
 }
 
 u32 VulkanPipelineCache::GetCurrentFlatInterpolators(
@@ -843,11 +837,8 @@ u32 VulkanPipelineCache::GetCurrentFlatInterpolators(
   draw_state::FlatInterpolationHost host;
   host.copies_supported =
       render_target_cache_.GetPath() == RenderTargetCache::Path::kHostRenderTargets;
-  host.geometry_shader = IsGeometryShaderUsed(primitive_processing_result);
-  host.max_output_locations = (primitive_processing_result.IsTessellated()
-                                   ? device_properties.maxTessellationEvaluationOutputComponents
-                                   : device_properties.maxVertexOutputComponents) /
-                              4;
+  host.max_output_locations =
+      GetMaxInterpolatorLocations(primitive_processing_result.IsTessellated());
   host.max_input_locations = device_properties.maxFragmentInputComponents / 4;
   return draw_state::GetFlatInterpolatorCopies(register_file_, interpolator_mask, host);
 }
@@ -1682,6 +1673,7 @@ bool VulkanPipelineCache::GetCurrentStateDescription(
           SPIRVShaderTranslator::AreInterpolatorsFlat(
               SPIRVShaderTranslator::Modification(description_out.pixel_shader_modification),
               render_target_cache_.GetPath() == RenderTargetCache::Path::kPixelShaderInterlock),
+      IsGeometryShaderUsed(description_out),
       device_properties.SupportsProvokingVertexLastPerPipeline()));
 
   description_out.depth_clamp_enable =
@@ -1828,7 +1820,7 @@ bool VulkanPipelineCache::IsPipelineSupported(const PipelineDescription& descrip
     return false;
   }
 
-  if (description.provoking_vertex_last &&
+  if (description.provoking_vertex_last && !IsGeometryShaderUsed(description) &&
       !device_properties.SupportsProvokingVertexLastPerPipeline()) {
     return false;
   }
@@ -1868,12 +1860,8 @@ bool VulkanPipelineCache::IsPipelineSupported(const PipelineDescription& descrip
             pixel_shader_modification,
             render_target_cache_.GetPath() == RenderTargetCache::Path::kPixelShaderInterlock)) {
       const u32 locations = 2 * rex::BitCount(pixel_shader_modification.pixel.interpolator_mask);
-      const u32 max_output_components =
-          vertex_shader_stage == VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT
-              ? device_properties.maxTessellationEvaluationOutputComponents
-              : device_properties.maxVertexOutputComponents;
-      if (description.geometry_shader != PipelineGeometryShader::kNone ||
-          locations > max_output_components / 4 ||
+      if (locations > GetMaxInterpolatorLocations(vertex_shader_stage ==
+                                                  VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT) ||
           locations > device_properties.maxFragmentInputComponents / 4) {
         return false;
       }
@@ -1981,7 +1969,7 @@ VkShaderModule VulkanPipelineCache::GetTessellationControlShader(
 
 bool VulkanPipelineCache::GetGeometryShaderKey(
     PipelineGeometryShader geometry_shader_type, bool guest_pixel_snap, bool wide_lines,
-    SPIRVShaderTranslator::Modification vertex_shader_modification,
+    bool provoking_vertex_last, SPIRVShaderTranslator::Modification vertex_shader_modification,
     SPIRVShaderTranslator::Modification pixel_shader_modification, GeometryShaderKey& key_out) {
   if (geometry_shader_type == PipelineGeometryShader::kNone) {
     if (wide_lines) {
@@ -2014,6 +2002,8 @@ bool VulkanPipelineCache::GetGeometryShaderKey(
   key.guard_band_clip_distances = vertex_shader_modification.vertex.guard_band_clip_distances;
   key.discard_band_cull_distances = vertex_shader_modification.vertex.discard_band_cull_distances;
   key.guest_pixel_snap = static_cast<u32>(guest_pixel_snap);
+  key.flat_interpolator_copies = vertex_shader_modification.vertex.flat_interpolator_copies;
+  key.provoking_vertex_last = static_cast<u32>(provoking_vertex_last);
   key_out = key;
   return true;
 }
@@ -2126,8 +2116,9 @@ bool VulkanPipelineCache::TryGetPipelineCreationArgumentsForDescription(
   VkShaderModule geometry_shader = VK_NULL_HANDLE;
   GeometryShaderKey geometry_shader_key;
   if (GetGeometryShaderKey(description.geometry_shader, description.guest_pixel_snap != 0,
-                           description.wide_lines != 0, vertex_shader_modification,
-                           pixel_shader_modification, geometry_shader_key)) {
+                           description.wide_lines != 0, description.provoking_vertex_last != 0,
+                           vertex_shader_modification, pixel_shader_modification,
+                           geometry_shader_key)) {
     geometry_shader = GetGeometryShader(geometry_shader_key);
     if (geometry_shader == VK_NULL_HANDLE) {
       return fail("geometry_shader_unavailable");
@@ -2443,7 +2434,7 @@ bool VulkanPipelineCache::CreatePipeline(const PipelineCreationArguments& creati
   rasterization_state.lineWidth = 1.0f;
   VkPipelineRasterizationProvokingVertexStateCreateInfoEXT rasterization_provoking_vertex_state =
       {};
-  if (description.provoking_vertex_last) {
+  if (description.provoking_vertex_last && !IsGeometryShaderUsed(description)) {
     rasterization_provoking_vertex_state.sType =
         VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_PROVOKING_VERTEX_STATE_CREATE_INFO_EXT;
     rasterization_provoking_vertex_state.provokingVertexMode =
