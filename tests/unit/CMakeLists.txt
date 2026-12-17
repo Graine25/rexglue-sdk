@@ -479,6 +479,7 @@ if (REXGLUE_GPU_D3D12)
             gpu/dxbc_clip_distances_test.cpp
             gpu/dxbc_execution_test.cpp
             gpu/apply_gamma_test.cpp
+            gpu/texture_load_test.cpp
             gpu/resolve_copy_test.cpp
             gpu/dxbc_tessellation_test.cpp
             gpu/dxbc_guest_tessellation_test.cpp
