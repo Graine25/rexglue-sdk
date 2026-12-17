@@ -3794,6 +3794,9 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, u32 index
   }
   REX_PERF_ADD("vertex_fetch_range_requests", static_cast<i64>(draw_request_ranges_.size()));
 
+  if (memexport_whole_memory || !memexport_ranges_.empty()) {
+    shared_memory_->ApplyCommandProcessorWrites();
+  }
   u32 memexport_extent_start = UINT32_MAX, memexport_extent_end = 0;
   for (const draw_state::MemExportRange& memexport_range : memexport_ranges_) {
     u32 memexport_range_base_bytes = memexport_range.base_address_dwords << 2;
@@ -4526,6 +4529,18 @@ void VulkanCommandProcessor::FlushDeferredMemexportBeforeGuestRead(
   }
 }
 
+void VulkanCommandProcessor::OnPacketMemoryWrite(u32 address, u32 length) {
+  if (shared_memory_) {
+    shared_memory_->RangeWrittenByCommandProcessor(address, length);
+  }
+}
+
+void VulkanCommandProcessor::OnFetchCacheInvalidate() {
+  if (shared_memory_) {
+    shared_memory_->ApplyCommandProcessorWrites();
+  }
+}
+
 void VulkanCommandProcessor::OnGuestSync(readback::GuestSync sync) {
   SubmitResolveOutput();
   if (memexport_deferred_.ShouldFlush(sync)) {
@@ -4613,6 +4628,7 @@ void VulkanCommandProcessor::LogSubmissionHistory() {
 }
 
 bool VulkanCommandProcessor::IssueCopy() {
+  shared_memory_->ApplyCommandProcessorWrites();
   const bool result = IssueResolve();
   // A destination the CPU read recently is submitted now, outside the debug marker.
   if (resolve_read_watch_ && resolve_read_watch_->TakeSubmitRequest()) {
