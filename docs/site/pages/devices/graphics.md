@@ -26,7 +26,7 @@ In a program that requires `xenos`, startup fails when the selection finds no dr
 
 ### Direct3D 12 and the Agility SDK
 
-On Windows the Direct3D 12 driver runs on the Agility SDK 1.620.1 that the SDK pins, and not on the Direct3D 12 runtime of the system, so the driver behaves the same on every machine with Windows 10 version 1909 or newer. The Direct3D 12 runtime loads the Agility SDK when the executable exports two symbols, `D3D12SDKVersion` and `D3D12SDKPath`. The path names the folder that holds `D3D12Core.dll`.
+On Windows the Direct3D 12 driver runs on the Agility SDK 1.620.2 that the SDK pins, and not on the Direct3D 12 runtime of the system, so the driver behaves the same on every machine with Windows 10 version 1909 or newer. The Direct3D 12 runtime loads the Agility SDK when the executable exports two symbols, `D3D12SDKVersion` and `D3D12SDKPath`. The path names the folder that holds `D3D12Core.dll`.
 
 `rexglue_configure_target` does both for a project. It adds a generated source to the executable with the two exports, and after each build it copies `D3D12Core.dll` into a `D3D12` folder beside the executable, with `d3d12SDKLayers.dll`, the debug layer, only in Debug builds. The files come from the install, in `share/rexglue/agility`, together with the license text of the package. Do not distribute the debug layer.
 

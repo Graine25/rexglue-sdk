@@ -235,9 +235,9 @@ set(FETCHCONTENT_SOURCE_DIR_D3D12MA
 # Only Windows needs it. NRI declares the same package, and the first declaration of a name wins, so
 # NRI uses this copy.
 include(FetchContent)
-set(REXGLUE_AGILITY_SDK_VERSION 1.620.1)
+set(REXGLUE_AGILITY_SDK_VERSION 1.620.2)
 set(REXGLUE_AGILITY_SDK_URL "https://www.nuget.org/api/v2/package/Microsoft.Direct3D.D3D12")
-set(REXGLUE_AGILITY_SDK_SHA256 a8a494c3e5f687d9be0a465ec8248da70781ab689d888db8806b600422722be6)
+set(REXGLUE_AGILITY_SDK_SHA256 70489669c2bbeaf318b62d72b0ac3e753d521387bfc848c9763791c4e920bfcc)
 string(REGEX MATCH "^1\\.([0-9]+)\\.([0-9]+)$" _agility_match "${REXGLUE_AGILITY_SDK_VERSION}")
 set(REXGLUE_AGILITY_SDK_MAJOR ${CMAKE_MATCH_1})
 set(REXGLUE_AGILITY_SDK_MINOR ${CMAKE_MATCH_2})
