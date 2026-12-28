@@ -22,13 +22,11 @@
 
 namespace rex::xam {
 
-/** The bodies REX_XAM_BODY registered, served as IXAMExports. */
 class XAMExports final : public IXAMExports {
  public:
   [[nodiscard]] std::span<const XAMBody> GetBodies() const override;
 };
 
-/** Adds a body to the list XAMExports serves. REX_XAM_BODY creates one per body. */
 class XAMBodyRegistrar {
  public:
   XAMBodyRegistrar(std::string_view name, PPCFunc* function) noexcept;
@@ -49,16 +47,6 @@ class XAMBodyRegistrar {
 #define REX_XAM_BODY_ZONE(name)
 #endif
 
-/**
- * Defines the body of an XAM export. The kernel symbol of the same name forwards to it.
- *
- * @param name The export symbol.
- * @param function The native function the body calls.
- *
- * @code
- * REX_XAM_BODY(__imp__XamGetSystemVersion, rex::xam::XamGetSystemVersion_entry)
- * @endcode
- */
 #define REX_XAM_BODY(name, function)                                                  \
   namespace {                                                                         \
   REX_FUNC(rex_xam_body_##name) {                                                     \
@@ -68,18 +56,6 @@ class XAMBodyRegistrar {
   ::rex::xam::XAMBodyRegistrar rex_xam_registrar_##name{#name, &rex_xam_body_##name}; \
   }
 
-/**
- * Defines a shim function and the body its rexshim_ symbol forwards to. The name must be in the
- * shim registry.
- *
- * @param ... The parameter list.
- *
- * @code
- * REX_XAM_SHIM_FN(GetFileSize, u32, u32 hFile, MappedU32 lpFileSizeHigh) {
- *   return 0;
- * }
- * @endcode
- */
 #define REX_XAM_SHIM_FN(NAME, RET, ...)                                          \
   static_assert(::rex::kernel::shim::IsRegistered(#NAME),                        \
                 "REX_XAM_SHIM_FN(" #NAME "): name is not in the shim registry"); \
