@@ -6,7 +6,6 @@
 
 namespace rex::test {
 
-/** An object the reload module hands out. Its destructor runs code of the module library. */
 class IReloadObject {
  public:
   virtual ~IReloadObject() = default;
