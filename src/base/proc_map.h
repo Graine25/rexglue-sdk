@@ -72,14 +72,6 @@ inline bool ParseMapsLine(std::string_view line, ProcMapping& out) {
 
 }  // namespace detail
 
-/**
- * Calls fn for each mapping of the process without allocating or locking. Paths longer than the
- * line buffer arrive cut short.
- *
- * @tparam F Callable taking a const ProcMapping& and returning true to continue.
- * @param fn Called per mapping, the path view is valid only during the call.
- * @return True when the map could be read.
- */
 template <typename F>
 bool ForEachMapping(F&& fn) {
   const int fd = open("/proc/self/maps", O_RDONLY | O_CLOEXEC);
@@ -113,12 +105,6 @@ bool ForEachMapping(F&& fn) {
   return true;
 }
 
-/**
- * Finds the mapping that holds an address without allocating or locking.
- *
- * @param out The mapping, with an empty path.
- * @return True when a mapping holds the address.
- */
 inline bool FindMapping(u64 address, ProcMapping& out) {
   bool found = false;
   ForEachMapping([&](const ProcMapping& mapping) {
