@@ -84,7 +84,6 @@ D3D12Presenter::ConnectOrReconnectPaintingToSurfaceFromUIThread(gpu::Surface& ne
       return SurfacePaintConnectResult::kSuccessUnchanged;
     }
     paint_context_.AwaitSwapChainUsageCompletion();
-    // ResizeBuffers cannot toggle the tearing flag, so reuse the value from swap chain creation.
     for (Microsoft::WRL::ComPtr<ID3D12Resource>& swap_chain_buffer_ref :
          paint_context_.swap_chain_buffers) {
       swap_chain_buffer_ref.Reset();
@@ -123,7 +122,6 @@ D3D12Presenter::ConnectOrReconnectPaintingToSurfaceFromUIThread(gpu::Surface& ne
     swap_chain_desc.SampleDesc.Quality = 0;
     swap_chain_desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
     swap_chain_desc.BufferCount = static_cast<UINT>(PaintContext::kSwapChainBufferCount);
-    // DXGI_SCALING_STRETCH makes content shake while resizing, so stretch only when needed.
     swap_chain_desc.Scaling =
         (new_swap_chain_width == new_surface_width && new_swap_chain_height == new_surface_height)
             ? DXGI_SCALING_NONE
@@ -147,7 +145,6 @@ D3D12Presenter::ConnectOrReconnectPaintingToSurfaceFromUIThread(gpu::Surface& ne
           REXUI_FAIL(SurfacePaintConnectResult::kFailure,
                      "D3D12Presenter: Failed to create a swap chain for the HWND");
         }
-        // DXGI fullscreen does not support ALLOW_TEARING, so disable Alt+Enter handling.
         dxgi_factory->MakeWindowAssociation(surface_hwnd, DXGI_MWA_NO_ALT_ENTER);
       } break;
 #endif
@@ -162,7 +159,6 @@ D3D12Presenter::ConnectOrReconnectPaintingToSurfaceFromUIThread(gpu::Surface& ne
                  "D3D12Presenter: Failed to get version 3 of the swap chain "
                  "interface");
     }
-    // Any failure from here on must call DestroySwapChain before returning.
     paint_context_.swap_chain_width = new_swap_chain_width;
     paint_context_.swap_chain_height = new_swap_chain_height;
     paint_context_.swap_chain_allows_tearing =
@@ -245,7 +241,6 @@ bool D3D12Presenter::DriverRefreshGuestOutput(
   }
   D3D12GuestOutputRefreshContext context(is_8bpc_out_ref, guest_output_resource_ref.second.Get());
   bool refresher_succeeded = refresher(context);
-  // The refresher may submit commands referencing the resource even when it returns false.
   guest_output_resource_ref.first =
       guest_output_resource_refresher_submission_tracker_.GetCurrentSubmission();
   guest_output_resource_refresher_submission_tracker_.NextSubmission();
@@ -494,7 +489,6 @@ Presenter::PaintResult D3D12Presenter::DriverPaintAndPresent(bool execute_ui_dra
     }
   }
 
-  // Read the completed submission after the guest output waits above so it is current.
   UINT64 completed_paint_submission =
       paint_context_.paint_submission_tracker.GetCompletedSubmission();
   for (std::pair<UINT64, Microsoft::WRL::ComPtr<ID3D12Resource>>& guest_output_resource_paint_ref :
@@ -566,7 +560,6 @@ Presenter::PaintResult D3D12Presenter::DriverPaintAndPresent(bool execute_ui_dra
   }
   HRESULT present_result =
       paint_context_.swap_chain->Present(present_sync.sync_interval, present_flags);
-  // Present may enqueue work internally even when it fails.
   paint_context_.present_submission_tracker.NextSubmission();
   switch (present_result) {
     case DXGI_ERROR_DEVICE_REMOVED:
@@ -733,7 +726,6 @@ bool D3D12Presenter::InitializeSurfaceIndependent() {
                "D3D12Presenter: Failed to create the command list for drawing to a "
                "swap chain");
   }
-  // Command lists are created open, so close it before the first Reset.
   paint_context_.command_list->Close();
 
   D3D12_DESCRIPTOR_HEAP_DESC rtv_heap_desc;
