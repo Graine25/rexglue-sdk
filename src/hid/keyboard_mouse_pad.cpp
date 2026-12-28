@@ -69,7 +69,6 @@ bool ChordHeld(const KeyChord& chord, KeyModifiers held, KeyModifiers plain) {
          (held & ~chord.modifiers & ~spare) == KeyModifiers::kNone;
 }
 
-/** A held chord yields to a held chord on the same key that names more modifiers. */
 bool ChordFires(const KeyChord& chord, KeyModifiers held, KeyModifiers plain,
                 const BindChords& binds) {
   if (!ChordHeld(chord, held, plain)) {
@@ -91,7 +90,6 @@ bool IsBindPressed(const bool (&key_down)[256], const BindChords& binds, size_t 
   });
 }
 
-/** Returns the key of a keystroke, which has one key for both sides of Shift, Ctrl and Alt. */
 VirtualKey ToKeystrokeKey(VirtualKey key) {
   switch (GetKeyModifier(key)) {
     case KeyModifiers::kShift:
