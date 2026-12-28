@@ -14,7 +14,6 @@
 
 #include <rex/types.h>
 
-/** The four vector elements of both operands and the expected result bits of a dot product. */
 struct DotProductCase {
   std::array<u32, 4> a;
   std::array<u32, 4> b;
@@ -310,7 +309,6 @@ inline constexpr DotProductCase kDotProduct3Cases[] = {
     {{0xBF800000, 0x3F800000, 0xBF000000, 0x3E5BC71E},
      {0x3F30B451, 0x3E6218AF, 0x3C5C2AC4, 0x40000000},
      0xBEF3CCF5},
-    // Flush mode on, denormal or smallest normal result.
     {{0x00000000, 0x00000000, 0x00800000, 0x00000000},
      {0x00000000, 0x00000000, 0x3F800000, 0x00000000},
      0x00800000},
@@ -1223,7 +1221,6 @@ inline constexpr DotProductCase kDotProduct4Cases[] = {
     {{0x00000000, 0x417015DA, 0xBF886D2C, 0x40C13B8B},
      {0x42392987, 0x00000000, 0x25800000, 0x418A71FD},
      0x42D10046},
-    // Flush mode on, denormal or smallest normal result.
     {{0x00000000, 0x00000000, 0x00000000, 0x00800000},
      {0x00000000, 0x00000000, 0x00000000, 0x3F800000},
      0x00800000},
