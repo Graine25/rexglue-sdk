@@ -42,7 +42,6 @@ Attachments Build(u32 depth_and_color_used, const RenderingAttachmentViews& view
   return a;
 }
 
-// Views for every render target the key uses, as the render target cache binds them.
 RenderingAttachmentViews ViewsForKey(u32 depth_and_color_used) {
   RenderingAttachmentViews views;
   if (depth_and_color_used & 0b1) {
@@ -69,7 +68,6 @@ REX_TEST_CASE("The dynamic rendering color count is one past the highest used co
 }
 
 REX_TEST_CASE("Every dynamic rendering color slot below the count is a valid attachment", "[gpu]") {
-  // A VkRenderingInfo color array element must be a valid structure even with no view.
   for (u32 key = 0; key < 32; ++key) {
     CAPTURE(key);
     Attachments a = Build(key, ViewsForKey(key));
@@ -96,7 +94,6 @@ REX_TEST_CASE("Every dynamic rendering color slot below the count is a valid att
 }
 
 REX_TEST_CASE("A gap between dynamic rendering color slots has no view", "[gpu]") {
-  // Color 0 and 2 bound, color 1 masked out.
   Attachments a = Build(0b01010, ViewsForKey(0b01010));
   REQUIRE(a.color_count == 3);
   CHECK(a.color[0].imageView == FakeView(0x20));
@@ -108,7 +105,6 @@ REX_TEST_CASE("A gap between dynamic rendering color slots has no view", "[gpu]"
 }
 
 REX_TEST_CASE("Dynamic rendering slots follow the key even without a bound view", "[gpu]") {
-  // The pipeline declares its slots from the key alone, so the begin info must too.
   RenderingAttachmentViews views;
   views.color[0] = FakeView(0x20);
   Attachments a = Build(0b10011, views);
