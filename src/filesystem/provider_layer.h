@@ -21,14 +21,8 @@
 
 namespace rex::filesystem {
 
-/**
- * Returns the error when BuildError made it, else kIO with the same message.
- *
- * @param error An error from a project provider or one of its readers.
- */
 [[nodiscard]] rex::Error ToFileSystemError(const rex::Error& error);
 
-/** Serves the tree of a project provider. The tree can gain files while it is mounted. */
 class ProviderLayer final : public Layer {
  public:
   explicit ProviderLayer(std::shared_ptr<IFileSystemProvider> provider);
