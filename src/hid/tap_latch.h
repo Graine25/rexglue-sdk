@@ -20,37 +20,24 @@
 
 namespace rex::hid::detail {
 
-/**
- * Tracks button presses of one user that no read has observed yet. A button pressed and released
- * between two reads is up in both, so the next read reports it down once. Each reading thread keeps
- * its own pending mask so an overlay reading the pad does not consume the title's press. Not thread
- * safe.
- */
 class TapLatch {
  public:
   using Clock = std::chrono::steady_clock;
 
-  /** The longest time between two reads of a thread over which a press is kept. */
   static constexpr std::chrono::milliseconds kReaderGap{100};
 
-  /** Adds buttons that went down. */
   void Add(u16 pressed) {
     for (Reader& reader : readers_) {
       reader.pending = static_cast<u16>(reader.pending | pressed);
     }
   }
 
-  /** Discards the pending presses of every reader. */
   void Drop() {
     for (Reader& reader : readers_) {
       reader.pending = 0;
     }
   }
 
-  /**
-   * Returns the buttons pressed since the last read of `thread` that are already up in `held`, and
-   * clears them. The first read of a thread registers it and returns 0.
-   */
   u16 Take(std::thread::id thread, u16 held, Clock::time_point now) {
     Reader* reader = nullptr;
     Reader* oldest = &readers_[0];
