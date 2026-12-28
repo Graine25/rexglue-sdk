@@ -23,13 +23,11 @@
 
 namespace rex::gpu {
 
-/** A Xenos driver counter and how each frame treats it. */
 struct XenosCounter {
   const char* name;
   platform::CounterType type = platform::CounterType::kAccumulator;
 };
 
-/** The Xenos driver counters, in registration order. */
 inline constexpr auto kXenosCounters = std::to_array<XenosCounter>({
     {"draw_calls"},
     {"command_buffer_stalls"},
@@ -78,10 +76,6 @@ inline constexpr auto kXenosCounters = std::to_array<XenosCounter>({
     {"render_target_changes"},
 });
 
-/**
- * Registers the Xenos driver counters. Repeated calls change nothing. A counter that does not fit
- * the table logs a warning and is left out.
- */
 inline void RegisterXenosCounters() {
   for (const XenosCounter& xenos_counter : kXenosCounters) {
     if (auto counter = platform::RegisterCounter(xenos_counter.name, xenos_counter.type);
@@ -91,30 +85,15 @@ inline void RegisterXenosCounters() {
   }
 }
 
-/**
- * Returns the microseconds elapsed since a host tick count, for the wait time counters.
- *
- * @param start_ticks A value of Clock::GetHostTickCount.
- */
 inline i64 HostMicrosecondsSince(u64 start_ticks) {
   const u64 ticks = Clock::GetHostTickCount() - start_ticks;
   return static_cast<i64>(ticks * 1000000 / Clock::GetHostTickFrequency());
 }
 
-/** Adds GPU timestamp ring totals to the GPU time counters and checks the first results. */
 class GPUTimeCounters {
  public:
-  /** Results checked before trusting the timestamps. */
   static constexpr u64 kCheckedResults = 64;
 
-  /**
-   * Adds totals to gpu_busy_us, gpu_timed_submissions and gpu_untimed_submissions. The part of
-   * the busy time below a microsecond carries over to the next call. Logs once when a submission
-   * first finds every slot busy, since gpu_busy_us then leaves it out.
-   *
-   * @return False once, when more than half of the first kCheckedResults results are untimed.
-   * Submissions without a slot have no results and are not checked.
-   */
   bool Add(const GPUTimestampRing::Totals& totals) {
     busy_ns_rest_ += totals.busy_ns;
     const f64 busy_us = std::floor(busy_ns_rest_ / 1000.0);
