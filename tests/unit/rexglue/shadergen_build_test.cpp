@@ -61,7 +61,6 @@ bool Mentions(const std::string& text, const char* needle) {
 
 constexpr const char* kPixelSource = "float4 main() : SV_Target0 { return float4(1, 0, 0, 1); }\n";
 
-/** Finds the dxc executable, and fails the test with the places searched when there is none. */
 rexglue::cli::DxcTool FindRealDxc() {
   auto tool = rexglue::cli::FindDxc({});
   INFO((tool ? std::string() : tool.error().message));
@@ -70,7 +69,6 @@ rexglue::cli::DxcTool FindRealDxc() {
 }
 
 #ifndef _WIN32
-/** Sets an environment variable for the life of the object. */
 class EnvironmentOverride {
  public:
   EnvironmentOverride(const char* name, const char* value) : name_(name) {
@@ -206,7 +204,6 @@ REX_TEST_CASE("The dependency file lists the files after the target", "[rexglue]
   CHECK(files[2] == fs::path("two words.hlsli"));
   CHECK(files[3] == fs::path("/abs/three.hlsli"));
 
-  // The colon of a volume letter does not end the target.
   const auto windows = rexglue::cli::ParseDependencies("C:/out/a.dxil: C:/src/a.hlsl\r\n");
   REQUIRE(windows.size() == 1);
   CHECK(windows[0] == fs::path("C:/src/a.hlsl"));
@@ -311,7 +308,6 @@ REX_TEST_CASE("The dxc search starts with the folder given and lists the places"
 
 #endif
 
-/** One HLSL file in a temporary folder, compiled by the dxc found on this machine. */
 struct DxcRun {
   rex::test::TempFolder folder;
   rexglue::cli::DxcTool tool = FindRealDxc();
@@ -384,7 +380,6 @@ REX_TEST_CASE("The included files come from the dependency file and the folders 
   CHECK(has_include(only_second, second / "value.hlsli"));
   CHECK(has_include(only_second, second / "only_second.hlsli"));
 
-  // A file in the first folder wins over the one in the second.
   rex::test::WriteText(first / "value.hlsli", "#define VALUE 0.25\n");
   const rexglue::cli::DxcOutput shadowed = run.Compile(source, arguments);
   REQUIRE(shadowed.ok);
@@ -423,7 +418,6 @@ REX_TEST_CASE("A build compiles every shader for every target and reports every 
   REQUIRE(status);
   CHECK_FALSE(output.dxc_version.empty());
 
-  // The two good shaders are kept in the order of their hashes, with both objects.
   REQUIRE(output.shaders.size() == 2);
   CHECK(output.shaders[0].hash == 0x10);
   CHECK(output.shaders[1].hash == 0x30);
@@ -432,7 +426,6 @@ REX_TEST_CASE("A build compiles every shader for every target and reports every 
   CHECK_FALSE(output.shaders[0].dxil.empty());
   CHECK_FALSE(output.shaders[0].spirv.empty());
 
-  // Both bad shaders fail for both targets, and every failure names the hash and the target.
   REQUIRE(output.failures.size() == 4);
   CHECK(Mentions(output.failures[0], "0000000000000020 dxil:"));
   CHECK(Mentions(output.failures[1], "0000000000000020 spirv:"));
@@ -552,7 +545,6 @@ constexpr const char* kSpirvValName = "spirv-val";
 constexpr char kPathSeparator = ':';
 #endif
 
-/** Finds spirv-val beside the dxc executable or on the path, or returns an empty path. */
 fs::path FindSpirvVal(const fs::path& dxc) {
   std::vector<fs::path> places = {dxc.parent_path() / kSpirvValName};
   if (const auto path = rex::platform::GetEnvironmentValue("PATH")) {
@@ -579,7 +571,6 @@ fs::path FindSpirvVal(const fs::path& dxc) {
   return {};
 }
 
-/** Translates a fixture shader with a layout into HLSL. */
 std::string TranslateFixture(
     const shader_test::Program& program, shader_test::Fixture fixture,
     const rex::xenos::ShaderBindingLayout& layout = shader_test::MakeTestLayout()) {
@@ -593,7 +584,6 @@ std::string TranslateFixture(
   return text->text;
 }
 
-/** A program of ALU instructions in exec blocks of four, the last of which ends the shader. */
 shader_test::Program MakeALUProgram(const std::vector<shader_test::Alu>& instructions) {
   shader_test::Program program;
   const rex::u32 count = static_cast<rex::u32>(instructions.size());
@@ -607,7 +597,6 @@ shader_test::Program MakeALUProgram(const std::vector<shader_test::Alu>& instruc
   return program;
 }
 
-/** The instruction that adds two registers into the position or the first color output. */
 shader_test::Alu MakeOutputInstruction(bool vertex, rex::u32 first, rex::u32 second) {
   shader_test::Alu alu;
   alu.vector_opcode = shader_test::AluVectorOpcode::kAdd;
@@ -628,7 +617,6 @@ shader_test::Fixture MakeStageFixture(bool vertex) {
   return fixture;
 }
 
-/** Writes the reference header and the shared constants of a layout beside the shaders. */
 void WriteHeaders(const DxcRun& run, const rex::xenos::ShaderBindingLayout& layout) {
   rex::test::WriteReferenceShaderFiles(run.folder.path);
   auto shared = rexglue::cli::RenderSharedConstantsShader(layout);
@@ -636,10 +624,6 @@ void WriteHeaders(const DxcRun& run, const rex::xenos::ShaderBindingLayout& layo
   rex::test::WriteText(run.folder.path / rex::xenos::kSharedConstantsShaderName, *shared);
 }
 
-/**
- * Compiles a shader for one target with the arguments of a layout. The object is the file with the
- * name and the extension obj in the folder of the run.
- */
 rexglue::cli::DxcOutput CompileForTarget(const DxcRun& run,
                                          const rex::xenos::ShaderBindingLayout& layout,
                                          const std::string& name, ShaderContainerType type,
@@ -654,12 +638,6 @@ rexglue::cli::DxcOutput CompileForTarget(const DxcRun& run,
   return output;
 }
 
-/**
- * Compiles a shader for DXIL and for SPIR-V with the arguments of a layout. The SPIR-V module is
- * the file with the name and the extension obj in the folder of the run.
- *
- * @return The SPIR-V words.
- */
 std::vector<rex::u32> CompileForEveryTarget(const DxcRun& run,
                                             const rex::xenos::ShaderBindingLayout& layout,
                                             const std::string& name, ShaderContainerType type,
@@ -672,7 +650,6 @@ std::vector<rex::u32> CompileForEveryTarget(const DxcRun& run,
   return words;
 }
 
-/** Checks SPIR-V modules of a run with spirv-val, or skips the test when it is not found. */
 void ValidateModules(const DxcRun& run, const std::vector<fs::path>& modules) {
   const fs::path validator = FindSpirvVal(run.tool.executable);
   if (validator.empty()) {
@@ -690,7 +667,6 @@ void ValidateModules(const DxcRun& run, const std::vector<fs::path>& modules) {
   }
 }
 
-/** The listing that dxc writes for the object of a compile with the given name. */
 std::string Disassemble(const DxcRun& run, const std::string& name) {
   const rexglue::cli::ProcessResult result = rexglue::cli::RunProcess(
       run.tool.executable, {"-dumpbin", (run.folder.path / (name + ".obj")).string()},
@@ -703,7 +679,6 @@ std::string Disassemble(const DxcRun& run, const std::string& name) {
   return result.output;
 }
 
-/** A vertex shader that writes an element of a constant array plus a register to the position. */
 std::string MakeVertexFixture() {
   shader_test::Alu alu;
   alu.vector_opcode = shader_test::AluVectorOpcode::kAdd;
@@ -721,7 +696,6 @@ std::string MakeVertexFixture() {
   return TranslateFixture(program, fixture);
 }
 
-/** A pixel shader that writes a constant times a register to the first color output. */
 std::string MakePixelFixture() {
   shader_test::Alu alu;
   alu.vector_opcode = shader_test::AluVectorOpcode::kMul;
@@ -833,10 +807,6 @@ REX_TEST_CASE(
 
 namespace {
 
-/**
- * One instruction for each sum, product, limit, transcendental and address register operation,
- * then the output.
- */
 std::vector<shader_test::Alu> MakeArithmeticInstructions(bool vertex) {
   using shader_test::AluScalarOpcode;
   using shader_test::AluVectorOpcode;
@@ -1013,7 +983,6 @@ REX_TEST_CASE("Vertex shaders with and without a point size write compile to DXI
     const std::string name = writes_size ? "written_size_vertex" : "default_size_vertex";
     const std::vector<rex::u32> words =
         CompileForEveryTarget(run, layout, name, ShaderContainerType::kVertex, text);
-    // OpDecorate with the decoration BuiltIn and the value PointSize.
     constexpr rex::u32 kOpDecorate = 71;
     constexpr rex::u32 kDecorationBuiltIn = 11;
     constexpr rex::u32 kBuiltInPointSize = 1;
@@ -1030,7 +999,6 @@ REX_TEST_CASE("Vertex shaders with and without a point size write compile to DXI
 
 namespace {
 
-/** The count of the instructions with an opcode in a SPIR-V module. */
 rex::u32 CountInstructions(const std::vector<rex::u32>& words, rex::u32 opcode) {
   rex::u32 count = 0;
   size_t position = 5;
@@ -1045,7 +1013,6 @@ rex::u32 CountInstructions(const std::vector<rex::u32>& words, rex::u32 opcode) 
   return count;
 }
 
-/** The float additions and products of a SPIR-V module, those without NoContraction. */
 struct ContractionCount {
   rex::u32 total = 0;
   rex::u32 open = 0;
@@ -1085,21 +1052,14 @@ ContractionCount CountContractions(const std::vector<rex::u32>& words) {
   return count;
 }
 
-/** A number of float operations of a DXIL listing, and the text of their instructions. */
 struct DxilFloatCount {
   rex::u32 total = 0;
-  /** The strict instructions, one per line. */
   std::string strict_lines;
-  /** The instructions that are not strict, one per line. */
   std::string fast_lines;
 };
 
-/** The float operations of a DXIL listing. */
 struct DxilFloatCounts {
-  /** The fadd, fsub and fmul instructions, strict without the fast flag. */
   DxilFloatCount sums_and_products;
-  /** The fdiv instructions, strict without the fast flag, and the float calls of dx.op, strict
-   * with dx.precise. */
   DxilFloatCount divisions_and_calls;
 };
 
@@ -1127,7 +1087,6 @@ DxilFloatCounts CountDxilFloatOperations(const std::string& listing) {
   return counts;
 }
 
-/** The descriptor set and binding of each resource variable of a SPIR-V module. */
 std::set<std::pair<rex::u32, rex::u32>> GetDescriptorBindings(const std::vector<rex::u32>& words) {
   constexpr rex::u32 kOpDecorate = 71;
   constexpr rex::u32 kDecorationBinding = 33;
@@ -1159,15 +1118,12 @@ std::set<std::pair<rex::u32, rex::u32>> GetDescriptorBindings(const std::vector<
   return result;
 }
 
-/** One OpTypeImage of a SPIR-V module. */
 struct SpirvImageType {
-  /** True when the sampled type is an unsigned integer of 32 bits. */
   bool is_uint_sampled = false;
   rex::u32 dim = 0;
   rex::u32 format = 0;
 };
 
-/** The image types of a SPIR-V module in the order of their declarations. */
 std::vector<SpirvImageType> GetImageTypes(const std::vector<rex::u32>& words) {
   constexpr rex::u32 kOpTypeInt = 21;
   constexpr rex::u32 kOpTypeImage = 25;
@@ -1213,7 +1169,6 @@ REX_TEST_CASE("A fast vertex shader keeps every float addition and product stric
   }
   WriteHeaders(run, layout);
 
-  // The fetches follow the one control flow pair.
   shader_test::Fixture fixture = MakeStageFixture(true);
   fixture.elements = {{rex::xenos::ShaderUsage::kPosition, 0, 1},
                       {rex::xenos::ShaderUsage::kNormal, 0, 2}};
@@ -1363,7 +1318,6 @@ REX_TEST_CASE("A fast pixel shader has no strict float operation", "[rexglue][sh
   CHECK(contractions.total > 0);
   CHECK(contractions.open == contractions.total);
   const std::string listing = Disassemble(run, "contraction_pixel_dxil");
-  // The zero check of a product, which compares the float bits with those of FLT_MIN.
   CHECK(Mentions(listing, "8388608"));
   const DxilFloatCounts dxil = CountDxilFloatOperations(listing);
   CHECK(dxil.sums_and_products.total > 0);
@@ -1519,7 +1473,6 @@ REX_TEST_CASE("Every texture function of a slot that is not exact compiles to DX
       "uint3(0u, 0u, 0u), uint4(3u, 3u, 3u, 7u), true, rexGetHostCubeRegisterGradients("
       "REX_TEXTURE_FETCH(0), uv.xyz, unnormalized, asuint(uv.xyz), asuint(uv.yzw)), false, 0u, "
       "0u);\n";
-  // On Direct3D 12 a shader declares the shared constant buffer of the layout.
   const std::string text = "#include \"" + std::string(rex::xenos::kReferenceShaderHeaderName) +
                            "\"\n#ifndef __spirv__\ncbuffer " + layout.shared_block_name +
                            " : register(" + layout.shared_cbuffer_register +
@@ -1577,7 +1530,6 @@ REX_TEST_CASE("Every texture function of a fast slot compiles to DXIL and SPIR-V
         "rexGetHostTexelGradients{}(REX_TEXTURE_FETCH(0), asuint(uv.xyz), asuint(uv.yzw)));\n",
         name);
   }
-  // On Direct3D 12 a shader declares the shared constant buffer of the layout.
   const std::string text = "#include \"" + std::string(rex::xenos::kReferenceShaderHeaderName) +
                            "\"\n#ifndef __spirv__\ncbuffer " + layout.shared_block_name +
                            " : register(" + layout.shared_cbuffer_register +
@@ -1637,7 +1589,6 @@ REX_TEST_CASE("A fast 2D fetch is one image sample in SPIR-V with no array heap"
 
 namespace {
 
-/** Compiles a translated pixel shader with eight texture fetches, and validates a SPIR-V module. */
 void CheckFetchShader(ShaderTarget target) {
   using rex::xenos::ucode::FetchOpcode;
   constexpr rex::u32 kFetchCount = 8;
@@ -1655,7 +1606,6 @@ void CheckFetchShader(ShaderTarget target) {
     program.AddBody(fetch);
   }
   for (rex::u32 i = 0; i < kFetchCount; ++i) {
-    // Color 0 is the sum of the results in register 0.
     shader_test::Alu add;
     add.vector_opcode = shader_test::AluVectorOpcode::kAdd;
     add.vector_dest = 0;
@@ -1685,7 +1635,6 @@ void CheckFetchShader(ShaderTarget target) {
     std::memcpy(words.data(), output.object.data(), words.size() * sizeof(rex::u32));
     const std::set<std::pair<rex::u32, rex::u32>> expected = {{0, 1}, {1, 2}, {1, 3}, {2, 1}};
     CHECK(GetDescriptorBindings(words) == expected);
-    // The module holds the entry point and one function that every tfetch calls.
     CHECK(CountInstructions(words, kSpirvOpFunction) == 2);
     CHECK(CountInstructions(words, kSpirvOpFunctionCall) == kFetchCount - 1);
     ValidateModules(run, {run.folder.path / "fetch_pixel.obj"});
@@ -1726,10 +1675,6 @@ REX_TEST_CASE(
 
 namespace {
 
-/**
- * Compiles a pixel shader that adds calls of the reference header to its color, and validates a
- * SPIR-V module.
- */
 void CheckLevelShader(const std::string& statements, ShaderTarget target) {
   DxcRun run;
   const rex::xenos::ShaderBindingLayout layout = rex::xenos::MakeReferenceLayout();
