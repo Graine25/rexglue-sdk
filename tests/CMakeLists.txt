@@ -2,7 +2,6 @@ set(CMAKE_FOLDER "tests")
 
 add_subdirectory(modules)
 
-# The provider modules hold no dynamic initializer
 rexglue_audit_provider_init(rexfilesystem)
 rexglue_audit_provider_init(rexfilesystem-objects)
 rexglue_audit_provider_init(rexapu)
@@ -18,7 +17,6 @@ if (WIN32)
   rexglue_audit_provider_init(rexhid-xinput)
 endif ()
 
-# The shared Xenos code reaches a title only through the title context
 add_test(NAME gpu_no_runtime_include
          COMMAND ${CMAKE_COMMAND} -DGPU_SOURCE_DIR=${PROJECT_SOURCE_DIR}/src/gpu -P
                  ${PROJECT_SOURCE_DIR}/cmake/check_gpu_includes.cmake
@@ -83,7 +81,6 @@ add_rexglue_exit_code_test(rexglue_exit_code_version 0 --version)
 add_rexglue_exit_code_test(rexglue_exit_code_bad_log_level 64 --log-level=nope list shim)
 add_rexglue_exit_code_test(rexglue_exit_code_failed_command 1 codegen no_such_manifest.toml)
 
-# A changed header gets the time of the install and an unchanged one keeps its time
 add_test(
   NAME install_header_times
   COMMAND
@@ -93,8 +90,6 @@ add_test(
     ${CMAKE_CURRENT_SOURCE_DIR}/install_times/install_times.cmake
 )
 
-# The SDK install twice into one folder moves no file time, and equals a plain install. It needs
-# every target built, so quick runs leave it out by the install label
 add_test(
   NAME install_sdk_times
   COMMAND
@@ -104,14 +99,12 @@ add_test(
 )
 set_tests_properties(install_sdk_times PROPERTIES LABELS install)
 
-# Compile and run checks for the entry point macros
 add_subdirectory(samples)
 
 add_subdirectory(headers)
 
 add_subdirectory(unit)
 
-# Needs the PPC toolchain
 if (REXGLUE_BUILD_PPC_TESTS)
   add_subdirectory(ppc)
 endif ()
@@ -151,7 +144,6 @@ _rexglue_collect_test_targets("${CMAKE_CURRENT_SOURCE_DIR}" _rexglue_test_target
 add_custom_target(rexglue_tests COMMENT "Building the tests")
 add_dependencies(rexglue_tests ${_rexglue_test_targets})
 
-# Builds every test program, then runs ctest for the configuration that was built
 add_custom_target(
   rextest_check_all
   COMMAND ${CMAKE_CTEST_COMMAND} --test-dir ${CMAKE_BINARY_DIR} -C $<CONFIG> --output-on-failure
@@ -168,9 +160,6 @@ set(REXTEST_BENCHMARK_SAMPLES
     100
     CACHE STRING "Samples that the rextest_benchmark_all target takes for each benchmark"
 )
-# Catch2 times the first run of a benchmark over the warm up and gives up after a run of 2^29
-# calls, so the warm up stays below 2^29 calls of the fastest case, about 158 ms for an empty body
-# that takes 0.294 ns on an Apple M2
 set(REXTEST_BENCHMARK_WARMUP_MS
     100
     CACHE STRING "Warm up time in ms that the rextest_benchmark_all target gives each benchmark"
@@ -179,7 +168,6 @@ option(REXTEST_BENCHMARK_HIGH_PRIORITY
        "Run the rextest_benchmark_all target in the high priority class on Windows" ON
 )
 
-# Runs every benchmark with full sampling and writes the CSV file the benchmarks page lists
 add_custom_target(
   rextest_benchmark_all
   COMMAND
