@@ -17,13 +17,11 @@
 
 namespace rex::gpu::null {
 
-/** Runs the title's PM4 on the null command processor with no provider and no presenter. */
 class NullXenosGraphicsDriver final : public XenosGraphicsDriverBase {
  public:
   NullXenosGraphicsDriver();
   ~NullXenosGraphicsDriver() override;
 
-  /** Accepts the window and builds no presenter, so the driver presents nothing. */
   [[nodiscard]] Result<void> SetSurface(const NativeWindow& window) override;
 
  protected:
