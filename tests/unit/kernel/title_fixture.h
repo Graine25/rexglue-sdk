@@ -34,7 +34,6 @@
 
 namespace rex::test {
 
-/** Runs rex::Init with the default modules, so a TitleRuntime finds the kernel module running. */
 struct KernelHostApp final : rex::test::ObjectApp<codegen::ToolApp> {
   using ObjectApp::ObjectApp;
 
@@ -51,7 +50,6 @@ struct KernelHost {
   KernelHostApp app;
 };
 
-/** Returns every setting of an owner to its default. */
 inline void ResetOwnedSettings(SettingOwner& owner) {
   for (SettingBase* setting : owner.GetOwnedSettings()) {
     INFO(setting->GetName());
@@ -59,26 +57,16 @@ inline void ResetOwnedSettings(SettingOwner& owner) {
   }
 }
 
-/**
- * Returns every title path to its default. The kernel module owns the paths and keeps their values
- * when an app ends, so a path an app set in OnConfigure is still set for the next test.
- */
 inline void ResetTitlePaths() {
   ResetOwnedSettings(kernel::GetTitlePaths());
 }
 
-/** Returns the title paths and runtime settings to their defaults, where a title test starts. */
 inline void ResetTitleSettings() {
   ResetTitlePaths();
   ResetOwnedSettings(kernel::GetRuntimeSettings());
 }
 
-/** Runs the kernel module and restores the runtime settings when it ends. */
 struct TitleBoot {
-  /**
-   * @param title_on_disk True writes a title the image loads, false loads no title file.
-   * @param adjust Sets settings before the first Load.
-   */
   explicit TitleBoot(bool title_on_disk = false, const std::function<void()>& adjust = nullptr)
       : folder("rex_title_boot_") {
     ReleaseTestMemory();
@@ -106,7 +94,6 @@ struct TitleBoot {
   KernelHost host{folder.path};
 };
 
-/** A loaded runtime over an image, tool mode when there is no image. */
 struct LoadedTitle : TitleBoot {
   explicit LoadedTitle(const ppc::PPCImage* image = nullptr, bool title_on_disk = false,
                        const std::function<void()>& adjust = nullptr)
