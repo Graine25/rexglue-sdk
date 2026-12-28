@@ -42,65 +42,27 @@ class Setting;
 
 namespace detail {
 
-/** One function watching one or more settings, called with their current values. */
 class REX_API SettingWatch : public NonCopyable {
  public:
   virtual ~SettingWatch();
 
-  /**
-   * Adds the watch to each of its settings, in registration order after their other watches.
-   *
-   * @param self The watch, owned by the caller.
-   */
   static void Link(const std::shared_ptr<SettingWatch>& self);
 
-  /**
-   * Returns the guard that removes the watch.
-   *
-   * @param self The watch.
-   */
   [[nodiscard]] static ScopeGuard Guard(std::shared_ptr<SettingWatch> self);
 
-  /**
-   * Calls the function when a watched setting changed since the values of its last call. When a
-   * call runs on another thread, it waits for that call and for at most one more call, which it
-   * makes itself when that call is handed to it.
-   */
   void Deliver();
 
-  /**
-   * Stops every later call, and waits for a call in progress on another thread. Inside the
-   * watch's own call it does not wait.
-   */
   void Remove();
 
-  /**
-   * Stops every later call because a watched setting is destroyed.
-   *
-   * @param setting The setting being destroyed.
-   */
   void Detach(const SettingBase& setting);
 
-  /** Returns the watched settings, in the order the function receives their values. */
   std::span<SettingBase* const> GetSettings() const;
 
  protected:
   explicit SettingWatch(std::vector<SettingBase*> settings);
 
-  /**
-   * Keeps the generation a call read from a setting.
-   *
-   * @param index The position of the setting in the watch.
-   * @param generation The generation of the value the call receives.
-   */
   void MarkSeen(size_t index, u64 generation);
 
-  /**
-   * Holds the call of a watch while it is linked and its first values are read, without calling
-   * it. A write that arrives meanwhile waits, and when the hold ends it is handed the next call,
-   * which calls only when a generation is newer than the one marked seen. No user code runs during
-   * the hold, so it holds no lock rank.
-   */
   class REX_API Hold : public NonCopyable {
    public:
     explicit Hold(SettingWatch& watch);
@@ -112,53 +74,28 @@ class REX_API SettingWatch : public NonCopyable {
   };
 
  private:
-  /** Reads the current values, passes each generation to MarkSeen, and calls the function. */
   virtual void Call() = 0;
 
   void Unlink(const SettingBase* skip);
 
-  /** True when a watched setting has a generation the last call did not read. Under mutex_. */
   bool HasNewer() const;
 
-  /**
-   * Makes the one call of the calling thread, which serves every ticket issued before it starts,
-   * then hands the next call to the oldest waiting ticket or marks the watch idle. After a removal
-   * it makes no call, serves every ticket and marks the watch idle.
-   *
-   * @param lock The held lock of mutex_, released on return.
-   * @param ticket The ticket of the calling thread, which holds the call.
-   */
   void Run(std::unique_lock<std::mutex>& lock, u64 ticket);
 
-  /**
-   * Waits without a lock until a call serves the ticket or the next call is handed to it.
-   *
-   * @param ticket The ticket of the calling thread.
-   * @return True when the calling thread makes the next call.
-   */
   bool WaitTurn(u64 ticket) const;
 
-  /**
-   * Ends the hold of the call: hands the next call to the oldest waiting ticket, or marks the
-   * watch idle and serves every ticket.
-   *
-   * @param lock The held lock of mutex_, released on return.
-   * @param own The ticket of the calling thread.
-   * @param served The last ticket the ended hold serves.
-   */
   void HandOn(std::unique_lock<std::mutex>& lock, u64 own, u64 served);
 
-  std::mutex mutex_;     /**< Unranked, it guards running_ and requests_, takes no other lock and
-                               calls no other code. */
-  bool running_ = false; /**< A thread holds the call, from its ticket until it hands it on. */
-  u64 requests_ = 0;     /**< The last ticket issued. */
+  std::mutex mutex_;
+  bool running_ = false;
+  u64 requests_ = 0;
   std::vector<SettingBase*> settings_;
-  std::vector<u64> seen_;       /**< Written only by the thread that holds the call. */
-  std::atomic<u64> served_{0};  /**< The last ticket a finished call serves. */
-  std::atomic<u64> handoff_{0}; /**< The ticket the next call is handed to. */
+  std::vector<u64> seen_;
+  std::atomic<u64> served_{0};
+  std::atomic<u64> handoff_{0};
   std::atomic<bool> removed_{false};
   std::atomic<bool> unlinked_{false};
-  std::atomic<const void*> runner_{nullptr}; /**< The tag of the thread that holds the call. */
+  std::atomic<const void*> runner_{nullptr};
 };
 
 template <typename... T>
@@ -167,15 +104,8 @@ class SettingGroupWatch;
 template <typename T>
 class SettingListWatch;
 
-/**
- * Adds a watch to its settings and calls it with the current values.
- *
- * @param watch The watch.
- * @return The guard that removes it.
- */
 [[nodiscard]] REX_API ScopeGuard AddWatch(std::shared_ptr<SettingWatch> watch);
 
-/** True when the calling thread runs a change function of a setting. */
 REX_API bool IsInSettingChange();
 
 }  // namespace detail
@@ -381,18 +311,12 @@ class REX_API SettingBase : public NonCopyable {
   friend class SettingsRegistry;
   friend class detail::SettingWatch;
 
-  /**
-   * Parses a text, then admits and stores it under the value lock, then calls the watches.
-   *
-   * @return Ok, or the refusal naming the setting.
-   */
   [[nodiscard]] virtual Result<void> Commit(SettingLayer layer, std::string_view text,
                                             CommitKind kind) = 0;
   virtual std::string Render() const = 0;
   virtual std::string RenderDefault() const = 0;
   virtual SettingEntry ReadEntry() const = 0;
 
-  /** Returns once a commit in progress on another thread has stored. */
   virtual void WaitForCommit() const = 0;
 
   void UnlinkWatch(const detail::SettingWatch* watch);
@@ -504,25 +428,15 @@ class Setting final : public SettingBase {
 
   T GetActive() const;
 
-  /** Returns the published value. The caller holds the value lock. */
   T GetPublished() const;
 
-  /** Returns the published value and its generation, read together. */
   T Snapshot(u64& generation) const;
 
-  /**
-   * Returns the published value and its generation, read together, and links a watch to the
-   * setting under the same value lock, so a write that stores after the read reaches the watch.
-   */
   T SnapshotLinked(u64& generation, std::shared_ptr<detail::SettingWatch> watch);
 
   T default_;
   T staged_;
   Storage active_;
-  /**
-   * Unranked. It takes only the watches_mutex of the setting, which takes no lock and is never held
-   * while a value lock is taken, so the pair has one order and no cycle. It calls no other code.
-   */
   mutable std::mutex mutex_;
 };
 
@@ -627,19 +541,12 @@ inline void ApplyTrait(SettingConstraints& c, KeyChordTrait) {
   c.key_chord = true;
 }
 
-/** A watch over settings of fixed types, called with one value per setting. */
 template <typename... T>
 class SettingGroupWatch final : public SettingWatch {
  public:
   SettingGroupWatch(MoveOnlyFunction<void(const T&...)> fn, Setting<T>&... settings)
       : SettingWatch({&settings...}), members_(&settings...), fn_(std::move(fn)) {}
 
-  /**
-   * Links the watch to each setting under that setting's value lock, holding the call meanwhile,
-   * without calling the function.
-   *
-   * @param self This watch.
-   */
   void Start(const std::shared_ptr<SettingWatch>& self) {
     const Hold hold(*this);
     StartWith(self, std::index_sequence_for<T...>{});
@@ -648,7 +555,6 @@ class SettingGroupWatch final : public SettingWatch {
  private:
   template <size_t... I>
   void StartWith(const std::shared_ptr<SettingWatch>& self, std::index_sequence<I...>) {
-    // A fold over the comma operator evaluates in order, so the settings link one after another.
     (LinkOne<I>(self), ...);
   }
 
@@ -679,7 +585,6 @@ class SettingGroupWatch final : public SettingWatch {
   MoveOnlyFunction<void(const T&...)> fn_;
 };
 
-/** A watch over a list of settings of one type, called with the values in list order. */
 template <typename T>
 class SettingListWatch final : public SettingWatch {
  public:
