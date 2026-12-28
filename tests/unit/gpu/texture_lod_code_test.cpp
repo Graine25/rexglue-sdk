@@ -36,7 +36,6 @@ using Coordinates = fetch::TexelCoordinateCodeEmitter<CPUCodeEmitter>;
 using AnisotropicTaps = fetch::AnisotropicTapCodeEmitter<CPUCodeEmitter>;
 using Blender = fetch::TapBlendCodeEmitter<CPUCodeEmitter>;
 
-/** What a fetch reads. */
 struct Level {
   LOD::MipLevel levels;
   bool is_linear = false;
@@ -49,7 +48,6 @@ u32 GetField(CPUCodeEmitter& e, const LODFetch& item, const fetch::TextureFetchF
   return fetch::EmitTextureFetchField(e, item.constant[field.word], field);
 }
 
-/** The length of a gradient with the steps. */
 u32 GetLength(CPUCodeEmitter& e, std::span<const u32> gradient, std::span<const u32> sizes) {
   LOD lod(e);
   std::vector<u32> logs;
@@ -98,7 +96,6 @@ Level GetLevel(CPUCodeEmitter& e, const LODFetch& item, const LODTexture& textur
   return result;
 }
 
-/** The normalized part and the texel part of the coordinate of one axis. */
 struct AxisCoordinate {
   Coordinates::NormalizedCoordinate normalized;
   u32 texels = 0;
@@ -132,7 +129,6 @@ std::array<u32, 4> GetWeights(CPUCodeEmitter& e, const LODFetch& item, const LOD
   return result;
 }
 
-/** The taps of one mip level for the blend steps. */
 Blender::Taps GetTaps(CPUCodeEmitter& e, const LODFetch& item, const LODTexture& texture, u32 level,
                       bool is_linear, std::span<const Coordinates::NormalizedCoordinate, 2> places,
                       std::span<const u32, 2> texels) {
@@ -176,7 +172,6 @@ Blender::Taps GetTaps(CPUCodeEmitter& e, const LODFetch& item, const LODTexture&
   return taps;
 }
 
-/** Runs the steps of a tfetch2D, before the exponent bias and the swizzle. */
 std::array<u32, 4> Fetch(CPUCodeEmitter& e, const LODFetch& item, const LODTexture& texture) {
   const Level level = GetLevel(e, item, texture);
   const fetch::TextureFormatRow& row = fetch::kTextureFormatRows[texture.format];
@@ -246,7 +241,6 @@ std::array<u32, 4> Fetch(CPUCodeEmitter& e, const LODFetch& item, const LODTextu
   return result;
 }
 
-/** Runs every record of a fixture and checks every result component. */
 void CheckFetches(std::string_view name, std::string_view issue = "T-LOD") {
   const std::vector<LODTexture> textures = rex::test::ReadLODTextures(issue);
   const std::vector<LODFetch> fetches = rex::test::ReadLODFetches(name);
@@ -277,7 +271,6 @@ void CheckFetches(std::string_view name, std::string_view issue = "T-LOD") {
   CHECK(!is_misused);
 }
 
-/** Checks the level of every getCompTexLOD of a fixture. */
 void CheckComputedLevels(std::string_view name) {
   const ConsoleRecords records = ReadConsoleRecords(name);
   REQUIRE(records.columns == "width,height,depth,h_x,h_y,h_z,v_x,v_y,v_z,level");
@@ -299,7 +292,6 @@ void CheckComputedLevels(std::string_view name) {
   CHECK(!is_misused);
 }
 
-/** Checks every gradient component of every quad of a fixture. */
 void CheckGradients(std::string_view name) {
   const ConsoleRecords records = ReadConsoleRecords(name);
   REQUIRE(records.columns ==
@@ -362,7 +354,6 @@ REX_TEST_CASE("The quad read steps give the corners of a quad from the differenc
       0x7F800001, 0xFFFFFFFF, 0x7FC12345, 0x7F800000, 0xFF800000, 0x00000001,
       0x807FFFFF, 0x00000000, 0x80000000, 0x3F800000, 0xBF7FFFFF, 0x0000FFFF,
   };
-  // The difference as a fine derivative gives it, a float32 of whole numbers.
   const auto derive = [](u32 first, u32 second) {
     return static_cast<u32>(
         static_cast<rex::i32>(static_cast<rex::f32>(second) - static_cast<rex::f32>(first)));
@@ -371,7 +362,6 @@ REX_TEST_CASE("The quad read steps give the corners of a quad from the differenc
   size_t count = 0;
   bool is_misused = false;
   for (u32 quad = 0; quad < 12 * 12 * 12; ++quad) {
-    // The pixels in the order top left, top right, bottom left and bottom right.
     const std::array<u32, 4> bits = {kPatterns[quad % 12], kPatterns[quad / 12 % 12],
                                      kPatterns[quad / 144], kPatterns[(quad * 5 + 7) % 12]};
     for (u32 start = 0; start < 4; ++start) {
@@ -389,7 +379,6 @@ REX_TEST_CASE("The quad read steps give the corners of a quad from the differenc
           }
           const u32 row_start = own & 2;
           const u32 column_start = own & 1;
-          // The value of the other pixel in the row, as the two pixels of this column find it.
           const auto get_row = [&](u32 pixel) {
             const u32 first = pixel & 2;
             return read.Other(values[pixel], derive(values[first], values[first + 1]), is_left);
@@ -453,7 +442,6 @@ REX_TEST_CASE("A texture with no base address reads no mip level 0 when it has a
   CPUCodeEmitter e;
   LOD lod(e);
   const std::array<u32, 2> sizes = {32, 16};
-  // The level is 0. The arguments after it are the lowest and the highest level field.
   CHECK(lod.LimitedLevel(0, 0, 5, sizes, 6, 1) == 0);
   CHECK(lod.LimitedLevel(0, 0, 5, sizes, 6, 0) == 64);
   CHECK(lod.LimitedLevel(0, 2, 5, sizes, 6, 0) == 128);
