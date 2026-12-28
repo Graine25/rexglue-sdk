@@ -1,10 +1,3 @@
-// REX_LOOKUP_FUNC indexes into the per-module dispatch table at
-// IMAGE_BASE + IMAGE_SIZE. REX_CALL_INDIRECT_FUNC bounds-checks the target
-// against the caller's [REX_CODE_BASE, REX_CODE_BASE + REX_CODE_SIZE +
-// REX_THUNK_RESERVE_SIZE) range. Out-of-bounds targets and in-bounds
-// unregistered slots fall back to rex::ppc::ResolveFunction,
-// which queries the global FunctionDispatcher across every loaded module.
-
 #ifdef REXGLUE_ENABLE_PROFILING
 #include <rex/platform/perf.h>
 #define REX_PROFILE_INDIRECT_DISPATCH() REX_PERF_INC("functions_dispatched")
