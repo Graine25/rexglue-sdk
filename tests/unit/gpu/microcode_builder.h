@@ -25,22 +25,18 @@ using rex::xenos::ucode::AluScalarOpcode;
 using rex::xenos::ucode::AluVectorOpcode;
 using rex::xenos::ucode::ControlFlowOpcode;
 
-/** The component selectors of a swizzle, x to w. */
 constexpr u32 kX = 0;
 constexpr u32 kY = 1;
 constexpr u32 kZ = 2;
 constexpr u32 kW = 3;
 
-/** One control flow instruction, 48 bits split into the two words the pair packing uses. */
 struct Cf {
   u32 d0 = 0;
   u32 d1 = 0;
-  /** An exec takes its address from the position of the instruction in the body. */
   bool is_exec = false;
   u32 body_index = 0;
 };
 
-/** The sequence bits of an exec: one bit per instruction, set for a fetch. */
 inline u32 Sequence(std::initializer_list<bool> is_fetch) {
   u32 sequence = 0;
   u32 shift = 0;
@@ -114,14 +110,12 @@ inline Cf Return() {
   return cf;
 }
 
-/** Component relative swizzle field for ALU operands from four selectors. */
 inline u32 AluSwizzle(u32 x, u32 y, u32 z, u32 w) {
   return ((x - 0) & 3) | (((y - 1) & 3) << 2) | (((z - 2) & 3) << 4) | (((w - 3) & 3) << 6);
 }
 
 constexpr u32 kIdentitySwizzle = 0;
 
-/** The fields of one ALU instruction. */
 struct Alu {
   u32 vector_dest = 0;
   bool vector_dest_relative = false;
@@ -172,7 +166,6 @@ inline std::array<u32, 3> Encode(const Alu& a) {
   return w;
 }
 
-/** The destination swizzle of a fetch: 0 to 3 pick x to w, 4 is 0.0, 5 is 1.0, 7 keeps. */
 inline u32 FetchSwizzle(u32 x, u32 y, u32 z, u32 w) {
   return x | (y << 3) | (z << 6) | (w << 9);
 }
@@ -181,18 +174,15 @@ constexpr u32 kFetchZero = 4;
 constexpr u32 kFetchOne = 5;
 constexpr u32 kFetchKeep = 7;
 
-/** The fields of one texture fetch. */
 struct TexFetchFields {
   u32 opcode = 1;
   u32 source = 0;
   u32 destination = 0;
   u32 destination_swizzle = FetchSwizzle(0, 1, 2, 3);
   u32 constant = 0;
-  /** Two bits per coordinate component, x to z, absolute. */
   u32 source_swizzle = 0b100100;
   u32 dimension = 1;
   bool unnormalized = false;
-  /** The filter overrides, each with the value that uses the fetch constant. */
   u32 mag_filter = 3;
   u32 min_filter = 3;
   u32 mip_filter = 3;
@@ -202,7 +192,6 @@ struct TexFetchFields {
   bool computed_lod = true;
   bool register_lod = false;
   bool register_gradients = false;
-  /** In 1/16 steps, -64 to 63. */
   int lod_bias = 0;
   int offset_x = 0;
   int offset_y = 0;
@@ -228,12 +217,9 @@ inline std::array<u32, 3> Encode(const TexFetchFields& f) {
   return w;
 }
 
-/** The fields of one vertex fetch. */
 struct VtxFetchFields {
   u32 source = 0;
-  /** The component of the source register that holds the index. */
   u32 source_swizzle = kX;
-  /** The vertex format number of a fetch bound to a declaration, with its sign and integer flag. */
   u32 format = 0;
   bool is_signed = false;
   bool is_integer = false;
@@ -244,12 +230,9 @@ struct VtxFetchFields {
   bool predicated = false;
   bool predicate_condition = false;
   u32 stride = 0;
-  /** The offset in dwords. */
   i32 offset = 0;
-  /** The prefetch count field, 1 less than the count. */
   u32 prefetch_count = 0;
   i32 exp_adjust = 0;
-  /** The signed_rf_mode bit, 1 for the mode without a zero. */
   u32 signed_rf_mode = 0;
 };
 
@@ -266,14 +249,12 @@ inline std::array<u32, 3> Encode(const VtxFetchFields& f) {
   return w;
 }
 
-/** A program: control flow instructions followed by the body they execute. */
 class Program {
  public:
   Program& Add(const Cf& cf) {
     control_flow_.push_back(cf);
     return *this;
   }
-  /** Adds an instruction to the body and returns its index in the body. */
   u32 AddBody(const std::array<u32, 3>& words) {
     body_.push_back(words);
     return static_cast<u32>(body_.size() - 1);
@@ -282,7 +263,6 @@ class Program {
   u32 AddBody(const TexFetchFields& f) { return AddBody(Encode(f)); }
   u32 AddBody(const VtxFetchFields& f) { return AddBody(Encode(f)); }
 
-  /** Returns the microcode words as the shader reads them. */
   [[nodiscard]] std::vector<u32> Words() const {
     const u32 slots = static_cast<u32>((control_flow_.size() + 1) / 2);
     std::vector<u32> words;
