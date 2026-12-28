@@ -75,12 +75,12 @@ bool ELFModule::Load(const std::string_view name, const std::string_view path, c
     REXSYS_FAIL(false, "ELF: Could not load ELF because it isn't a 32 bit file!");
   }
 
-  if (hdr->e_type != 2 /* ET_EXEC */) {
+  if (hdr->e_type != 2) {
     REXSYS_ERROR("ELF: Could not load ELF because it isn't executable!");
     return false;
   }
 
-  if (hdr->e_machine != 20 /* EM_PPC */) {
+  if (hdr->e_machine != 20) {
     REXSYS_FAIL(false,
                 "ELF: Could not load ELF because target machine is not PPC! (target: "
                 "{})",
@@ -119,7 +119,7 @@ bool ELFModule::Load(const std::string_view name, const std::string_view path, c
   u32 max_addr = 0;
 
   for (u32 i = 0; i < hdr->e_phnum; i++) {
-    if (phdr[i].p_type == 1 /* PT_LOAD */ || phdr[i].p_type == 2 /* PT_DYNAMIC */) {
+    if (phdr[i].p_type == 1 || phdr[i].p_type == 2) {
       if (phdr[i].p_filesz > phdr[i].p_memsz ||
           static_cast<u64>(phdr[i].p_offset) + phdr[i].p_filesz > elf_length ||
           static_cast<u64>(phdr[i].p_vaddr) + phdr[i].p_memsz > 0xA0000000ull) {
