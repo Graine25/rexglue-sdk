@@ -60,7 +60,6 @@ struct Scale {
   u32 y = 1;
 };
 
-/** A resolve of a rectangle at the start of the EDRAM to a texture of the same size. */
 struct Resolve {
   u32 width = 64;
   u32 height = 8;
@@ -90,7 +89,6 @@ struct Resolve {
     return GetPitchTiles() * rows * kTileWidth * kTileHeight * scale.x * scale.y;
   }
 
-  /** The first dword of a sample of a host pixel. */
   u32 GetEDRAMDword(u32 x, u32 y, u32 sample) const {
     x = (x << u32{msaa_samples >= xenos::MSAASamples::k4X}) + (sample >> 1);
     y = (y << u32{msaa_samples >= xenos::MSAASamples::k2X}) + (sample & 1);
@@ -105,8 +103,6 @@ struct Resolve {
     return (tile * tile_height + y % tile_height) * tile_width + x;
   }
 
-  /** The first dword of a host pixel in a texture of 32 or 64 bits per pixel. A run of pixels of
-   * 16 bytes is next to each other. */
   u32 GetDestDword(u32 x, u32 y) const {
     const u32 run_pixels = 4 / dest_dwords_per_pixel;
     const u32 run = x / run_pixels;
@@ -119,7 +115,6 @@ struct Resolve {
            x % run_pixels * dest_dwords_per_pixel;
   }
 
-  /** Returns the texture after the resolve. */
   std::vector<u32> Run(WARPDevice& device, std::span<const u8> code, const std::vector<u32>& edram,
                        bool is_fast) const {
     draw_state::ResolveCopyShaderConstants constants = {};
@@ -194,7 +189,6 @@ REX_TEST_CASE("A resolve of 16_16 keeps the range of the render target like the 
   }
   const std::vector<u32> texture =
       resolve.Run(device, GetCode(shaders::kResolveFull64BPPCS), edram, false);
-  // The console divides by 1024 and the shader by 32767 / 32.
   constexpr float kTolerance = 0.001f;
   for (u32 i = 0; i < records.count; ++i) {
     const std::span<const u32> record = records.GetRecord(i);
@@ -311,7 +305,6 @@ REX_TEST_CASE("A resolve converts and averages gamma samples like the console", 
         code = resolve.IsScaled() ? GetCode(shaders::kResolveFast32BPP1x2xMSAAScaledCS)
                                   : GetCode(shaders::kResolveFast32BPP1x2xMSAACS);
       }
-      // The alpha of 2_10_10_10 does not follow the console.
       const u32 mask = resolve.dest_format == xenos::ColorFormat::k_2_10_10_10 ? 0x3FFFFFFF : ~0u;
       const std::vector<u32> texture = resolve.Run(device, code, edram, is_fast);
       for (size_t i = 0; i < case_records.size(); ++i) {
@@ -390,7 +383,6 @@ REX_TEST_CASE("A resolve of 8_8_8_8 applies the exponent bias to 8 bits like the
     std::array<u32, 4> samples;
     u32 result;
   };
-  // By the samples per pixel, copy_sample_select and the exponent bias.
   std::map<std::tuple<u32, u32, i32>, std::vector<Texel>> cases;
   for (const char* name : {"E-BIAS.txt", "O-RESOLVE-BIAS.txt"}) {
     const ConsoleRecords averages = ReadConsoleRecords(name);
