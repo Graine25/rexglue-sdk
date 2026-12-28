@@ -67,7 +67,6 @@ void DisassembleResultOperand(const InstructionResult& result, string::StringBuf
         break;
     }
   }
-  // GetUsedWriteMask and IsStandardSwizzle discard microcode components with no runtime effect.
   if (!result.original_write_mask) {
     out->Append("._");
   } else if (result.original_write_mask != 0b1111 || result.components[0] != SwizzleSource::kX ||
@@ -149,7 +148,6 @@ void ParsedExecInstruction::Disassemble(string::StringBuffer* out) const {
   }
   if (is_yield) {
     if (type == Type::kConditional) {
-      // The comma is for `cexec` only, `exec` and `(p0) exec` reject it with unexpected token ','.
       out->Append(',');
     }
     out->Append(" Yield=true");
@@ -233,7 +231,6 @@ void ParsedAllocInstruction::Disassemble(string::StringBuffer* out) const {
     case AllocType::kVsPosition:
       out->Append("position");
       break;
-    // Same value as AllocType::kPsColors.
     case AllocType::kVsInterpolators:
       if (is_vertex_shader) {
         out->Append("interpolators");
