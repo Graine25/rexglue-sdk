@@ -31,7 +31,6 @@ using rexglue::cli::ShaderBuildHooks;
 using rexglue::cli::ShaderBuildJob;
 using rexglue::cli::ShaderBuildReport;
 
-/** A project folder, a fake build that counts its runs, and the settings of one manifest. */
 struct Project {
   rex::test::TempFolder folder;
   rex::codegen::ShadersConfig config;
