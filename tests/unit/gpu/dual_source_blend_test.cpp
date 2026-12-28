@@ -89,13 +89,11 @@ bool Needed(const Rt0Draw& draw, u32 writes = 0b1, bool rg16_remapped = true,
                                                           rgba16_remapped);
 }
 
-/** The 2 bit alpha after a blend of GetAlphaSquare2Bit over a 2 bit alpha. */
 u32 BlendAlphaCode(float weight, u32 dest) {
   const float blended = weight + static_cast<float>(dest) / 3.0f * (1.0f - weight);
   return static_cast<u32>(std::lround(blended * 3.0f));
 }
 
-/** A pixel shader exporting r0 to oC0, and to oC1 with rt1. */
 std::vector<u32> PixelUcode(bool rt1) {
   namespace detail = rex::test::ucode_corpus_detail;
   using rex::xenos::ucode::ExportRegister;
@@ -107,7 +105,6 @@ std::vector<u32> PixelUcode(bool rt1) {
   return detail::AssembleExecs(instructions);
 }
 
-/** Location and Index decorations of the SPIR-V output variables with a location. */
 struct SPIRVOutput {
   u32 location = UINT32_MAX;
   u32 index = 0;
@@ -142,7 +139,6 @@ std::vector<SPIRVOutput> SPIRVOutputs(const std::vector<u32>& words) {
       }
     }
   }
-  // Built-in outputs have no location.
   std::erase_if(decorations,
                 [](const SPIRVOutput& output) { return output.location == UINT32_MAX; });
   return decorations;
@@ -159,12 +155,10 @@ std::vector<SPIRVOutput> TranslateSPIRVOutputs(bool rt1, RT0DualSource dual_sour
 }  // namespace
 
 REX_TEST_CASE("A blend factor reading the source divided by 32 is off by that factor", "[gpu]") {
-  // Guest k_16_16_16_16 blends in the -32 to 32 range, host render targets store it divided by 32.
   const float src = 8.0f, dst = 4.0f, alpha = 0.5f;
   const float guest = src * alpha + dst * (1.0f - alpha);
   const float host_src = src / 32.0f, host_dst = dst / 32.0f, host_alpha = alpha / 32.0f;
   const float divided_factors = (host_src * host_alpha + host_dst * (1.0f - host_alpha)) * 32.0f;
-  // The second output is the divided source times 32, as the shaders write it.
   const float second_alpha = host_alpha * 32.0f;
   const float dual_source = (host_src * second_alpha + host_dst * (1.0f - second_alpha)) * 32.0f;
   CHECK(dual_source == Catch::Approx(guest));
@@ -177,7 +171,6 @@ REX_TEST_CASE("RT0 dual-source blending is needed for source factors of a divide
   Rt0Draw rg16;
   rg16.format = ColorRenderTargetFormat::k_16_16;
   CHECK(Needed(rg16));
-  // Each format follows its own divide.
   CHECK_FALSE(Needed(rg16, 0b1, false, true));
   CHECK(Needed(rg16, 0b1, true, false));
   CHECK_FALSE(Needed({}, 0b1, true, false));
@@ -196,11 +189,8 @@ REX_TEST_CASE("RT0 dual-source blending is needed for source factors of a divide
 
 REX_TEST_CASE("The 2 bit alpha blend stores what the console stores", "[gpu]") {
   using rex::gpu::draw_state::GetAlphaSquare2Bit;
-  // The stored alpha by the 2 bit source alpha and the 2 bit alpha before the blend, from the
-  // captures of every pair of 8 bit alphas.
   static constexpr u32 kConsole[4][4] = {{0, 1, 2, 3}, {0, 1, 2, 3}, {1, 2, 2, 3}, {3, 3, 3, 3}};
   for (u32 source = 0; source < 256; ++source) {
-    // The console changes its result at 128 and 213 of 255, and 43 selects the same result as 0.
     const u32 source_code = source >= 213 ? 3 : (source >= 128 ? 2 : (source >= 43 ? 1 : 0));
     const float weight = GetAlphaSquare2Bit(false, static_cast<float>(source) / 255.0f);
     for (u32 dest = 0; dest < 4; ++dest) {
@@ -215,7 +205,6 @@ REX_TEST_CASE("The 10 bit alpha blend is within a step of what the console store
   u32 mismatches[4] = {};
   for (u32 source = 0; source < 1024; ++source) {
     const float weight = GetAlphaSquare2Bit(true, static_cast<float>(source) / 1023.0f);
-    // The console multiplies 10 bit values and keeps the top 2 bits of the sum.
     const u32 factor = source + (source >> 9);
     for (u32 dest = 0; dest < 4; ++dest) {
       CAPTURE(source, dest);
@@ -233,7 +222,6 @@ REX_TEST_CASE("The 10 bit alpha blend is within a step of what the console store
 }
 
 REX_TEST_CASE("The alpha blend of the 2 bit alpha formats holds an alpha of 1", "[gpu]") {
-  // Render targets with more alpha bits do not round between the blends.
   for (const bool is_cut : {false, true}) {
     for (u32 i = 0; i < 256; ++i) {
       CAPTURE(is_cut, i);
@@ -280,7 +268,6 @@ VkBlendFactor GetVkFactor(BlendFactor factor) {
   }
 }
 
-/** A color by a host blend factor that reads the source alpha of the outputs. */
 f32 GetHostFactor(VkBlendFactor factor, f32 alpha_0, f32 alpha_1) {
   switch (factor) {
     case VK_BLEND_FACTOR_ZERO:
@@ -306,7 +293,6 @@ REX_TEST_CASE("The outputs for a 2 bit alpha follow the factors of the draw", "[
   using enum ColorRenderTargetFormat;
   Rt0Draw base;
   base.format = k_2_10_10_10;
-  // The color takes the rounded alpha. The factors of the alpha select the rest.
   for (const Alpha2BitExpected& expected : {
            Alpha2BitExpected{kSrcAlpha, kOneMinusSrcAlpha, 0b1, RT0DualSource::kAlphaSquare},
            Alpha2BitExpected{kSrcColor, kOneMinusSrcColor, 0b1, RT0DualSource::kAlphaSquare},
@@ -328,13 +314,11 @@ REX_TEST_CASE("The outputs for a 2 bit alpha follow the factors of the draw", "[
       CHECK(outputs.targets == expected.targets);
       CHECK_FALSE(outputs.is_cut);
       CHECK(outputs.rt0_dual_source == expected.dual_source);
-      // Without a second output, the first one has the rounded alpha.
       const Alpha2BitOutputs single = GetOutputs(draw, false);
       CHECK(single.targets == expected.targets);
       CHECK(single.rt0_dual_source == RT0DualSource::kNone);
     }
   }
-  // The color takes 10 bits, so only the alpha changes.
   for (const Alpha2BitExpected& expected : {
            Alpha2BitExpected{kSrcAlpha, kOneMinusSrcAlpha, 0, RT0DualSource::kAlphaSquare},
            Alpha2BitExpected{kSrcAlpha, kZero, 0, RT0DualSource::kAlphaSquare},
@@ -420,7 +404,6 @@ REX_TEST_CASE("Draws with other blends have no outputs for a 2 bit alpha", "[gpu
       CHECK(HasNoOutputs(GetOutputs(draw)));
     }
   }
-  // The color of other operations keeps all bits of the source alpha.
   Rt0Draw color_subtract = lerp;
   color_subtract.format = k_2_10_10_10;
   color_subtract.color_op = BlendOp::kSubtract;
@@ -457,7 +440,6 @@ REX_TEST_CASE("Host blends of the outputs store the alpha of the console (O-BLEN
   using rex::gpu::vulkan::SetFragmentShaderOutputFactors;
   const rex::test::ConsoleRecords records = rex::test::ReadConsoleRecords("O-BLEND2BIT.txt");
   REQUIRE(records.columns == "format,control,source,dest,texel");
-  // The records of the format and the factors of the alpha that a host blend cannot store.
   std::map<std::tuple<u32, u32, bool>, u32> mismatches;
   for (const bool dual_source_supported : {true, false}) {
     for (size_t i = 0; i < records.count; ++i) {
@@ -525,13 +507,11 @@ REX_TEST_CASE("Host blends of the outputs store the alpha of the console (O-BLEN
     CAPTURE(format, control);
     CHECK(mismatches.at({format, control, true}) == 0);
   }
-  // Without a second output.
   for (const auto& [format, control] :
        {std::pair{2u, kAlphaZero}, std::pair{2u, kOneInverse}, std::pair{3u, kAlphaZero}}) {
     CAPTURE(format, control);
     CHECK(mismatches.at({format, control, false}) == 0);
   }
-  // The factors of the host do not reach a sum above the one with ONE.
   for (const u32 format : {2u, 3u, 10u, 12u}) {
     CAPTURE(format);
     CHECK(mismatches.at({format, kAlphaOne, true}) <= 16);
@@ -546,7 +526,6 @@ REX_TEST_CASE("RT0 dual-source blending needs RT0 written alone", "[gpu]") {
   Rt0Draw masked;
   masked.color_mask = 0;
   CHECK_FALSE(Needed(masked));
-  // Masked components of other targets don't matter.
   masked.color_mask = 0xF0 | 0b1000;
   CHECK(Needed(masked));
   auto regs = MakeRegs({});
@@ -576,7 +555,6 @@ REX_TEST_CASE("RT0 dual-source blending follows the factors the host blend reads
     Rt0Draw alpha_dest = draw;
     alpha_dest.alpha_dest = factor;
     CHECK(Needed(alpha_dest));
-    // The host ignores the factors of MIN and MAX.
     for (const BlendOp op : {BlendOp::kMin, BlendOp::kMax}) {
       color_src.color_op = op;
       CHECK_FALSE(Needed(color_src));
@@ -588,7 +566,6 @@ REX_TEST_CASE("RT0 dual-source blending follows the factors the host blend reads
       CHECK(Needed(color_dest));
     }
   }
-  // Destination, constant and saturate factors have no second source variant.
   for (const BlendFactor factor :
        {BlendFactor::kDstColor, BlendFactor::kOneMinusDstColor, BlendFactor::kDstAlpha,
         BlendFactor::kOneMinusDstAlpha, BlendFactor::kConstantColor,
@@ -608,7 +585,6 @@ REX_TEST_CASE("RT0 dual-source blending takes only RT0 bound on the host", "[gpu
   using rex::gpu::draw_state::IsRT0DualSourceBlendBindable;
   CHECK(IsRT0DualSourceBlendBindable(0b0000));
   CHECK(IsRT0DualSourceBlendBindable(0b0001));
-  // RT1 to RT3 kept bound from an earlier draw that the shader does not write.
   for (u32 bound = 0b0010; bound <= 0b1111; ++bound) {
     CAPTURE(bound);
     CHECK_FALSE(IsRT0DualSourceBlendBindable(bound));
@@ -655,7 +631,6 @@ REX_TEST_CASE("SPIR-V RT0 has a location 0 index 1 output only with dual-source 
     CHECK(index_1_count == 1);
   }
 
-  // A shader writing another target never gets the second output.
   const std::vector<SPIRVOutput> two_targets = TranslateSPIRVOutputs(true, RT0DualSource::kTimes32);
   REQUIRE(two_targets.size() == 2);
   for (const SPIRVOutput& output : two_targets) {
@@ -697,10 +672,8 @@ REX_TEST_CASE("SPIR-V rounds the alpha of the outputs for a 2 bit alpha", "[gpu]
     u32 added;
   };
   for (const Case& expected : {
-           // The extraction and the insertion of the alpha, and 5 for its value.
            Case{{1, false, RT0DualSource::kNone}, 1, 7},
            Case{{1, true, RT0DualSource::kNone}, 1, 7},
-           // The zero and the color stored to the second output, 2 more.
            Case{{0, true, RT0DualSource::kAlphaOne}, 1, 9},
            Case{{0, true, RT0DualSource::kAlphaSquare}, 1, 9},
            Case{{0, false, RT0DualSource::kAlphaSquare}, 0, 10},
@@ -785,7 +758,6 @@ REX_TEST_CASE("The SPIR-V interlock changes only for the formats with a 2 bit al
     const std::vector<u32> plain = translate(format, false);
     const std::vector<u32> alpha_2bit = translate(format, true);
     CHECK(plain != alpha_2bit);
-    // The floor and the clamp of the rounded source alpha.
     CHECK(count(alpha_2bit, spv::Op::OpExtInst) == count(plain, spv::Op::OpExtInst) + added);
     CHECK(count(alpha_2bit, spv::Op::OpFMul) == count(plain, spv::Op::OpFMul) + (added ? 2u : 0u));
   }
