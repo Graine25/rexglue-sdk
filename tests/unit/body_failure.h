@@ -21,13 +21,8 @@
 
 namespace rex::test {
 
-/**
- * The exception a test body threw, kept as its kind and text in place of a copy. Clang on Windows
- * can lose a standard exception's copy function.
- */
 class BodyFailure {
  public:
-  /** Keeps the exception being handled. Call only inside a catch block. */
   void Capture() {
     try {
       throw;
@@ -44,13 +39,8 @@ class BodyFailure {
     }
   }
 
-  /** True when Capture kept an exception. */
   explicit operator bool() const { return kind_ != Kind::kNone; }
 
-  /**
-   * Ends the test case the way the exception would have on this thread. A failed assertion or a
-   * skip passes through, and any other exception fails the test case with its text.
-   */
   void Report() const {
     switch (kind_) {
       case Kind::kNone:
@@ -64,7 +54,6 @@ class BodyFailure {
     }
   }
 
-  /** Returns the text of the exception, empty for an assertion or a skip. */
   const std::string& GetText() const { return text_; }
 
  private:
