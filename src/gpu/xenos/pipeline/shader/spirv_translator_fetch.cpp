@@ -59,8 +59,6 @@ void SPIRVShaderTranslator::ProcessVertexFetchInstruction(
                                                          uniform_fetch_constants_, id_vector_temp_),
                              spv::NoPrecision);
   }
-  // The buffer's base address in dwords is in bits 2:31 of word 0, its size in dwords in bits 2:25
-  // of word 1. The base is masked to physical memory, which the mirrors above 512 MB map to.
   spv::Id buffer_base = builder_->createUnaryOp(
       spv::Op::OpBitcast, type_int,
       builder_->createBinOp(
@@ -85,7 +83,6 @@ void SPIRVShaderTranslator::ProcessVertexFetchInstruction(
           builder_->createUnaryOp(spv::Op::OpConvertFToS, type_int,
                                   builder_->CreateUnaryBuiltinCall(
                                       type_float, ext_inst_glsl_std_450_, GLSLstd450Floor, index));
-      // A negative index reads the first vertex.
       index = builder_->CreateBinBuiltinCall(type_int, ext_inst_glsl_std_450_, GLSLstd450SMax,
                                              index, const_int_0_);
       if (instr.attributes.stride > 1) {
@@ -126,7 +123,6 @@ void SPIRVShaderTranslator::ProcessVertexFetchInstruction(
     if (word_count == 1) {
       return components[0];
     }
-    // Copy to id_vector_temp_ after the loop, as LoadUint32FromSharedMemory may use it.
     id_vector_temp_.assign(components, components + word_count);
     return builder_->createCompositeConstruct(type_uint_vectors[word_count - 1], id_vector_temp_);
   };
@@ -136,8 +132,6 @@ void SPIRVShaderTranslator::ProcessVertexFetchInstruction(
   };
   spv::Id words = make_uint_vector(word_composite_constituents);
 
-  // Outside of the buffer, the last dword is read if bit 26 of word 1 is 0 and the size isn't,
-  // zero otherwise. An empty buffer has one dword, and bit 30 of word 1 turns the limit off.
   {
     spv::Id last_offset = builder_->createBinOp(
         spv::Op::OpISub, type_uint,
@@ -195,7 +189,6 @@ void SPIRVShaderTranslator::ProcessVertexFetchInstruction(
 
   spv::Id result = spv::NoResult;
 
-  // Components that the format lacks are not in the write mask.
   u32 used_format_components = used_result_components;
   REX_ASSERT(!(used_format_components >>
                xenos::GetVertexFormatComponentCount(instr.attributes.data_format)));
@@ -290,7 +283,6 @@ void SPIRVShaderTranslator::ProcessVertexFetchInstruction(
       } else if (word_needed_component_values[0] == spv::NoResult) {
         result = word_needed_component_values[1];
       } else {
-        // Vectors can be concatenated by createCompositeConstruct despite its assertion.
         std::unique_ptr<spv::Instruction> composite_construct_op =
             std::make_unique<spv::Instruction>(builder_->getUniqueId(), result_type,
                                                spv::Op::OpCompositeConstruct);
@@ -305,7 +297,6 @@ void SPIRVShaderTranslator::ProcessVertexFetchInstruction(
     case xenos::VertexFormat::k_32_32:
     case xenos::VertexFormat::k_32_32_32_32:
       REX_ASSERT(used_format_components == needed_words);
-      // Rounded toward zero, see fetch::FixedToFloat.
       {
         spv::Id magnitude = words;
         if (instr.attributes.is_signed) {
@@ -405,7 +396,6 @@ void SPIRVShaderTranslator::ProcessVertexFetchInstruction(
         instr.attributes.is_signed ? spv::Op::OpConvertSToF : spv::Op::OpConvertUToF, result_type,
         result);
     if (!instr.attributes.is_integer) {
-      // Rounded toward zero, see fetch::NormConstants.
       std::array<f32, 4> maxes, scales, rest_scales;
       std::array<u32, 4> rest_masks;
       for (u32 i = 0; i < 4; ++i) {
@@ -473,7 +463,6 @@ spv::Id SPIRVShaderTranslator::GetOffsetFaceCoordinate(spv::Id face_coordinate, 
   spv::Id from_start = builder_->CreateNoContractionBinOp(
       spv::Op::OpFAdd, type_float, face_coordinate, builder_->makeFloatConstant(-1.0f));
   if (coordinate_snap) {
-    // NaN takes the limit of its sign, as in the snapping of the coordinates.
     const spv::Id sign =
         builder_->createBinOp(spv::Op::OpBitwiseAnd, type_uint,
                               builder_->createUnaryOp(spv::Op::OpBitcast, type_uint, from_start),
@@ -494,7 +483,6 @@ spv::Id SPIRVShaderTranslator::GetOffsetFaceCoordinate(spv::Id face_coordinate, 
   if (counts_texels == spv::NoResult) {
     return limited_first;
   }
-  // An axis that counts texels is limited to the face after the offset.
   return builder_->createTriOp(spv::Op::OpSelect, type_float, counts_texels,
                                limit(offset_coordinate), limited_first);
 }
@@ -521,7 +509,6 @@ spv::Id SPIRVShaderTranslator::SelectBaseMapLevel(const ParsedTextureFetchInstru
                                  builder_->makeUintConstant(field.offset),
                                  builder_->makeUintConstant(field.width));
   };
-  // The level that the sampler of the texture caches reads.
   const spv::Id has_base = builder_->createBinOp(
       spv::Op::OpINotEqual, type_bool, load_field(fetch::kTextureBasePageField), const_uint_0_);
   const spv::Id lowest = builder_->CreateBinBuiltinCall(
@@ -644,7 +631,6 @@ void SPIRVShaderTranslator::ProcessTextureFetchInstruction(
       StoreResult(instr.result, const_float_vectors_0[used_result_component_count - 1]);
       return;
     }
-    // The coordinates are truncated after their gradients are taken.
     bool coordinate_snap = instr.opcode == xenos::ucode::FetchOpcode::kTextureFetch &&
                            (texture_fetch_ == MathAccuracy::kExact ||
                             IsReadByGetWeights(instr.operands[1].storage_index));
@@ -719,8 +705,6 @@ void SPIRVShaderTranslator::ProcessTextureFetchInstruction(
 
     f32 offset_values[3] = {};
     if (instr.opcode == xenos::ucode::FetchOpcode::kTextureFetch) {
-      // Without the truncation, a coordinate that is offset, counts texels or selects a layer
-      // takes the rounding offset. The face of a cube map takes none.
       const auto round_offset = [&](f32 offset, bool selects_layer) {
         const bool is_rounded =
             !coordinate_snap &&
@@ -809,7 +793,6 @@ void SPIRVShaderTranslator::ProcessTextureFetchInstruction(
                                       id_vector_temp_),
           spv::NoPrecision);
     };
-    // The size of an axis minus 1, as fetch constants store it.
     const auto extract_size = [&](spv::Id size_word, u32 axis) {
       const auto extract = [&](const fetch::TextureFetchField& field) {
         return builder_->createTriOp(spv::Op::OpBitFieldUExtract, type_uint, size_word,
@@ -840,8 +823,6 @@ void SPIRVShaderTranslator::ProcessTextureFetchInstruction(
           size[i] = extract_size(fetch_constant_word_2, i);
         }
       }
-      // Unnormalized coordinates address the texels of the mip a fetch constant locks the sampler
-      // to with an equal minimum and maximum level, so its size is the denominator.
       spv::Id locked_mip_level = spv::NoResult;
       spv::Id mip_locked = spv::NoResult;
       if (instr.opcode == xenos::ucode::FetchOpcode::kTextureFetch &&
@@ -912,8 +893,6 @@ void SPIRVShaderTranslator::ProcessTextureFetchInstruction(
       rex::bit_scan_forward(coordinates_needed_components, &coordinate_component_index);
       coordinates[coordinate_component_index] = coordinates_operand;
     }
-    // Unnormalized coordinates are in texels only in the clamp to edge, halfway and border modes.
-    // The repeating and mirroring modes take them as normalized, as if they were not flagged.
     spv::Id unnormalized_scale[] = {spv::NoResult, spv::NoResult, spv::NoResult};
     spv::Id counts_texels[] = {spv::NoResult, spv::NoResult, spv::NoResult};
     if (instr.attributes.unnormalized_coordinates) {
@@ -977,7 +956,6 @@ void SPIRVShaderTranslator::ProcessTextureFetchInstruction(
     const bool has_face_offset = instr.HasFaceOffset();
     {
       CubeFace cube_face = {};
-      // The face coordinates before the offset and the offsets over the size, of has_face_offset.
       spv::Id face_coordinates[2] = {spv::NoResult, spv::NoResult};
       spv::Id face_offsets[2] = {spv::NoResult, spv::NoResult};
       for (u32 i = 0; i <= static_cast<u32>(instr.dimension != xenos::FetchOpDimension::k1D); ++i) {
@@ -1094,12 +1072,10 @@ void SPIRVShaderTranslator::ProcessTextureFetchInstruction(
           }
         }
       } else if (instr.dimension == xenos::FetchOpDimension::kCube) {
-        // The faces are layers, so filtering stays within one. SC and TC are from 1 to 2.
         for (u32 i = 0; i < 2; ++i) {
           coordinates[i] = builder_->CreateNoContractionBinOp(
               spv::Op::OpFAdd, type_float, coordinates[i], builder_->makeFloatConstant(-1.0f));
         }
-        // The integer part of the magnitude, and the first face for what isn't one.
         spv::Id face = builder_->CreateUnaryBuiltinCall(
             type_float, ext_inst_glsl_std_450_, GLSLstd450Floor,
             builder_->CreateUnaryBuiltinCall(type_float, ext_inst_glsl_std_450_, GLSLstd450FAbs,
@@ -1112,7 +1088,6 @@ void SPIRVShaderTranslator::ProcessTextureFetchInstruction(
         if (use_computed_lod && !instr.attributes.use_register_gradients) {
           cube_face = GetCubeFace(coordinates);
         }
-        // The gradients are taken before the limit.
         if (has_face_offset) {
           for (u32 i = 0; i < 2; ++i) {
             coordinates[i] =
@@ -1145,9 +1120,7 @@ void SPIRVShaderTranslator::ProcessTextureFetchInstruction(
             builder_->makeUintConstant(std::to_underlying(xenos::TextureSign::kSigned) *
                                        0b01010101));
 
-        // OpSampledImage must be in the same block as its use.
         if (instr.dimension == xenos::FetchOpDimension::kCube) {
-          // The host would take the derivatives of the layers rather than across the faces.
           REX_ASSERT(size[0] != spv::NoResult);
           builder_->addCapability(spv::Capability::DerivativeControl);
           spv::Id cube_gradient_h = GetCubeFaceGradient(
@@ -1274,8 +1247,6 @@ void SPIRVShaderTranslator::ProcessTextureFetchInstruction(
                     builder_->makeUintConstant(fetch::kTextureLODBiasField.offset),
                     builder_->makeUintConstant(fetch::kTextureLODBiasField.width))),
             builder_->makeFloatConstant(1.0f / 32.0f));
-        // A vertex shader's computed LOD without register gradients is that of zero gradients,
-        // which the register LOD doesn't bias.
         if (instr.attributes.use_register_lod &&
             !(instr.attributes.use_computed_lod && !use_computed_lod)) {
           lod = builder_->CreateNoContractionBinOp(
@@ -1290,7 +1261,6 @@ void SPIRVShaderTranslator::ProcessTextureFetchInstruction(
 
         spv::Id gradients_h = spv::NoResult, gradients_v = spv::NoResult;
         if (use_computed_lod) {
-          // The LOD scales the gradients of both axes by a power of 2.
           spv::Id lod_gradient_scale = builder_->CreateUnaryBuiltinCall(
               type_float, ext_inst_glsl_std_450_, GLSLstd450Exp2, lod);
           auto normalize_gradient = [&](spv::Id gradient, u32 axis) {
@@ -1301,8 +1271,6 @@ void SPIRVShaderTranslator::ProcessTextureFetchInstruction(
                                                    unnormalized_scale[axis]),
                 size[axis]);
           };
-          // Register gradients of a cube map are those of its two face coordinates, as of a 2D
-          // texture.
           const bool has_face_gradients = instr.dimension == xenos::FetchOpDimension::kCube &&
                                           instr.attributes.use_register_gradients;
           switch (has_face_gradients ? xenos::FetchOpDimension::k2D : instr.dimension) {
@@ -1433,7 +1401,6 @@ void SPIRVShaderTranslator::ProcessTextureFetchInstruction(
           }
         }
 
-        // GetTextureConversionBits of the fetch constant.
         id_vector_temp_.clear();
         id_vector_temp_.push_back(builder_->makeIntConstant(kSystemConstantTextureConversionBits));
         id_vector_temp_.push_back(
@@ -1444,7 +1411,6 @@ void SPIRVShaderTranslator::ProcessTextureFetchInstruction(
             builder_->CreateAccessChain(spv::StorageClass::Uniform, uniform_system_constants_,
                                         id_vector_temp_),
             spv::NoPrecision);
-        // Whether a single texel is sampled.
         spv::Id is_point_sampled =
             instr.IsPointSamplingPossible(use_computed_lod)
                 ? builder_->createBinOp(
@@ -1455,7 +1421,6 @@ void SPIRVShaderTranslator::ProcessTextureFetchInstruction(
                       const_uint_0_)
                 : builder_->makeBoolConstant(false);
         if (coordinate_snap) {
-          // The host texels of the axes.
           const u32 snap_axis_count = xenos::GetFetchOpDimensionComponentCount(instr.dimension);
           spv::Id snap_size[3] = {size[0], size[1], size[2]};
           if (instr.dimension != xenos::FetchOpDimension::k1D &&
@@ -1489,7 +1454,6 @@ void SPIRVShaderTranslator::ProcessTextureFetchInstruction(
             }
           }
           for (u32 i = 0; i < snap_axis_count; ++i) {
-            // The third coordinate of a cube map is the face.
             if (i == 2 && instr.dimension == xenos::FetchOpDimension::kCube) {
               break;
             }
@@ -1497,11 +1461,9 @@ void SPIRVShaderTranslator::ProcessTextureFetchInstruction(
             spv::Id texel = builder_->CreateNoContractionBinOp(spv::Op::OpFMul, type_float,
                                                                coordinates[i], snap_size[i]);
             if (i == 2) {
-              // The layers of a stacked texture aren't normalized.
               texel = builder_->createTriOp(spv::Op::OpSelect, type_float, data_is_3d, texel,
                                             coordinates[i]);
             }
-            // NaN takes the limit of its sign.
             spv::Id texel_sign =
                 builder_->createBinOp(spv::Op::OpBitwiseAnd, type_uint,
                                       builder_->createUnaryOp(spv::Op::OpBitcast, type_uint, texel),
@@ -1548,8 +1510,6 @@ void SPIRVShaderTranslator::ProcessTextureFetchInstruction(
           }
         }
         {
-          // The samplers of the axes with halfway clamp modes and kMirrorClampToBorder clamp to the
-          // border.
           const bool is_cube = instr.dimension == xenos::FetchOpDimension::kCube;
           id_vector_temp_.clear();
           id_vector_temp_.push_back(const_int_0_);
@@ -1564,14 +1524,12 @@ void SPIRVShaderTranslator::ProcessTextureFetchInstruction(
           const u32 clamped_axis_count =
               is_cube ? 2 : xenos::GetFetchOpDimensionComponentCount(instr.dimension);
           if (is_cube && !instr.HasFaceOffset()) {
-            // The clamp modes apply to what the filter takes past an edge of the face.
             for (u32 i = 0; i < clamped_axis_count; ++i) {
               coordinates[i] = builder_->CreateTriBuiltinCall(type_float, ext_inst_glsl_std_450_,
                                                               GLSLstd450NClamp, coordinates[i],
                                                               const_float_0, const_float_1);
             }
           }
-          // Uniform, so branching.
           SPIRVBuilder::IfBuilder if_clamped(
               builder_->createBinOp(
                   spv::Op::OpINotEqual, type_bool,
@@ -1595,7 +1553,6 @@ void SPIRVShaderTranslator::ProcessTextureFetchInstruction(
                                                                 extract_size(clamp_size_word, i),
                                                                 builder_->makeUintConstant(1)));
             }
-            // Clamp modes are 3 bits per axis from bit 10.
             auto clamp_mode_bits_equal = [&](u32 mask, u32 bits) {
               spv::Id is_equal = builder_->createBinOp(
                   spv::Op::OpIEqual, type_bool,
@@ -1603,13 +1560,10 @@ void SPIRVShaderTranslator::ProcessTextureFetchInstruction(
                       spv::Op::OpBitwiseAnd, type_uint, fetch_constant_word_0,
                       builder_->makeUintConstant(mask << fetch::kTextureClampModeFields[i].offset)),
                   builder_->makeUintConstant(bits << fetch::kTextureClampModeFields[i].offset));
-              // The clamp mode of the layers of a stacked texture is applied to their indices.
               return i == 2 ? builder_->createBinOp(spv::Op::OpLogicalAnd, type_bool, is_equal,
                                                     data_is_3d)
                             : is_equal;
             };
-            // kMirrorClampToHalfway and kMirrorClampToBorder. Nothing before the center of the
-            // first texel, where the filter would take the border.
             clamped[i] = builder_->createTriOp(
                 spv::Op::OpSelect, type_float, clamp_mode_bits_equal(0b101, 0b101),
                 builder_->CreateBinBuiltinCall(
@@ -1620,7 +1574,6 @@ void SPIRVShaderTranslator::ProcessTextureFetchInstruction(
                                                        builder_->makeFloatConstant(0.5f),
                                                        clamp_size)),
                 coordinates[i]);
-            // kClampToHalfway and kMirrorClampToHalfway. Point sampling takes the last texel.
             clamped[i] = builder_->createTriOp(
                 spv::Op::OpSelect, type_float, clamp_mode_bits_equal(0b110, 0b100),
                 builder_->CreateTriBuiltinCall(
@@ -1658,7 +1611,6 @@ void SPIRVShaderTranslator::ProcessTextureFetchInstruction(
           spv::Id vol_lod = lod;
           if (!vol_filter_always_linear) {
             if (use_computed_lod) {
-              // Stacked texture layers have no mips.
               REX_ASSERT(size[0] != spv::NoResult && size[1] != spv::NoResult);
               id_vector_temp_.clear();
               id_vector_temp_.push_back(size[0]);
@@ -1670,7 +1622,6 @@ void SPIRVShaderTranslator::ProcessTextureFetchInstruction(
                                   builder_->createCompositeConstruct(type_float3, id_vector_temp_));
             }
             if (!vol_filter_always_point) {
-              // VolMagFilter and VolMinFilter in bits 0 and 1 of word 4.
               auto filter_is_linear = [&](xenos::TextureFilter filter,
                                           const fetch::TextureFetchField& field) {
                 return filter == xenos::TextureFilter::kUseFetchConst
@@ -1699,8 +1650,6 @@ void SPIRVShaderTranslator::ProcessTextureFetchInstruction(
           {
             spv::Id coordinate_z_3d = coordinates[2];
             if (!vol_filter_always_linear) {
-              // The host filters the depth like the other axes, so the center of the slice in the
-              // nearest of the levels in bits 2:5 to 6:9 of word 4 if it's point sampled.
               spv::Id level = const_float_0;
               if (instr.attributes.mip_filter != xenos::TextureFilter::kBaseMap) {
                 spv::Id mip_min_level = builder_->createUnaryOp(
@@ -1793,10 +1742,8 @@ void SPIRVShaderTranslator::ProcessTextureFetchInstruction(
                                               id_vector_temp_),
                   spv::NoPrecision);
             };
-            // The clamp mode of Z in bits 16:18 of word 0. The host clamps to the edge.
             spv::Id layer_clamp_mode =
                 extract(load_fetch_constant_word(0), fetch::kTextureClampModeFields[2]);
-            // Modes 6 and 7 take the border, and modes 4 and 5 too with linear filtering.
             spv::Id layer_border_clamp_mode =
                 builder_->makeUintConstant(std::to_underlying(xenos::ClampMode::kClampToBorder));
             if (!vol_filter_always_point) {
@@ -1811,14 +1758,6 @@ void SPIRVShaderTranslator::ProcessTextureFetchInstruction(
             spv::Id layer_clamp_z_uses_border = builder_->createBinOp(
                 spv::Op::OpUGreaterThanEqual, type_bool, layer_clamp_mode, layer_border_clamp_mode);
             spv::Id layer_count = size[2];
-            // Repeat and mirrored repeat wrap the coordinate before the half layer of linear
-            // filtering and the clamp below, which would lose the layer of a large one. NaN and
-            // infinities wrap to 0. For linear filtering, mirrored repeat folds the coordinate into
-            // the first half of the period, and repeat adds a period to make it positive before the
-            // weight cut. The halfway modes clamp a linear coordinate between 0 and the layer
-            // count, kMirrorClampToHalfway its magnitude. A point filter chosen by the fetch
-            // constant takes the coordinate plus a period in both repeat modes and reads the same
-            // layer.
             spv::Id layer_clamp_mode_is_mirrored_repeat = builder_->createBinOp(
                 spv::Op::OpIEqual, type_bool, layer_clamp_mode,
                 builder_->makeUintConstant(std::to_underlying(xenos::ClampMode::kMirroredRepeat)));
@@ -1890,8 +1829,6 @@ void SPIRVShaderTranslator::ProcessTextureFetchInstruction(
                                           std::to_underlying(xenos::ClampMode::kMirroredRepeat))),
                 layer_coordinate_wrapped, layer_coordinate_unwrapped);
             if (!vol_filter_always_point) {
-              // Linear filtering blends the layers with their centers around the coordinate,
-              // without its rounding offset, with the weight cut toward zero to 1/32 of a layer.
               spv::Id layer_coordinate_linear = builder_->CreateNoContractionBinOp(
                   spv::Op::OpFAdd, type_float, layer_coordinate,
                   builder_->makeFloatConstant(
@@ -1910,7 +1847,6 @@ void SPIRVShaderTranslator::ProcessTextureFetchInstruction(
                       : builder_->createTriOp(spv::Op::OpSelect, type_float, vol_filter_is_linear,
                                               layer_coordinate_linear, layer_coordinate);
             }
-            // With the fraction exact, and without infinities and NaN.
             layer_coordinate = builder_->CreateTriBuiltinCall(
                 type_float, ext_inst_glsl_std_450_, GLSLstd450NClamp, layer_coordinate,
                 builder_->makeFloatConstant(-static_cast<f32>(1 << 16)),
@@ -1943,7 +1879,6 @@ void SPIRVShaderTranslator::ProcessTextureFetchInstruction(
                       builder_->CreateNoContractionBinOp(spv::Op::OpFAdd, type_float, layer_count_2,
                                                          const_float_minus_1),
                       mirrored));
-              // The odd modes after the mirrored repeat mirror once.
               spv::Id mirrored_once = builder_->CreateBinBuiltinCall(
                   type_float, ext_inst_glsl_std_450_, GLSLstd450NMax, layer,
                   builder_->CreateNoContractionBinOp(spv::Op::OpFSub, type_float,
@@ -1964,7 +1899,6 @@ void SPIRVShaderTranslator::ProcessTextureFetchInstruction(
                                            addressed);
             };
             spv::Id layer_0_coordinate = address_layer(layer_0);
-            // Replaces both samples of a layer outside the texture in a border clamp mode.
             auto apply_layer_border = [&](spv::Id layer_index, spv::Id& sample_unsigned,
                                           spv::Id& sample_signed) {
               SPIRVBuilder::IfBuilder if_uses_border(
@@ -2049,7 +1983,6 @@ void SPIRVShaderTranslator::ProcessTextureFetchInstruction(
                         layer_lerp_factor));
               }
               if (vol_filter_is_linear != spv::NoResult) {
-                // Take the build point after the SampleTexture call for the phi.
                 spv::Block& block_z_linear_end = *builder_->getBuildPoint();
                 builder_->createBranch(false, &block_z_merge);
                 builder_->setBuildPoint(&block_z_merge);
@@ -2255,7 +2188,6 @@ void SPIRVShaderTranslator::ProcessTextureFetchInstruction(
             spv::Op::OpBitFieldSExtract, type_int, fetch_constant_word_3_signed,
             builder_->makeUintConstant(fetch::kTextureExponentBiasField.offset),
             builder_->makeUintConstant(fetch::kTextureExponentBiasField.width));
-        // The swizzle's constant 1 isn't biased.
         auto unless_constant = [&](u32 component, spv::Id biased) {
           spv::Id swizzle_is_constant = builder_->createBinOp(
               spv::Op::OpINotEqual, type_bool,
@@ -2275,13 +2207,11 @@ void SPIRVShaderTranslator::ProcessTextureFetchInstruction(
             bias(component);
           }
         };
-        // A multiplication by 1 would flush denormals and quiet signaling NaNs.
         const std::array<spv::Id, 4> result_unbiased = std::to_array(result);
         SPIRVBuilder::IfBuilder if_biased(
             builder_->createBinOp(spv::Op::OpINotEqual, type_bool, exponent_bias, const_int_0_),
             spv::SelectionControlMask::DontFlatten, *builder_);
         std::array<spv::Id, 4> result_added = {}, result_multiplied = {};
-        // Uniform, so branching.
         SPIRVBuilder::IfBuilder if_add_exponent(
             builder_->createBinOp(
                 spv::Op::OpIEqual, type_bool,
@@ -2366,7 +2296,6 @@ void SPIRVShaderTranslator::LoadTextureWeights(const ParsedTextureFetchInstructi
     const spv::Id width = builder_->makeUintConstant(field.width);
     return builder_->createTriOp(spv::Op::OpBitFieldUExtract, type_uint, word, offset, width);
   };
-  // A scalar for one axis, or a vector with a component for each axis.
   const auto for_axes = [&](spv::Id type, const auto& get_value) {
     std::vector<spv::Id> values;
     for (u32 axis = 0; axis < 3; ++axis) {
@@ -2434,7 +2363,6 @@ void SPIRVShaderTranslator::LoadTextureWeights(const ParsedTextureFetchInstructi
     });
     size = emitter.MultiplyLow(size, scale);
     if (is_unnormalized) {
-      // Coordinates in texels take the scale. The others take it from the size.
       const spv::Id texel_modes = emitter.Constant(xenos::kUnnormalizedCoordinateClampModes);
       const spv::Id mode_flags = emitter.Int(alu::IntOp::kShiftRight, texel_modes, clamp_mode);
       const spv::Id mode_flag = emitter.Int(alu::IntOp::kAnd, mode_flags, one);
@@ -2459,7 +2387,6 @@ void SPIRVShaderTranslator::LoadTextureWeights(const ParsedTextureFetchInstructi
         type_uint_axes, [&](u32 axis) { return builder_->makeUintConstant(offsets[axis]); });
     texel_coordinate = coordinate_emitter.AddOffset(texel_coordinate, offset);
   }
-  // The coordinates of every cube map clamp to the face.
   const spv::Id weight_clamp_mode =
       is_cube ? emitter.Constant(std::to_underlying(xenos::ClampMode::kClampToHalfway))
               : clamp_mode;
@@ -2482,7 +2409,6 @@ void SPIRVShaderTranslator::LoadTextureWeights(const ParsedTextureFetchInstructi
     if (instr.GetWeightFilter(axis) != xenos::TextureFilter::kUseFetchConst) {
       continue;
     }
-    // An axis with a point filter returns 0. X and Y have the same filter.
     if (is_linear == spv::NoResult || axis == 2) {
       const fetch::TextureFetchField& field =
           axis == 2 ? fetch::kTextureVolumeFilterFields[0] : fetch::kTextureFilterFields[0];
@@ -2525,7 +2451,6 @@ size_t SPIRVShaderTranslator::FindOrAddTextureBinding(u32 fetch_constant,
       dimension_name = "3d";
       break;
     case xenos::FetchOpDimension::kCube:
-      // A layer per face, as the console doesn't filter across the edges.
       type_dimension = spv::Dim::Dim2D;
       is_array = true;
       dimension_name = "cube";
@@ -2611,7 +2536,6 @@ void SPIRVShaderTranslator::SampleTexture(spv::Builder::TextureParameters& textu
     spv::Id sign_result;
     {
       spv::Id image = i ? image_signed : image_unsigned;
-      // OpSampledImage must be in the same block as its use.
       texture_parameters.sampler = builder_->createBinOp(
           spv::Op::OpSampledImage, builder_->makeSampledImageType(builder_->getTypeId(image), ""),
           image, sampler);
@@ -2628,7 +2552,6 @@ void SPIRVShaderTranslator::SampleTexture(spv::Builder::TextureParameters& textu
 spv::Id SPIRVShaderTranslator::QueryTextureLOD(spv::Builder::TextureParameters& texture_parameters,
                                                spv::Id image_unsigned, spv::Id image_signed,
                                                spv::Id sampler, spv::Id is_all_signed) {
-  // OpSampledImage must be in the same block as its use.
   SPIRVBuilder::IfBuilder if_signed(is_all_signed, spv::SelectionControlMask::DontFlatten,
                                     *builder_);
   spv::Id lod_signed;
@@ -2658,7 +2581,6 @@ spv::Id SPIRVShaderTranslator::QueryTextureLOD(spv::Builder::TextureParameters& 
 
 SPIRVShaderTranslator::CubeFace SPIRVShaderTranslator::GetCubeFace(
     const spv::Id (&coordinates)[3]) {
-  // +X, -X, +Y, -Y, +Z, -Z.
   spv::Id face = builder_->createUnaryOp(spv::Op::OpConvertFToU, type_uint, coordinates[2]);
   spv::Id const_uint_1 = builder_->makeUintConstant(1);
   spv::Id is_negative = builder_->createBinOp(
@@ -2718,7 +2640,6 @@ SPIRVShaderTranslator::CubeFace SPIRVShaderTranslator::GetCubeFace(
 
 spv::Id SPIRVShaderTranslator::GetCubeFaceGradient(const CubeFace& face,
                                                    spv::Id direction_gradient) {
-  // The derivative of the direction over its major axis, of coordinates spanning 2.
   auto along = [&](spv::Id axis) {
     return builder_->CreateNoContractionBinOp(spv::Op::OpDot, type_float, direction_gradient, axis);
   };
@@ -2776,8 +2697,6 @@ spv::Id SPIRVShaderTranslator::DecodeTextureUnsignedBiased(spv::Id value, spv::I
           spv::Op::OpFSub, type_float,
           builder_->CreateNoContractionBinOp(spv::Op::OpFMul, type_float, half, const_float_2),
           const_float_1));
-  // A point sampled fetch reads one texel, rounded to the stored value. A filtered sample keeps
-  // the value between texels.
   if (point_sampled) {
     stored = builder_->CreateUnaryBuiltinCall(type_float, ext_inst_glsl_std_450_,
                                               GLSLstd450RoundEven, stored);
@@ -2786,8 +2705,6 @@ spv::Id SPIRVShaderTranslator::DecodeTextureUnsignedBiased(spv::Id value, spv::I
       spv::Op::OpFDiv, type_float,
       builder_->CreateNoContractionBinOp(spv::Op::OpFSub, type_float, stored, half),
       builder_->CreateNoContractionBinOp(spv::Op::OpFSub, type_float, half, const_float_1));
-  // A normalized num_format clamps to -1 and rounds 8 bit components half up to a multiple of
-  // 2^-14.
   spv::Id biased_clamped = builder_->CreateBinBuiltinCall(
       type_float, ext_inst_glsl_std_450_, GLSLstd450FMax, biased, const_float_minus_1);
   spv::Id biased_rounded = builder_->CreateNoContractionBinOp(
@@ -2812,7 +2729,6 @@ spv::Id SPIRVShaderTranslator::DecodeTextureUnsignedBiased(spv::Id value, spv::I
       const_uint_0_);
   biased =
       builder_->createTriOp(spv::Op::OpSelect, type_float, is_fraction, biased_clamped, biased);
-  // 1 bit.
   spv::Id biased_bit = builder_->CreateNoContractionBinOp(
       spv::Op::OpFSub, type_float,
       builder_->CreateNoContractionBinOp(spv::Op::OpFMul, type_float, value, const_float_2),
@@ -2902,7 +2818,6 @@ void SPIRVShaderTranslator::ConvertTextureFixedPoint(spv::Id conversion_bits,
         smear_uint(kTextureConversionFieldMask));
     return fields;
   };
-  // The bits of 1, for powers of 2 by adding to the exponent.
   const auto load_bits_1 = [&]() { return smear_uint(0x3F800000); };
   const auto clamp_fraction = [&](spv::Id value) {
     return builder_->CreateBinBuiltinCall(type_float4, ext_inst_glsl_std_450_, GLSLstd450FMax,
@@ -2910,12 +2825,10 @@ void SPIRVShaderTranslator::ConvertTextureFixedPoint(spv::Id conversion_bits,
   };
   const auto convert_integer = [&](spv::Id fields, spv::Id const_uint4_bits_1) {
     spv::Id integer;
-    // As ConvertTextureInteger.
     spv::Id is_wide = builder_->createBinOp(spv::Op::OpUGreaterThanEqual, type_bool4, fields,
                                             smear_uint(kTextureConversionWideField));
     spv::Id scale = bitcast_float(builder_->createBinOp(
         spv::Op::OpIAdd, type_uint4, const_uint4_bits_1, shift_left(fields, 23)));
-    // The float below, for the highest integer.
     spv::Id wide_max = builder_->CreateUnaryBuiltinCall(
         type_float4, ext_inst_glsl_std_450_, GLSLstd450Trunc,
         bitcast_float(builder_->createBinOp(
@@ -2937,7 +2850,6 @@ void SPIRVShaderTranslator::ConvertTextureFixedPoint(spv::Id conversion_bits,
         builder_->CreateNoContractionBinOp(spv::Op::OpFMul, type_float4, unconverted, scale),
         offset);
     if (point_sampling_possible) {
-      // A single texel is an integer, which hosts may not decode exactly.
       integer = builder_->createTriOp(
           spv::Op::OpSelect, type_float4,
           builder_->smearScalar(spv::NoPrecision, is_point_sampled, type_bool4),
@@ -2950,7 +2862,6 @@ void SPIRVShaderTranslator::ConvertTextureFixedPoint(spv::Id conversion_bits,
     integer = builder_->CreateBinBuiltinCall(
         type_float4, ext_inst_glsl_std_450_, GLSLstd450FMin, integer,
         builder_->createTriOp(spv::Op::OpSelect, type_float4, is_wide, wide_max, scale));
-    // Components that the cache read as unsigned. Uniform, so branching.
     SPIRVBuilder::IfBuilder if_unsigned(has_bits(kTextureConversionComponentFlagMask),
                                         spv::SelectionControlMask::DontFlatten, *builder_);
     SPIRVBuilder::IfBuilder if_loaded_gamma(has_bits(kTextureConversionLoadedGammaBit),
@@ -2968,7 +2879,6 @@ void SPIRVShaderTranslator::ConvertTextureFixedPoint(spv::Id conversion_bits,
                               builder_->smearScalar(spv::NoPrecision, conversion_bits, type_uint4),
                               flags),
         flags);
-    // 2^(8 - field).
     spv::Id gamma_scale = bitcast_float(builder_->createBinOp(
         spv::Op::OpIAdd, type_uint4, const_uint4_bits_1,
         shift_left(builder_->createBinOp(spv::Op::OpISub, type_uint4, smear_uint(8), fields), 23)));
@@ -2990,7 +2900,6 @@ void SPIRVShaderTranslator::ConvertTextureFixedPoint(spv::Id conversion_bits,
     spv::Id const_uint4_0 = smear_uint(0);
     spv::Id is_twos_complement = builder_->createBinOp(spv::Op::OpINotEqual, type_bool4,
                                                        conversion_bits_flagged, const_uint4_0);
-    // 2^field, subtracted from the flagged components of at least 2^(field - 1).
     spv::Id range_shifted = shift_left(fields, 23);
     spv::Id range = bitcast_float(
         builder_->createBinOp(spv::Op::OpIAdd, type_uint4, const_uint4_bits_1, range_shifted));
@@ -3012,7 +2921,6 @@ void SPIRVShaderTranslator::ConvertTextureFixedPoint(spv::Id conversion_bits,
     integer = if_unsigned.CreateMergePhi(unsigned_integer, integer);
     return integer;
   };
-  // Uniform, so branching.
   spv::Id converted;
   if (texture_fetch_ == MathAccuracy::kExact) {
     SPIRVBuilder::IfBuilder if_fixed(has_bits(kTextureConversionPointSampledBit - 1),
@@ -3023,7 +2931,6 @@ void SPIRVShaderTranslator::ConvertTextureFixedPoint(spv::Id conversion_bits,
                                         spv::SelectionControlMask::DontFlatten, *builder_);
     spv::Id fraction;
     {
-      // As ConvertTextureFraction.
       spv::Id rounded = unconverted;
       spv::Id min_field =
           builder_->createBinOp(spv::Op::OpShiftRightLogical, type_uint, conversion_bits,
@@ -3036,7 +2943,6 @@ void SPIRVShaderTranslator::ConvertTextureFixedPoint(spv::Id conversion_bits,
       spv::Id fraction_fields = builder_->CreateBinBuiltinCall(
           type_uint4, ext_inst_glsl_std_450_, GLSLstd450UMax, fields,
           builder_->smearScalar(spv::NoPrecision, min_field, type_uint4));
-      // The value rounded on the grid of 2^(-2 * fraction_fields).
       const auto round_to_grid = [&](spv::Id value) {
         spv::Id exponents = shift_left(fraction_fields, 24);
         spv::Id scale = bitcast_float(
@@ -3049,8 +2955,6 @@ void SPIRVShaderTranslator::ConvertTextureFixedPoint(spv::Id conversion_bits,
                                                   inverse_scale);
       };
       if (point_sampling_possible) {
-        // A snap with a least field of up to kTextureConversionFilteredMinField rounds the stored
-        // value s of the field k as s / (2^k - 1) on the grid of 2^-2k, with no divide.
         SPIRVBuilder::IfBuilder if_exact(
             builder_->createBinOp(
                 spv::Op::OpIEqual, type_bool,
@@ -3062,7 +2966,6 @@ void SPIRVShaderTranslator::ConvertTextureFixedPoint(spv::Id conversion_bits,
             spv::SelectionControlMask::DontFlatten, *builder_);
         spv::Id exact;
         {
-          // k, in the place of the float exponent.
           spv::Id exponents = shift_left(
               builder_->CreateBinBuiltinCall(type_uint4, ext_inst_glsl_std_450_, GLSLstd450UMax,
                                              fraction_fields, smear_uint(1)),
@@ -3074,7 +2977,6 @@ void SPIRVShaderTranslator::ConvertTextureFixedPoint(spv::Id conversion_bits,
               const_float4_1);
           spv::Id stored = round_even(
               builder_->CreateNoContractionBinOp(spv::Op::OpFMul, type_float4, unconverted, steps));
-          // trunc(s * 2^(1-k)).
           spv::Id carry = builder_->CreateUnaryBuiltinCall(
               type_float4, ext_inst_glsl_std_450_, GLSLstd450Trunc,
               builder_->CreateNoContractionBinOp(
@@ -3083,7 +2985,6 @@ void SPIRVShaderTranslator::ConvertTextureFixedPoint(spv::Id conversion_bits,
                                                       smear_uint(0x40000000), exponents))));
           spv::Id inverse = bitcast_float(
               builder_->createBinOp(spv::Op::OpISub, type_uint4, const_uint4_bits_1, exponents));
-          // ((s + c) * 2^-k + s) * 2^-k.
           exact = builder_->CreateNoContractionBinOp(
               spv::Op::OpFMul, type_float4,
               builder_->CreateNoContractionBinOp(
