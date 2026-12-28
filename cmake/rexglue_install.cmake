@@ -1,12 +1,7 @@
-# SDK Install/Export Rules
 include(${CMAKE_CURRENT_LIST_DIR}/rexglue_target.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/rexglue_module.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/rexglue_metadata.cmake)
 
-# A file that a project reads gets the time of the install when its content changes, and keeps its
-# time otherwise. These are the headers, the package files and the libraries and tools the project
-# links, stages or runs. Debug symbol files and licenses are left out. The SDL3 library installs
-# after these rules and is left out too.
 include(${CMAKE_CURRENT_LIST_DIR}/rexglue_install_times.cmake)
 set(_timed_replace ${CMAKE_INSTALL_INCLUDEDIR}/rex)
 set(_timed_keep
@@ -19,8 +14,6 @@ set(_timed_keep
     ${CMAKE_INSTALL_INCLUDEDIR}/imstb_truetype.h
     ${CMAKE_INSTALL_LIBDIR}/cmake/rexglue
 )
-# An Android package holds the rexglue tool of the build machine in host/bin, with the shared
-# libraries it loads, and no rexglue for Android.
 set(_timed_targets ${REXGLUE_INSTALL_TARGETS} ${REXGLUE_MODULE_TARGETS})
 if (TARGET rexglue-host)
   set(_tool_dir host/bin)
@@ -96,7 +89,6 @@ set(REXGLUE_RUNTIME_FILE_TARGETS ${REXGLUE_MODULE_TARGETS})
 set(REXGLUE_IMPORTED_MODULES "")
 set(REXGLUE_MODULES_CONTENT "")
 string(ASCII 10 _nl)
-# Windows keeps DLLs in bin. Linux and macOS keep shared libraries in lib.
 if (WIN32)
   set(_module_dir ${CMAKE_INSTALL_BINDIR})
 else ()
@@ -146,7 +138,6 @@ install(FILES ${CMAKE_CURRENT_BINARY_DIR}/rexglueModules-$<CONFIG>.cmake
         DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/rexglue
 )
 
-# A Debug codegen tool runs an order of magnitude slower, so only Release is installed.
 if (TARGET rexglue-host)
   get_target_property(_host_tool rex::rexglue IMPORTED_LOCATION)
   get_filename_component(_host_tool_dir "${_host_tool}" DIRECTORY)
@@ -156,11 +147,6 @@ if (TARGET rexglue-host)
     DESTINATION ${_tool_dir}
     CONFIGURATIONS Release
   )
-  # A build for the build machine from the same source tree writes its libraries and test libraries
-  # to the folder of the tool too. Only the modules the tool loads at run time and the shared
-  # libraries that the tool and those modules link from that folder are installed. The modules are
-  # the dependencies src/rexglue/CMakeLists.txt adds to rexglue. The libraries of the build machine
-  # system are left out.
   if (CMAKE_HOST_WIN32)
     set(_host_prefix "")
     set(_host_suffix .dll)
@@ -220,7 +206,6 @@ else ()
     RUNTIME DESTINATION ${_tool_dir} CONFIGURATIONS Release
   )
 endif ()
-# The tool includes the GNU binutils PowerPC disassembler and is distributed under GPL 2.0 or later.
 install(
   FILES docs/licenses/disasm/COPYING
   DESTINATION ${_tool_dir}
@@ -234,15 +219,12 @@ install(
   RENAME rexglue-NOTICE.txt
 )
 
-# Install public headers
 install(DIRECTORY include/rex DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
 
-# Install generated version header
 install(FILES ${CMAKE_CURRENT_BINARY_DIR}/include/rex/version.h
         DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/rex
 )
 
-# Install vendored header-only library headers
 install(
   DIRECTORY thirdparty/simde/simde
   DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
@@ -254,7 +236,6 @@ install(FILES thirdparty/imgui/imgui.h thirdparty/imgui/imconfig.h thirdparty/im
               thirdparty/imgui/imstb_truetype.h DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
 )
 
-# The license files of what the install includes, as the page appendix/third-party.md lists them.
 set(_licenses licenses)
 install(FILES thirdparty/libmspack/libmspack/COPYING.LIB DESTINATION ${_licenses}/libmspack)
 install(FILES thirdparty/glslang/LICENSE.txt DESTINATION ${_licenses}/glslang)
@@ -270,8 +251,6 @@ install(FILES thirdparty/sdl3/LICENSE.txt DESTINATION ${_licenses}/SDL3)
 install(FILES thirdparty/zstd/LICENSE DESTINATION ${_licenses}/zstd)
 install(FILES thirdparty/smol-v/license.txt DESTINATION ${_licenses}/smol-v)
 if (NOT WIN32 OR MINGW)
-  # SDL installs a second copy of its license under the data folder here. The copy above is the
-  # one the install keeps.
   install(
     CODE "
     set(_sdl_copy \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_DATAROOTDIR}/licenses\")
@@ -354,7 +333,6 @@ if (APPLE)
   )
 endif ()
 
-# Generate and install package config files
 configure_package_config_file(
   cmake/rexglueConfig.cmake.in ${CMAKE_CURRENT_BINARY_DIR}/rexglueConfig.cmake
   INSTALL_DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/rexglue
@@ -395,7 +373,6 @@ if (ANDROID)
   )
 endif ()
 
-# Export targets with rex:: namespace
 install(
   EXPORT rexglueTargets
   FILE rexglueTargets.cmake
@@ -405,15 +382,8 @@ install(
 
 rexglue_install_times_end(REPLACE ${_timed_replace} KEEP ${_timed_keep})
 
-# Register in the CMake User Package Registry after install.
-# This makes find_package(rexglue) work with no REXSDK env var or CMAKE_PREFIX_PATH.
-# Multiple SxS installs coexist. Each prefix gets a unique hash entry.
-# Windows keeps it in HKCU\Software\Kitware\CMake\Packages\rexglue (REG_SZ, value name = MD5 hash)
-# Unix keeps it in ~/.cmake/packages/rexglue/<hash> (file containing prefix path)
 install(
   CODE [[
-    # A relative prefix, as in cmake --install --prefix ../x, is made absolute against the folder
-    # the install runs from. Windows paths are lower cased before hashing to avoid duplicates.
     cmake_path(ABSOLUTE_PATH CMAKE_INSTALL_PREFIX NORMALIZE OUTPUT_VARIABLE _reg_prefix)
     if(CMAKE_HOST_WIN32)
         string(TOLOWER "${_reg_prefix}" _reg_key)
@@ -423,7 +393,6 @@ install(
     string(MD5 _hash "${_reg_key}")
 
     if(CMAKE_HOST_WIN32)
-        # Windows CMake User Package Registry is stored in HKCU (not the filesystem)
         set(_reg_root "HKCU\\Software\\Kitware\\CMake\\Packages\\rexglue")
         execute_process(
             COMMAND reg add "${_reg_root}" /v "${_hash}" /t REG_SZ /d "${_reg_prefix}" /f
