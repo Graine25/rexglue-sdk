@@ -26,7 +26,6 @@ using rex::gpu::vulkan::QueryDeviceFaultReport;
 
 namespace {
 
-/** A driver fault the fake vkGetDeviceFaultInfoEXT reports. */
 struct FakeFault {
   VkResult counts_result = VK_SUCCESS;
   VkResult info_result = VK_SUCCESS;
@@ -34,7 +33,6 @@ struct FakeFault {
   std::vector<VkDeviceFaultAddressInfoEXT> addresses;
   std::vector<VkDeviceFaultVendorInfoEXT> vendors;
   u64 vendor_binary_size = 0;
-  /** Entries added between the two calls, as a driver may record more. */
   u32 extra_addresses_on_info = 0;
 
   int count_calls = 0;
@@ -142,7 +140,6 @@ REX_TEST_CASE("A Vulkan device fault report lists its addresses and vendor fault
       {VK_DEVICE_FAULT_ADDRESS_TYPE_INSTRUCTION_POINTER_FAULT_EXT, 0xABCDEF00ull, 0x0ull},
   };
   fault.vendors = {MakeVendor("mmu", 0x2A, 0xDEADBEEFull)};
-  // Its binary is not requested.
   fault.vendor_binary_size = 256;
 
   const std::vector<std::string> lines = Query(fault);
