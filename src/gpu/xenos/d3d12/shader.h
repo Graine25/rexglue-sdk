@@ -34,18 +34,8 @@ class D3D12Shader : public DXBCShader {
   D3D12Shader(xenos::ShaderType shader_type, u64 ucode_data_hash, const u32* ucode_dwords,
               size_t ucode_dword_count, std::endian ucode_source_endian = std::endian::big);
 
-  /**
-   * Returns the unique identifier of the texture binding layout, used instead of a hash to rule
-   * out collisions. A different identifier invalidates the descriptor indices bound for the stage.
-   */
   size_t GetTextureBindingLayoutUserUID() const { return texture_binding_layout_user_uid_; }
   size_t GetSamplerBindingLayoutUserUID() const { return sampler_binding_layout_user_uid_; }
-  /**
-   * Claims the one time setup of the binding layout identifiers, as modifications of the same
-   * shader can be translated on different threads. The setters require a true result.
-   *
-   * @return True when the caller must set the identifiers.
-   */
   bool EnterBindingLayoutUserUIDSetup() { return !binding_layout_user_uids_set_up_.test_and_set(); }
   void SetTextureBindingLayoutUserUID(size_t uid) { texture_binding_layout_user_uid_ = uid; }
   void SetSamplerBindingLayoutUserUID(size_t uid) { sampler_binding_layout_user_uid_ = uid; }
