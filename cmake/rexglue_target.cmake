@@ -1,8 +1,3 @@
-# rexglue_target.cmake
-#   rexglue_apply_target_settings(<target>)  - common compile/platform flags
-#   rexglue_configure_target(<target> [NO_COPY] [LIBRARY_FOLDER <name>] [EXCLUDE <name>...])
-#     - host application
-#   rexglue_get_runtime_files(<target> <out>) - files staged for the host
 include_guard(GLOBAL)
 
 include(${CMAKE_CURRENT_LIST_DIR}/rexglue_codegen.cmake)
@@ -702,9 +697,6 @@ function (rexglue_configure_target target_name)
   if (UNIX AND NOT APPLE)
     rexglue_set_rpath(${target_name} "$ORIGIN" ${library_folder})
   elseif (APPLE)
-    # macOS analogue of $ORIGIN to resolve @rpath dylibs (librexkernel,
-    # libTracyClient, ...) next to the executable. Pairs with the runtime
-    # dylib staging below so the app is self-contained.
     rexglue_set_rpath(${target_name} "@executable_path" ${library_folder})
   endif ()
 
