@@ -27,41 +27,25 @@ namespace rex::filesystem {
 class MemoryFile;
 struct MemoryBudget;
 
-/** Bytes a memory mount holds when the mount entry gives no size. */
 inline constexpr u64 kMemoryCapacity = 0x80000000;
 
-/** Allocation unit of a memory volume with no FATX header in its raw bytes. */
 inline constexpr u32 kMemoryClusterSize = 0x4000;
 
 struct MemoryLayerOptions {
-  u64 capacity = kMemoryCapacity;        /**< Volume size in bytes, files and raw bytes. */
-  u32 cluster_size = kMemoryClusterSize; /**< Allocation unit in bytes, a multiple of 0x200. */
-  bool raw_root = false; /**< True to open the root as the raw bytes of a disk partition. */
+  u64 capacity = kMemoryCapacity;
+  u32 cluster_size = kMemoryClusterSize;
+  bool raw_root = false;
 };
 
-/**
- * Holds a file tree in host memory. Names match ignoring case and keep the letter case they were
- * created with. A file with open streams keeps its bytes after Remove until the last stream closes.
- */
 class MemoryLayer final : public Layer {
  public:
   explicit MemoryLayer(const MemoryLayerOptions& options);
   ~MemoryLayer() override;
 
-  /**
-   * Adds a file of zero bytes directly under the root. Call it before the mount is built.
-   *
-   * @param name The file name.
-   * @param length The file size in bytes. No memory is committed for it.
-   */
   void AddFile(std::string_view name, u64 length);
 
   [[nodiscard]] bool IsWritable() const override { return true; }
 
-  /**
-   * Returns the volume, named FATX. With raw_root and the bytes XTAF at raw offset 0, the unit is
-   * the big endian sector count at raw offset 8 times 0x200.
-   */
   [[nodiscard]] VolumeStat GetVolume() const override;
   [[nodiscard]] Result<LayerEntry> Stat(std::string_view path) override;
   [[nodiscard]] Result<std::vector<LayerEntry>> List(std::string_view path) override;
@@ -76,8 +60,8 @@ class MemoryLayer final : public Layer {
 
  private:
   struct Entry {
-    std::string name;                 /**< Last component, in the letter case of its creation. */
-    std::shared_ptr<MemoryFile> file; /**< Null for a folder. */
+    std::string name;
+    std::shared_ptr<MemoryFile> file;
   };
 
   [[nodiscard]] static std::string Key(std::string_view path);
@@ -85,9 +69,9 @@ class MemoryLayer final : public Layer {
 
   MemoryLayerOptions options_;
   std::shared_ptr<MemoryBudget> budget_;
-  std::shared_ptr<MemoryFile> raw_;      /**< The raw partition bytes, null without raw_root. */
-  mutable std::mutex mutex_;             /**< Guards entries_. */
-  std::map<std::string, Entry> entries_; /**< Keyed by the lowercase path, no leading separator. */
+  std::shared_ptr<MemoryFile> raw_;
+  mutable std::mutex mutex_;
+  std::map<std::string, Entry> entries_;
 };
 
 }  // namespace rex::filesystem
