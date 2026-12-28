@@ -156,7 +156,6 @@ void TimerQueueWaitItem::Disarm() {
   }
 
   state = State::kIdle;
-  // No callback may run after Disarm() returns, since owners free the memory the callbacks use.
   while (!state_.compare_exchange_weak(state, State::kDisarmed, std::memory_order_acq_rel)) {
     if (state == State::kDisarmed) {
       break;
