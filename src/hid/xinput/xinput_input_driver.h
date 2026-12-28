@@ -29,10 +29,6 @@
 
 namespace rex::hid::xinput {
 
-/**
- * Pads through XInput. Plug changes are polled every 500 ms, and state comes from XInputGetStateEx
- * so the guide button is reported.
- */
 class XInputInputDriver final : public Module, public IInputDriver {
  public:
   REX_MODULE_NAME(rex::modules::kInputXInput)
