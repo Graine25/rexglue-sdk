@@ -42,8 +42,6 @@ struct XenosOwner : rex::gpu::XenosSettings {
   ~XenosOwner() { REX_SETTINGS().Unregister(*this); }
 };
 
-/** Translates a ROV pixel shader with the modification edit and walks it, requiring a whole walk.
- */
 rex::test::DXBCShaderStats TranslateROV(const std::vector<u32>& ucode, const XenosOwner& settings,
                                         const rex::test::DXBCModificationEdit& edit = {}) {
   const rex::test::DXBCShaderStats stats = rex::test::WalkDXBCShader(
@@ -58,7 +56,6 @@ void DisableDepthStencil(Modification& modification) {
   modification.pixel.rov_depth_stencil_disabled = 1;
 }
 
-/** A pixel shader that exports r0 to oC0 and r0.x to oDepth. */
 std::vector<u32> DepthWritingPixelUcode() {
   namespace detail = rex::test::ucode_corpus_detail;
   using rex::xenos::ucode::ExportRegister;
@@ -68,7 +65,6 @@ std::vector<u32> DepthWritingPixelUcode() {
                                             0b0001, {0, true}, {0, true}, {0, true})});
 }
 
-/** An EDRAM access through the depth address, at its offset from the address of sample 0. */
 struct DepthAccess {
   Opcode opcode;
   rex::i32 offset;
@@ -79,10 +75,6 @@ std::ostream& operator<<(std::ostream& stream, const DepthAccess& access) {
   return stream << '{' << static_cast<u32>(access.opcode) << ", " << access.offset << '}';
 }
 
-/**
- * The EDRAM accesses through the address of the first EDRAM load, offset by the immediate steps of
- * that address, up to the first other write to it.
- */
 std::vector<DepthAccess> DepthAccesses(const rex::test::DXBCShaderStats& stats) {
   const size_t first_load = rex::test::FirstIndexOf(stats, {Opcode::kLdUAVTyped});
   REQUIRE(first_load != SIZE_MAX);
@@ -113,7 +105,6 @@ REX_TEST_CASE("ROV pixel shaders of draws without depth and stencil have no dept
   const rex::test::DXBCShaderStats generic = TranslateROV(trivial, settings);
   const rex::test::DXBCShaderStats disabled = TranslateROV(trivial, settings, DisableDepthStencil);
 
-  // The early test loads and stores per sample, and the deferred stores store per sample.
   CHECK(rex::test::CountOpcode(disabled, Opcode::kLdUAVTyped) + 4 ==
         rex::test::CountOpcode(generic, Opcode::kLdUAVTyped));
   CHECK(rex::test::CountOpcode(disabled, Opcode::kStoreUAVTyped) + 8 ==
@@ -180,7 +171,6 @@ REX_TEST_CASE("ROV sample work follows the guest MSAA sample count", "[gpu]") {
   const rex::test::DXBCShaderStats x4 = translate(MSAASamples::k4X, false);
   const rex::test::DXBCShaderStats generic = translate(std::nullopt, false);
 
-  // The color loop loads and stores 2 dwords per sample, the second for 64bpp.
   const struct {
     const rex::test::DXBCShaderStats& stats;
     u32 edram_accesses;
@@ -193,12 +183,10 @@ REX_TEST_CASE("ROV sample work follows the guest MSAA sample count", "[gpu]") {
   CHECK(x2.instruction_count < x4.instruction_count);
   CHECK(x4.instruction_count <= generic.instruction_count);
 
-  // The early test and the deferred store add a load and a store, and a store.
   const rex::test::DXBCShaderStats x1_depth = translate(MSAASamples::k1X, true);
   CHECK(rex::test::CountOpcode(x1_depth, Opcode::kLdUAVTyped) == 1 + 2);
   CHECK(rex::test::CountOpcode(x1_depth, Opcode::kStoreUAVTyped) == 2 + 2);
 
-  // The early test loads and stores each sample, then the deferred stores start from sample 0.
   constexpr auto kRow = static_cast<rex::i32>(rex::xenos::kEDRAMTileWidthSamples);
   constexpr Opcode kLd = Opcode::kLdUAVTyped;
   constexpr Opcode kSt = Opcode::kStoreUAVTyped;
@@ -219,7 +207,6 @@ REX_TEST_CASE("ROV sample work follows the guest MSAA sample count", "[gpu]") {
   CHECK(DepthAccesses(x4_depth) == four_samples);
   CHECK(DepthAccesses(generic_depth) == four_samples);
 
-  // A shader writing oDepth tests late, with no deferred stores.
   const rex::test::DXBCShaderStats x2_late = TranslateROV(
       DepthWritingPixelUcode(), settings,
       [](Modification& modification) { modification.SetROVMSAASamples(MSAASamples::k2X); });
@@ -241,7 +228,6 @@ REX_TEST_CASE("RTV pixel shaders ignore the ROV sample count", "[gpu]") {
     REQUIRE(stats.found);
     return rex::test::CountOpcode(stats, Opcode::kGE);
   };
-  // Alpha to mask compares alpha for 4, 2 and 1 samples.
   const u32 no_modifiers = count_ge(DepthStencilMode::kNoModifiers);
   CHECK(no_modifiers == 7);
   CHECK(count_ge(DepthStencilMode::kFloat24Truncating) == no_modifiers);
@@ -265,7 +251,6 @@ constexpr rex::xenos::ColorRenderTargetFormat kColorFormats[] = {
     rex::xenos::ColorRenderTargetFormat::k_32_32_FLOAT,
 };
 
-/** No depth and stencil and 1x MSAA, with RT0's format fixed if given. */
 rex::test::DXBCModificationEdit SingleSampleColorOnly(
     std::optional<rex::xenos::ColorRenderTargetFormat> rt0_format) {
   return [rt0_format](Modification& modification) {
@@ -277,7 +262,6 @@ rex::test::DXBCModificationEdit SingleSampleColorOnly(
   };
 }
 
-/** A pixel shader that exports r0 to oC0 and oC3. */
 std::vector<u32> RT0AndRT3PixelUcode() {
   namespace detail = rex::test::ucode_corpus_detail;
   using rex::xenos::ucode::ExportRegister;
@@ -317,7 +301,6 @@ REX_TEST_CASE("ROV color packing is fixed for a known render target format", "[g
     CAPTURE(format);
     const rex::test::DXBCShaderStats fixed =
         TranslateROV(trivial, settings, SingleSampleColorOnly(format));
-    // The switches before packing, at unpacking and at packing after blending.
     CHECK(rex::test::CountOpcode(fixed, Opcode::kSwitch) + 3 == run_time_switches);
     const u32 edram_dwords = rex::xenos::IsColorRenderTargetFormat64bpp(format) ? 2 : 1;
     CHECK(rex::test::CountOpcode(fixed, Opcode::kLdUAVTyped) == edram_dwords);
@@ -351,7 +334,6 @@ REX_TEST_CASE("ROV color packing is fixed for a known render target format", "[g
     const rex::test::DXBCShaderStats rt0_fixed =
         TranslateROV(rt0_and_rt3, settings,
                      SingleSampleColorOnly(rex::xenos::ColorRenderTargetFormat::k_8_8_8_8));
-    // RT3 adds 3 format and 4 blend factor switches, and keeps its format switches.
     CHECK(rex::test::CountOpcode(both_run_time, Opcode::kSwitch) == run_time_switches + 7);
     CHECK(rex::test::CountOpcode(rt0_fixed, Opcode::kSwitch) + 3 ==
           rex::test::CountOpcode(both_run_time, Opcode::kSwitch));
@@ -379,15 +361,11 @@ REX_TEST_CASE("ROV pixel shaders of draws that do not blend have no blend code",
   const rex::test::DXBCShaderStats format_no_blend =
       translate(ColorRenderTargetFormat::k_8_8_8_8, true);
 
-  // The unpacking, the 4 blend factors and the packing after blending.
   CHECK(switches(no_blend) + 6 == switches(blend));
-  // The packing before the sample loop is left.
   CHECK(switches(format_no_blend) + 1 == switches(no_blend));
   CHECK(switches(format_no_blend) + 4 == switches(format_blend));
   CHECK(no_blend.instruction_count < blend.instruction_count);
 
-  // The compares with the 1 * src + 0 * dst factors: before packing, the load condition and the
-  // blend gate in the sample loop.
   const auto passthrough_compares = [](const rex::test::DXBCShaderStats& stats, Opcode opcode) {
     return rex::test::CountOpcodeWithImmediate(stats, opcode, 0x00010001);
   };
@@ -403,7 +381,6 @@ REX_TEST_CASE("ROV pixel shaders of draws that do not blend have no blend code",
 
 namespace {
 
-/** The temp registers of the source operands of the instruction, in operand order. */
 std::vector<u32> SourceTemps(const rex::test::DXBCShaderStats& stats, size_t index) {
   const std::span<const u32> dwords = rex::test::InstructionDwords(stats, index);
   size_t at = 1;
@@ -428,7 +405,6 @@ std::vector<u32> SourceTemps(const rex::test::DXBCShaderStats& stats, size_t ind
   return temps;
 }
 
-/** The index of the next instruction at or after the start with the opcode, or SIZE_MAX. */
 size_t NextIndexOf(const rex::test::DXBCShaderStats& stats, size_t start, Opcode opcode) {
   for (size_t i = start; i < stats.sequence.size(); ++i) {
     if (stats.sequence[i] == u32{std::to_underlying(opcode)}) {
@@ -438,26 +414,19 @@ size_t NextIndexOf(const rex::test::DXBCShaderStats& stats, size_t start, Opcode
   return SIZE_MAX;
 }
 
-/** True if the last source of the instruction is the scalar immediate. */
 bool EndsWithImmediate(const rex::test::DXBCShaderStats& stats, size_t index, u32 immediate) {
   const std::span<const u32> dwords = rex::test::InstructionDwords(stats, index);
   return dwords.size() >= 3 && dwords[dwords.size() - 2] == rex::test::kDXBCScalarImmediateToken &&
          dwords.back() == immediate;
 }
 
-/** A blend of a color or alpha: the ADD-family combine and the MAX and MIN after it. */
 struct ROVBlendCombine {
   bool alpha = false;
-  /** The destination and source terms the mad combines. */
   std::vector<u32> add_terms;
   std::vector<u32> max_terms;
   std::vector<u32> min_terms;
 };
 
-/**
- * Finds each `and ops, l(bit)`, `movc l(-1.0), l(1.0)`, `mad` combine of the ROV blend and the
- * MAX and MIN that follow the next test of the same operation bit.
- */
 std::vector<ROVBlendCombine> FindROVBlendCombines(const rex::test::DXBCShaderStats& stats) {
   constexpr u32 kColorMaxBit = 1 << 5;
   constexpr u32 kAlphaMaxBit = 1 << 21;
@@ -523,7 +492,6 @@ REX_TEST_CASE("ROV MIN and MAX blend the same factored terms as ADD", "[gpu]") {
     const rex::test::DXBCShaderStats stats =
         TranslateROV(row.ucode, settings, SingleSampleColorOnly(row.rt0_format));
     const std::vector<ROVBlendCombine> combines = FindROVBlendCombines(stats);
-    // A color and an alpha combine per render target at 1x.
     REQUIRE(combines.size() == 2 * row.render_targets);
     for (size_t i = 0; i < combines.size(); ++i) {
       CAPTURE(i);
@@ -531,7 +499,6 @@ REX_TEST_CASE("ROV MIN and MAX blend the same factored terms as ADD", "[gpu]") {
       CHECK(combine.alpha == ((i & 1) != 0));
       REQUIRE(combine.add_terms.size() == 2);
       CHECK(combine.add_terms[0] != combine.add_terms[1]);
-      // MIN and MAX read the source and destination after their factors, not the raw color.
       CHECK(combine.max_terms == combine.add_terms);
       CHECK(combine.min_terms == combine.add_terms);
     }
