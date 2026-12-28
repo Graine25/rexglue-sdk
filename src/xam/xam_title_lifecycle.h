@@ -18,7 +18,6 @@ namespace rex::xam {
 
 class XAMState;
 
-/** Creates and destroys the XAM state of a title. */
 class XAMTitleLifecycle final : public IXAMTitleLifecycle, public IXAMTitleServices {
  public:
   XAMTitleLifecycle();
