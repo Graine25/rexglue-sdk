@@ -15,10 +15,8 @@
 
 namespace rexglue::ui::glyphs {
 
-/** Check mark, U+2713. */
 inline constexpr std::string_view kCheckMark = "\xE2\x9C\x93";
 
-/** Braille spinner frames. */
 inline constexpr std::array<std::string_view, 10> kSpinnerFrames = {
     "\xE2\xA0\x8B", "\xE2\xA0\x99", "\xE2\xA0\xB9", "\xE2\xA0\xB8", "\xE2\xA0\xBC",
     "\xE2\xA0\xB4", "\xE2\xA0\xA6", "\xE2\xA0\xA7", "\xE2\xA0\x87", "\xE2\xA0\x8F",
