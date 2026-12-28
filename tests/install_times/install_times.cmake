@@ -1,9 +1,3 @@
-# Installs a small set of files three times into one folder and checks the content and the file
-# times after each install. The fixture project runs the same rules as the SDK install, through
-# rexglue_install_times_begin and rexglue_install_times_end.
-# Run with cmake -DREXGLUE_ROOT=<root> -DWORK_DIR=<folder> -DGENERATOR=<name>
-# -DMAKE_PROGRAM=<path> -P install_times.cmake
-
 cmake_minimum_required(VERSION 3.25)
 
 set(_source "${WORK_DIR}/source")
@@ -58,8 +52,6 @@ endfunction ()
 
 file(REMOVE_RECURSE "${WORK_DIR}")
 
-# The second content of each changing file is written first, so it gets an older time than the
-# first install.
 file(WRITE "${_staged}/rex/changed.h" "// changed 2\n")
 file(WRITE "${_staged}/extra.h" "// extra 2\n")
 file(WRITE "${_staged}/package/package.cmake" "# package 2\n")
@@ -95,8 +87,6 @@ set(_after_first "${WORK_DIR}/after_first_install")
 file(TOUCH "${_after_first}")
 wait()
 
-# Each changing file has new content and a time older than its installed copy. touched.h has the
-# same content and a newer time. removed.h is gone and added.h is new.
 foreach (_relative IN ITEMS rex/changed.h extra.h package/package.cmake)
   get_filename_component(_folder "${_source}/${_relative}" DIRECTORY)
   file(COPY "${_staged}/${_relative}" DESTINATION "${_folder}")
@@ -142,8 +132,6 @@ if (_left OR _left_folders)
   message(SEND_ERROR "The install leaves a .rexold copy: ${_left} ${_left_folders}")
 endif ()
 
-# A move that fails leaves the install as it was. The entry "blocked/" is moved into itself, which
-# fails like a move of a folder that a program holds open. The entry before it has moved.
 set(_roll "${WORK_DIR}/rollback")
 file(WRITE "${_roll}/first/file.h" "// first\n")
 file(WRITE "${_roll}/blocked/file.h" "// blocked\n")
