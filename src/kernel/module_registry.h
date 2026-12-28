@@ -36,10 +36,6 @@ namespace rex::kernel {
 
 class ModuleRegistry final : public IModuleRegistry {
  public:
-  /**
-   * @param runtime The runtime whose file system, memory and function dispatcher modules use.
-   * @param table Object table that holds the modules.
-   */
   ModuleRegistry(TitleRuntime& runtime, ObjectTable& table);
 
   std::optional<X_HANDLE> GetModule(std::string_view name, bool user_only = false) override;
@@ -57,57 +53,26 @@ class ModuleRegistry final : public IModuleRegistry {
   void AddImportCandidate(std::string_view path) override;
   rex::platform::RankedMutex& GetLoadCountMutex() override { return load_count_mutex_; }
 
-  /**
-   * Adds a kernel module.
-   *
-   * @return The handle the registry owns, 0 when the handle is invalid.
-   */
   X_HANDLE AddKernel(X_HANDLE handle);
 
-  /** Adds a user module unless a loaded module has the same path. */
   bool AddUser(X_HANDLE handle);
 
-  /**
-   * Removes a user module and closes the handle the registry owned for it.
-   *
-   * @param handle Any handle of the module.
-   */
   bool RemoveUser(X_HANDLE handle);
 
-  /**
-   * Sets the executable module and closes the previous executable handle.
-   *
-   * @param handle Any handle of the module, or 0 to clear it.
-   */
   void SetExecutable(X_HANDLE handle);
 
-  /**
-   * Marks a path as being loaded.
-   *
-   * @return True when the path was marked, false when another thread already loads it.
-   */
   bool BeginLoad(std::string_view path);
 
-  /** Clears the loading mark of a path. */
   void EndLoad(const std::string& path);
 
-  /** Returns the counter that changes whenever a user module is added or removed, never 0. */
   u64 GetGeneration() const { return generation_.load(std::memory_order_acquire); }
 
-  /**
-   * Resolves an export of a loaded user module to its recompiled function.
-   *
-   * @return The function, or null when the module is not loaded or the export has no function.
-   */
   PPCFunc* ResolveExport(std::string_view library, u16 ordinal);
 
-  /** Closes every handle the registry owns, user modules in reverse load order first. */
   void Shutdown();
 
-  /** Unloads every user module in reverse load order without entry calls, then closes the lists. */
   void UnloadAll();
 
-  /** Releases the recompiled libraries unloaded since setup. Runs last at teardown. */
   void DrainLibraries();
 
  private:
@@ -119,29 +84,9 @@ class ModuleRegistry final : public IModuleRegistry {
 
   std::optional<RecompiledLibrary> FindRecompiledModule(std::string_view guest_path);
 
-  /**
-   * Finds or loads the module that serves an import library of another module.
-   *
-   * @param importer The module that imports the library.
-   * @param importer_path The path the importer was loaded from.
-   * @param library The import library.
-   * @param call_entry True to call the entry point of a DLL module the import loads.
-   * @return The handle, or the status of the failed load. X_STATUS_DLL_NOT_FOUND when no loaded
-   *         module or file matches.
-   */
   Result<X_HANDLE> FindImportLibrary(const ModuleObject& importer, std::string_view importer_path,
                                      const XEXModule::ImportLibrary& library, bool call_entry);
 
-  /**
-   * Loads the user modules a module imports from, checks every imported ordinal and patches the
-   * import slots of the module with the exported addresses.
-   *
-   * @param module The module being loaded.
-   * @param path The path the module was loaded from.
-   * @param call_entry True to call the entry point of the DLL modules the imports load.
-   * @return X_STATUS_SUCCESS, X_STATUS_DLL_NOT_FOUND, X_STATUS_DRIVER_ORDINAL_NOT_FOUND or the
-   *         status of a failed dependency load.
-   */
   X_STATUS ResolveImports(ModuleObject& module, std::string_view path, bool call_entry);
 
   void PatchImportSlot(u32 slot, u32 value);
