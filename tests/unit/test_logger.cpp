@@ -16,7 +16,6 @@
 
 namespace {
 
-/** Prints debug CRT asserts and errors on stderr, where a dialog would stop the run. */
 void SendCRTReportsToStderr() {
   (void)_CrtSetReportMode(_CRT_ASSERT, _CRTDBG_MODE_FILE);
   (void)_CrtSetReportFile(_CRT_ASSERT, _CRTDBG_FILE_STDERR);
@@ -67,7 +66,6 @@ class TestLoggerListener : public Catch::EventListenerBase {
   }
 
  private:
-  /** Reports the faulting thread. Catch2 passes a fatal signal on to the handler it replaced. */
   static void InstallCrashReports() {
     if (auto installed = rex::platform::InstallCrashReporter({}); !installed) {
       std::fprintf(stderr, "no crash reports, %s\n", installed.error().message.c_str());
