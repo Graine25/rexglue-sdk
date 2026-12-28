@@ -22,18 +22,14 @@ using rex::xenos::DepthRenderTargetFormat;
 
 namespace {
 
-/** Vulkan float32 depth bias unit 2^(e - 23) for the primitive's maximum depth. */
 double FloatDepthBiasUnit(const double max_depth) {
   int exponent;
   std::frexp(max_depth, &exponent);
-  // frexp gives [0.5, 1) mantissas, so the IEEE exponent is one lower.
   return std::ldexp(1.0, exponent - 1 - 23);
 }
 
-/** Force UNORM exact unit for float32: 2^-(mantissa bits + 1). */
 constexpr double kForceUnormUnit = 1.0 / 16777216.0;
 
-/** Host bias for the guest float24 offset, in guest depth units (host stores guest / 2). */
 double GuestFloat24Bias(const double guest_offset, const double guest_depth,
                         const bool constant_unit) {
   const double host_depth = guest_depth * 0.5;
@@ -67,7 +63,6 @@ REX_TEST_CASE("Depth bias factors keep the old values without constant units", "
 REX_TEST_CASE("Constant depth bias units give the guest float24 offset at every depth", "[gpu]") {
   const double guest_offset = std::ldexp(1.0, -18);
   for (int exponent = -1; exponent >= -20; --exponent) {
-    // Just below each power of two, the worst case of its binade.
     const double guest_depth = std::ldexp(1.0, exponent + 1) * (1.0 - 1.0 / 1024.0);
     CAPTURE(exponent, guest_depth);
     CHECK(GuestFloat24Bias(guest_offset, guest_depth, true) == guest_offset);
@@ -77,9 +72,7 @@ REX_TEST_CASE("Constant depth bias units give the guest float24 offset at every 
 REX_TEST_CASE("Relative depth bias units shrink the guest float24 offset at lower depths",
               "[gpu]") {
   const double guest_offset = std::ldexp(1.0, -18);
-  // Guest [0.5, 1), host [0.25, 0.5): the factor is exact there.
   CHECK(GuestFloat24Bias(guest_offset, 0.75, false) == guest_offset);
-  // Each binade lower halves the applied bias.
   for (int binades = 1; binades <= 8; ++binades) {
     CAPTURE(binades);
     const double guest_depth = std::ldexp(0.75, -binades);
@@ -88,7 +81,6 @@ REX_TEST_CASE("Relative depth bias units shrink the guest float24 offset at lowe
 }
 
 REX_TEST_CASE("Constant depth bias units match the unorm24 unit", "[gpu]") {
-  // Unorm24 emulated as float32 gets about one guest step at any depth.
   const double guest_offset = 1.0 / 16777215.0;
   const double bias =
       guest_offset *
