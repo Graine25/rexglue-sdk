@@ -17,12 +17,6 @@
 
 namespace rex::detail {
 
-/**
- * Shows the message box of the platform, or writes to stderr on POSIX.
- *
- * @param type The icon and severity.
- * @param message The UTF-8 text.
- */
 void ShowNativeMessageBox(MessageType type, std::string_view message);
 
 }  // namespace rex::detail
