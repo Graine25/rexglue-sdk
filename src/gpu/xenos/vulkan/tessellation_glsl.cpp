@@ -75,7 +75,6 @@ layout(location = 0) out float xe_out_value;
 void main() {{
   uint value;
   if ((xe_system_cbuffer.xe_flags & {}u) != 0u) {{
-    // Swapped on the CPU and shifted right to fit a 24 bit index.
     value = uint(gl_VertexIndex) << {}u;
   }} else {{
     value = xe_endian_swap_32(uint(gl_VertexIndex),
@@ -84,9 +83,7 @@ void main() {{
 )",
                         static_cast<u32>(SPIRVShaderTranslator::kSysFlagTessellationFactors24Bit),
                         PrimitiveProcessor::kTessellationFactor24BitShift);
-  source += R"(  // The guest stores float32 edge factors in a 32 bit index buffer.
-  float tessellation_factor = uintBitsToFloat(value) + 1.0;
-  // SPIR-V FMax leaves NaN undefined, Direct3D max returns the minimum here.
+  source += R"(  float tessellation_factor = uintBitsToFloat(value) + 1.0;
   if (isnan(tessellation_factor)) {
     tessellation_factor = xe_system_cbuffer.xe_tessellation_factor_range_min;
   }
@@ -127,7 +124,6 @@ void main() {
   patch_index = min(patch_index, xe_system_cbuffer.xe_vertex_index_max);
   patch_control_point_indices.x = float(patch_index);
 )";
-    // A line is one isoline, split by the factor of its only edge.
     if (IsLineDomainHostVertexShaderType(host_vertex_shader_type)) {
       source += R"(
   gl_TessLevelOuter[0] = 1.0;
