@@ -45,7 +45,6 @@ inline const char* GetDeviceFaultAddressTypeName(const VkDeviceFaultAddressTypeE
 }
 
 namespace device_fault_detail {
-/** A driver string, which may lack a terminator within its array. */
 template <size_t N>
 std::string_view BoundedString(const char (&text)[N]) {
   const std::string_view view(text, N);
@@ -53,7 +52,6 @@ std::string_view BoundedString(const char (&text)[N]) {
 }
 }  // namespace device_fault_detail
 
-/** Log lines for a fault report, the address and vendor arrays holding the counted entries. */
 inline std::vector<std::string> FormatDeviceFaultReport(const VkDeviceFaultCountsEXT& counts,
                                                         const VkDeviceFaultInfoEXT& info) {
   using device_fault_detail::BoundedString;
@@ -78,10 +76,6 @@ inline std::vector<std::string> FormatDeviceFaultReport(const VkDeviceFaultCount
   return lines;
 }
 
-/**
- * Queries the fault of a lost device in two calls (counts, then the arrays, without the vendor
- * binary) and returns its log lines, or one line saying why the query failed.
- */
 inline std::vector<std::string> QueryDeviceFaultReport(
     const VkDevice device, const PFN_vkGetDeviceFaultInfoEXT get_device_fault_info) {
   VkDeviceFaultCountsEXT counts = {};
@@ -100,7 +94,6 @@ inline std::vector<std::string> QueryDeviceFaultReport(
   info.pVendorBinaryData = nullptr;
   counts.vendorBinarySize = 0;
   result = get_device_fault_info(device, &counts, &info);
-  // VK_INCOMPLETE: more entries or vendor binary data than were requested.
   if (result != VK_SUCCESS && result != VK_INCOMPLETE) {
     return {std::format("VK_EXT_device_fault: failed to query the fault info ({})",
                         static_cast<i32>(result))};
