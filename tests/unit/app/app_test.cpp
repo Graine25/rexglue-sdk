@@ -264,7 +264,6 @@ std::filesystem::path LogFile(const std::filesystem::path& root) {
   return {};
 }
 
-/** Returns the category and text of each captured message at warning level or above. */
 std::vector<std::string> Warnings(const std::vector<rex::log::CapturedMessage>& entries) {
   std::vector<std::string> warnings;
   for (const rex::log::CapturedMessage& entry : entries) {
@@ -339,7 +338,6 @@ REX_TEST_CASE_METHOD(Fixture, "A run limit stops the app with exit code 0", "[ap
     for (rex::u64 i = 0; i < 3; ++i) {
       rex::platform::detail::OnRunFrameEndAt(i * 16'000'000);
     }
-    // Ends the poll with a failing code if the limit did not fire.
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
     while (!rex::app::IsShutdownRequested() && std::chrono::steady_clock::now() < deadline) {
       std::this_thread::yield();
@@ -1072,7 +1070,6 @@ class OrderApp final : public rex::test::ObjectApp<rex::app::App> {
   bool names_audio = false;
   bool dirty = false;
   std::vector<std::string> args;
-  /** The driver settings as OnConfigure found them, of apu, gpu, hid and ui. */
   std::vector<std::string> configured;
 
   rex::Result<void> Start() {
