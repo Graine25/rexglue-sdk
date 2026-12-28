@@ -23,12 +23,8 @@
 
 namespace rex::test {
 
-/** Sends stdout and stderr to files in a folder until Stop. */
 class StreamCapture {
  public:
-  /**
-   * @param folder The folder that receives out.txt and err.txt.
-   */
   explicit StreamCapture(const std::filesystem::path& folder)
       : out_path_(folder / "out.txt"), err_path_(folder / "err.txt") {
     std::fflush(stdout);
@@ -45,10 +41,8 @@ class StreamCapture {
   StreamCapture(const StreamCapture&) = delete;
   StreamCapture& operator=(const StreamCapture&) = delete;
 
-  /** True when both streams go to the files. */
   bool IsStarted() const { return started_; }
 
-  /** Restores stdout and stderr. Does nothing when called again. */
   void Stop() {
     if (saved_out_ < 0 && saved_err_ < 0) {
       return;
@@ -69,10 +63,8 @@ class StreamCapture {
     clearerr(stderr);
   }
 
-  /** Returns what reached stdout. */
   std::string Out() const { return Read(out_path_); }
 
-  /** Returns what reached stderr. */
   std::string Err() const { return Read(err_path_); }
 
  private:
@@ -88,7 +80,6 @@ class StreamCapture {
   bool started_ = false;
 };
 
-/** Returns how many times part occurs in text. */
 inline size_t CountOf(std::string_view text, std::string_view part) {
   size_t count = 0;
   for (size_t at = text.find(part); at != std::string_view::npos; at = text.find(part, at + 1)) {
