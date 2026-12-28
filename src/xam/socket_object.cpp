@@ -49,14 +49,13 @@
 
 namespace rex::xam {
 
-/** An overlapped receive and the references it holds until a joiner releases them. */
 struct PendingReceive {
-  kernel::IObjectTable* table = nullptr;      /**< The table that owns the socket. */
-  kernel::ObjectPin pin;                      /**< The pin on the socket. */
-  std::unique_ptr<rex::platform::Event> wake; /**< Set to end the wait of the thread. */
-  ReceiveCompletion complete;                 /**< Called once with the outcome. */
-  std::atomic<bool> completed = false;        /**< Set by the thread after complete. */
-  std::jthread thread;                        /**< The thread that waits and receives. */
+  kernel::IObjectTable* table = nullptr;
+  kernel::ObjectPin pin;
+  std::unique_ptr<rex::platform::Event> wake;
+  ReceiveCompletion complete;
+  std::atomic<bool> completed = false;
+  std::jthread thread;
 };
 
 namespace {
@@ -89,7 +88,7 @@ constexpr int kNoSocketsLeft = EMFILE;
 #endif
 
 #if REX_PLATFORM_WIN32
-void SetSendError(const SocketObject& /*sock*/) {}
+void SetSendError(const SocketObject&) {}
 #else
 void SetSendError(const SocketObject& sock) {
   if (errno == EPIPE) {
@@ -530,7 +529,6 @@ kernel::X_STATUS SocketObject::IOControl(u32 cmd, u8* arg_ptr) {
     return kernel::X_STATUS_SUCCESS;
   }
   if (cmd == kFIONREAD && arg_ptr) {
-    // The title reads a big endian u_long, and Linux numbers the request differently.
 #if REX_PLATFORM_WIN32
     u_long available = 0;
 #else
