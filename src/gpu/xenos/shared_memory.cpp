@@ -30,7 +30,6 @@ namespace {
 static_assert(std::atomic_ref<u64>::is_always_lock_free);
 static_assert(std::atomic_ref<u64>::required_alignment == alignof(u64));
 
-/** Writes valid page bits atomically so they can be read without the lock. */
 void StoreBits(u64& bits, u64 value) {
   std::atomic_ref<u64>(bits).store(value, std::memory_order_relaxed);
 }
@@ -67,7 +66,6 @@ void SharedMemory::InitializeSparseHostGPUMemory(u32 granularity_log2) {
 void SharedMemory::ShutdownCommon() {
   FireWatches(0, (kBufferSize - 1) >> page_size_log2_, false);
   REX_ASSERT(global_watches_.empty());
-  // No watches remain, so guest threads cannot reach the pools without the lock.
   watch_node_first_free_ = nullptr;
   watch_node_current_pool_allocated_ = 0;
   watch_node_pools_.clear();
@@ -125,9 +123,7 @@ void SharedMemory::SetExactWriteInvalidation(bool exact) {
 }
 
 void SharedMemory::ClearCache() {
-  // GPU written data is kept, so the watches fire as GPU invalidations.
   FireWatches(0, (kBufferSize - 1) >> page_size_log2_, true);
-  // No watches remain, so guest threads cannot reach the pools without the lock.
   watch_node_first_free_ = nullptr;
   watch_node_current_pool_allocated_ = 0;
   watch_node_pools_.clear();
@@ -254,7 +250,6 @@ void SharedMemory::FireWatchesLocked(u32 page_first, u32 page_last, bool invalid
     WatchNode* node = watch_buckets_[i];
     while (node != nullptr) {
       WatchRange* range = node->range;
-      // Fetch the next node first, since the callback breaks the links.
       node = node->bucket_node_next;
       if (page_first <= range->page_last && page_last >= range->page_first) {
         range->callback(range->callback_context, range->callback_data, range->callback_argument,
@@ -286,7 +281,6 @@ void SharedMemory::RangeWrittenByCommandProcessor(u32 start, u32 length) {
   length = std::min(length, kBufferSize - start);
   const u32 page_first = start >> page_size_log2_;
   const u32 page_last = (start + length - 1) >> page_size_log2_;
-  // A page that is not valid is uploaded with the store on its next use.
   if (!IsAnyPageValidUnlocked(page_first, page_last) ||
       std::ranges::any_of(command_processor_writes_, [&](const std::pair<u32, u32>& pages) {
         return page_first >= pages.first && page_last <= pages.second;
@@ -377,7 +371,6 @@ bool SharedMemory::AreAllPagesValidUnlocked(u32 start, u32 length) {
     if (i == block_last && (page_last & 63) != 63) {
       range_bits &= (static_cast<u64>(1) << ((page_last & 63) + 1)) - 1;
     }
-    // Only the GPU thread sets bits, so a relaxed load is enough.
     u64 valid = std::atomic_ref<u64>(system_page_flags_valid_[i]).load(std::memory_order_relaxed);
     if ((valid & range_bits) != range_bits) {
       return false;
@@ -482,7 +475,6 @@ bool SharedMemory::RequestRanges(const std::pair<u32, u32>* ranges, size_t count
     return true;
   }
 
-  // Allocate every range, valid or not: a resolve can make pages valid without allocating them.
   bool all_valid = true;
   for (size_t i = 0; i < count; ++i) {
     u32 start = ranges[i].first;
@@ -554,7 +546,6 @@ bool SharedMemory::UploadMergedRanges(const std::pair<u32, u32>* merged, size_t 
       const std::pair<u32, u32>& range = merged[merged_index];
       u32 page_first = range.first >> page_size_log2_;
       u32 page_last = (range.first + range.second - 1) >> page_size_log2_;
-      // A page shared with an earlier range is queued once.
       if (!upload_ranges_.empty()) {
         page_first =
             std::max(page_first, upload_ranges_.back().first + upload_ranges_.back().second);
@@ -683,7 +674,6 @@ PhysicalRange SharedMemory::OnPhysicalWrite(PhysicalRange range, bool exact_rang
   }
 
   REX_PERF_INC("shared_memory_write_invalidations");
-  // Only an access violation passes an inexact range.
   if (!exact_range) {
     REX_PERF_INC("shared_memory_write_faults");
   }
