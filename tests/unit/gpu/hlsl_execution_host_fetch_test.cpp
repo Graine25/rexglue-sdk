@@ -2,30 +2,6 @@
  * @file        tests/unit/gpu/hlsl_execution_host_fetch_test.cpp
  * @brief       The fetches with host samplers against the exact fetches and the console captures
  *
- * The bound of a component of a case is computed before the run:
- *
- *     decode  = 2^-22 * max(|expected|, 1)
- *     bound   = contrast * 2^-p + levels * 2^-m + curve + decode
- *
- * `contrast` is the largest difference between the texels that the console blends within one mip
- * level, after the swizzle, the sign mode and the exponent bias. `p` is the subtexel precision of
- * the device. `levels` is the largest difference between the texels of the two mip levels of a
- * blend, and `m` the mipmap precision of the device. `curve` applies to gamma components and is
- * the difference between the curve of the blended stored texels and the blend of the curves.
- * A point fetch or a coordinate at a texel center blends nothing and has the bound `decode`, except
- * in the gamma sign mode. The console rounds the linear value of a single texel half up to a whole
- * 255th (TextureGammaCodeEmitter::Byte), floor(u + 0.5) / 255 for the value u / 255 of the curve,
- * and a host fetch applies the curve without the rounding. The two differ by at most half of a
- * 255th, and the bound of such a component is 0.5 / 255 + decode.
- *
- * A fetch that is compared with an exact fetch adds the last rounding of the console, which a host
- * fetch leaves out. The console rounds the value s / (2^k - 1) of a fixed component to the grid of
- * 2^-2k (ConvertTextureFraction), at most 2^-(2k+1) from that value, and applies the exponent bias
- * after it. k is the bits of the field, 8, or 5 and 6 for 5_6_5, without the sign bit for a signed
- * component. A float component is not rounded. llvmpipe expands the fields of 5_6_5 to 8 bits by
- * bit replication, and on it the expected value of such a component is the replicated one, with the
- * bound `decode`.
- *
  * @copyright   Copyright (c) 2026 Tom Clay <tomc@tctechstuff.com>
  *              All rights reserved.
  *
@@ -88,7 +64,6 @@ using rex::xenos::TextureFilter;
 using rex::xenos::TextureFormat;
 using rex::xenos::TextureSign;
 
-/** The float constants of one case. */
 constexpr u32 kConstantsPerCase = 5;
 constexpr u32 kCasesPerDraw = 256 / kConstantsPerCase;
 constexpr u32 kIdentitySwizzle = 0xD10;
@@ -129,45 +104,33 @@ void main(
 }
 )";
 
-/** One fetch with a host sampler, and the console result that it is measured against. */
 struct Case {
   std::array<u32, 6> constant = {};
-  /** The float32 bits of the coordinates. */
   u32 x = 0;
   u32 y = 0;
-  /** The descriptor indexes of the float view, the sampler and the integer view. */
   u32 view = 0;
   u32 sampler = 0;
   u32 exact_view = 0;
   bool is_unnormalized = true;
   bool has_register_lod = false;
-  /** The exact fetch of the same run gives the expected result. */
   bool is_compared_with_exact = false;
   u32 register_lod = 0;
   u32 lod_bias = 0;
   std::array<u32, 2> offset = {};
-  /** The magnification, the minification, the mip and the anisotropy filter. */
   std::array<u32, 4> filters = {0, 0, 2, 0};
-  /** The console result, when no exact fetch gives it. */
   std::array<u32, 4> expected = {};
-  /** Bit k is set when the case checks component k. */
   u32 mask = 0xF;
-  /** contrast * 2^-p + levels * 2^-m + curve of each component, without the decode term. */
   Float4 blend_bound = {};
-  /** The bits of a component whose expected value llvmpipe replicates to 8 bits, or 0. */
   std::array<u32, 4> replicated_bits = {};
-  /** A case of a known difference from the CPU model. */
   bool is_skipped = false;
 };
 
-/** The cases of one fixture. */
 struct Fixture {
   std::string name;
   size_t first = 0;
   size_t end = 0;
 };
 
-/** A decoded 2D texture: the four host channels of every texel of every level. */
 struct HostTexels {
   u32 width = 1;
   u32 height = 1;
@@ -188,7 +151,6 @@ f32 DecodeHalf(u16 value) {
   return std::bit_cast<f32>(sign | (exponent + 112) << 23 | mantissa << 13);
 }
 
-/** Decodes the texels of a float view in its host format, before the component mapping. */
 HostTexels DecodeHostView(const HLSLTexture& view) {
   HostTexels texels;
   texels.width = view.width;
@@ -232,7 +194,6 @@ HostTexels DecodeHostView(const HLSLTexture& view) {
   return texels;
 }
 
-/** The index of a texel along one axis, or -1 for the border. */
 rex::i32 AddressTexel(rex::i32 index, rex::i32 size, ClampMode mode) {
   switch (mode) {
     case ClampMode::kRepeat:
@@ -254,7 +215,6 @@ rex::i32 AddressTexel(rex::i32 index, rex::i32 size, ClampMode mode) {
   }
 }
 
-/** The steps of the sign modes on the CPU. */
 struct ValueSteps {
   rex::gpu::fetch::CPUValueCodeEmitter emitter;
 
@@ -268,12 +228,10 @@ struct ValueSteps {
   }
 };
 
-/** The host channel, the sign mode and the exponent bias of one result component. */
 struct Component {
   u32 source = 0;
   TextureSign sign = TextureSign::kUnsigned;
   f32 scale = 1.0f;
-  /** Host channel, or 4 for 0 and 5 for 1. */
   u32 channel = 0;
 
   f32 Stored(const Float4& texel) const {
@@ -309,13 +267,11 @@ std::array<Component, 4> GetComponents(const TextureFetch& fetch, u32 host_swizz
   return components;
 }
 
-/** The texels of one mip level that the console blends, and their weights. */
 struct Taps {
   std::vector<Float4> texels;
   std::vector<f32> weights;
 };
 
-/** The textures, the samplers and the cases of one run. */
 class Batch {
  public:
   explicit Batch(u32 subtexel_bits, u32 mip_bits)
@@ -336,7 +292,6 @@ class Batch {
     return exact_view_count_ - 1;
   }
 
-  /** The sampler of a fetch constant with the filters of the instruction over its own. */
   u32 AddSampler(TextureFetch fetch, const std::array<u32, 4>& filters) {
     if (filters[0] != 3) {
       fetch.mag_filter = static_cast<TextureFilter>(filters[0]);
@@ -360,7 +315,6 @@ class Batch {
     return found->second;
   }
 
-  /** Adds the cases of a fixture and computes their bounds. */
   void Add(std::string name, std::vector<Case> cases) {
     Fixture& fixture = fixtures_.emplace_back();
     fixture.name = std::move(name);
@@ -374,12 +328,6 @@ class Batch {
     fixture.end = cases_.size();
   }
 
-  /**
-   * Runs every case in one run and prints for each fixture the largest error, the cases above
-   * the decode term and the cases above the bound.
-   *
-   * @param check_bound Requires every case that is not skipped to be within its bound.
-   */
   void Run(const rex::xenos::ShaderBindingLayout& layout, HLSLDevice& device, bool check_bound) {
     HLSLCompiler compiler(layout);
     const std::vector<u8> shader = compiler.Compile(kShader, ShaderContainerType::kVertex);
@@ -456,7 +404,6 @@ class Batch {
         }
         const f32 decode = std::ldexp(std::max(std::abs(expected[c]), 1.0f), -22);
         const f32 error = std::abs(actual[c] - expected[c]);
-        // A NaN result is above every bound.
         largest = std::isnan(error) ? error : std::max(largest, error);
         is_above_decode = is_above_decode || !(error <= decode);
         is_above_bound = is_above_bound || !(error <= item.blend_bound[c] + decode);
@@ -480,7 +427,6 @@ class Batch {
     }
   }
 
-  /** The texels of a level that the console blends at a coordinate. */
   Taps GetTaps(const Case& item, const TextureFetch& fetch, u32 level, bool is_linear) const {
     const HostTexels& texture = texels_[item.view];
     const std::array<u32, 2> size = {texture.GetWidth(level), texture.GetHeight(level)};
@@ -522,7 +468,6 @@ class Batch {
     return taps;
   }
 
-  /** Computes contrast * 2^-p + levels * 2^-m + curve of the components of a case. */
   void ComputeBound(Case& item) const {
     const TextureFetch fetch = std::bit_cast<TextureFetch>(item.constant);
     const HostTexels& texture = texels_[item.view];
@@ -611,7 +556,6 @@ class Batch {
   std::vector<Fixture> fixtures_;
 };
 
-/** A 2D texture with one level in console memory, written from the units of its rows. */
 struct LinearTexture {
   ConsoleTexture texture;
   std::vector<u8> base;
@@ -628,7 +572,6 @@ struct LinearTexture {
     mips.resize(layout.mips_total_extent_bytes);
   }
 
-  /** Writes the units of a level, row after row without padding. */
   void Write(u32 level, std::span<const u8> units) {
     const rex::xenos::TextureViewFormat view = rex::xenos::GetTextureViewFormat(texture.format);
     const u32 width =
@@ -658,7 +601,6 @@ std::span<const u8> GetBytes(std::span<const u32> words) {
   return {reinterpret_cast<const u8*>(words.data()), words.size_bytes()};
 }
 
-/** The fetch constant of a 2D texture with one level, without filters. */
 std::array<u32, 6> MakeConstant(TextureFormat format, u32 width, u32 height, ClampMode clamp,
                                 TextureSign sign) {
   TextureFetch fetch = {};
@@ -678,7 +620,6 @@ std::array<u32, 6> MakeConstant(TextureFormat format, u32 width, u32 height, Cla
   return std::bit_cast<std::array<u32, 6>>(fetch);
 }
 
-/** True for a known difference: a mirrored clamp mode at a texel boundary below 0. */
 bool IsMirrorBoundary(const Case& item) {
   const TextureFetch fetch = std::bit_cast<TextureFetch>(item.constant);
   const auto is_boundary = [&item](ClampMode mode, u32 bits, u32 size) {
@@ -693,7 +634,6 @@ bool IsMirrorBoundary(const Case& item) {
          is_boundary(fetch.clamp_y, item.y, fetch.size_2d.height + 1);
 }
 
-/** The bits of each component of a fixed format, or 0 for a float one. */
 std::array<u32, 4> GetFixedBits(TextureFormat format) {
   switch (format) {
     case TextureFormat::k_8_8_8_8:
@@ -706,12 +646,6 @@ std::array<u32, 4> GetFixedBits(TextureFormat format) {
   }
 }
 
-/**
- * Adds the point fetches at texel centers that compare float views with integer views.
- *
- * @param batch The batch that receives the fetches.
- * @param replicates_565 True on a device that expands the fields of 5_6_5 by bit replication.
- */
 void AddEqualityFetches(Batch& batch, bool replicates_565) {
   constexpr u32 kWidth = 8;
   constexpr u32 kHeight = 4;
@@ -767,7 +701,6 @@ void AddEqualityFetches(Batch& batch, bool replicates_565) {
     for (u8& byte : units) {
       byte = static_cast<u8>(next());
     }
-    // Finite floats: the highest bit of each exponent is clear.
     if (setup.format == TextureFormat::k_16_16_16_16_FLOAT) {
       for (size_t i = 1; i < units.size(); i += 2) {
         units[i] &= 0xBF;
@@ -791,8 +724,6 @@ void AddEqualityFetches(Batch& batch, bool replicates_565) {
     const u32 exact_index =
         batch.AddExactView(rex::test::MakeConsoleView(0, memory.texture, memory.base, memory.mips));
     const u32 sampler = batch.AddSampler(fetch, {0, 0, 2, 0});
-    // What a host fetch leaves out of each component, the rounding of the console curve of a
-    // single texel or the last rounding of a fixed component.
     Float4 rounding = {};
     std::array<u32, 4> replicated_bits = {};
     for (u32 c = 0; c < 4; ++c) {
@@ -813,7 +744,6 @@ void AddEqualityFetches(Batch& batch, bool replicates_565) {
       }
     }
 
-    // The clamp modes read two periods on each side.
     const rex::i32 reach_x = setup.clamp == ClampMode::kClampToEdge ? 0 : 2 * kWidth;
     const rex::i32 reach_y = setup.clamp == ClampMode::kClampToEdge ? 0 : kHeight;
     std::vector<Case> cases;
@@ -843,7 +773,6 @@ void AddEqualityFetches(Batch& batch, bool replicates_565) {
   }
 }
 
-/** True for a format that the harness builds host views of. */
 bool IsHostFormat(u32 format) {
   return format == static_cast<u32>(TextureFormat::k_8_8_8_8) ||
          format == static_cast<u32>(TextureFormat::k_5_6_5) ||
@@ -852,7 +781,6 @@ bool IsHostFormat(u32 format) {
          format == static_cast<u32>(TextureFormat::k_DXT1);
 }
 
-/** True when the sign modes of a fetch constant have a host view in the harness. */
 bool HasHostView(const std::array<u32, 6>& constant) {
   const TextureFetch fetch = std::bit_cast<TextureFetch>(constant);
   const u8 signs = rex::xenos::SwizzleSigns(fetch);
@@ -897,7 +825,6 @@ void AddFilterCases(Batch& batch, const char* file, TextureFormat format) {
   batch.Add(file, std::move(cases));
 }
 
-/** The T-BLEND8 fetches of the host formats. The integer number mode is a fixture of its own. */
 void AddBlendCases(Batch& batch) {
   const ConsoleRecords records = rex::test::ReadBlendRecords("T-BLEND8");
   const std::vector<std::vector<u32>> textures = rex::test::ReadBlendTextures(records);
@@ -924,13 +851,11 @@ void AddBlendCases(Batch& batch) {
     if (!HasHostView(constant)) {
       continue;
     }
-    // The view depends on the texture and on whether its components are signed.
     const bool is_signed = rex::xenos::HasSignedComponent(rex::xenos::SwizzleSigns(fetch));
     const std::pair<u32, u32> key = {record.texture, is_signed};
     auto found = views.find(key);
     if (found == views.end()) {
       LinearTexture memory(fetch.format, kSize, kSize);
-      // The fixture holds a word for each texel of 2 bytes, with the texel in its low half.
       const std::vector<u32>& words = textures[record.texture];
       if (fetch.format == TextureFormat::k_5_6_5) {
         std::vector<u16> units(words.begin(), words.end());
@@ -955,7 +880,6 @@ void AddBlendCases(Batch& batch) {
   batch.Add("T-BLEND8 integer number mode", std::move(cases[1]));
 }
 
-/** The T-GAMMAFILT fetches of 8_8_8_8, each at four texels of its own. */
 void AddGammaCases(Batch& batch) {
   constexpr u32 kFormat = static_cast<u32>(TextureFormat::k_8_8_8_8);
   const ConsoleRecords records = ReadConsoleRecords("T-GAMMAFILT.txt");
@@ -966,7 +890,6 @@ void AddGammaCases(Batch& batch) {
     }
   }
   std::vector<Case> cases;
-  // A texture of the widest size holds the texels of 512 fetches.
   constexpr size_t kFetchesPerTexture = 512;
   for (size_t first = 0; first < fetches.size(); first += kFetchesPerTexture) {
     const size_t count = std::min(kFetchesPerTexture, fetches.size() - first);
@@ -1005,13 +928,11 @@ void AddGammaCases(Batch& batch) {
   batch.Add("T-GAMMAFILT", std::move(cases));
 }
 
-/** The T-LOD fetches with an explicit level of the textures of the host formats. */
 void AddLODCases(Batch& batch, const char* file) {
   const std::vector<rex::test::LODTexture> textures = rex::test::ReadLODTextures("T-LOD");
   std::map<std::array<u32, 7>, u32> views;
   std::vector<Case> cases;
   for (rex::test::LODFetch record : rex::test::ReadLODFetches(file)) {
-    // The fixtures hold no page addresses, and a host view has mips with a mip page alone.
     record.constant[5] |= 2 << 12;
     const rex::test::LODTexture& texture = textures[record.texture];
     if (record.is_weights || record.has_computed_lod || !IsHostFormat(texture.format) ||
@@ -1053,14 +974,12 @@ void AddLODCases(Batch& batch, const char* file) {
   batch.Add(file, std::move(cases));
 }
 
-/** The reference layout with two interpolators. */
 rex::xenos::ShaderBindingLayout MakeLayout() {
   rex::xenos::ShaderBindingLayout layout = rex::xenos::MakeReferenceLayout();
   layout.interpolators = {{ShaderUsage::kTexCoord, 0, false}, {ShaderUsage::kTexCoord, 1, false}};
   return layout;
 }
 
-/** A tfetch3DFetchConstant of a layer past the end of a stack, for one fetch constant. */
 constexpr const char* kLayerBorderShader = R"(
 #include "rexglue_shader.hlsli"
 #include "stage_constants.hlsli"
@@ -1087,7 +1006,6 @@ void main(
 }
 )";
 
-/** A tfetchCubeFetchConstant at the center of a face, for one face and one z offset. */
 constexpr const char* kCubeOffsetShader = R"(
 #include "rexglue_shader.hlsli"
 #include "stage_constants.hlsli"
@@ -1115,7 +1033,6 @@ void main(
 }
 )";
 
-/** A tfetchCubeFetchConstant with point filters, at a face coordinate with an offset. */
 constexpr const char* kCubeFaceShader = R"(
 #include "rexglue_shader.hlsli"
 #include "stage_constants.hlsli"
@@ -1144,7 +1061,6 @@ void main(
 }
 )";
 
-/** A tfetchCubeFetchConstant at the level of its gradient registers. */
 constexpr const char* kCubeGradientShader = R"(
 #include "rexglue_shader.hlsli"
 #include "stage_constants.hlsli"
@@ -1175,7 +1091,6 @@ void main(
 }
 )";
 
-/** The stored red of each face of the cube map of kCubeOffsetShader. */
 u8 GetFaceRed(u32 face) {
   return static_cast<u8>(20 + 30 * face);
 }
@@ -1236,8 +1151,6 @@ REX_TEST_CASE(
     "[gpu][hlsl][dxc]") {
   constexpr u32 kSize = 8;
   constexpr u32 kFaceCount = 6;
-  // A coordinate past one end of a face of 1 to 2, an offset in halves of a texel, and the texel
-  // that the fetch reads on that axis.
   struct Setup {
     f32 coordinate;
     rex::i32 offset;
@@ -1245,7 +1158,6 @@ REX_TEST_CASE(
   };
   constexpr std::array<Setup, 6> kSetups = {
       {{0.5f, 0, 0}, {0.5f, 3, 1}, {0.5f, -3, 0}, {2.5f, 0, 7}, {2.5f, 3, 7}, {2.5f, -3, 6}}};
-  // The coordinate of the other axis, at the start of this texel.
   constexpr f32 kMiddle = 1.5f;
   constexpr u32 kMiddleTexel = 4;
   const rex::xenos::ShaderBindingLayout layout = MakeLayout();
@@ -1313,7 +1225,6 @@ REX_TEST_CASE("The gradient registers of a cube fetch with a host sampler give t
   constexpr u32 kSize = 32;
   constexpr u32 kFaceCount = 6;
   constexpr u32 kLevelCount = 4;
-  // The gradients along x and along y, and the level that they select.
   struct Setup {
     std::array<f32, 3> horizontal;
     std::array<f32, 3> vertical;
@@ -1390,7 +1301,6 @@ REX_TEST_CASE("The layer border of a stacked texture takes the swizzle of the fe
     u32 swizzle;
     rex::xenos::BorderColor border;
   };
-  // Each selector takes 3 bits. 4 is the constant 0 and 5 the constant 1.
   constexpr std::array<Setup, 4> kSetups = {{
       {kIdentitySwizzle, rex::xenos::BorderColor{0}},
       {0 | 1 << 3 | 2 << 6 | 5 << 9, rex::xenos::BorderColor{0}},
@@ -1453,7 +1363,6 @@ REX_TEST_CASE(
   AddFilterCases(batch, "T-FILTER.half.txt", TextureFormat::k_16_16_16_16_FLOAT);
   AddBlendCases(batch);
   AddGammaCases(batch);
-  // T-LOD.level reads 16_16 textures alone, which the harness builds no host view of.
   AddLODCases(batch, "T-LOD.sample.txt");
   AddLODCases(batch, "T-LOD.blend.txt");
   batch.Run(layout, device, false);
@@ -1461,10 +1370,6 @@ REX_TEST_CASE(
 
 namespace {
 
-/**
- * The fetch of a fast slot in o0 and the bare sample of the same view and sampler in o1. The kind
- * is 0 for 2D, 1 for 3D, 2 for a stacked texture and 3 for a cube.
- */
 constexpr const char* kFastFetchShader = R"(
 #include "rexglue_shader.hlsli"
 #include "stage_constants.hlsli"
@@ -1517,7 +1422,6 @@ REX_TEST_CASE("A fetch of a fast slot gives the sample of its view and sampler",
   constexpr u32 kSize = 8;
   constexpr u32 kLayers = 4;
   constexpr u32 kFaceCount = 6;
-  // The texel that the coordinate of the shader is the center of.
   constexpr u32 kTexelX = 2;
   constexpr u32 kTexelY = 4;
   const auto get_slice = [](u32 layer) {
@@ -1588,7 +1492,6 @@ REX_TEST_CASE("A fetch of a fast slot gives the sample of its view and sampler",
     TextureFetch fetch;
     u32 kind;
     u32 face;
-    /** The layer or the face whose texels the fetch reads. */
     u32 layer;
   };
   std::vector<Draw> draws = {{flat, 0, 0, 1}, {volume, 1, 0, 2}, {stack, 2, 0, 2}};
@@ -1607,7 +1510,6 @@ REX_TEST_CASE("A fetch of a fast slot gives the sample of its view and sampler",
   REQUIRE(vertices.size() == draws.size());
   for (size_t i = 0; i < draws.size(); ++i) {
     CAPTURE(i, draws[i].kind, draws[i].face);
-    // Entry 0 of a captured vertex is the position.
     const Float4& fetched = vertices[i][1];
     const Float4& sampled = vertices[i][2];
     CHECK(std::bit_cast<Bits4>(fetched) == std::bit_cast<Bits4>(sampled));
