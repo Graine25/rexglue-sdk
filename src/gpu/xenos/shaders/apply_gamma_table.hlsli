@@ -4,7 +4,6 @@
 
 #include "apply_gamma.hlsli"
 
-// 256 entries with blue in bits 0 to 9, green in 10 to 19 and red in 20 to 29.
 XE_TEXTURE_BUFFER(xe_apply_gamma_ramp, 0, 0);
 
 float3 XeApplyGamma(float3 color) {
