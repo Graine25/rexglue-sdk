@@ -28,13 +28,11 @@ namespace rex::gpu {
 
 bool BuildEDRAMDumpShaderDXBC(EDRAMDumpShaderKey key, const EDRAMDumpShaderDXBCOptions& options,
                               std::vector<u32>& shader_out) {
-  // The direct resolve shaders only write the unscaled destination layout.
   if (key.direct_resolve && (options.resolution_scale_x != 1 || options.resolution_scale_y != 1)) {
     shader_out.clear();
     return false;
   }
 
-  // shader_out.resize() invalidates pointers and zeroes the new memory.
   shader_out.clear();
 
   shader_out.resize(sizeof(dxbc::ContainerHeader) / sizeof(u32) + dxbc::kBlobCount);
@@ -49,7 +47,6 @@ bool BuildEDRAMDumpShaderDXBC(EDRAMDumpShaderKey key, const EDRAMDumpShaderDXBCO
   shader_out.resize(rdef_position_dwords + sizeof(dxbc::RDEFHeader) / sizeof(u32));
   dxbc::AppendAlignedString(shader_out, "ReXGlue");
 
-  // Constant types are uint only, named "dword" when scalar.
   name_ptr = static_cast<u32>((shader_out.size() - rdef_position_dwords) * sizeof(u32));
   u32 rdef_dword_name_ptr = name_ptr;
   name_ptr += dxbc::AppendAlignedString(shader_out, "dword");
@@ -66,7 +63,6 @@ bool BuildEDRAMDumpShaderDXBC(EDRAMDumpShaderKey key, const EDRAMDumpShaderDXBCO
     rdef_type_uint.column_count = 1;
     rdef_type_uint.name_ptr = rdef_dword_name_ptr;
   }
-  // The direct resolve constants are a uint4 and a uint3.
   u32 rdef_type_uint4_ptr = 0, rdef_type_uint3_ptr = 0;
   if (key.direct_resolve) {
     name_ptr = static_cast<u32>((shader_out.size() - rdef_position_dwords) * sizeof(u32));
@@ -94,9 +90,7 @@ bool BuildEDRAMDumpShaderDXBC(EDRAMDumpShaderKey key, const EDRAMDumpShaderDXBCO
     kConstantOffsets,
     kConstantPitches,
     kConstantCountDump,
-    // EDRAM info, coordinate info, destination info and destination coordinate info.
     kConstantResolveInfo = kConstantCountDump,
-    // Destination base, height / 8 and the dispatch tile.
     kConstantResolveDest,
     kConstantCountDirect,
   };
@@ -158,7 +152,6 @@ bool BuildEDRAMDumpShaderDXBC(EDRAMDumpShaderKey key, const EDRAMDumpShaderDXBCO
     }
   }
 
-  // Constant buffers reuse the constant names.
   u32 rdef_cbuffer_position_dwords = static_cast<u32>(shader_out.size());
   shader_out.resize(rdef_cbuffer_position_dwords +
                     sizeof(dxbc::RDEFCbuffer) / sizeof(u32) * cbuffer_count);
@@ -219,7 +212,6 @@ bool BuildEDRAMDumpShaderDXBC(EDRAMDumpShaderKey key, const EDRAMDumpShaderDXBCO
     rdef_binding_source.return_type = source_return_type;
     if (key.msaa_samples != xenos::MSAASamples::k1X) {
       rdef_binding_source.dimension = dxbc::RDEFDimension::kSRVTexture2DMS;
-      // Sample count is dynamic on Shader Model 5.
     } else {
       rdef_binding_source.dimension = dxbc::RDEFDimension::kSRVTexture2D;
       rdef_binding_source.sample_count = UINT32_MAX;
@@ -245,7 +237,6 @@ bool BuildEDRAMDumpShaderDXBC(EDRAMDumpShaderKey key, const EDRAMDumpShaderDXBCO
     rdef_binding_edram.dimension = dxbc::RDEFDimension::kUAVBuffer;
     rdef_binding_edram.sample_count = UINT32_MAX;
     rdef_binding_edram.bind_count = 1;
-    // The direct resolve shaders store 16-byte blocks of the guest texture.
     rdef_binding_edram.flags = key.direct_resolve ? dxbc::kRdefInputFlags4Component
                                : format_is_64bpp  ? dxbc::kRdefInputFlags2Component
                                                   : 0;
@@ -308,7 +299,6 @@ bool BuildEDRAMDumpShaderDXBC(EDRAMDumpShaderKey key, const EDRAMDumpShaderDXBCO
     {
       auto& signature =
           *reinterpret_cast<dxbc::Signature*>(shader_out.data() + signature_position_dwords);
-      // The signature is empty, so the parameter pointer is at the end.
       signature.parameter_info_ptr = sizeof(dxbc::Signature);
     }
     {
@@ -364,8 +354,6 @@ bool BuildEDRAMDumpShaderDXBC(EDRAMDumpShaderKey key, const EDRAMDumpShaderDXBCO
                                   dxbc::ResourceReturnTypeX4Token(dxbc::ResourceReturnType::kUInt),
                                   dxbc::Src::U(dxbc::Src::kDcl, 0, 0, 0));
   a.OpDclInput(dxbc::Dest::VThreadID(0b0011));
-  // r0 = addressing then conversion scratch, r1 = addressing scratch then data. The direct resolve
-  // shaders also keep the run in r2 to r5.
   stat.temp_register_count = key.direct_resolve ? 6 : 2;
   a.OpDclTemps(stat.temp_register_count);
   if (key.direct_resolve) {
@@ -375,10 +363,7 @@ bool BuildEDRAMDumpShaderDXBC(EDRAMDumpShaderKey key, const EDRAMDumpShaderDXBCO
     a.OpDclThreadGroup(40, 16, 1);
   }
 
-  // Loads the pixel at r0.xy (sample r0.w if multisampled) and packs it into r1.x, or r1.xy at
-  // 64bpp, with r0.xyw as scratch.
   auto load_and_pack = [&]() {
-    // The source coordinates are r0.xy, and r0.w is the LOD for a single sampled source.
     dxbc::Src source_address_src(dxbc::Src::R(0, 0b11000100));
     if (key.msaa_samples >= xenos::MSAASamples::k2X) {
       a.OpLdMS(dxbc::Dest::R(1, (1 << source_component_count) - 1), source_address_src, 0b0011,
@@ -388,7 +373,6 @@ bool BuildEDRAMDumpShaderDXBC(EDRAMDumpShaderKey key, const EDRAMDumpShaderDXBCO
                  dxbc::Src::R(0, dxbc::Src::kWWWW));
       }
     } else {
-      // r0.w = LOD 0 for the single sampled load.
       a.OpMov(dxbc::Dest::R(0, 0b1000), dxbc::Src::LF(0.0f));
       a.OpLd(dxbc::Dest::R(1, (1 << source_component_count) - 1), source_address_src, 0b1011,
              dxbc::Src::T(0, 0));
@@ -397,18 +381,15 @@ bool BuildEDRAMDumpShaderDXBC(EDRAMDumpShaderKey key, const EDRAMDumpShaderDXBCO
       }
     }
 
-    // The packed result goes to r1.x for 32bpp or r1.xy for 64bpp, with r0.xyw as scratch.
     if (key.is_depth) {
       switch (key.GetDepthFormat()) {
         case xenos::DepthRenderTargetFormat::kD24S8:
-          // Round to nearest even, as adding +0.5 and truncating turns black into red.
           a.OpMul(dxbc::Dest::R(1, 0b0001), dxbc::Src::R(1, dxbc::Src::kXXXX),
                   dxbc::Src::LF(static_cast<f32>(0xFFFFFF)));
           a.OpRoundNE(dxbc::Dest::R(1, 0b0001), dxbc::Src::R(1, dxbc::Src::kXXXX));
           a.OpFToU(dxbc::Dest::R(1, 0b0001), dxbc::Src::R(1, dxbc::Src::kXXXX));
           break;
         case xenos::DepthRenderTargetFormat::kD24FS8:
-          // Uses r0.x as a temp. Conversion in pixel shaders is exact, so it truncates.
           DXBCShaderTranslator::PreClampedDepthTo20e4(a, 1, 0, 1, 0, 0, 0,
                                                       options.depth_float24_round, true);
           break;
@@ -418,7 +399,6 @@ bool BuildEDRAMDumpShaderDXBC(EDRAMDumpShaderKey key, const EDRAMDumpShaderDXBCO
     } else {
       switch (key.GetColorFormat()) {
         case xenos::ColorRenderTargetFormat::k_8_8_8_8_GAMMA:
-          // 8_8_8_8_GAMMA is stored as linear in R16G16B16A16_UNORM.
           REX_ASSERT(!source_is_uint);
           for (u32 i = 0; i < 3; ++i) {
             DXBCShaderTranslator::PreSaturatedLinearToPWLGamma(a, 1, i, 1, i, 0, 0, 0, 1);
@@ -454,7 +434,6 @@ bool BuildEDRAMDumpShaderDXBC(EDRAMDumpShaderKey key, const EDRAMDumpShaderDXBCO
           break;
         case xenos::ColorRenderTargetFormat::k_2_10_10_10_FLOAT:
         case xenos::ColorRenderTargetFormat::k_2_10_10_10_FLOAT_AS_16_16_16_16:
-          // Float16 has a wider range for color and alpha, and NaNs, so color is clamped.
           DXBCShaderTranslator::UnclampedFloat32To7e3(a, 1, 0, 1, 0, 0, 0);
           for (u32 i = 1; i < 3; ++i) {
             DXBCShaderTranslator::UnclampedFloat32To7e3(a, 0, 0, 1, i, 0, 1);
@@ -496,7 +475,6 @@ bool BuildEDRAMDumpShaderDXBC(EDRAMDumpShaderKey key, const EDRAMDumpShaderDXBCO
                      static_cast<u32>(format_is_64bpp);
     u32 tile_height = xenos::kEDRAMTileHeightSamples * draw_resolution_scale_y;
 
-    // r0.xy = sample XY within the tile, r0.zw = tile XY.
     a.OpUDiv(dxbc::Dest::R(0, 0b1100), dxbc::Dest::R(0, 0b0011), dxbc::Src::VThreadID(0b01000100),
              dxbc::Src::LU(tile_width, tile_height, tile_width, tile_height));
 
@@ -506,15 +484,12 @@ bool BuildEDRAMDumpShaderDXBC(EDRAMDumpShaderKey key, const EDRAMDumpShaderDXBCO
     a.OpUMAd(dxbc::Dest::R(0, 0b1000), dxbc::Src::R(0, dxbc::Src::kWWWW),
              dxbc::Src::R(1, dxbc::Src::kXXXX), dxbc::Src::R(0, dxbc::Src::kZZZZ));
 
-    // r0.z = first EDRAM tile index of the dispatch, r0.w = tile index relative to the dump base.
     a.OpUBFE(dxbc::Dest::R(0, 0b0100), dxbc::Src::LU(xenos::kEDRAMBaseTilesBits + 1),
              dxbc::Src::LU(0),
              dxbc::Src::CB(kEDRAMDumpShaderDXBCCbufferOffsets, kEDRAMDumpShaderDXBCCbufferOffsets,
                            0, dxbc::Src::kXXXX));
-    // r0.w is unwrapped, so after subtracting the base the texture address stays nonnegative.
     a.OpIAdd(dxbc::Dest::R(0, 0b1000), dxbc::Src::R(0, dxbc::Src::kWWWW),
              dxbc::Src::R(0, dxbc::Src::kZZZZ));
-    // r0.z = wrapped tile index in the EDRAM.
     a.OpAnd(dxbc::Dest::R(0, 0b0100), dxbc::Src::R(0, dxbc::Src::kWWWW),
             dxbc::Src::LU(xenos::kEDRAMTileCount - 1));
     a.OpUMAd(dxbc::Dest::R(0, 0b0100), dxbc::Src::R(0, dxbc::Src::kZZZZ),
@@ -522,40 +497,31 @@ bool BuildEDRAMDumpShaderDXBC(EDRAMDumpShaderKey key, const EDRAMDumpShaderDXBCO
                            (xenos::kEDRAMTileWidthSamples >> static_cast<u32>(format_is_64bpp)) *
                            xenos::kEDRAMTileHeightSamples),
              dxbc::Src::R(0, dxbc::Src::kXXXX));
-    // r0.z = sample offset in the EDRAM without the depth column swapping.
     a.OpUMAd(dxbc::Dest::R(0, 0b0100), dxbc::Src::R(0, dxbc::Src::kYYYY), dxbc::Src::LU(tile_width),
              dxbc::Src::R(0, dxbc::Src::kZZZZ));
     if (key.is_depth) {
       u32 tile_width_half = tile_width >> 1;
-      // r1.x = all ones in the right 40-sample half, 0 otherwise.
       a.OpUGE(dxbc::Dest::R(1, 0b0001), dxbc::Src::R(0, dxbc::Src::kXXXX),
               dxbc::Src::LU(tile_width_half));
-      // r1.x = offset swapping the 40-sample halves for depth.
       a.OpMovC(dxbc::Dest::R(1, 0b0001), dxbc::Src::R(1, dxbc::Src::kXXXX),
                dxbc::Src::LI(-static_cast<i32>(tile_width_half)),
                dxbc::Src::LI(static_cast<i32>(tile_width_half)));
-      // r0.z = final EDRAM sample offset with the 40-sample columns swapped.
       a.OpIAdd(dxbc::Dest::R(0, 0b0100), dxbc::Src::R(0, dxbc::Src::kZZZZ),
                dxbc::Src::R(1, dxbc::Src::kXXXX));
     }
 
-    // r1.x = source texture base tile index.
     a.OpUBFE(dxbc::Dest::R(1, 0b0001), dxbc::Src::LU(xenos::kEDRAMBaseTilesBits),
              dxbc::Src::LU(xenos::kEDRAMBaseTilesBits + 1),
              dxbc::Src::CB(kEDRAMDumpShaderDXBCCbufferOffsets, kEDRAMDumpShaderDXBCCbufferOffsets,
                            0, dxbc::Src::kXXXX));
-    // r0.w = linear tile index in the source texture.
     a.OpIAdd(dxbc::Dest::R(0, 0b1000), dxbc::Src::R(0, dxbc::Src::kWWWW),
              -dxbc::Src::R(1, dxbc::Src::kXXXX));
-    // r1.x = source texture pitch in tiles.
     a.OpUBFE(dxbc::Dest::R(1, 0b0001), dxbc::Src::LU(xenos::kEDRAMPitchTilesBits),
              dxbc::Src::LU(xenos::kEDRAMPitchTilesBits),
              dxbc::Src::CB(kEDRAMDumpShaderDXBCCbufferPitches, kEDRAMDumpShaderDXBCCbufferPitches,
                            0, dxbc::Src::kXXXX));
-    // r0.w = tile X in the source texture, r1.x = tile row.
     a.OpUDiv(dxbc::Dest::R(1, 0b0001), dxbc::Dest::R(0, 0b1000), dxbc::Src::R(0, dxbc::Src::kWWWW),
              dxbc::Src::R(1, dxbc::Src::kXXXX));
-    // r0.xy = sample XY within the source texture.
     a.OpUMAd(dxbc::Dest::R(0, 0b0001), dxbc::Src::R(0, dxbc::Src::kWWWW), dxbc::Src::LU(tile_width),
              dxbc::Src::R(0, dxbc::Src::kXXXX));
     a.OpUMAd(dxbc::Dest::R(0, 0b0010), dxbc::Src::R(1, dxbc::Src::kXXXX),
@@ -563,15 +529,11 @@ bool BuildEDRAMDumpShaderDXBC(EDRAMDumpShaderKey key, const EDRAMDumpShaderDXBCO
              dxbc::Src::R(0, dxbc::Src::kYYYY));
     if (key.msaa_samples >= xenos::MSAASamples::k2X) {
       if (key.msaa_samples >= xenos::MSAASamples::k4X) {
-        // 4x sample index in r0.w, bit 0 horizontal and bit 1 vertical.
         a.OpAnd(dxbc::Dest::R(0, 0b1000), dxbc::Src::R(0, dxbc::Src::kXXXX), dxbc::Src::LU(1));
         a.OpBFI(dxbc::Dest::R(0, 0b1000), dxbc::Src::LU(1), dxbc::Src::LU(1),
                 dxbc::Src::R(0, dxbc::Src::kYYYY), dxbc::Src::R(0, dxbc::Src::kWWWW));
-        // r0.xy = pixel XY in the source texture.
         a.OpUShR(dxbc::Dest::R(0, 0b0011), dxbc::Src::R(0), dxbc::Src::LU(1));
       } else {
-        // 2x sample index in r0.w is the vertical sample, converted from the guest to
-        // Direct3D 10.1+.
         a.OpAnd(dxbc::Dest::R(0, 0b1000), dxbc::Src::R(0, dxbc::Src::kYYYY), dxbc::Src::LU(1));
         a.OpMovC(dxbc::Dest::R(0, 0b1000), dxbc::Src::R(0, dxbc::Src::kWWWW),
                  dxbc::Src::LU(
@@ -586,10 +548,6 @@ bool BuildEDRAMDumpShaderDXBC(EDRAMDumpShaderKey key, const EDRAMDumpShaderDXBCO
     a.OpStoreUAVTyped(dxbc::Dest::U(0, 0), dxbc::Src::R(0, dxbc::Src::kZZZZ), 1,
                       dxbc::Src::R(1, format_is_64bpp ? 0b0100 : dxbc::Src::kXXXX));
   } else {
-    // One thread writes a run of destination pixels that the guest layout stores contiguously,
-    // mirroring the SPIR-V shaders and GetDirectResolveThread in direct_resolve.h. r0 to r2 are
-    // scratch, r3.xyz is the source pixel and sample, r3.w the destination address, and r4 and r5
-    // hold the two 16-byte blocks of the run.
     using dxbc::Dest;
     using dxbc::Src;
     u32 pixels_per_thread = GetEDRAMDumpShaderResolvePixelsPerThread(format_is_64bpp);
@@ -617,23 +575,17 @@ bool BuildEDRAMDumpShaderDXBC(EDRAMDumpShaderKey key, const EDRAMDumpShaderDXBCO
     constexpr u32 kSwizzleXYXY = 0b01000100;
     constexpr u32 kSwizzleYXWZ = 0b10110001;
 
-    // r0.xy = first pixel of the run in the dispatch.
     a.OpIShL(Dest::R(0, 0b0001), Src::VThreadID(Src::kXXXX),
              Src::LU(rex::log2_floor(pixels_per_thread)));
     a.OpMov(Dest::R(0, 0b0010), Src::VThreadID(Src::kYYYY));
-    // r2.xy = tile in the dispatch, r2.zw = pixel in the tile. A run never crosses a tile edge.
     a.OpUDiv(Dest::R(2, 0b0011), Dest::R(2, 0b1100), Src::R(0, kSwizzleXYXY),
              Src::LU(tile_pixels_x, tile_pixels_y, tile_pixels_x, tile_pixels_y));
-    // r0.z = whether the run is in the dispatch, as the groups round it up.
     a.OpUBFE(Dest::R(0, 0b0100), Src::LU(xenos::kEDRAMPitchTilesBits),
              Src::LU(2 * xenos::kEDRAMPitchTilesBits), dispatch_tile);
     a.OpULT(Dest::R(0, 0b0100), Src::R(2, Src::kXXXX), Src::R(0, Src::kZZZZ));
-    // r2.xy = tile in the resolve's tile grid.
     a.OpUBFE(Dest::R(0, 0b0011), Src::LU(xenos::kEDRAMPitchTilesBits),
              Src::LU(0, xenos::kEDRAMPitchTilesBits, 0, 0), dispatch_tile);
     a.OpIAdd(Dest::R(2, 0b0011), Src::R(2), Src::R(0));
-    // r1.xy = pixel relative to the resolve rectangle. Pixels of the first tile before the
-    // rectangle wrap around and fail the size comparison.
     a.OpUMAd(Dest::R(1, 0b0011), Src::R(2), Src::LU(tile_pixels_x, tile_pixels_y, 0, 0),
              Src::R(2, kSwizzleZWZW));
     a.OpUBFE(Dest::R(0, 0b0011), Src::LU(kDirectResolveCoordinateInfoOffsetXBits, 1, 0, 0),
@@ -651,25 +603,20 @@ bool BuildEDRAMDumpShaderDXBC(EDRAMDumpShaderKey key, const EDRAMDumpShaderDXBCO
     a.OpAnd(Dest::R(0, 0b0100), Src::R(0, Src::kZZZZ), Src::R(0, Src::kYYYY));
     a.OpRetC(false, Src::R(0, Src::kZZZZ));
 
-    // r0.yz = the selected sample, as in XeEdramOffsetBytes: bit 1 of the sample index on X, bit 0
-    // on Y. The fast copies select a single sample, so the field is the sample index.
     a.OpUBFE(Dest::R(0, 0b0110), Src::LU(1),
              Src::LU(0, kDirectResolveDestCoordinateInfoSampleSelectShift + 1,
                      kDirectResolveDestCoordinateInfoSampleSelectShift, 0),
              dest_coordinate_info);
-    // r2.zw = sample in the tile.
     if (msaa_y_log2) {
       a.OpIShL(Dest::R(2, 0b1100), Src::R(2), Src::LU(0, 0, msaa_x_log2, msaa_y_log2));
     }
     a.OpIAdd(Dest::R(2, 0b1100), Src::R(2), Src::R(0, 0b10010000));
-    // r0.x = EDRAM tile of the run.
     a.OpUBFE(Dest::R(0, 0b0011),
              Src::LU(xenos::kEDRAMPitchTilesBits, xenos::kEDRAMBaseTilesBits, 0, 0),
              Src::LU(0, kDirectResolveEDRAMInfoBaseTilesShift, 0, 0), edram_info);
     a.OpIAdd(Dest::R(0, 0b0010), Src::R(0, Src::kYYYY), Src::R(2, Src::kXXXX));
     a.OpUMAd(Dest::R(0, 0b0001), Src::R(0, Src::kXXXX), Src::R(2, Src::kYYYY),
              Src::R(0, Src::kYYYY));
-    // r0.x = the same tile in the source render target, with its own base and pitch.
     a.OpUBFE(Dest::R(0, 0b0010), Src::LU(xenos::kEDRAMBaseTilesBits),
              Src::LU(xenos::kEDRAMBaseTilesBits + 1),
              Src::CB(kEDRAMDumpShaderDXBCCbufferOffsets, kEDRAMDumpShaderDXBCCbufferOffsets, 0,
@@ -679,44 +626,35 @@ bool BuildEDRAMDumpShaderDXBC(EDRAMDumpShaderKey key, const EDRAMDumpShaderDXBCO
              Src::LU(xenos::kEDRAMPitchTilesBits),
              Src::CB(kEDRAMDumpShaderDXBCCbufferPitches, kEDRAMDumpShaderDXBCCbufferPitches, 0,
                      Src::kXXXX));
-    // r0.x = source tile X, r0.y = source tile row.
     a.OpUDiv(Dest::R(0, 0b0010), Dest::R(0, 0b0001), Src::R(0, Src::kXXXX), Src::R(0, Src::kYYYY));
-    // r3.xy = sample in the source render target.
     a.OpUMAd(Dest::R(3, 0b0011), Src::R(0), Src::LU(tile_width_samples, tile_height_samples, 0, 0),
              Src::R(2, kSwizzleZWZW));
     if (key.msaa_samples >= xenos::MSAASamples::k2X) {
       if (key.msaa_samples >= xenos::MSAASamples::k4X) {
-        // 4x sample index in r3.z, bit 0 horizontal and bit 1 vertical.
         a.OpAnd(Dest::R(3, 0b0100), Src::R(3, Src::kXXXX), Src::LU(1));
         a.OpBFI(Dest::R(3, 0b0100), Src::LU(1), Src::LU(1), Src::R(3, Src::kYYYY),
                 Src::R(3, Src::kZZZZ));
       } else {
-        // 2x sample index in r3.z, converted from the guest to Direct3D 10.1+.
         a.OpAnd(Dest::R(3, 0b0100), Src::R(3, Src::kYYYY), Src::LU(1));
         a.OpMovC(
             Dest::R(3, 0b0100), Src::R(3, Src::kZZZZ),
             Src::LU(draw_state::GetD3D10SampleIndexForGuest2xMSAA(1, options.msaa_2x_supported)),
             Src::LU(draw_state::GetD3D10SampleIndexForGuest2xMSAA(0, options.msaa_2x_supported)));
       }
-      // r3.xy = pixel in the source render target. The sample stays the same across the run.
       a.OpUShR(Dest::R(3, 0b0011), Src::R(3), Src::LU(msaa_x_log2, msaa_y_log2, 0, 0));
     }
 
-    // r1.xy = pixel in the destination texture, XeResolveDestPixelAddress for the run.
     a.OpUBFE(Dest::R(0, 0b0011), Src::LU(kDirectResolveDestCoordinateInfoOffsetBits),
              Src::LU(kDirectResolveDestCoordinateInfoOffsetXShift,
                      kDirectResolveDestCoordinateInfoOffsetYShift, 0, 0),
              dest_coordinate_info);
     a.OpIShL(Dest::R(0, 0b0011), Src::R(0), Src::LU(xenos::kResolveAlignmentPixelsLog2));
     a.OpIAdd(Dest::R(1, 0b0011), Src::R(1), Src::R(0));
-    // r2.x = destination pitch in macro tiles.
     a.OpUBFE(Dest::R(2, 0b0001), Src::LU(kDirectResolveDestCoordinateInfoPitchBits), Src::LU(0),
              dest_coordinate_info);
-    // r0.x = block offset, r0.y = bank, r0.z = pipe.
     a.OpAnd(Dest::R(1, 0b0100), dest_info, Src::LU(u32(1) << kDirectResolveDestInfoIsArrayShift));
     a.OpIf(true, Src::R(1, Src::kZZZZ));
     {
-      // XenosTextureTiledAddress3D. r2.y = slice, r2.z = slice pitch in 16-row macro tiles.
       a.OpUBFE(Dest::R(2, 0b0010), Src::LU(kDirectResolveDestInfoSliceBits),
                Src::LU(kDirectResolveDestInfoSliceShift), dest_info);
       a.OpUBFE(Dest::R(2, 0b0100), Src::LU(kDirectResolveDestCoordinateInfoPitchBits),
@@ -747,7 +685,6 @@ bool BuildEDRAMDumpShaderDXBC(EDRAMDumpShaderKey key, const EDRAMDumpShaderDXBCO
     }
     a.OpElse();
     {
-      // XenosTextureTiledAddress2D.
       a.OpUShR(Dest::R(0, 0b0001), Src::R(1, Src::kYYYY), Src::LU(5));
       a.OpUShR(Dest::R(0, 0b0010), Src::R(1, Src::kXXXX), Src::LU(5));
       a.OpUMAd(Dest::R(0, 0b0001), Src::R(0, Src::kXXXX), Src::R(2, Src::kXXXX),
@@ -762,11 +699,9 @@ bool BuildEDRAMDumpShaderDXBC(EDRAMDumpShaderKey key, const EDRAMDumpShaderDXBCO
       a.OpIShL(Dest::R(0, 0b1000), Src::R(0, Src::kWWWW), Src::LU(1));
     }
     a.OpEndIf();
-    // r0.z = pipe, with the bank or row bit in r0.w.
     a.OpUBFE(Dest::R(0, 0b0100), Src::LU(2), Src::LU(3), Src::R(1, Src::kXXXX));
     a.OpXOr(Dest::R(0, 0b0100), Src::R(0, Src::kZZZZ), Src::R(0, Src::kWWWW));
     a.OpIShL(Dest::R(0, 0b0001), Src::R(0, Src::kXXXX), Src::LU(bytes_per_block_log2));
-    // r3.w = XenosTextureTiledAddressCombine plus the destination base.
     a.OpAnd(Dest::R(3, 0b1000), Src::R(0, Src::kXXXX), Src::LU(0xF));
     a.OpBFI(Dest::R(3, 0b1000), Src::LU(1), Src::LU(4), Src::R(1, Src::kYYYY),
             Src::R(3, Src::kWWWW));
@@ -786,7 +721,6 @@ bool BuildEDRAMDumpShaderDXBC(EDRAMDumpShaderKey key, const EDRAMDumpShaderDXBCO
     a.OpIAdd(Dest::R(3, 0b1000), Src::R(3, Src::kWWWW),
              resolve_constant(kEDRAMDumpShaderPushConstantResolveDestBase));
 
-    // r4 and r5 = the run, dense dwords, one per pixel at 32bpp and two at 64bpp.
     u32 dwords_per_pixel = 1 + static_cast<u32>(format_is_64bpp);
     for (u32 i = 0; i < pixels_per_thread; ++i) {
       if (i) {
@@ -807,14 +741,10 @@ bool BuildEDRAMDumpShaderDXBC(EDRAMDumpShaderKey key, const EDRAMDumpShaderDXBCO
                                          : Src::kXYZW));
     }
 
-    // What the fast copy does to the bits after reading them back from EDRAM. The red and blue
-    // swap is keyed on the resolve's format, not the render target's, like the round trip.
-    // r0.x = resolve format, r0.y = swap requested.
     a.OpUBFE(Dest::R(0, 0b0001), Src::LU(xenos::kRenderTargetFormatBits),
              Src::LU(kDirectResolveEDRAMInfoFormatShift), edram_info);
     a.OpAnd(Dest::R(0, 0b0010), dest_info, Src::LU(u32(1) << kDirectResolveDestInfoSwapShift));
     if (!format_is_64bpp) {
-      // r0.z = 8_8_8_8 swap, r0.w = 2_10_10_10 swap.
       a.OpIEq(Dest::R(1), Src::R(0, Src::kXXXX),
               Src::LU(static_cast<u32>(xenos::ColorRenderTargetFormat::k_2_10_10_10),
                       static_cast<u32>(xenos::ColorRenderTargetFormat::k_2_10_10_10_FLOAT),
@@ -829,7 +759,6 @@ bool BuildEDRAMDumpShaderDXBC(EDRAMDumpShaderKey key, const EDRAMDumpShaderDXBCO
       a.OpOr(Dest::R(0, 0b0100), Src::R(1, Src::kXXXX), Src::R(1, Src::kYYYY));
       a.OpMovC(Dest::R(0, 0b1100), Src::R(0, Src::kYYYY), Src::R(0), Src::LU(0));
       for (u32 reg = 4; reg <= 5; ++reg) {
-        // XeResolveSwapRedBlue_8_8_8_8 and XeResolveSwapRedBlue_2_10_10_10.
         for (u32 j = 0; j < 2; ++j) {
           u32 bits = j ? 10 : 8;
           u32 shift = j ? 20 : 16;
@@ -839,23 +768,19 @@ bool BuildEDRAMDumpShaderDXBC(EDRAMDumpShaderKey key, const EDRAMDumpShaderDXBCO
           a.OpMovC(Dest::R(reg), Src::R(0).Select(2 + j), Src::R(1), Src::R(reg));
         }
       }
-      // r0.y = endian.
       a.OpUBFE(Dest::R(0, 0b0010), Src::LU(kDirectResolveDestInfoEndianBits), Src::LU(0),
                dest_info);
     } else {
-      // r0.z = 16_16_16_16 swap.
       a.OpIEq(Dest::R(1, 0b0011), Src::R(0, Src::kXXXX),
               Src::LU(static_cast<u32>(xenos::ColorRenderTargetFormat::k_16_16_16_16),
                       static_cast<u32>(xenos::ColorRenderTargetFormat::k_16_16_16_16_FLOAT), 0, 0));
       a.OpOr(Dest::R(0, 0b0100), Src::R(1, Src::kXXXX), Src::R(1, Src::kYYYY));
       a.OpMovC(Dest::R(0, 0b0100), Src::R(0, Src::kYYYY), Src::R(0, Src::kZZZZ), Src::LU(0));
-      // r0.y = endian, r0.w = 8in64, which exchanges the dwords and then swaps as 8in32.
       a.OpUBFE(Dest::R(0, 0b0010), Src::LU(kDirectResolveDestInfoEndianBits), Src::LU(0),
                dest_info);
       a.OpIEq(Dest::R(0, 0b1000), Src::R(0, Src::kYYYY),
               Src::LU(static_cast<u32>(xenos::Endian128::k8in64)));
       for (u32 reg = 4; reg <= 5; ++reg) {
-        // XeResolveSwap4PixelsRedBlue64bpp exchanges the low halves of the two dwords.
         a.OpBFI(Dest::R(1), Src::LU(16), Src::LU(0), Src::R(reg, kSwizzleYXWZ), Src::R(reg));
         a.OpMovC(Dest::R(reg), Src::R(0, Src::kZZZZ), Src::R(1), Src::R(reg));
         a.OpMovC(Dest::R(reg), Src::R(0, Src::kWWWW), Src::R(reg, kSwizzleYXWZ), Src::R(reg));
@@ -863,8 +788,6 @@ bool BuildEDRAMDumpShaderDXBC(EDRAMDumpShaderKey key, const EDRAMDumpShaderDXBCO
       a.OpMovC(Dest::R(0, 0b0010), Src::R(0, Src::kWWWW),
                Src::LU(static_cast<u32>(xenos::Endian128::k8in32)), Src::R(0, Src::kYYYY));
     }
-    // XeEndianSwap32. r0.z = swap bytes in 16 bits, r0.w = swap halves in 32 bits. 8in128 never
-    // needs another thread's dwords in the fast copies and is left alone like there.
     a.OpIEq(Dest::R(1, 0b0111), Src::R(0, Src::kYYYY),
             Src::LU(static_cast<u32>(xenos::Endian128::k8in16),
                     static_cast<u32>(xenos::Endian128::k8in32),
@@ -883,7 +806,6 @@ bool BuildEDRAMDumpShaderDXBC(EDRAMDumpShaderKey key, const EDRAMDumpShaderDXBCO
       a.OpMovC(Dest::R(reg), Src::R(0, Src::kWWWW), Src::R(1), Src::R(reg));
     }
 
-    // Within a run, the second half is not adjacent to the first in the tiled layout.
     a.OpUShR(Dest::R(0, 0b0001), Src::R(3, Src::kWWWW), Src::LU(4));
     a.OpStoreUAVTyped(Dest::U(0, 0), Src::R(0, Src::kXXXX), 1, Src::R(4));
     a.OpIAdd(
