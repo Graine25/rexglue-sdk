@@ -356,7 +356,6 @@ u32 XamShowDeviceSelectorUI_entry(u32 user_index, u32 content_type, u32 content_
                device_id_ptr.GetGuestAddress(), overlapped.GetGuestAddress());
   return XAMDispatchHeadless(
       [device_id_ptr]() -> kernel::X_RESULT {
-        // 0x00000001 is DummyDeviceID::kHDD.
         *device_id_ptr = 0x00000001;
         return kernel::X_ERROR_SUCCESS;
       },
