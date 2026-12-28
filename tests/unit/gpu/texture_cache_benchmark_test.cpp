@@ -44,7 +44,6 @@ struct Fixture {
   ~Fixture() { rex::test::ReleaseTestMemory(); }
 };
 
-/** Counts of the work the texture cache did, read before and after a row. */
 struct Work {
   rex::u64 loads = 0;
   rex::u64 binding_slots = 0;
@@ -55,7 +54,6 @@ Work CountWork(const TestTextureCache& cache, const FakeTitleContext& title) {
   return {cache.loads, cache.binding_slots, title.GetWriteWatchLockCount()};
 }
 
-/** The calls of one row and the work done during them. */
 struct Row {
   rex::u64 calls = 0;
   Work work;
@@ -65,7 +63,6 @@ double PerCall(rex::u64 count, rex::u64 calls) {
   return calls ? static_cast<double>(count) / static_cast<double>(calls) : 0.0;
 }
 
-/** Times body as one benchmark row and counts its calls and work. */
 template <typename Body>
 Row TimeRow(std::string_view name, const TestTextureCache& cache, const FakeTitleContext& title,
             Body body) {
