@@ -50,7 +50,6 @@ struct FakeUIData {
   bool woken = false;
   u32 width = 1280;
   u32 height = 720;
-  /** The X11 window id GetNativeWindow reports, 0 for a window without a surface. */
   std::uintptr_t native_window = 0x1234;
   f32 scale = 1.0f;
   bool fullscreen = true;
@@ -261,7 +260,6 @@ inline void DeliverFocus(bool focused) {
   });
 }
 
-/** An app on the fake UI driver with the real UI, input and audio systems. */
 class UIApp final : public rex::test::ObjectApp<rex::app::App> {
  public:
   explicit UIApp(bool display = true) : ObjectApp("ui_test"), display_(display) {
@@ -271,7 +269,6 @@ class UIApp final : public rex::test::ObjectApp<rex::app::App> {
 
   std::string input_drivers;
   bool without_input = false;
-  /** Modules the app registers after the driver modules. */
   std::vector<rex::IModule*> extra_modules;
   std::function<void(rex::ui::IUISystem&)> configure;
   std::function<void(rex::ui::IUISystem&)> body;
