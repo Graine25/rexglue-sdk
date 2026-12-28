@@ -28,17 +28,10 @@
 
 namespace rex::filesystem::test {
 
-/** Serves files that tests add, with names that match ignoring case. */
 class MemoryProvider final : public IFileSystemProvider {
  public:
   static constexpr u64 kStamp = 0x01D0000000000000ull;
 
-  /**
-   * Adds a file and the folders above it.
-   *
-   * @param path The path with backslash separators.
-   * @param bytes The file contents.
-   */
   void AddFile(const std::string& path, std::string bytes) {
     std::lock_guard lock(mutex_);
     const auto contents = std::make_shared<const std::string>(std::move(bytes));
@@ -61,7 +54,6 @@ class MemoryProvider final : public IFileSystemProvider {
     }
   }
 
-  /** Replaces the bytes of a file that exists. Readers opened later see the new size. */
   void SetBytes(const std::string& path, std::string bytes) {
     std::lock_guard lock(mutex_);
     const auto it = entries_.find(Key(path));
@@ -70,31 +62,26 @@ class MemoryProvider final : public IFileSystemProvider {
     }
   }
 
-  /** Makes Open return an error. An empty value makes it succeed again. */
   void FailOpen(std::optional<rex::Error> error) {
     std::lock_guard lock(mutex_);
     open_error_ = std::move(error);
   }
 
-  /** Makes every Read of the readers opened later return an error. */
   void FailReads(std::optional<rex::Error> error) {
     std::lock_guard lock(mutex_);
     read_error_ = std::move(error);
   }
 
-  /** Makes the readers opened later return no bytes past a count while GetSize stays whole. */
   void StopReadsAfter(std::optional<size_t> count) {
     std::lock_guard lock(mutex_);
     stop_after_ = count;
   }
 
-  /** Makes the readers opened later report one byte more than the buffer holds. */
   void OverreadBuffers(bool overread) {
     std::lock_guard lock(mutex_);
     overread_ = overread;
   }
 
-  /** Returns the paths that Open received, in order. */
   [[nodiscard]] std::vector<std::string> GetOpenedPaths() {
     std::lock_guard lock(mutex_);
     return opened_paths_;
@@ -142,7 +129,6 @@ class MemoryProvider final : public IFileSystemProvider {
     return result;
   }
 
-  /** Makes List of the root return an entry with a name, whatever the name is. */
   void AddListedName(const std::string& name) {
     std::lock_guard lock(mutex_);
     extra_names_.push_back(name);
