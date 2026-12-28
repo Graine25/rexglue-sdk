@@ -36,7 +36,6 @@ constexpr u32 kInterpolator0 =
     std::to_underlying(rex::xenos::ucode::ExportRegister::kVSInterpolator0);
 constexpr u32 kColor0 = std::to_underlying(rex::xenos::ucode::ExportRegister::kPSColor0);
 
-/** The operation of r0 and r1 into r2, written to an interpolator. */
 std::vector<u32> VertexUcode(Vector opcode) {
   return corpus::AssembleExecs({
       corpus::Alu(opcode, 2, false, 0b1111, {0, true}, {1, true}, {0, true}),
@@ -45,7 +44,6 @@ std::vector<u32> VertexUcode(Vector opcode) {
   });
 }
 
-/** The operation of r0 and r1 into r2, written to the color. */
 std::vector<u32> PixelUcode(Vector opcode) {
   return corpus::AssembleExecs({
       corpus::Alu(opcode, 2, false, 0b1111, {0, true}, {1, true}, {0, true}),
@@ -64,8 +62,6 @@ u32 CountOpcode(const std::vector<u32>& words, spv::Op opcode) {
 constexpr rex::gpu::MathAccuracy kFast = rex::gpu::MathAccuracy::kFast;
 constexpr rex::gpu::MathAccuracy kExact = rex::gpu::MathAccuracy::kExact;
 
-/** Translates with the math accuracy of the shader's stage, and the other one for the other stage.
- */
 std::vector<u32> TranslateStage(const std::vector<u32>& ucode, rex::xenos::ShaderType type,
                                 rex::gpu::MathAccuracy stage_math,
                                 rex::gpu::MathAccuracy other_math) {
@@ -93,7 +89,6 @@ REX_TEST_CASE("SPIR-V cuts products toward zero only in a stage with exact math"
   }
 }
 
-/** 4 dp4 of r0 with c0 to c3 into r2, written to the position. */
 std::vector<u32> TransformUcode() {
   return corpus::AssembleExecs({
       corpus::Alu(Vector::kDp4, 2, false, 0b0001, {0, true}, {0, false}, {0, true}),
@@ -112,7 +107,6 @@ std::vector<u32> TranslateVertex(const std::vector<u32>& ucode,
   return rex::test::TranslateSPIRV(ucode, options);
 }
 
-/** True if each float sum and product has the NoContraction decoration. */
 bool AreSumsAndProductsNotContracted(const std::vector<u32>& words) {
   std::set<u32> decorated;
   std::vector<u32> results;
@@ -154,7 +148,6 @@ REX_TEST_CASE("SPIR-V vertex shader compares read operands as they are with fast
         CountOpcode(TranslateVertex(copy, kExact), spv::Op::OpBitwiseAnd));
 }
 
-/** Counts the calls of a GLSL.std.450 function. */
 u32 CountBuiltin(const std::vector<u32>& words, GLSLstd450 builtin) {
   u32 count = 0;
   for (size_t i = 5; i < words.size() && (words[i] >> 16); i += words[i] >> 16) {
@@ -176,11 +169,9 @@ REX_TEST_CASE("SPIR-V fast math compares for max and min and keeps the zero rule
         calls(PixelUcode(Vector::kMin), GLSLstd450NMin, kExact));
   CHECK(calls(PixelUcode(Vector::kMax4), GLSLstd450NMax, kFast) <
         calls(PixelUcode(Vector::kMax4), GLSLstd450NMax, kExact));
-  // The zero operand test takes the smaller magnitude.
   CHECK(calls(PixelUcode(Vector::kMul), GLSLstd450NMin, kFast) != 0);
 }
 
-/** The scalar operation of c0 into r2, written to the position. */
 std::vector<u32> ScalarUcode(Scalar opcode) {
   return corpus::AssembleExecs({
       corpus::Alu(Vector::kMax, 2, false, 0, {0, true}, {0, true}, {0, false}, opcode, 2, 0b1111),
