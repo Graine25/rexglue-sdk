@@ -122,7 +122,6 @@ struct PollResult {
   rex::u64 calls;
 };
 
-/** Reads the guest tick count once per microsecond for one second and returns how far it moved. */
 PollResult PollGuestTicksForOneSecond() {
   constexpr rex::u64 kGuestFrequency = 50000000;
   const rex::f64 scalar = rex::Clock::GetGuestTimeScalar();
@@ -197,7 +196,6 @@ REX_TEST_CASE("The guest time scalar scales durations and the tick ratio", "[bas
 
 namespace {
 
-/** Calls query calls times on the thread and keeps the sum. */
 void Query(size_t calls, rex::u64 (*query)()) {
   rex::u64 sum = 0;
   for (size_t i = 0; i < calls; ++i) {
@@ -216,7 +214,6 @@ REX_TEST_CASE("guest clock cost", "[base][clock][benchmark]") {
   using rex::test::Caller;
   using rex::test::ThreadPool;
   constexpr size_t kCalls = 20000;
-  // The threads start before the timed rounds and are released together for each one.
   const auto pool = [](int count, rex::u64 (*query)()) {
     return std::make_unique<ThreadPool>(count, [query](int, Caller*) { Query(kCalls, query); });
   };
