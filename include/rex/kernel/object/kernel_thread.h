@@ -350,61 +350,37 @@ class REX_KERNEL_API KernelThread : public ICallingThread, public rex::NonCopyab
  private:
   friend class ThreadRegistry;
 
-  /**
-   * Writes the guest object and creates the host thread without running it.
-   *
-   * @return X_STATUS_SUCCESS, or the failure status.
-   */
   X_STATUS Create();
 
-  /** Runs the host thread unless the title created the thread suspended. */
   void Start();
 
-  /** Ends a created host thread that never ran, and waits until it has ended. */
   void Abandon();
   void SetHandle(X_HANDLE handle) { handle_ = handle; }
   void SetGuestObject(u32 address) { guest_object_ptr_ = address; }
   int Execute();
   void Finish(int exit_code);
   [[noreturn]] static void ThrowStop();
-  /** True when this thread has a stop request, or is a guest thread of a terminating title. */
   bool ShouldStop() const;
-  /** Blocks in a deferred suspend until Resume or a stop request ends it. */
   void WaitForResume(std::unique_lock<std::mutex>& lock);
   void ReleaseSelf();
 
-  /** Removes the pointer reference the thread holds on its own object. */
   void ReleaseReference();
 
-  /**
-   * Increments the suspend count and blocks until another thread resumes the caller.
-   *
-   * @param out_suspend_count Receives the previous count when the suspend succeeds, may be null.
-   * @return X_STATUS_SUCCESS, or X_STATUS_SUSPEND_COUNT_EXCEEDED when the count is already 127.
-   */
   X_STATUS SelfSuspend(u32* out_suspend_count);
 
-  /** Blocks the calling thread until a resume clears its deferred suspend. */
   void TakeDeferredSuspend();
 
-  /**
-   * Returns the guest address of the process block the thread belongs to, 0 before the runtime has
-   * kernel globals.
-   */
   u32 GetProcessAddress() const;
 
   void WriteExitState(u32 exit_code);
 
-  /** Writes the CPU time of the calling thread to the KTHREAD of this thread. */
   void StoreKernelTime();
 
   TitleRuntime* runtime_;
   ThreadRegistry* registry_ = nullptr;
-  /** Counts this thread while its host thread runs, set by Create. */
   std::shared_ptr<HostSlot> host_slot_;
   X_HANDLE handle_ = 0;
   u32 guest_object_ptr_ = 0;
-  /** Milliseconds on the steady clock when WriteKernelTime last wrote, 0 before the first. */
   u64 kernel_time_written_ms_ = 0;
   rex::MoveOnlyFunction<int()> host_fn_;
   std::atomic<bool> released_{false};
