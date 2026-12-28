@@ -57,7 +57,6 @@ class VulkanOverlayDrawContext final : public gpu::OverlayDrawContext {
   VkCommandBuffer draw_command_buffer_;
   u64 submission_index_current_;
   u64 submission_index_completed_;
-  /** Has one subpass with one render_pass_format_ attachment. */
   VkRenderPass render_pass_;
   VkFormat render_pass_format_;
 };
@@ -80,18 +79,15 @@ class VulkanPresenter final : public Presenter {
     REX_ASSERT(ui_samplers != nullptr);
   }
 
-  /** Maximum number of guest output image versions alive at once. */
   static constexpr size_t kMaxActiveGuestOutputImageVersions = kGuestOutputMailboxSize;
 
   static constexpr VkFormat kGuestOutputFormat = VK_FORMAT_A2B10G10R10_UNORM_PACK32;
-  /** Stage, access and layout in which the refresher acquires and releases the guest output. */
   static constexpr VkPipelineStageFlagBits kGuestOutputInternalStageMask =
       VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
   static constexpr VkAccessFlags kGuestOutputInternalAccessMask = VK_ACCESS_SHADER_READ_BIT;
   static constexpr VkImageLayout kGuestOutputInternalLayout =
       VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
 
-  /** The refresher callback must use the graphics and compute queue 0 of the device. */
   class VulkanGuestOutputRefreshContext final : public GuestOutputRefreshContext {
    public:
     VulkanGuestOutputRefreshContext(bool& is_8bpc_out, VkImage image, VkImageView image_view,
@@ -102,14 +98,9 @@ class VulkanPresenter final : public Presenter {
           image_version_(image_version),
           image_written_(image_ever_written_previously) {}
 
-    /**
-     * Returns the guest output image in kGuestOutputFormat, usable as color attachment, sampled
-     * image and transfer source.
-     */
     VkImage GetImage() const { return image_; }
     VkImageView GetImageView() const { return image_view_; }
     u64 GetImageVersion() const { return image_version_; }
-    /** Reports whether acquiring the image needs a full barrier. */
     bool HasImageBeenWritten() const { return image_written_; }
 
    private:
@@ -132,10 +123,6 @@ class VulkanPresenter final : public Presenter {
     return presenter;
   }
 
-  /**
-   * Awaits all paint submissions and the present queue, then destroys the swapchain and its
-   * presentation semaphores.
-   */
   ~VulkanPresenter();
 
   const VulkanDevice* GetVulkanDevice() const { return vulkan_device_; }
@@ -150,13 +137,6 @@ class VulkanPresenter final : public Presenter {
   VkCommandBuffer AcquireUISetupCommandBufferFromUIThread();
 
  protected:
-  /**
-   * @param new_surface_width The width of new_surface in pixels.
-   * @param new_surface_height The height of new_surface in pixels.
-   * @param was_paintable True when painting was connected before.
-   * @param is_vsync_implicit_out Receives whether vsync is implicit.
-   * @return The connection result.
-   */
   SurfacePaintConnectResult ConnectOrReconnectPaintingToSurfaceFromUIThread(
       gpu::Surface& new_surface, u32 new_surface_width, u32 new_surface_height, bool was_paintable,
       bool& is_vsync_implicit_out) override;
@@ -212,11 +192,9 @@ class VulkanPresenter final : public Presenter {
   };
 
   struct GuestOutputImageInstance {
-    /** Refresher side reference. Painting holds its own so destruction waits for the GPU. */
     std::shared_ptr<GuestOutputImage> image;
     u64 version = UINT64_MAX;
     u64 last_refresher_submission = 0;
-    /** True once the refresher has refreshed this image. */
     bool ever_successfully_refreshed = false;
 
     void SetToNewImage(const std::shared_ptr<GuestOutputImage>& new_image, u64 new_version) {
@@ -296,7 +274,6 @@ class VulkanPresenter final : public Presenter {
     static constexpr u32 kSubmissionCount = 3;
 
     struct GuestOutputPaintPipeline {
-      /** Created during guest output painting for the current swapchain render pass and format. */
       VkPipeline swapchain_pipeline = VK_NULL_HANDLE;
       VkFormat swapchain_format = VK_FORMAT_UNDEFINED;
     };
@@ -331,44 +308,13 @@ class VulkanPresenter final : public Presenter {
     explicit PaintContext(const VulkanDevice* const vulkan_device)
         : vulkan_device(vulkan_device), submission_tracker(vulkan_device) {}
 
-    /**
-     * Creates a swapchain for the surface.
-     *
-     * The old swapchain is treated as retired after this call and the caller must destroy it
-     * whatever the result.
-     *
-     * A zero area surface returns null without setting ui_surface_unusable_out, as some Windows
-     * window states report such bounds. The requested size is clamped to the physical device
-     * maximum while minImageExtent allows it, otherwise creation fails until the surface shrinks.
-     *
-     * @param vulkan_device The device that owns the swapchain.
-     * @param settings The gpu.vulkan settings.
-     * @param surface The surface to create the swapchain for.
-     * @param width The requested width.
-     * @param height The requested height.
-     * @param vsync True to synchronize presentation to the display refresh.
-     * @param old_swapchain The swapchain to replace, or null.
-     * @param present_queue_family_out Receives the presentation queue family.
-     * @param image_format_out Receives the swapchain image format.
-     * @param image_extent_out Receives the swapchain image extent.
-     * @param is_fifo_out Receives whether the present mode is FIFO.
-     * @param ui_surface_unusable_out Receives whether the surface is unusable for the UI.
-     * @return The swapchain, or null on failure.
-     */
     static VkSwapchainKHR CreateSwapchainForVulkanSurface(
         const VulkanDevice* vulkan_device, const VulkanSettings& settings, VkSurfaceKHR surface,
         u32 width, u32 height, bool vsync, VkSwapchainKHR old_swapchain,
         u32& present_queue_family_out, VkFormat& image_format_out, VkExtent2D& image_extent_out,
         bool& is_fifo_out, bool& ui_surface_unusable_out);
 
-    /**
-     * Awaits all paint submissions and the present queue, destroys the swapchain derivatives and
-     * the presentation semaphores, and nulls swapchain.
-     *
-     * @return The original swapchain, if any, for use as oldSwapchain and for destruction.
-     */
     VkSwapchainKHR PrepareForSwapchainRetirement();
-    /** Destroys the swapchain and the surface. May be called from the presenter destructor. */
     void DestroySwapchainAndVulkanSurface();
 
     const VulkanDevice* vulkan_device;
@@ -382,19 +328,13 @@ class VulkanPresenter final : public Presenter {
     VkDescriptorPool guest_output_descriptor_pool = VK_NULL_HANDLE;
     VkDescriptorSet guest_output_descriptor_sets[kGuestOutputDescriptorSetCount];
 
-    /**
-     * Pairs of the paint submission index that last used the image and the image reference,
-     * which may be null. The indices are not mailbox indices.
-     */
     std::array<std::pair<u64, std::shared_ptr<GuestOutputImage>>, kGuestOutputMailboxSize>
         guest_output_image_paint_refs;
     u64 guest_output_image_paint_last_submission = 0;
 
-    /** Command buffers optionally run before the draw command buffer, outside the render pass. */
     std::vector<UISetupCommandBuffer> ui_setup_command_buffers;
     size_t ui_setup_command_buffer_current_index = SIZE_MAX;
 
-    /** May be reused between connections while the format stays the same. */
     VkRenderPass swapchain_render_pass = VK_NULL_HANDLE;
     VkFormat swapchain_render_pass_format = VK_FORMAT_UNDEFINED;
     bool swapchain_render_pass_clear_load_op = false;
@@ -418,7 +358,6 @@ class VulkanPresenter final : public Presenter {
   const VulkanDevice* vulkan_device_;
   const UISamplerSet* ui_samplers_;
 
-  /** Static guest output presentation objects. Destroy only after main target usage completes. */
   VkDescriptorSetLayout guest_output_paint_image_descriptor_set_layout_ = VK_NULL_HANDLE;
   std::array<VkPipelineLayout, kGuestOutputPaintPipelineLayoutCount>
       guest_output_paint_pipeline_layouts_ = {};
@@ -426,19 +365,15 @@ class VulkanPresenter final : public Presenter {
   std::array<VkShaderModule, static_cast<size_t>(GuestOutputPaintEffect::kCount)>
       guest_output_paint_fs_ = {};
 
-  /** Increases whenever a new guest output image is initialized, as a reused handle may differ. */
   u64 guest_output_image_next_version_ = 0;
   std::array<GuestOutputImageInstance, kGuestOutputMailboxSize> guest_output_images_;
   VulkanSubmissionTracker guest_output_image_refresher_submission_tracker_;
 
-  /** UI submission tracker whose submission index may be given to UI drawers. UI thread only. */
   VulkanSubmissionTracker ui_submission_tracker_;
 
-  /** Touched only by painting, surface connect and disconnect, and presenter init and shutdown. */
   PaintContext paint_context_;
 
 #ifdef REXGLUE_ENABLE_PROFILING
-  /** Profiler zones of the paint submissions, used by the thread that paints. */
   VulkanProfileZones profile_zones_;
 #endif
 };
