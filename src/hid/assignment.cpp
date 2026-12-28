@@ -35,7 +35,6 @@ void AssignOrdinals(const std::vector<Device>& previous, std::vector<Device>& se
     return false;
   };
 
-  // A pad that has an XInput slot keeps it as its user, whatever order a driver lists it in.
   for (size_t i = 0; i < seen.size(); ++i) {
     const i32 slot = seen[i].pad.identity.xinput_slot;
     if (!fresh[i] || seen[i].synthetic || slot < 0 || slot >= static_cast<i32>(kMaxUsers) ||
