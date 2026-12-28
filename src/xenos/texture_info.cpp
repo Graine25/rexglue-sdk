@@ -205,8 +205,6 @@ u32 TextureInfo::GetMipLocation(u32 mip, u32* offset_x, u32* offset_y, bool is_g
 
 bool TextureInfo::GetPackedMipOffset(u32 width, u32 height, const FormatInfo* format_info,
                                      u32 packed_tile, u32* offset_x, u32* offset_y) {
-  // Levels of 16 texels or less share 1 32x32 tile, placed by their logical size.
-
   u32 log2_width = rex::log2_ceil(width);
   u32 log2_height = rex::log2_ceil(height);
   if (std::min(log2_width, log2_height) > 4) {
