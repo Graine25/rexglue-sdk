@@ -41,7 +41,6 @@ using rex::u64;
 namespace alu = rex::gpu::alu;
 using Emitter = rex::gpu::HLSLShaderTranslator::ALUCodeEmitter;
 
-/** Calculates the steps of the HLSL emitter on the CPU, the high product from 16 bit halves. */
 class HostALUCodeEmitter : public rex::gpu::fetch::HostCodeEmitter {
  public:
   Value Int(alu::IntOp op, Value a, Value b) {
@@ -52,10 +51,6 @@ class HostALUCodeEmitter : public rex::gpu::fetch::HostCodeEmitter {
   }
 };
 
-/**
- * Zeros, denormals, the smallest and the largest normal numbers, numbers that overflow when
- * combined, infinities and NaNs. The dot products below add a first and a third term that cancel.
- */
 constexpr u32 kEdgeBits[] = {
     0x00000000u, 0x80000000u, 0x00000001u, 0x807FFFFFu, 0x00800000u, 0x80800000u,
     0x3F800000u, 0xBF800000u, 0x3F800001u, 0xBF7FFFFFu, 0x7F7FFFFFu, 0xFF7FFFFFu,
@@ -63,7 +58,6 @@ constexpr u32 kEdgeBits[] = {
     0x7FC00000u, 0xFFC12345u, 0x7F800001u, 0x0D000001u, 0x8C7FFFFFu, 0x41200000u,
 };
 
-/** The text of the function of the reference header with a signature, to its closing brace. */
 std::string GetFunction(std::string_view signature) {
   const std::string_view header = rex::test::GetReferenceShaderText();
   const std::string start = std::string(signature) + "\n{\n";
@@ -74,10 +68,6 @@ std::string GetFunction(std::string_view signature) {
   return std::string(header.substr(begin, end + 3 - begin));
 }
 
-/**
- * True when every statement of a generated function declares one temporary from parameters,
- * literals and temporaries declared above it, and the function returns a declared temporary.
- */
 bool IsStraightLine(const std::string& function, std::string_view parameters) {
   std::set<std::string> declared;
   size_t start = function.find("{\n") + 2;
@@ -246,7 +236,6 @@ REX_TEST_CASE("The reference header holds the generated console sum functions",
   struct Case {
     const char* signature;
     const char* parameters;
-    /** True when the result is normalized by its highest set bit. A product takes a fixed shift. */
     bool finds_highest_bit;
   };
   const Case cases[] = {
@@ -320,7 +309,6 @@ REX_TEST_CASE("The steps of the HLSL sum functions give the console sums and pro
 
 REX_TEST_CASE("A-ESTIMATE: the shader code steps of the estimates give the console's exact results",
               "[gpu]") {
-  // The host result is replaced in every one of these records, so it is a value no rule gives.
   constexpr u32 kHostResult = UINT32_C(0x42F6E979);
   const rex::test::ConsoleRecords records = rex::test::ReadConsoleRecords("A-ESTIMATE.txt");
   HostALUCodeEmitter emitter;
