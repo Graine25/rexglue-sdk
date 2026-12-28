@@ -119,12 +119,10 @@ inline timespec DurationToTimeSpec(std::chrono::duration<Rep, Period> duration) 
   return timespec{div.quot, div.rem};
 }
 
-/** Signals that interrupt a thread, mapped onto SIGRTMIN through SIGRTMAX. */
 enum class SignalType : u8 { kThreadSuspend, kThreadUserCallback, kCount };
 
 int GetSystemSignal(SignalType num) {
 #if defined(__APPLE__)
-  // macOS has no realtime signals (SIGRTMIN..SIGRTMAX), so the two user defined signals are used.
   switch (num) {
     case SignalType::kThreadSuspend:
       return SIGUSR1;
@@ -141,7 +139,6 @@ int GetSystemSignal(SignalType num) {
 #endif
 }
 
-/** A mutex whose holder takes no thread suspend signal until it unlocks. */
 class SuspendSafeMutex {
  public:
   void lock() {
@@ -266,7 +263,6 @@ std::chrono::milliseconds GetCurrentThreadCPUTime() {
 
 using Deadline = std::chrono::steady_clock::time_point;
 
-/** Converts a timeout to a deadline, with max() meaning none. */
 Deadline MakeDeadline(std::chrono::milliseconds timeout) {
   if (timeout == std::chrono::milliseconds::max()) {
     return Deadline::max();
@@ -278,7 +274,6 @@ bool DeadlinePassed(Deadline deadline) {
   return deadline != Deadline::max() && std::chrono::steady_clock::now() >= deadline;
 }
 
-/** Blocks one thread until an object it waits on changes or a user callback arrives. */
 class Waiter {
  public:
   void Wake() {
@@ -292,12 +287,6 @@ class Waiter {
     return sequence_;
   }
 
-  /**
-   * Blocks until the change count differs from seen or the deadline passes.
-   *
-   * @param seen The count read before the state check.
-   * @param deadline When to give up, or time_point::max() to wait forever.
-   */
   void WaitChange(u64 seen, Deadline deadline) {
     std::unique_lock<std::mutex> lock(mutex_);
     const auto changed = [&] { return sequence_ != seen; };
@@ -311,7 +300,7 @@ class Waiter {
  private:
   std::mutex mutex_;
   std::condition_variable changed_;
-  u64 sequence_ = 0; /**< Protected by mutex_. */
+  u64 sequence_ = 0;
 };
 
 Waiter& CurrentWaiter(bool alertable);
@@ -358,12 +347,6 @@ bool SetTLSValue(TLSHandle handle, uintptr_t value) {
 }
 
 #if defined(__APPLE__)
-/**
- * Emulates an unnamed semaphore, since sem_init fails with ENOSYS on macOS. sem_wait and sem_post
- * stay async signal safe, which WaitSuspended() needs.
- *
- * @return The semaphore, or SEM_FAILED.
- */
 static sem_t* CreateAnonymousSemaphore() {
   static std::atomic<u64> counter{0};
   char name[64];
@@ -375,39 +358,21 @@ static sem_t* CreateAnonymousSemaphore() {
   }
   return sem;
 }
-#endif  // __APPLE__
+#endif
 
 bool CurrentThreadHasUserCallback();
 
 class PosixConditionBase;
 
-/** Registers a waiter on a set of objects for the lifetime of the scope. */
 class WaitRegistration : public NonCopyable {
  public:
-  /**
-   * Registers the waiter on every object.
-   *
-   * @param waiter The waiter of the calling thread.
-   * @param conditions The objects, each listed once.
-   * @param grantable True when a set of an auto reset event satisfies the wait alone, so the event
-   *        may hand its signal to the waiter.
-   */
   WaitRegistration(Waiter& waiter, std::span<PosixConditionBase* const> conditions, bool grantable);
   ~WaitRegistration() { Release(); }
 
-  /** Returns the waiter of the calling thread. */
   Waiter& GetWaiter() const { return waiter_; }
 
-  /** Removes the waiter from every object. Safe to call again. */
   void Release();
 
-  /**
-   * True when a manual reset event was set after the waiter registered on it. Callers hold the
-   * mutex of the object.
-   *
-   * @param condition An object the waiter is registered on.
-   * @return True when the object was set since registration.
-   */
   bool WasSet(const PosixConditionBase* condition) const;
 
  private:
@@ -469,16 +434,6 @@ class PosixConditionBase {
     return WaitResult::kTimeout;
   }
 
-  /**
-   * Blocks until the objects satisfy the wait, the deadline passes or, for an alertable wait, a
-   * user callback arrives.
-   *
-   * @param handles The objects to wait on.
-   * @param wait_all True to need every object, false to need one.
-   * @param alertable True to let a queued user callback end the wait.
-   * @param deadline When the wait times out, or time_point::max() to wait forever.
-   * @return Why the wait ended and the index of the object for a success or an abandon.
-   */
   static std::pair<WaitResult, size_t> WaitMultiple(std::span<PosixConditionBase* const> handles,
                                                     bool wait_all, bool alertable,
                                                     Deadline deadline) {
@@ -505,13 +460,6 @@ class PosixConditionBase {
     }
   }
 
-  /**
-   * Adds a waiter that every state change of this object wakes.
-   *
-   * @param waiter The waiter, which must stay alive until Unregister.
-   * @param grantable True when a set of an auto reset event may hand its signal to the waiter.
-   * @return The set count of the object at registration.
-   */
   u64 Register(Waiter& waiter, bool grantable) {
     std::lock_guard<std::mutex> lock(mutex_);
     waiters_.push_back(&waiter);
@@ -521,7 +469,6 @@ class PosixConditionBase {
     return set_count_;
   }
 
-  /** Reserves a signal of this object for the calling thread until RemoveTicket. */
   void AddTicket() {
     std::lock_guard<std::mutex> lock(mutex_);
     tickets_.push_back(pthread_self());
@@ -537,10 +484,8 @@ class PosixConditionBase {
     }
   }
 
-  /** Returns the number of times a manual reset event was set. Callers hold mutex_. */
   u64 GetSetCount() const { return set_count_; }
 
-  /** Removes the waiter, and passes on a signal handed to it that it did not take. */
   void Unregister(Waiter& waiter) {
     std::lock_guard<std::mutex> lock(mutex_);
     if (auto it = std::ranges::find(waiters_, &waiter); it != waiters_.end()) {
@@ -558,14 +503,8 @@ class PosixConditionBase {
   inline virtual void PostExecution() = 0;
   virtual bool TakeAbandoned() { return false; }
 
-  /** Passes on a signal that a waiter left without taking. Callers hold mutex_. */
   virtual void ReturnGrant() {}
 
-  /**
-   * Hands the signal to the oldest grantable waiter that holds none. Callers hold mutex_.
-   *
-   * @return True when a waiter received the signal.
-   */
   bool Grant() {
     for (Waiter* waiter : grantable_) {
       if (!HasGrant(*waiter)) {
@@ -576,16 +515,10 @@ class PosixConditionBase {
     return false;
   }
 
-  /** True when the object handed a signal to the waiter. Callers hold mutex_. */
   bool HasGrant(const Waiter& waiter) const {
     return std::ranges::find(grants_, &waiter) != grants_.end();
   }
 
-  /**
-   * Takes the signal handed to the waiter. Callers hold mutex_.
-   *
-   * @return True when the waiter held one.
-   */
   bool TakeGrant(const Waiter& waiter) {
     if (auto it = std::ranges::find(grants_, &waiter); it != grants_.end()) {
       grants_.erase(it);
@@ -594,8 +527,6 @@ class PosixConditionBase {
     return false;
   }
 
-  /** Removes a grantable waiter, and passes on its signal when it holds one. Callers hold mutex_.
-   */
   void RemoveWaiter(Waiter& waiter) {
     if (auto it = std::ranges::find(grantable_, &waiter); it != grantable_.end()) {
       grantable_.erase(it);
@@ -605,20 +536,8 @@ class PosixConditionBase {
     }
   }
 
-  /**
-   * True when a wait by the thread would succeed. Callers hold mutex_.
-   *
-   * @param thread The waiting thread.
-   * @return True when the object is signaled for the thread.
-   */
   virtual bool IsSignaledFor([[maybe_unused]] pthread_t thread) const { return GetSignaled(); }
 
-  /**
-   * True when the calling thread may take the object. A thread without a ticket leaves a signal to
-   * the ticket holders. Callers hold mutex_.
-   *
-   * @return True when the object is signaled and not reserved for another thread.
-   */
   bool CanAcquire() const {
     if (!GetSignaled()) {
       return false;
@@ -632,7 +551,6 @@ class PosixConditionBase {
                                 [this](pthread_t thread) { return IsSignaledFor(thread); });
   }
 
-  /** Wakes everything blocked on this object. Callers hold mutex_. */
   void NotifyWaiters() {
     cond_.notify_all();
     for (Waiter* waiter : waiters_) {
@@ -642,11 +560,11 @@ class PosixConditionBase {
 
   std::condition_variable cond_;
   std::mutex mutex_;
-  std::vector<Waiter*> waiters_;   /**< Protected by mutex_. */
-  std::vector<Waiter*> grantable_; /**< In registration order. Protected by mutex_. */
-  std::vector<Waiter*> grants_;    /**< Protected by mutex_. */
-  std::vector<pthread_t> tickets_; /**< Protected by mutex_. */
-  u64 set_count_ = 0;              /**< Protected by mutex_. */
+  std::vector<Waiter*> waiters_;
+  std::vector<Waiter*> grantable_;
+  std::vector<Waiter*> grants_;
+  std::vector<pthread_t> tickets_;
+  u64 set_count_ = 0;
 
  private:
   bool Lock() {
@@ -728,7 +646,6 @@ class PosixConditionBase {
   }
 };
 
-/** Wait and signal object built on a mutex and condition variable. */
 template <typename T>
 class PosixCondition {};
 
@@ -751,7 +668,6 @@ class PosixCondition<Event> : public PosixConditionBase {
     return true;
   }
 
-  /** Signals the event and returns whether it was signaled before. */
   bool Set() {
     auto lock = std::unique_lock<std::mutex>(mutex_);
     const bool was_signaled = signal_;
@@ -765,7 +681,6 @@ class PosixCondition<Event> : public PosixConditionBase {
     return was_signaled;
   }
 
-  /** Clears the event and returns whether it was signaled before. */
   bool Reset() {
     auto lock = std::unique_lock<std::mutex>(mutex_);
     const bool was_signaled = signal_;
@@ -773,10 +688,6 @@ class PosixCondition<Event> : public PosixConditionBase {
     return was_signaled;
   }
 
-  /**
-   * Returns a descriptor that polls readable while the event is set, creating it on first use, or
-   * -1 when it cannot be created.
-   */
   int GetPollFD() {
     auto lock = std::unique_lock<std::mutex>(mutex_);
     if (poll_read_ != -1) {
@@ -1058,7 +969,7 @@ class PosixCondition<Timer> : public PosixConditionBase {
   }
   std::weak_ptr<TimerQueueWaitItem> wait_item_;
   std::function<void()> callback_;
-  bool signal_; /**< Protected by mutex_. */
+  bool signal_;
   const bool manual_reset_;
 };
 
@@ -1196,7 +1107,6 @@ class PosixCondition<Thread> : public PosixConditionBase {
     std::unique_lock lock(state_mutex_);
     if (state_ != State::kUninitialized && state_ != State::kFinished) {
 #if defined(__APPLE__)
-      // macOS pthread_setname_np() only names the calling thread.
       if (pthread_equal(thread_, pthread_self())) {
         pthread_setname_np(std::string(name).c_str());
       }
@@ -1215,7 +1125,6 @@ class PosixCondition<Thread> : public PosixConditionBase {
   u64 GetAffinityMask() const {
     WaitStarted();
 #if defined(__APPLE__)
-    // macOS has no pthread affinity masks, so every logical processor is reported.
     auto cpu_count = std::min<u32>(GetLogicalProcessorCount(), 64);
     if (cpu_count == 64) {
       return std::numeric_limits<u64>::max();
@@ -1245,7 +1154,6 @@ class PosixCondition<Thread> : public PosixConditionBase {
   void SetAffinityMask(u64 mask) const {
     WaitStarted();
 #if defined(__APPLE__)
-    // macOS has no pthread affinity masks, so this does nothing.
     (void)mask;
 #else
     cpu_set_t cpu_set;
@@ -1300,7 +1208,6 @@ class PosixCondition<Thread> : public PosixConditionBase {
     SignalWake();
 #endif
 
-    // Alertable waits drain the queue on the current thread, so no self signal is sent.
     if (pthread_equal(thread_, pthread_self())) {
       lock.unlock();
       if (g_alertable_state) {
@@ -1310,7 +1217,6 @@ class PosixCondition<Thread> : public PosixConditionBase {
     }
 
 #if defined(__APPLE__)
-    // macOS has no sigqueue, so pthread_kill delivers the signal without the sigval payload.
     int result = pthread_kill(thread_, GetSystemSignal(SignalType::kThreadUserCallback));
 #else
     sigval value{};
@@ -1328,10 +1234,6 @@ class PosixCondition<Thread> : public PosixConditionBase {
   bool HasPendingUserCallbacks() const { return has_pending_user_callbacks_.load(); }
 
 #if defined(__APPLE__)
-  /**
-   * Returns a descriptor that polls readable after a user callback is queued, creating it on first
-   * use, or -1 when it cannot be created. Only the owning thread calls this.
-   */
   int WakeReadFD() {
     if (wake_read_ != -1) {
       return wake_read_;
@@ -1354,7 +1256,6 @@ class PosixCondition<Thread> : public PosixConditionBase {
     return wake_read_;
   }
 
-  /** Empties the wake descriptor. Only the owning thread calls this. */
   void DrainWake() {
     if (wake_read_ == -1) {
       return;
@@ -1405,7 +1306,6 @@ class PosixCondition<Thread> : public PosixConditionBase {
       }
       if (token_owed_) {
         token_owed_ = false;
-        // Async signal safe wakeup for WaitSuspended().
         sem_post(GetSuspendSemPtr());
       }
     }
@@ -1572,7 +1472,6 @@ class PosixCondition<Thread> : public PosixConditionBase {
     state_mutex_.Wait(state_signal_, [this] { return state_ != State::kUninitialized; });
   }
 
-  /** Blocks until resumed. Safe in a signal handler. */
   void WaitSuspended() {
     int ret;
     do {
@@ -1625,9 +1524,8 @@ class PosixCondition<Thread> : public PosixConditionBase {
   bool joined_ = false;
   bool owns_thread_ = false;
   int exit_code_;
-  State state_;       /**< Protected by state_mutex_. */
-  u32 suspend_count_; /**< Protected by state_mutex_. */
-  /** True when a WaitSuspended() consumer will drain one suspend_sem_ token on 1 -> 0 Resume. */
+  State state_;
+  u32 suspend_count_;
   bool token_owed_ = false;
 #if defined(__APPLE__)
   sem_t* suspend_sem_ = SEM_FAILED;
@@ -1736,7 +1634,6 @@ void WaitRegistration::Release() {
   conditions_.clear();
 }
 
-/** Exposes a condition object as a wait handle. */
 template <typename T>
 class PosixConditionHandle : public T, public PosixWaitHandle {
  public:
@@ -2143,7 +2040,6 @@ void* PosixCondition<Thread>::ThreadStartRoutine(void* parameter) {
   {
     std::unique_lock lock(thread->handle_.state_mutex_);
     thread->handle_.state_ = create_suspended ? State::kSuspended : State::kRunning;
-    // Armed with the started state, or Resume sees suspend_count_ 0 and the wait never ends.
     if (create_suspended) {
       thread->handle_.suspend_count_ = 1;
     }
@@ -2195,7 +2091,6 @@ Thread* Thread::GetCallingThread() {
     return g_current_thread;
   }
 
-  // Threads not created by Thread::Create need the process wide handlers for suspend and APC.
   InstallSignalHandler(SignalType::kThreadSuspend);
   InstallSignalHandler(SignalType::kThreadUserCallback);
 
@@ -2227,7 +2122,7 @@ void SetCurrentThreadPriority(i32 priority) {
   ApplyThreadPriority(pthread_self(), priority);
 }
 
-static void SignalHandler(int signal, siginfo_t* /*info*/, void* context) {
+static void SignalHandler(int signal, siginfo_t*, void* context) {
   switch (GetSystemSignalType(signal)) {
     case SignalType::kThreadSuspend: {
       if (!g_current_thread) {
