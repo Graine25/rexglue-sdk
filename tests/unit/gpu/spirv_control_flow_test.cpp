@@ -29,10 +29,6 @@ namespace {
 
 using rex::u32;
 
-/**
- * alloc, exec_end, a cond_jmp to L3 that no flow reaches as it follows the exec_end, and exec_end
- * at L3. Native endian.
- */
 std::vector<u32> JumpAfterExecEndProgram() {
   namespace detail = rex::test::ucode_corpus_detail;
   using Opcode = rex::xenos::ucode::ControlFlowOpcode;
@@ -51,10 +47,8 @@ std::vector<u32> JumpAfterExecEndProgram() {
   return ucode;
 }
 
-/** Calls visit with the opcode and the words of each instruction of a module. */
 void ForEachInstruction(const std::vector<u32>& words,
                         const std::function<void(u32, const u32*, u32)>& visit) {
-  // Instructions start after the 5-word header.
   for (size_t i = 5; i < words.size();) {
     const u32 word_count = words[i] >> 16;
     REQUIRE(word_count != 0);
@@ -79,7 +73,6 @@ REX_TEST_CASE("Every OpPhi parent of a shader with a jump after exec_end is a bl
     const std::vector<u32> words = rex::test::TranslateSPIRV(JumpAfterExecEndProgram(), options);
     std::set<u32> labels;
     std::vector<u32> phi_parents;
-    // Instructions start after the 5-word header. OpLabel is 248 and OpPhi is 245.
     for (size_t i = 5; i < words.size();) {
       const u32 word_count = words[i] >> 16;
       const u32 opcode = words[i] & 0xFFFF;
@@ -103,7 +96,6 @@ REX_TEST_CASE("Every OpPhi parent of a shader with a jump after exec_end is a bl
 
 REX_TEST_CASE("A return outside a call goes on with the instruction after it", "[gpu]") {
   namespace detail = rex::test::ucode_corpus_detail;
-  // exec, ret, then at L2 exec_end.
   constexpr u32 kAddress = 2;
   std::vector<u32> ucode(size_t{kAddress + 2} * 3);
   detail::WriteExec(ucode, 0, false, kAddress, 1, 0);
@@ -135,7 +127,6 @@ REX_TEST_CASE("An instruction predicated on the result of setp_clr reads the pre
   using Scalar = rex::xenos::ucode::AluScalarOpcode;
   using Vector = rex::xenos::ucode::AluVectorOpcode;
   const auto predicate_loads = [](Scalar opcode) {
-    // Two instructions predicated on true with the scalar operation in the first.
     detail::Instruction set =
         detail::Alu(Vector::kMax, 1, false, 0, {0, true}, {0, true}, {0, true}, opcode, 1, 0b0001);
     detail::Instruction add =
@@ -173,14 +164,12 @@ REX_TEST_CASE("SPIR-V keeps the predicate of the vector operation when both oper
   constexpr u32 kOpLoad = 61;
   constexpr u32 kOpStore = 62;
   constexpr u32 kOpLogicalAnd = 167;
-  // V for each store of the predicate of the vector operation and S for each other store.
   const auto predicate_stores = [](Vector vector, Scalar scalar) {
     const std::vector<u32> words = rex::test::TranslateSPIRV(detail::AssembleExecs(
         {detail::Alu(vector, 1, false, 0b1111, {0, true}, {1, true}, {2, true}, scalar, 2, 0b0001),
          detail::Export(std::to_underlying(rex::xenos::ucode::ExportRegister::kPSColor0), 1)}));
     u32 predicate = 0;
     std::set<u32> vector_results;
-    // The predicate that each load gives, by the ID of the load.
     std::map<u32, char> loads;
     std::string stores;
     ForEachInstruction(words, [&](u32 opcode, const u32* instruction, u32) {
