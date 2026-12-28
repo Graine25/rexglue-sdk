@@ -27,7 +27,6 @@ namespace rex::codegen::detail {
 
 namespace {
 
-/** Appends the set registers of one class as "r14-r16 r31". */
 template <typename IsSet>
 void AppendRegisters(std::string& out, char prefix, u32 count, IsSet is_set) {
   for (u32 first = 0; first < count; ++first) {
