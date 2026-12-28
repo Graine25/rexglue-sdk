@@ -24,12 +24,6 @@ namespace gpu {
 
 class Window;
 
-/**
- * Factory for graphics contexts.
- *
- * Contexts created by the same provider can share resources under the rules of the backing
- * graphics API.
- */
 class REX_GPU_XENOS_API GraphicsProvider : public rex::NonCopyable {
  public:
   enum class GPUVendorID : u16 {
@@ -45,14 +39,6 @@ class REX_GPU_XENOS_API GraphicsProvider : public rex::NonCopyable {
 
   virtual ~GraphicsProvider() = default;
 
-  /**
-   * Creates a presenter.
-   *
-   * The presenter may be reinitialized in the host GPU loss callback when the callback runs on
-   * the UI thread.
-   *
-   * @param host_gpu_loss_callback Callback invoked on host GPU loss.
-   */
   virtual std::unique_ptr<Presenter> CreatePresenter(
       const XenosGraphicsDriverBase& driver, Presenter::HostGPULossCallback host_gpu_loss_callback =
                                                  Presenter::FatalErrorHostGPULossCallback) = 0;
