@@ -17,12 +17,6 @@
 
 namespace rex::codegen {
 
-/**
- * Builds the set of non helper function entry points for boundary detection.
- *
- * @param exclude_gap_fill True to leave GAP_FILL authority functions out of the set.
- * @return Entry point addresses.
- */
 inline std::unordered_set<u32> BuildKnownFunctions(const FunctionGraph& graph,
                                                    bool exclude_gap_fill = false) {
   std::unordered_set<u32> result;
@@ -37,11 +31,6 @@ inline std::unordered_set<u32> BuildKnownFunctions(const FunctionGraph& graph,
   return result;
 }
 
-/**
- * Discovers blocks for all pending functions.
- *
- * @param known_functions Function entry points that bound a function.
- */
 size_t DiscoverPendingFunctions(CodegenContext& ctx,
                                 const std::unordered_set<u32>& known_functions);
 
