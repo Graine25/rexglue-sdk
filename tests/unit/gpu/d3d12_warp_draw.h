@@ -54,74 +54,52 @@ namespace shaders {
 
 using Float4 = std::array<rex::f32, 4>;
 
-/** The guest state of one draw. */
 struct WARPDraw {
   std::array<Float4, 8> constants = {};
   rex::xenos::TextureFetch fetch = {};
-  /** GetTextureConversionBits of the texture of every fetch, added to the WARPTexture's. */
   rex::u32 texture_conversion_bits = 0;
-  /** The signs of the texture of every fetch, 2 bits per component. */
   rex::u8 texture_swizzled_signs = 0;
-  /** SystemConstants::texture_layer_border_colors of every fetch constant. */
   Float4 layer_border_color = {};
-  /** SystemConstants::alpha_to_mask. */
   rex::u32 alpha_to_mask = 0;
   rex::xenos::CompareFunction alpha_function = rex::xenos::CompareFunction::kAlways;
   rex::f32 alpha_reference = 0.0f;
-  /** VGT_INDX_OFFSET for a translated vertex shader. */
   rex::u32 vertex_index_offset = 0;
-  /** User clip plane 0 for one. */
   Float4 user_clip_plane = {};
 };
 
-/** A float4 texture bound to every texture fetch of the shader, as a 2D array, or as 3D. */
 struct WARPTexture {
   rex::u32 width = 1;
   rex::u32 height = 1;
   rex::u32 mip_count = 1;
-  /** Whether the filters are linear, between mips too. */
   bool linear = false;
-  /** Whether the filter between mips is linear, when it differs from linear. */
   std::optional<bool> linear_mips;
-  /** The minification filter, when it differs from linear. */
   std::optional<bool> linear_min;
   rex::f32 min_lod = 0.0f;
   rex::f32 max_lod = D3D12_FLOAT32_MAX;
-  /** Whether the translated shader takes the texture as a scaled resolve. */
   bool resolution_scaled = false;
-  /** Whether it takes the fetch constant as point sampled. */
   bool point_sampled = false;
   Float4 border_color = {};
-  /** The Shader4ComponentMapping of the view. */
   rex::u32 component_mapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
   D3D12_TEXTURE_ADDRESS_MODE address_u = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
   D3D12_TEXTURE_ADDRESS_MODE address_v = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
   D3D12_TEXTURE_ADDRESS_MODE address_w = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
   std::function<Float4(rex::u32 mip, rex::u32 x, rex::u32 y)> texel;
-  /** The layers of the array, or the depth of the 3D texture, which take slice_texel above 1. */
   rex::u32 depth_or_array_size = 1;
   bool is_3d = false;
   std::function<Float4(rex::u32 mip, rex::u32 x, rex::u32 y, rex::u32 z)> slice_texel;
 };
 
-/** The EDRAM of ROV draws, a dword for the one pixel of each draw. */
 struct WARPEDRAM {
-  /** The contents before the draws, and after them. */
   std::vector<rex::u32> dwords;
-  /** Sets the render target constants of a draw. */
   std::function<void(rex::gpu::DXBCShaderTranslator::SystemConstants& system, size_t draw)> set;
 };
 
-/** The multisampled target of draws without ROV, resolved to the average of the samples. */
 struct WARPMultisample {
   rex::u32 samples = 4;
-  /** The samples the pipeline draws. */
   rex::u32 mask = UINT32_MAX;
 };
 
-/** The render target of draws without ROV that blend over a color, in place of the float one. */
 struct WARPBlendTarget {
-  /** A format of at most 128 bits per pixel. */
   DXGI_FORMAT format = DXGI_FORMAT_R10G10B10A2_UNORM;
   D3D12_RENDER_TARGET_BLEND_DESC blend = {
       .BlendEnable = FALSE,
@@ -135,44 +113,29 @@ struct WARPBlendTarget {
       .LogicOp = D3D12_LOGIC_OP_NOOP,
       .RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL,
   };
-  /** The color before each draw. */
   std::vector<Float4> dest;
 };
 
-/** A compute dispatch with a buffer written and optionally a texture or a buffer read. */
 struct WARPDispatch {
   std::array<rex::u32, 3> groups = {1, 1, 1};
-  /** The root constants b0 and b1. */
   std::array<rex::u32, 2> constants = {};
-  /** All of b0 in place of its one constant if not empty. */
   std::vector<rex::u32> b0_constants;
-  /** The buffer t0 if not empty. */
   std::vector<rex::u32> source;
-  /** The format of t0 as a buffer, which is raw without one. */
   DXGI_FORMAT source_format = DXGI_FORMAT_UNKNOWN;
   rex::u32 source_format_dwords = 1;
-  /**
-   * The 2D texture with tightly packed rows of texels, none without a format. It is t0, or t1 next
-   * to a buffer.
-   */
   DXGI_FORMAT texture_format = DXGI_FORMAT_UNKNOWN;
   rex::u32 texture_width = 0;
   rex::u32 texture_height = 0;
   std::vector<rex::u8> texels;
-  /** The contents of u0 before the dispatch, and after it. */
   std::vector<rex::u32> buffer;
-  /** The format of u0, a raw buffer without one. */
   DXGI_FORMAT buffer_format = DXGI_FORMAT_UNKNOWN;
   rex::u32 buffer_format_dwords = 1;
-  /** With a format, u0 is a 2D texture with the size of the other one and the buffer its texels. */
   DXGI_FORMAT dest_texture_format = DXGI_FORMAT_UNKNOWN;
 };
 
-/** A tessellated draw of a translated domain shader, or a draw with a geometry shader. */
 struct WARPPatchDraw {
   D3D12_SHADER_BYTECODE vertex_shader = {};
   D3D12_SHADER_BYTECODE hull_shader = {};
-  /** For a draw without a hull shader and a domain shader. */
   D3D12_SHADER_BYTECODE geometry_shader = {};
   D3D_PRIMITIVE_TOPOLOGY topology = D3D_PRIMITIVE_TOPOLOGY_UNDEFINED;
   D3D12_PRIMITIVE_TOPOLOGY_TYPE topology_type = D3D12_PRIMITIVE_TOPOLOGY_TYPE_PATCH;
@@ -181,14 +144,10 @@ struct WARPPatchDraw {
   std::function<void(rex::gpu::DXBCShaderTranslator::SystemConstants& system)> set;
 };
 
-/** A draw of three vertices to a 32-bit float depth target cleared to 1, with no index buffer. */
 struct WARPDepthDraw {
   std::vector<rex::u8> vertex_shader;
-  /** Takes the vertices as a triangle, none if empty. */
   std::vector<rex::u32> geometry_shader;
-  /** Draws depth alone if empty. */
   std::vector<rex::u8> pixel_shader;
-  /** The float constants of the pixel shader. */
   std::array<Float4, 8> constants = {};
   rex::f32 min_depth = 0.0f;
   rex::f32 max_depth = 1.0f;
@@ -196,7 +155,6 @@ struct WARPDepthDraw {
   rex::i32 depth_bias = 0;
 };
 
-/** The software device, created once for a test. Missing on hosts without its optional module. */
 class WARPDevice {
  public:
   template <typename T>
@@ -229,7 +187,6 @@ class WARPDevice {
     CreateRootSignature();
   }
 
-  /** Compiles a vertex shader with the system's compiler, empty if it is missing. */
   static std::vector<rex::u8> CompileVertexShader(std::string_view hlsl) {
     const HMODULE compiler =
         LoadLibraryExW(L"d3dcompiler_47.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
@@ -252,7 +209,6 @@ class WARPDevice {
   ID3D12Device* GetDevice() const { return device_.Get(); }
   ID3D12CommandQueue* GetQueue() const { return queue_.Get(); }
 
-  /** Runs the commands that record writes to a command list, and waits for them. */
   void RunCommands(const std::function<void(ID3D12GraphicsCommandList* list)>& record) {
     ComPtr<ID3D12CommandAllocator> allocator;
     ComPtr<ID3D12GraphicsCommandList> list;
@@ -264,20 +220,11 @@ class WARPDevice {
     Execute(list.Get());
   }
 
-  /**
-   * Sets the loop constants of the draws from loop constant 0. A constant holds the count in bits
-   * 0 to 7, the start address in bits 8 to 15 and the step in bits 16 to 23. The others are 0.
-   */
   void SetLoopConstants(std::span<const rex::u32> constants) {
     REQUIRE(constants.size() <= 32);
     loop_constants_.assign(constants.begin(), constants.end());
   }
 
-  /**
-   * Sets the shared memory of the draws from address 0. Reads outside of it are 0.
-   *
-   * @param unordered Whether it is bound for memory export.
-   */
   void SetSharedMemory(std::span<const rex::u32> dwords, bool unordered = false) {
     const auto size = static_cast<rex::u32>(dwords.size_bytes());
     shared_memory_ = CreateBuffer(size, D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ);
@@ -304,7 +251,6 @@ class WARPDevice {
     }
   }
 
-  /** Returns the shared memory that SetSharedMemory bound for memory export. */
   std::vector<rex::u32> ReadSharedMemory() {
     REQUIRE(shared_memory_unordered_);
     std::vector<rex::u32> dwords(shared_memory_dwords_);
@@ -330,18 +276,6 @@ class WARPDevice {
     return dwords;
   }
 
-  /**
-   * Draws a full screen triangle for every draw, each to its own width by height target.
-   *
-   * @param pixel_shader A translation. Its memory exports write to SetSharedMemory's buffer.
-   * @param width At most 16.
-   * @param vertex_shader Of a triangle covering the target, if the pixel shader has interpolators.
-   * @param edram For a translation with ROV, drawing 1 by 1 pixels without depth and MSAA.
-   * @param multisample Of a translation without ROV.
-   * @param blend_target Of a translation without ROV and multisample, drawing 1 by 1 pixels.
-   * @return oC0 of the pixels of every draw, by draw, then Y, then X. With blend_target, the bits
-   * of the pixel in the first components.
-   */
   std::vector<std::vector<Float4>> Run(std::span<const rex::u8> pixel_shader,
                                        const rex::gpu::DXBCShader& shader,
                                        std::span<const WARPDraw> draws, rex::u32 width,
@@ -367,7 +301,6 @@ class WARPDevice {
     REQUIRE(SUCCEEDED(device_->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, allocator.Get(),
                                                  pipeline.Get(), IID_PPV_ARGS(&list))));
 
-    // The constants common to the draws, then the float, fetch and system constants of each.
     constexpr u32 kBoolLoopOffset = 4096;
     constexpr u32 kDescriptorIndicesOffset = 8192;
     constexpr u32 kDrawsOffset = 12288;
@@ -381,7 +314,6 @@ class WARPDevice {
     rex::u8* mapped = nullptr;
     REQUIRE(SUCCEEDED(constants->Map(0, nullptr, reinterpret_cast<void**>(&mapped))));
     std::memset(mapped, 0, kDrawsOffset + kDrawStride * draws.size());
-    // The loop constants follow the 8 words of the bool constants.
     std::memcpy(mapped + kBoolLoopOffset + 8 * sizeof(u32), loop_constants_.data(),
                 sizeof(u32) * loop_constants_.size());
     SystemConstants system = GetDefaultSystemConstants();
@@ -519,7 +451,6 @@ class WARPDevice {
       list->SetGraphicsRootConstantBufferView(0, draw + kSystemOffset);
       list->SetGraphicsRootConstantBufferView(1, draw);
       list->SetGraphicsRootConstantBufferView(3, draw + kFetchOffset);
-      // The sentinel of a pixel the shader discards.
       constexpr rex::f32 kClear[] = {-12345.0f, -12345.0f, -12345.0f, -12345.0f};
       list->ClearRenderTargetView(target_view, blend_target ? blend_target->dest[i].data() : kClear,
                                   0, nullptr);
@@ -578,14 +509,6 @@ class WARPDevice {
     return results;
   }
 
-  /**
-   * Draws patches with a translated domain shader, or primitives with a geometry shader, and
-   * captures the vertices of the resulting primitives.
-   *
-   * @param domain_shader Empty with a geometry shader.
-   * @param interpolator_count Of the domain shader or the geometry shader.
-   * @return The position and the interpolators of every vertex, by primitive.
-   */
   std::vector<std::vector<Float4>> RunPatches(std::span<const rex::u8> domain_shader,
                                               rex::u32 interpolator_count,
                                               const WARPPatchDraw& draw) {
@@ -600,7 +523,6 @@ class WARPDevice {
     REQUIRE(SUCCEEDED(device_->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, allocator.Get(),
                                                  pipeline.Get(), IID_PPV_ARGS(&list))));
 
-    // The system, float and zeroed bool, loop and fetch constants, then the indices.
     constexpr u32 kFloatOffset = 4096;
     constexpr u32 kZeroOffset = 8192;
     constexpr u32 kIndexOffset = 12288;
@@ -620,7 +542,6 @@ class WARPDevice {
     std::memcpy(mapped + kIndexOffset, draw.indices.data(), index_size);
     constants->Unmap(0, nullptr);
 
-    // The size of the output comes before it.
     constexpr u32 kOutputOffset = 256;
     constexpr u32 kOutputSize = 1 << 20;
     ComPtr<ID3D12Resource> zeros =
@@ -680,7 +601,6 @@ class WARPDevice {
     return vertices;
   }
 
-  /** Returns the depth of the pixels of the draw, by Y, then X. */
   std::vector<rex::f32> RunDepth(const WARPDepthDraw& draw, rex::u32 width, rex::u32 height) {
     using SystemConstants = rex::gpu::DXBCShaderTranslator::SystemConstants;
     using rex::u32;
@@ -708,7 +628,6 @@ class WARPDevice {
     REQUIRE(SUCCEEDED(device_->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, allocator.Get(),
                                                  pipeline.Get(), IID_PPV_ARGS(&list))));
 
-    // The system, float and zeroed bool, loop and fetch constants.
     constexpr u32 kFloatOffset = 4096;
     constexpr u32 kZeroOffset = 8192;
     constexpr u32 kConstantsSize = 12288;
@@ -796,7 +715,6 @@ class WARPDevice {
     return depths;
   }
 
-  /** Runs a compute shader and reads back its buffer. */
   void Dispatch(std::span<const rex::u8> compute_shader, WARPDispatch& dispatch) {
     using rex::u32;
     const bool has_texture = dispatch.texture_format != DXGI_FORMAT_UNKNOWN;
@@ -996,13 +914,11 @@ class WARPDevice {
     return system;
   }
 
-  /** Closes and runs the list, and waits for it. */
   void Execute(ID3D12GraphicsCommandList* list) {
     REQUIRE(SUCCEEDED(list->Close()));
     ID3D12CommandList* const lists[] = {list};
     queue_->ExecuteCommandLists(1, lists);
     REQUIRE(SUCCEEDED(queue_->Signal(fence_.Get(), ++fence_value_)));
-    // Waits until the fence has the value.
     REQUIRE(SUCCEEDED(fence_->SetEventOnCompletion(fence_value_, nullptr)));
     REQUIRE(SUCCEEDED(device_->GetDeviceRemovedReason()));
   }
@@ -1039,7 +955,6 @@ class WARPDevice {
     return CreateResource(desc, heap_type, state);
   }
 
-  /** Creates the pipeline of a compute shader. The last one is kept. */
   void CreateComputePipeline(std::span<const rex::u8> compute_shader, rex::u32 b0_constant_count,
                              rex::u32 source_count) {
     using rex::u32;
@@ -1095,7 +1010,6 @@ class WARPDevice {
     return heap;
   }
 
-  /** The bindless layout of the command processor, with one table for all the views. */
   void CreateRootSignature() {
     using SRVSpace = rex::gpu::DXBCShaderTranslator::SRVSpace;
     const auto range = [](D3D12_DESCRIPTOR_RANGE_TYPE type, rex::u32 count, SRVSpace space,
@@ -1164,7 +1078,6 @@ class WARPDevice {
     return pipeline;
   }
 
-  /** A graphics pipeline description with every enum field set, culling off and no blending. */
   static D3D12_GRAPHICS_PIPELINE_STATE_DESC GraphicsPipelineDesc() {
     constexpr D3D12_RENDER_TARGET_BLEND_DESC kBlend = {.BlendEnable = FALSE,
                                                        .LogicOpEnable = FALSE,
@@ -1224,7 +1137,6 @@ class WARPDevice {
         .Flags = D3D12_PIPELINE_STATE_FLAG_NONE};
   }
 
-  /** A pipeline that writes the vertices of the last shader to stream output 0. */
   ComPtr<ID3D12PipelineState> CreatePatchPipeline(std::span<const rex::u8> domain_shader,
                                                   rex::u32 interpolator_count,
                                                   const WARPPatchDraw& draw) {
@@ -1251,7 +1163,6 @@ class WARPDevice {
     return pipeline;
   }
 
-  /** Only the view that SetSharedMemory was for is not null. */
   void WriteSharedMemoryViews(ID3D12DescriptorHeap* heap) const {
     const D3D12_CPU_DESCRIPTOR_HANDLE start = heap->GetCPUDescriptorHandleForHeapStart();
     const rex::u32 increment =
@@ -1394,7 +1305,6 @@ class WARPDevice {
 
 }  // namespace rex::test
 
-/** Declares a WARPDevice, skipping the test on hosts without one. */
 #define REQUIRE_WARP(device)                \
   rex::test::WARPDevice(device);            \
   if (!(device).IsAvailable()) {            \
