@@ -149,7 +149,6 @@ std::string Join(std::string_view path, std::string_view key) {
   return path.empty() ? std::string(key) : std::format("{}.{}", path, key);
 }
 
-/** Warns about each key of one table that the loader does not read or reads with another type. */
 void CheckTable(const toml::table& tbl, std::span<const KeySpec> specs, std::string_view path,
                 std::string_view source, std::vector<std::string>& warnings) {
   for (const auto& [key, node] : tbl) {
