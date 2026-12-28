@@ -1,4 +1,3 @@
-# rexhid
 add_library(
   rexhid-objects OBJECT
   assignment.cpp
