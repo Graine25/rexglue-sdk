@@ -35,7 +35,6 @@ REX_TEST_CASE(
     DXGI_FORMAT dxgi;
     VkFormat vulkan;
   };
-  // A packed element is one 32 bit unsigned integer.
   const Row rows[] = {
       {VertexFormat::k_8_8_8_8, false, DXGI_FORMAT_R8G8B8A8_UINT, VK_FORMAT_R8G8B8A8_UINT},
       {VertexFormat::k_8_8_8_8, true, DXGI_FORMAT_R8G8B8A8_SINT, VK_FORMAT_R8G8B8A8_SINT},
