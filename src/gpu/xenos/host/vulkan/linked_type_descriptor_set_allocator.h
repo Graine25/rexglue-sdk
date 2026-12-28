@@ -27,23 +27,8 @@ namespace rex {
 namespace gpu {
 namespace vulkan {
 
-/**
- * Allocates descriptor sets spanning the types given at construction.
- *
- * A page is full as soon as any one type runs out, so per page counts should match the allocated
- * ratio, for example two images per sampler. Independent types need separate allocators.
- * Descriptors cannot be freed, so per layout free lists live outside the allocator.
- */
 class LinkedTypeDescriptorSetAllocator : public rex::NonCopyable {
  public:
-  /**
-   * Creates the allocator. Each type needs exactly one nonzero size.
-   *
-   * @param vulkan_device The device to allocate on.
-   * @param descriptor_sizes The descriptors per page for each type.
-   * @param descriptor_size_count The number of entries in descriptor_sizes.
-   * @param descriptor_sets_per_page The maximum number of sets in a page.
-   */
   explicit LinkedTypeDescriptorSetAllocator(const VulkanDevice* const vulkan_device,
                                             const VkDescriptorPoolSize* const descriptor_sizes,
                                             const u32 descriptor_size_count,
@@ -90,9 +75,7 @@ class LinkedTypeDescriptorSetAllocator : public rex::NonCopyable {
   u32 descriptor_sets_per_page_;
 
   std::vector<VkDescriptorPool> pages_full_;
-  /** Pages with free descriptors, keyed by the maximum free count across all types. */
   std::multimap<u32, Page> pages_usable_;
-  /** Tried first and kept outside the map. Absent when its pool is VK_NULL_HANDLE. */
   Page page_usable_latest_ = {};
 };
 
