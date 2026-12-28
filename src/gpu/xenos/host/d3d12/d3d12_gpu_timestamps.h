@@ -22,18 +22,10 @@
 
 namespace rex::gpu::d3d12 {
 
-/** A timestamp query heap and the buffer its results are read from. */
 class D3D12GPUTimestamps {
  public:
   using CommandList = ID3D12GraphicsCommandList*;
 
-  /**
-   * Creates the heap and the buffer.
-   *
-   * @param query_count The queries of the heap.
-   * @param queue The queue of the command lists, which outlives this object.
-   * @return False when the queue has no timestamps or the device is lost.
-   */
   bool Initialize(u32 query_count, ID3D12Device* device, ID3D12CommandQueue* queue) {
     UINT64 frequency = 0;
     if (FAILED(device->GetDeviceRemovedReason()) ||
@@ -69,10 +61,8 @@ class D3D12GPUTimestamps {
 
   f64 GetNsPerTick() const { return ns_per_tick_; }
 
-  /** Returns the timestamp bits that the queue writes. */
   static constexpr u32 GetValidBits() { return 64; }
 
-  /** Returns the GPU time now, or empty when the queue does not give it. */
   std::optional<u64> ReadClock() const {
     UINT64 gpu_ticks = 0;
     UINT64 cpu_ticks = 0;
@@ -82,26 +72,17 @@ class D3D12GPUTimestamps {
     return gpu_ticks;
   }
 
-  /** Prepares queries for Write, for which Direct3D 12 needs no command. */
-  static void Reset(CommandList /*list*/, u32 /*first*/, u32 /*count*/) {}
+  static void Reset(CommandList, u32, u32) {}
 
-  /** Writes the time at which the GPU has completed the commands before this one. */
   void Write(CommandList list, u32 query) const {
     list->EndQuery(heap_.Get(), D3D12_QUERY_TYPE_TIMESTAMP, query);
   }
 
-  /** Copies written queries to where Read finds them. */
   void Resolve(CommandList list, u32 first, u32 count) const {
     list->ResolveQueryData(heap_.Get(), D3D12_QUERY_TYPE_TIMESTAMP, first, count, buffer_.Get(),
                            sizeof(u64) * first);
   }
 
-  /**
-   * Reads queries after the command list that resolved them has completed.
-   *
-   * @param ticks Receives one time per query from first on.
-   * @return False when the device is lost.
-   */
   bool Read(u32 first, std::span<u64> ticks) const {
     const D3D12_RANGE read = {sizeof(u64) * first, sizeof(u64) * (first + ticks.size())};
     void* mapping = nullptr;
