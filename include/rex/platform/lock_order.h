@@ -57,7 +57,6 @@ REX_API void PopLockRank(LockRank rank);
 
 namespace detail {
 
-/** Calls PushLockRank in a debug build and does nothing otherwise. */
 inline void PushRankChecked(LockRank rank) {
 #if defined(REXGLUE_LOCK_RANK_CHECKS)
   PushLockRank(rank);
@@ -66,7 +65,6 @@ inline void PushRankChecked(LockRank rank) {
 #endif
 }
 
-/** Calls PopLockRank in a debug build and does nothing otherwise. */
 inline void PopRankChecked(LockRank rank) {
 #if defined(REXGLUE_LOCK_RANK_CHECKS)
   PopLockRank(rank);
