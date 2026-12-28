@@ -169,7 +169,6 @@ void DescribeAddress(u64 address) {
 
 [[noreturn]] void OnTerminate() {
   if (t_reading_exception) {
-    // The rethrow below found no active exception, so it called std::terminate a second time.
     detail::ReportMessage("std::terminate with no active exception");
     detail::EndReport();
     std::abort();
