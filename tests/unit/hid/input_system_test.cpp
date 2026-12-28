@@ -857,13 +857,11 @@ REX_TEST_CASE("opposite D-pad directions from two merged pads cancel", "[hid]") 
         REQUIRE(reading.has_value());
         CHECK(reading->state.buttons == (kPadA | kPadB));
 
-        // Releasing one side exposes the other immediately on the next read.
         g_fake[0].states[1] = Buttons(0);
         reading = input.GetState(0);
         REQUIRE(reading.has_value());
         CHECK(reading->state.buttons == (kPadDPadRight | kPadB));
 
-        // Both held on one pad plus one on the other still cancel.
         g_fake[0].states[1] = Buttons(kPadDPadLeft);
         g_fake[0].states[2] = Buttons(kPadDPadLeft | kPadDPadRight);
         reading = input.GetState(0);
@@ -913,8 +911,6 @@ REX_TEST_CASE("a button held across a UI block stays masked when its opposite is
     REQUIRE(reading.has_value());
     CHECK(reading->state.buttons == 0);
     input.ReleaseUIBlock();
-    // Both were down when the block ended; releasing right clears it from consumed while left
-    // stays masked, so pressing right again exposes only right.
     g_fake[0].states[1] = Buttons(kPadDPadLeft);
     reading = input.GetState(0);
     REQUIRE(reading.has_value());
