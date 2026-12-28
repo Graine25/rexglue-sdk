@@ -55,7 +55,6 @@ void DiscoverFunction(CodegenContext& ctx, u32 func_addr,
 
   u32 pdata_size = 0;
 
-  // CONFIG sizes are entry point hints, so only a declared size applies and PDATA is ignored.
   if (node->GetAuthority() == FunctionAuthority::kConfig) {
     pdata_size = node->GetSize();
     REXCG_TRACE("Analyze: 0x{:08X} is CONFIG, using declared size={}", func_addr, pdata_size);
