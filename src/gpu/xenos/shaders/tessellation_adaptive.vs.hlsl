@@ -5,7 +5,6 @@
 #include "hlsl_glsl.hlsli"
 #include "tessellation.hlsli"
 
-// The index buffer holds the factor of an edge as a float. The range is 1 higher too.
 XeAdaptiveControlPoint main(uint xe_edge_factor : SV_VertexID) {
   XeAdaptiveControlPoint output;
   uint factor = XeEndianSwap32(uint4(xe_edge_factor, 0u, 0u, 0u), xe_vertex_index_endian).x;
