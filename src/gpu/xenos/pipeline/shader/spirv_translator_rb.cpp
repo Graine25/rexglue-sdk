@@ -50,7 +50,6 @@ spv::Id SPIRVShaderTranslator::PreClampedFloat32To7e3(SPIRVBuilder& builder, spv
         std::unique_ptr<spv::Instruction>(denormal_insert_instruction));
     denormal_biased_f32 = denormal_insert_instruction->getResultId();
   }
-  // Shift overflow is undefined in SPIR-V, so clamp the shift amount.
   spv::Id denormal_biased_f32_shift_amount;
   {
     spv::Instruction* denormal_shift_amount_instruction =
@@ -96,7 +95,6 @@ spv::Id SPIRVShaderTranslator::UnclampedFloat32To7e3(SPIRVBuilder& builder, spv:
     }
   }
 
-  // Integers give 0 for a set sign and 31.875 for a positive NaN.
   f32_scalar = builder.CreateBinBuiltinCall(type_uint, ext_inst_glsl_std_450, GLSLstd450SMax,
                                             f32_scalar, builder.makeUintConstant(0));
   f32_scalar = builder.CreateBinBuiltinCall(type_uint, ext_inst_glsl_std_450, GLSLstd450UMin,
@@ -182,7 +180,6 @@ spv::Id SPIRVShaderTranslator::Float7e3To32(SPIRVBuilder& builder, spv::Id f10_u
 
 spv::Id SPIRVShaderTranslator::Float16x2ExtendedRangeToFloat32x2(spv::Id packed_uint) {
   spv::Id type_uint = builder_->makeUintType(32);
-  // x is in the low half. The decode ignores the upper bits of each component.
   spv::Id halves = builder_->createCompositeConstruct(
       type_uint_vectors[1],
       {packed_uint, builder_->createBinOp(spv::Op::OpShiftRightLogical, type_uint, packed_uint,
@@ -218,7 +215,6 @@ spv::Id SPIRVShaderTranslator::PreClampedDepthTo20e4(SPIRVBuilder& builder, spv:
         std::unique_ptr<spv::Instruction>(denormal_insert_instruction));
     denormal_biased_f32 = denormal_insert_instruction->getResultId();
   }
-  // Shift overflow is undefined in SPIR-V, so clamp the shift amount.
   spv::Id denormal_biased_f32_shift_amount;
   {
     spv::Instruction* denormal_shift_amount_instruction =
@@ -243,7 +239,6 @@ spv::Id SPIRVShaderTranslator::PreClampedDepthTo20e4(SPIRVBuilder& builder, spv:
 
   spv::Id biased_f32 = builder.createTriOp(
       spv::Op::OpSelect, type_uint,
-      // Signed, so -0 takes the denormal branch and gives 0.
       builder.createBinOp(spv::Op::OpSLessThan, builder.makeBoolType(), f32_scalar,
                           builder.makeUintConstant(0x38800000 - (remap_bias << 23))),
       denormal_biased_f32, normal_biased_f32);
@@ -555,7 +550,6 @@ void SPIRVShaderTranslator::CompleteFragmentShaderInMain() {
                 builder_->CreateAccessChain(spv::StorageClass::Input, input_fragment_coordinates_,
                                             id_vector_temp_),
                 spv::NoPrecision));
-        // Every host pixel of a guest pixel takes that guest pixel's offset.
         if (draw_resolution_scale_x_ > 1) {
           alpha_to_coverage_position_x =
               builder_->createBinOp(spv::Op::OpUDiv, type_uint, alpha_to_coverage_position_x,
@@ -636,7 +630,6 @@ void SPIRVShaderTranslator::CompleteFragmentShaderInMain() {
             host_sample_2 = 1;
             host_sample_3 = 3;
           }
-          // The thresholds rise in sample order.
           sample_mask =
               alpha_to_coverage_apply_sample(sample_mask, 0, host_sample_0, 0.25f, 1.0f / 16.0f);
           sample_mask =
@@ -756,7 +749,6 @@ void SPIRVShaderTranslator::CompleteFragmentShaderInMain() {
         msaa_samples = FSIMSAASamples();
       }
       FSILoadEDRAMOffsets(msaa_samples);
-      // Before the kill check, so a killed pixel also enters the interlock it leaves at the end.
       builder_->createNoResultOp(spv::Op::OpBeginInvocationInterlockEXT);
     }
 
@@ -768,7 +760,6 @@ void SPIRVShaderTranslator::CompleteFragmentShaderInMain() {
             builder_->createOp(spv::Op::OpIsHelperInvocationEXT, type_bool, id_vector_temp_),
             const_uint_0_, main_fsi_sample_mask_);
       }
-      // Compute the condition before OpSelectionMerge, which must be the penultimate instruction.
       spv::Id pixel_not_killed = builder_->createBinOp(spv::Op::OpINotEqual, type_bool,
                                                        main_fsi_sample_mask_, const_uint_0_);
       block_fsi_if_after_kill = &builder_->makeNewBlock();
@@ -880,7 +871,6 @@ void SPIRVShaderTranslator::CompleteFragmentShaderInMain() {
         SPIRVBuilder::IfBuilder if_fsi_color_written(
             fsi_color_written, spv::SelectionControlMask::DontFlatten, *builder_, 2, 1);
 
-        // Per render target uint2 arrays are passed as uint4 arrays for std140 element alignment.
         spv::Id rt_uint2_index_array =
             builder_->makeIntConstant(static_cast<int>(color_target_index >> 1));
         spv::Id rt_uint2_index_element[] = {
@@ -944,7 +934,6 @@ void SPIRVShaderTranslator::CompleteFragmentShaderInMain() {
         };
 
         spv::Id rt_is_64bpp = rt_has_format_flag(RenderTargetCache::kPSIColorFormatFlag64bpp);
-        // Known at translation time for a baked format.
         std::optional<bool> rt_baked_64bpp;
         if (rt_baked_format) {
           rt_baked_64bpp = (RenderTargetCache::AddPSIColorFormatFlags(*rt_baked_format) &
@@ -957,7 +946,6 @@ void SPIRVShaderTranslator::CompleteFragmentShaderInMain() {
         id_vector_temp_.push_back(
             builder_->makeIntConstant(kSystemConstantEDRAMRTBaseDwordsScaled));
         id_vector_temp_.push_back(const_int_rt_index);
-        // EDRAM addresses wrap modulo the EDRAM size on the Xenos.
         spv::Id rt_sample_0_address = builder_->createUnaryOp(
             spv::Op::OpBitcast, type_int,
             builder_->createBinOp(
@@ -1126,7 +1114,6 @@ void SPIRVShaderTranslator::CompleteFragmentShaderInMain() {
                 blend_constant_alpha_clamped, rt_alpha_equation, rt_alpha_source_factor,
                 rt_alpha_dest_factor);
 
-            // Vectors can be concatenated by createCompositeConstruct despite its assertion.
             spv::Id result_float4;
             {
               std::unique_ptr<spv::Instruction> result_composite_construct_op =
@@ -1339,7 +1326,6 @@ void SPIRVShaderTranslator::CompleteFragmentShaderInMain() {
                                       ? EmitAlpha2Bit(alpha_2bit_is_cut, alpha)
                                       : EmitAlphaSquare2Bit(alpha_2bit_is_cut, alpha));
           } else {
-            // The blend factors take the source without the divide by 32 in the exponent bias.
             builder_->createStore(
                 builder_->CreateNoContractionBinOp(spv::Op::OpVectorTimesScalar, type_float4, color,
                                                    builder_->makeFloatConstant(32.0f)),
@@ -1358,7 +1344,6 @@ void SPIRVShaderTranslator::CompleteFragmentShaderInMain() {
           spv::Id source_alpha = builder_->createCompositeExtract(color, type_float, 3);
           if ((pixel_modification.premultiply_source_alpha_fixed16_scaled >> color_target_index) &
               1) {
-            // The guest factor is the alpha before the 16-bit fixed divide by 32.
             source_alpha = builder_->CreateNoContractionBinOp(
                 spv::Op::OpFMul, type_float, source_alpha, builder_->makeFloatConstant(32.0f));
           }
@@ -1426,7 +1411,6 @@ void SPIRVShaderTranslator::CompleteFragmentShaderInMain() {
                                                    ext_inst_glsl_std_450_);
       builder_->createStore(depth, output_fragment_depth_);
     } else if (GetCurrentShader().IsDepthWritten()) {
-      // Float24 oDepth is scaled 0...1 to host 0...0.5, viewport scaling skips oDepth.
       spv::Id depth = builder_->createLoad(output_fragment_depth_, spv::NoPrecision);
       spv::Id depth_is_float24 = builder_->createBinOp(
           spv::Op::OpINotEqual, type_bool,
@@ -1806,7 +1790,6 @@ void SPIRVShaderTranslator::FSIDepthStencilTest(spv::Id msaa_samples,
     REX_ASSERT(var_main_fragment_depth_ != spv::NoResult);
     center_depth32_unbiased = builder_->createLoad(var_main_fragment_depth_, spv::NoPrecision);
   } else if (!is_early) {
-    // The late test may be in the branch on a pixel not killed, so use the start's derivatives.
     REX_ASSERT(main_fsi_late_depth_unbiased_ != spv::NoResult);
     center_depth32_unbiased = main_fsi_late_depth_unbiased_;
     depth_dxy = main_fsi_late_depth_dxy_;
@@ -2388,7 +2371,6 @@ std::array<spv::Id, 2> SPIRVShaderTranslator::FSIClampAndPackColor(
         type_float, ext_inst_glsl_std_450_, GLSLstd450NClamp,
         builder_->createCompositeExtract(color_float4, type_float, 3), const_float_0,
         const_float_1);
-    // Vectors can be concatenated by createCompositeConstruct despite its assertion.
     spv::Id color_gamma;
     {
       std::unique_ptr<spv::Instruction> color_gamma_composite_construct_op =
@@ -3023,7 +3005,6 @@ spv::Id SPIRVShaderTranslator::FSIApplyColorBlendFactor(
     spv::Id value, spv::Id is_fixed_point, spv::Id clamp_min_value, spv::Id clamp_max_value,
     spv::Id factor, spv::Id source_color, spv::Id source_alpha, spv::Id dest_color,
     spv::Id dest_alpha, spv::Id constant_color, spv::Id constant_alpha) {
-  // Compute the condition before OpSelectionMerge, which must be the penultimate instruction.
   SPIRVBuilder::IfBuilder factor_not_zero_if(
       builder_->createBinOp(
           spv::Op::OpINotEqual, type_bool, factor,
@@ -3192,7 +3173,6 @@ spv::Id SPIRVShaderTranslator::FSIApplyAlphaBlendFactor(spv::Id value, spv::Id i
                                                         spv::Id clamp_max_value, spv::Id factor,
                                                         spv::Id source_alpha, spv::Id dest_alpha,
                                                         spv::Id constant_alpha) {
-  // Compute the condition before OpSelectionMerge, which must be the penultimate instruction.
   SPIRVBuilder::IfBuilder factor_not_zero_if(
       builder_->createBinOp(
           spv::Op::OpINotEqual, type_bool, factor,
@@ -3214,7 +3194,6 @@ spv::Id SPIRVShaderTranslator::FSIApplyAlphaBlendFactor(spv::Id value, spv::Id i
   {
     std::unique_ptr<spv::Instruction> factor_switch_op =
         std::make_unique<spv::Instruction>(spv::Op::OpSwitch);
-    // The alpha factor of kSrcAlphaSaturate is 1.
     factor_switch_op->addIdOperand(factor);
     factor_switch_op->addIdOperand(block_factor_one.getId());
     factor_switch_op->addImmediateOperand(static_cast<i32>(xenos::BlendFactor::kSrcColor));
@@ -3313,7 +3292,6 @@ spv::Id SPIRVShaderTranslator::FSIBlendColorOrAlphaWithUnclampedResult(
       !(is_alpha && (dest_color != spv::NoResult || constant_color_clamped != spv::NoResult)));
   spv::Id value_type = is_alpha ? type_float : type_float3;
 
-  // The factors apply to MIN and MAX as well.
   spv::Id term_source, term_dest;
   if (is_alpha) {
     term_source = FSIApplyAlphaBlendFactor(source_alpha_clamped, is_fixed_point, clamp_min_value,
