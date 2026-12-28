@@ -1,9 +1,3 @@
-# rexglue_project.cmake
-#   rexglue_project(<name> [OUTPUT_DIR <dir>]) - connects a project's build to codegen
-#   rexglue_setup_host_library(<library>) - SDK settings, includes and codegen dependency
-#   rexglue_setup_target(<target> [NO_COPY] [LIBRARY_FOLDER <name>] [EXCLUDE <name>...])
-#     - the project's host executable
-#   rexglue_apply_recomp_settings(<target> <pch>) - recompiler options for a generated library
 include_guard(GLOBAL)
 
 include(${CMAKE_CURRENT_LIST_DIR}/rexglue_target.cmake)
@@ -48,8 +42,6 @@ macro (rexglue_project name)
   endif ()
   set_property(GLOBAL PROPERTY REXGLUE_PROJECT_NAME "${name}")
 
-  # Host target name used by the dll_targets.cmake that codegen emits to colocate guest DLLs with
-  # the host EXE. Defaults to PROJECT_NAME, which the init flow sets equal to the host target name.
   if (NOT DEFINED REXGLUE_HOST_TARGET)
     set(REXGLUE_HOST_TARGET ${PROJECT_NAME})
   endif ()
@@ -78,7 +70,6 @@ macro (rexglue_project name)
   include("${_rexglue_project_sources}")
   unset(_rexglue_project_sources)
 
-  # The shader cache of the [shaders] manifest section.
   set(_rexglue_project_shaders
       "${CMAKE_CURRENT_SOURCE_DIR}/${_rexglue_project_OUTPUT_DIR}/shaders.cmake"
   )
@@ -92,16 +83,10 @@ macro (rexglue_project name)
   set(REXGLUE_ENTRYPOINT_PREFIX ${GENERATED_PREFIX})
   set(REXGLUE_ENTRYPOINT_INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/${_rexglue_project_OUTPUT_DIR}")
 
-  # Carried on the sources so they hold for whichever target compiles them.
   set_source_files_properties(
     ${REXGLUE_ENTRYPOINT_GENERATED_SOURCES} PROPERTIES COMPILE_OPTIONS "${REXGLUE_RECOMP_OPTIONS}"
   )
 
-  # Codegen runs as part of the build, re-running only when an input in its dependency file in the
-  # build folder or REXGLUE_RECOMP_MAX_FILE_SIZE changes. A run that changes the list of sources
-  # regenerates the build files before anything compiles them. Listing the sources as outputs orders
-  # any target that compiles them after codegen, including one a project assembles itself rather
-  # than taking the library rexglue_setup_target() builds.
   set(_rexglue_codegen_max_file_size)
   if (REXGLUE_RECOMP_MAX_FILE_SIZE)
     set(_rexglue_codegen_max_file_size MAX_FILE_SIZE "${REXGLUE_RECOMP_MAX_FILE_SIZE}")
@@ -117,8 +102,6 @@ macro (rexglue_project name)
     LISTS_RECORD "${_rexglue_project_lists}"
   )
   unset(_rexglue_project_lists)
-  # An Android build of the SDK source tree builds rex::rexglue in the target rexglue-host. The
-  # imported tool carries no dependency on it.
   if (TARGET rexglue-host)
     add_dependencies(${name}_codegen rexglue-host)
   endif ()
@@ -126,7 +109,6 @@ macro (rexglue_project name)
   _rexglue_record_generated_list(
     "${CMAKE_CURRENT_SOURCE_DIR}/${_rexglue_project_OUTPUT_DIR}/dll_targets.cmake"
   )
-  # Include DLL module shared library targets if codegen has generated them
   if (EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/${_rexglue_project_OUTPUT_DIR}/dll_targets.cmake")
     include("${CMAKE_CURRENT_SOURCE_DIR}/${_rexglue_project_OUTPUT_DIR}/dll_targets.cmake")
   endif ()
@@ -184,7 +166,6 @@ macro (rexglue_setup_target target_name)
   if (TARGET ${_rexglue_project_name}_recompiled)
     target_link_libraries(${target_name} PRIVATE ${_rexglue_project_name}_recompiled)
   endif ()
-  # The host depends on it too, so a tree that has never run codegen generates it.
   add_dependencies(${target_name} ${_rexglue_project_name}_codegen)
   target_include_directories(
     ${target_name} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/src
