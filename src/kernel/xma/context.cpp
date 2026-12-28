@@ -31,7 +31,7 @@
 extern "C" {
 #include "libavcodec/avcodec.h"
 #include "libavutil/error.h"
-}  // extern "C"
+}
 
 namespace rex::kernel {
 
@@ -371,9 +371,6 @@ PacketFrame XMAContext::GetPacketInfo(u8* packet, u32 frame_offset) {
       packet_info.frame_count = xma2_frame_count;
     }
   } else if (has_split_header_frame) {
-    // XMA1 packet where a trailing frame's 15-bit header spans into the next packet:
-    // count it so the preceding frame advances to its offset and the split-header frame
-    // itself is treated as the last frame in this packet instead of wrapping back.
     if (packet_info.current_frame_size == 0 && stream.GetOffsetBits() == frame_offset) {
       packet_info.current_frame = packet_info.frame_count;
     }
@@ -645,7 +642,6 @@ void XMAContext::Decode(XMA_CONTEXT_DATA* data) {
   decoded_frame_.fill(0);
 
   if (PrepareDecoder(data->sample_rate, static_cast<bool>(data->is_stereo)) == 1) {
-    // A reopened codec restarts its output, so the carried tail is stale.
     carry_valid_ = false;
   }
   PreparePacket(packet_info.current_frame_size, padding_start);
@@ -678,7 +674,6 @@ void XMAContext::Decode(XMA_CONTEXT_DATA* data) {
     pending_output_limit_ = decoded_output_limit;
     pending_start_skip_ = decoded_start_skip;
   } else {
-    // A skipped frame breaks adjacency, so the carry is discarded.
     carry_valid_ = false;
   }
 
