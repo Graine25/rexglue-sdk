@@ -85,7 +85,7 @@ kernel::X_HRESULT XAMApp::DispatchMessageSync(u32 message, u32 buffer_ptr, u32 b
     case 0x00020021: {
       struct MessageData {
         char unk_00[64];
-        be_u32 unk_40; /**< `KeGetCurrentProcessType() < 1 ? 1 : 0` */
+        be_u32 unk_40;
         be_u32 unk_44;
         be_u32 unk_48;
       }* data = reinterpret_cast<MessageData*>(buffer);
