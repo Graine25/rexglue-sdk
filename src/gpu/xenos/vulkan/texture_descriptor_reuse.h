@@ -17,20 +17,13 @@
 
 namespace rex::gpu::vulkan {
 
-/**
- * Keeps the image infos of a written texture descriptor set, textures first, then samplers, so a
- * later draw with the same views, samplers and layouts can keep the set. ImageInfo is
- * VkDescriptorImageInfo in the driver.
- */
 template <typename ImageInfo>
 class KeptTextureDescriptors {
  public:
-  /** Whether the kept set holds exactly these infos. */
   bool Matches(u32 texture_count, u32 sampler_count, const ImageInfo* infos) const {
     if (!valid_ || texture_count != texture_count_ || sampler_count != sampler_count_) {
       return false;
     }
-    // Field by field: VkDescriptorImageInfo has padding.
     for (size_t i = 0; i < infos_.size(); ++i) {
       const ImageInfo& kept = infos_[i];
       const ImageInfo& info = infos[i];
