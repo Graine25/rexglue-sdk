@@ -58,21 +58,13 @@ class D3D12Presenter final : public Presenter {
   static constexpr D3D12_RESOURCE_STATES kGuestOutputInternalState =
       D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
 
-  /** Format used internally by Windows composition. */
   static constexpr DXGI_FORMAT kSwapChainFormat = DXGI_FORMAT_B8G8R8A8_UNORM;
 
-  /** Refresh context whose callback must use the main direct queue of the provider. */
   class D3D12GuestOutputRefreshContext final : public GuestOutputRefreshContext {
    public:
     D3D12GuestOutputRefreshContext(bool& is_8bpc_out_ref, ID3D12Resource* resource)
         : GuestOutputRefreshContext(is_8bpc_out_ref), resource_(resource) {}
 
-    /**
-     * Returns the UAV capable output resource in kGuestOutputFormat.
-     *
-     * The callback starts in kGuestOutputInternalState and must transition back to it before
-     * finishing.
-     */
     ID3D12Resource* GetResourceUAVCapable() const { return resource_.Get(); }
 
    private:
@@ -181,9 +173,7 @@ class D3D12Presenter final : public Presenter {
 
     void DestroySwapChain();
 
-    /** Signaled before presenting. */
     D3D12SubmissionTracker paint_submission_tracker;
-    /** Signaled after presenting. */
     D3D12SubmissionTracker present_submission_tracker;
 
     std::array<Microsoft::WRL::ComPtr<ID3D12CommandAllocator>, kSwapChainBufferCount>
@@ -191,15 +181,8 @@ class D3D12Presenter final : public Presenter {
     Microsoft::WRL::ComPtr<ID3D12GraphicsCommandList> command_list;
 
     Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> rtv_heap;
-    /** Shader visible CBV/SRV/UAV heap. */
     Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> view_heap;
 
-    /**
-     * Pairs of the paint submission index of last use and the nullable guest output texture.
-     *
-     * Indices are not mailbox indices. A reference missing from the array replaces the most
-     * outdated one after awaiting its last paint usage.
-     */
     std::array<std::pair<UINT64, Microsoft::WRL::ComPtr<ID3D12Resource>>, kGuestOutputMailboxSize>
         guest_output_resource_paint_refs;
 
@@ -214,36 +197,23 @@ class D3D12Presenter final : public Presenter {
 
   const D3D12Provider& provider_;
 
-  /** True when DXGI supports DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING, used for variable refresh rate. */
   bool dxgi_supports_tearing_ = false;
 
-  /** Destroyed only after awaiting main target usage completion. */
   std::array<Microsoft::WRL::ComPtr<ID3D12RootSignature>, kGuestOutputPaintRootSignatureCount>
       guest_output_paint_root_signatures_;
   std::array<Microsoft::WRL::ComPtr<ID3D12PipelineState>,
              static_cast<size_t>(GuestOutputPaintEffect::kCount)>
       guest_output_paint_pipelines_;
 
-  /**
-   * Pairs of the refresher fence value of the last refresh and the nullable guest output texture.
-   *
-   * Indexed by mailbox index.
-   */
   std::array<std::pair<UINT64, Microsoft::WRL::ComPtr<ID3D12Resource>>, kGuestOutputMailboxSize>
       guest_output_resources_;
   D3D12SubmissionTracker guest_output_resource_refresher_submission_tracker_;
 
-  /** Submission tracker whose indices go to UI drawers, accessed from the UI thread only. */
   D3D12SubmissionTracker ui_submission_tracker_;
 
-  /**
-   * Accessed only by the thread that paints, manages the surface connection, or initializes and
-   * shuts down the presenter.
-   */
   PaintContext paint_context_;
 
 #ifdef REXGLUE_ENABLE_PROFILING
-  /** Profiler zones of the paint submissions, used by the thread that paints. */
   D3D12ProfileZones profile_zones_;
 #endif
 };
