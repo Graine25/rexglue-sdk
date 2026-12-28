@@ -62,12 +62,10 @@ REX_TEST_CASE("A vertex shader has the same code with and without exact arithmet
               "[gpu][shader][hlsl]") {
   const auto get_code = [](const Emitted& emitted) {
     REQUIRE(emitted.ok);
-    // The first line names the arithmetic of the layout.
     return emitted.text.substr(emitted.text.find('\n'));
   };
   constexpr u32 kVectorOpcodeCount = static_cast<u32>(AluVectorOpcode::kMaxA) + 1;
   constexpr u32 kScalarOpcodeCount = static_cast<u32>(AluScalarOpcode::kRetainPrev) + 1;
-  // Scalar opcode 41 has no operation.
   constexpr u32 kUnusedScalarOpcode = 41;
   const auto check = [&get_code](Alu alu) {
     alu.src1_negate = true;
@@ -144,7 +142,6 @@ REX_TEST_CASE("A vertex shader with fast math declares its floats precise", "[gp
   const Emitted exact = Emit(program);
   REQUIRE(exact.ok);
   CHECK_STATEMENT(exact.text, "float4 v;");
-  // Neither the temporary nor the registers of a pixel shader are precise.
   const Emitted pixel = Emit(program, Pixel(), layout);
   REQUIRE(pixel.ok);
   CHECK_STATEMENT(pixel.text, "float4 v;");
@@ -544,7 +541,6 @@ REX_TEST_CASE("A fast product with a normal literal tests the other operand alon
   REQUIRE(normal.ok);
   CHECK_STATEMENT(normal.text, "v = rexMulK(r0, c7);");
 
-  // A zero and a denormal component keep the rule.
   fixture.floats = {{256 + 7, {0x40000000, 0x00000000, 0x007FFFFF, 0x3F000000}}};
   const Emitted mixed = Emit(One(alu), fixture);
   REQUIRE(mixed.ok);
@@ -807,8 +803,6 @@ REX_TEST_CASE("A scalar operation with a constant takes the constant as its left
   Alu alu = ScalarOp(AluScalarOpcode::kMulsc0);
   alu.src3_register = 4;
   alu.src3_temp = false;
-  // The temporary register 4 sits in bits 2 to 5 of the swizzle field, its component y in bits 0
-  // and 1, and the constant uses W.
   alu.src3_swizzle = 4u | kY | (((kX - 3) & 3u) << 6);
   const Emitted plain = Emit(One(alu), fixture);
   REQUIRE(plain.ok);
@@ -881,8 +875,6 @@ REX_TEST_CASE("A constant form with equal components reads the register for both
   alu.scalar_mask = 0b0001;
   alu.src3_register = 5;
   alu.src3_temp = false;
-  // The constant component is the W slot and the register component the X slot. Bit 2 of the
-  // swizzle field and the low bit of the opcode select register 5.
   constexpr u32 kRegisterBit2 = 1u << 2;
   alu.src3_swizzle = AluSwizzle(kY, kY, kZ, kY) | kRegisterBit2;
   const Emitted equal = Emit(One(alu), Pixel());
@@ -935,7 +927,6 @@ REX_TEST_CASE("Both halves of a paired instruction compute before either is stor
 
 REX_TEST_CASE("A half that writes nothing is skipped, so register 0 filler reads nothing",
               "[gpu][shader][hlsl]") {
-  // The compiler pairs a real scalar operation with a vector max on r0 with an empty mask.
   Alu alu = ScalarOp(AluScalarOpcode::kMuls);
   alu.vector_opcode = AluVectorOpcode::kMax;
   alu.vector_mask = 0;
@@ -976,7 +967,6 @@ REX_TEST_CASE("A clamped scalar result saturates the value once", "[gpu][shader]
   const Emitted pixel = Emit(One(alu), Pixel());
   REQUIRE(pixel.ok);
   CHECK(InOrder(pixel.text, {"s = saturate(s);", "r2.yz = s;", "ps = s;"}));
-  // Nothing reads the previous scalar, so the store saturates.
   alu.export_data = true;
   const Emitted trimmed = EmitTrimmed(One(alu), Pixel());
   REQUIRE(trimmed.ok);
@@ -1134,11 +1124,9 @@ REX_TEST_CASE("Two arrays that overlap in part are fine while only one is read",
 
 namespace {
 
-/** The stage and the arithmetic mode of an emitted shader. */
 struct FlushMode {
   bool is_exact;
   bool is_pixel;
-  /** True when the shader flushes the operands of its compares. */
   bool flushes;
 };
 
