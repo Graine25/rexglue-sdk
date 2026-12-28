@@ -66,7 +66,6 @@ f32 RunRelativeConstant(rex::xenos::ShaderType shader_type, f32 address, u32 con
   std::array<u32, 9> ucode{};
   ucode[0] = 1 | (2 << 12);
   ucode[1] = kExecEnd << 12;
-  // maxa r0, r0, then max r1, c[a0 + constant], c[a0 + constant].
   ucode[5] =
       (std::to_underlying(rex::xenos::ucode::AluVectorOpcode::kMaxA) << 24) | (u32{0b111} << 29);
   ucode[6] = 1 | (0b1111 << 16);
@@ -88,13 +87,11 @@ f32 RunRelativeConstant(rex::xenos::ShaderType shader_type, f32 address, u32 con
   return interpreter.GetTempRegisters()[4];
 }
 
-/** Runs one scalar operation on r0.w, its result written to r1.x. */
 f32 RunScalarOnTemp(rex::xenos::ucode::AluScalarOpcode opcode, f32 operand) {
   std::array<u32, 6> ucode{};
   ucode[0] = 1 | (1 << 12);
   ucode[1] = kExecEnd << 12;
   ucode[3] = (1 << 8) | (0b0001 << 20) | (std::to_underlying(opcode) << 26);
-  // The scalar operand is source 3, the temporary register r0, whose w a one operand op reads.
   ucode[5] = u32{1} << 29;
   auto registers = std::make_unique<rex::xenos::RegisterFile>();
   rex::test::FakeTitleContext title(rex::test::GetTestMemory());
@@ -109,7 +106,6 @@ u32 ScalarBits(rex::xenos::ucode::AluScalarOpcode opcode, f32 operand) {
   return std::bit_cast<u32>(RunScalarOnTemp(opcode, operand));
 }
 
-/** Runs one vector operation of a vertex shader on r0, r1 and r2, its result written to r3. */
 std::array<u32, 4> VectorBits(rex::xenos::ucode::AluVectorOpcode opcode,
                               const std::array<std::array<u32, 4>, 3>& sources) {
   constexpr u32 kRetainPrev = std::to_underlying(rex::xenos::ucode::AluScalarOpcode::kRetainPrev);
@@ -117,7 +113,6 @@ std::array<u32, 4> VectorBits(rex::xenos::ucode::AluVectorOpcode opcode,
   ucode[0] = 1 | (1 << 12);
   ucode[1] = kExecEnd << 12;
   ucode[3] = 3 | (0b1111 << 16) | (kRetainPrev << 26);
-  // Sources r0, r1 and r2, all temporary registers.
   ucode[5] = 2 | (1 << 8) | (std::to_underlying(opcode) << 24) | (u32{0b111} << 29);
   auto registers = std::make_unique<rex::xenos::RegisterFile>();
   rex::test::FakeTitleContext title(rex::test::GetTestMemory());
@@ -144,17 +139,12 @@ struct VertexFetchFormat {
 };
 
 struct VertexFetchInput {
-  /** Of the register before the fetch. */
   f32 temp = 0.0f;
   f32 index = 0.0f;
   u32 size = 2;
   u32 fetch_flags = 0;
 };
 
-/**
- * Runs a vfetch of vertex 0 with the vertex dwords at kVertexAddress, or at physical_address when
- * given, through a fetch constant at fetch_address.
- */
 constexpr u32 kVertexAddress = 0x1000;
 std::array<f32, 4> RunVertexFetch(VertexFetchFormat fetch, std::vector<u32> vertex_dwords,
                                   VertexFetchInput input = {}, u32 fetch_address = kVertexAddress,
@@ -282,10 +272,6 @@ std::vector<u32> WrittenTemps(const std::array<f32, 64>& x) {
   return written;
 }
 
-/**
- * Runs each record as a vfetch of vertex 0 into a register that holds the preload of the record,
- * and checks the components of its mask against the console words.
- */
 void CheckConsoleFetches(std::span<const rex::test::FetchRecord> records) {
   auto& memory = rex::test::GetTestMemory();
   auto registers = std::make_unique<rex::xenos::RegisterFile>();
@@ -349,7 +335,6 @@ void CheckConsoleFetches(std::span<const rex::test::FetchRecord> records) {
   CHECK(matched == records.size());
 }
 
-/** The records of one signed_rf_mode value of V-ROUND or V-SIGNED. */
 std::vector<rex::test::FetchRecord> ReadRFModeRecords(const char* file, u32 signed_rf_mode) {
   std::vector<rex::test::FetchRecord> records = rex::test::ReadFixedPointRecords(file);
   std::erase_if(records, [signed_rf_mode](const rex::test::FetchRecord& record) {
@@ -375,7 +360,6 @@ REX_TEST_CASE("A scalar operation beside maxa reads its constant with the previo
   std::array<u32, 9> ucode{};
   ucode[0] = 1 | (2 << 12);
   ucode[1] = kExecEnd << 12;
-  // maxa r0, r0 + nop, then maxa r1, r1 + maxs r2.x, c[a0 + 8].xx, with the scalar's a0 from r0.w.
   constexpr u32 kMaxAOfTemps =
       (std::to_underlying(rex::xenos::ucode::AluVectorOpcode::kMaxA) << 24) | (u32{0b11} << 30);
   constexpr u32 kMaxs = std::to_underlying(rex::xenos::ucode::AluScalarOpcode::kMaxs);
@@ -422,23 +406,16 @@ REX_TEST_CASE("Relative constants out of the range read constant 0 of the vertex
 REX_TEST_CASE("Transcendental results are rounded to 21 mantissa bits, halfway away from zero",
               "[gpu][shader][interpreter]") {
   using rex::xenos::ucode::AluScalarOpcode;
-  // 1 / 3 is 0x3EAAAAAB as a float. Its two lowest bits, 0b11, are past the 21 kept bits, so the
-  // result rounds up, away from zero.
   CHECK(ScalarBits(AluScalarOpcode::kRcp, 3.0f) == 0x3EAAAAACu);
   CHECK(ScalarBits(AluScalarOpcode::kRcp, -3.0f) == 0xBEAAAAACu);
   CHECK(ScalarBits(AluScalarOpcode::kRcpc, 3.0f) == 0x3EAAAAACu);
   CHECK(ScalarBits(AluScalarOpcode::kRcpf, 3.0f) == 0x3EAAAAACu);
-  // The square root of 2 is 0x3FB504F3.
   CHECK(ScalarBits(AluScalarOpcode::kSqrt, 2.0f) == 0x3FB504F4u);
-  // The host's exp2 may differ by an ulp, but the result keeps only 21 mantissa bits.
   CHECK((ScalarBits(AluScalarOpcode::kExp, 0.5f) & 3u) == 0);
-  // 1 / sqrt(3) is 0x3F13CD3A: 0b10 is halfway, which rounds up.
   CHECK(ScalarBits(AluScalarOpcode::kRsq, 3.0f) == 0x3F13CD3Cu);
-  // Results that fit in 21 bits are unchanged.
   CHECK(RunScalarOnTemp(AluScalarOpcode::kRcp, 2.0f) == 0.5f);
   CHECK(RunScalarOnTemp(AluScalarOpcode::kLog, 8.0f) == 3.0f);
   CHECK(RunScalarOnTemp(AluScalarOpcode::kRsq, 4.0f) == 0.5f);
-  // Infinity stays infinity.
   CHECK(ScalarBits(AluScalarOpcode::kRcp, 0.0f) == 0x7F800000u);
 }
 
@@ -451,7 +428,6 @@ REX_TEST_CASE("Vertex shader selections compare denormals as zeros and return th
   constexpr u32 kNegativeDenormal = 0x80000001;
   constexpr u32 kNegativeZero = 0x80000000;
   constexpr u32 kOne = 0x3F800000;
-  // A tie of zeros keeps the first operand of max and the second of min.
   CHECK(VectorBits(AluVectorOpcode::kMax, {{{kDenormal, kNegativeDenormal, kOne, kDenormal},
                                             {kNegativeZero, 0, 0x00000002, 0x00000002},
                                             {}}}) ==
@@ -460,12 +436,10 @@ REX_TEST_CASE("Vertex shader selections compare denormals as zeros and return th
                                             {kDenormal, kNegativeDenormal, kNegativeZero, kOne},
                                             {}}}) ==
         Bits{kDenormal, kNegativeDenormal, kNegativeZero, kNegativeDenormal});
-  // A denormal condition is 0.
   CHECK(VectorBits(AluVectorOpcode::kCndEq, {{{kDenormal, kOne, kNegativeDenormal, 0},
                                               {kNegativeDenormal, kOne, kDenormal, kDenormal},
                                               {kOne, kDenormal, kOne, kOne}}}) ==
         Bits{kNegativeDenormal, kDenormal, kDenormal, kDenormal});
-  // maxs of an operand with itself moves it.
   CHECK(ScalarBits(AluScalarOpcode::kMaxs, std::bit_cast<f32>(kNegativeDenormal)) ==
         kNegativeDenormal);
 }
@@ -505,13 +479,11 @@ REX_TEST_CASE("Normalized unsigned packed vertex fetches divide each component b
 
 REX_TEST_CASE("Vertex fetches leave the components that a format lacks", "[gpu]") {
   using rex::xenos::VertexFormat;
-  // The register has 0 before the fetch, and the swizzle's constants are written with any format.
   CHECK(RunVertexFetch({VertexFormat::k_16_16}, {0x00020001}) == std::array<f32, 4>{1, 2, 0, 0});
   CHECK(RunVertexFetch({VertexFormat::k_32}, {7}, {.temp = 5.0f}) ==
         std::array<f32, 4>{7, 5, 5, 5});
   CHECK(RunVertexFetch({VertexFormat::k_32, false, false, 0b011'101'100'000}, {7},
                        {.temp = 5.0f}) == std::array<f32, 4>{7, 0, 1, 5});
-  // The packed formats with 3 components repeat X.
   CHECK(RunVertexFetch({VertexFormat::k_10_11_11}, {0x00000123}, {.temp = 5.0f}) ==
         std::array<f32, 4>{0x123, 0, 0, 0x123});
   CHECK(RunVertexFetch({VertexFormat::k_11_11_10}, {0x00000123}, {.temp = 5.0f}) ==
@@ -557,9 +529,7 @@ REX_TEST_CASE("Vertex fetches outside of the buffer read its last dword or zero"
   CHECK(run(0, 1, kZeroOutside | kNoLimit) == std::pair(100.0f, 200.0f));
   CHECK(run(1000, 2, 0) == std::pair(200.0f, 200.0f));
   CHECK(run(1000, 2, kZeroOutside) == std::pair(0.0f, 0.0f));
-  // A negative index reads the first vertex.
   CHECK(run(-5, 2, kZeroOutside) == std::pair(100.0f, 200.0f));
-  // A size of 0 keeps the first dword.
   CHECK(run(0, 0, 0) == std::pair(100.0f, 0.0f));
   CHECK(run(0, 0, kZeroOutside) == std::pair(100.0f, 0.0f));
 }
@@ -617,7 +587,6 @@ REX_TEST_CASE("A vertex fetch through a mirror above 512 MB reads physical memor
 
 REX_TEST_CASE("A vertex fetch past the end of physical memory wraps to its start", "[gpu]") {
   using rex::xenos::VertexFormat;
-  // The second dword of the vertex is at 0x20000000, which mirrors physical 0.
   const u32 wrapped = *rex::test::GetTestMemory().TranslatePhysical<const u32*>(0);
   const auto fetched = RunVertexFetch({VertexFormat::k_16_16_16_16}, {0x22221111, wrapped}, {},
                                       0x1FFFFFFC, 0x1FFFFFFC);
@@ -630,7 +599,6 @@ REX_TEST_CASE("muls_prev2 multiplies when ps > -FLT_MAX and src0.b > 0", "[gpu]"
   const f32 inf = std::numeric_limits<f32>::infinity();
   const f32 nan = std::numeric_limits<f32>::quiet_NaN();
   CHECK(ShaderInterpreter::MulsPrev2Multiplies(1.0f, 1.0f));
-  // A +Inf ps or src0.b passes.
   CHECK(ShaderInterpreter::MulsPrev2Multiplies(inf, 1.0f));
   CHECK(ShaderInterpreter::MulsPrev2Multiplies(1.0f, inf));
   CHECK(ShaderInterpreter::MulsPrev2Multiplies(-FLT_MAX / 2.0f, FLT_MIN));
@@ -648,14 +616,11 @@ REX_TEST_CASE("cube doubles the major axis like mul", "[gpu]") {
   const f32 inf = std::numeric_limits<f32>::infinity();
   CHECK(ShaderInterpreter::CubeMajorAxisTimes2(1.5f) == 3.0f);
   CHECK(ShaderInterpreter::CubeMajorAxisTimes2(-1.5f) == -3.0f);
-  // A zero of either sign gives +0.
   CHECK(std::bit_cast<rex::u32>(ShaderInterpreter::CubeMajorAxisTimes2(-0.0f)) == 0u);
-  // An overflow gives the largest finite value of its sign, an infinity stays.
   CHECK(ShaderInterpreter::CubeMajorAxisTimes2(FLT_MAX) == FLT_MAX);
   CHECK(ShaderInterpreter::CubeMajorAxisTimes2(-FLT_MAX) == -FLT_MAX);
   CHECK(ShaderInterpreter::CubeMajorAxisTimes2(inf) == inf);
   CHECK(ShaderInterpreter::CubeMajorAxisTimes2(-inf) == -inf);
-  // A NaN keeps its bits.
   CHECK(std::bit_cast<rex::u32>(ShaderInterpreter::CubeMajorAxisTimes2(
             std::bit_cast<f32>(0x7FC12345u))) == 0x7FC12345u);
 }
