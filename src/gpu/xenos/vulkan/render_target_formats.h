@@ -15,7 +15,6 @@
 
 #include <rex/xenos/format.h>
 
-// The same core header configuration as gpu/xenos/host/vulkan/api.h, without the platform headers.
 #ifndef VK_NO_PROTOTYPES
 #define VK_NO_PROTOTYPES
 #endif
@@ -26,14 +25,12 @@
 
 namespace rex::gpu::vulkan {
 
-/** Device and settings choices that pick the host format of a guest color render target. */
 struct ColorRenderTargetFormatOptions {
   bool gamma_as_unorm16 = false;
   bool rg16_fallback_to_float = false;
   bool rgba16_fallback_to_float = false;
 };
 
-/** Host format of a guest color render target, or VK_FORMAT_UNDEFINED for an unknown format. */
 constexpr VkFormat GetColorRenderTargetVulkanFormat(xenos::ColorRenderTargetFormat format,
                                                     const ColorRenderTargetFormatOptions& options) {
   switch (format) {
