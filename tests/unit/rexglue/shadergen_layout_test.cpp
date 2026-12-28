@@ -77,7 +77,6 @@ cbuffer_register = "b3, space1"
   CHECK(layout->vertex_constants.push_member == "VertexBlock");
   CHECK(layout->vertex_constants.block_name == "VertexBlockBuffer");
   CHECK(layout->vertex_constants.cbuffer_register == "b3, space1");
-  // The pixel block keeps the reference values.
   CHECK(layout->pixel_constants.push_member == "PixelShaderConstants");
 }
 
@@ -932,7 +931,6 @@ REX_TEST_CASE("A texture class with a wrong key or value is an error", "[rexglue
                             "words = [0x100000000, 6, 0, 0, 0, 0]\n"}) {
     CHECK(Mentions(get_error(wrong), "'words' must hold whole numbers from 0 to 4294967295"));
   }
-  // The size, and the exponent bias beside a filter.
   const std::string size = get_error("words = [0, 6, 0x1F, 0, 0, 0]\n");
   CHECK(Mentions(size, "word 2 of 'words' has the bits 0x0000001F"));
   CHECK(Mentions(size, "the class bits of the word are 0x00000000"));
@@ -1014,7 +1012,6 @@ REX_TEST_CASE("The layout template holds every key of the table with a comment l
     REQUIRE(at > 0);
     CHECK(lines[at - 1].rfind('#', 0) == 0);
   }
-  // Every key line of a plain key has a comment above it, and the comments are one line each.
   for (size_t i = 1; i < lines.size(); ++i) {
     if (!lines[i].empty() && lines[i][0] != '#' && lines[i][0] != '[' &&
         lines[i].find(" = ") != std::string::npos) {
