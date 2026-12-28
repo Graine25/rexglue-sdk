@@ -239,7 +239,6 @@ REX_TEST_CASE("A named object block takes the console size and a thread block mo
 
 namespace {
 
-/** An export that does nothing, for the baseline of the call path. */
 REX_FUNC(NoOp) {}
 
 }  // namespace
