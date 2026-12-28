@@ -34,7 +34,6 @@ void GraphicsUploadBufferPool::ResetSubmissionTimeline() {
 }
 
 void GraphicsUploadBufferPool::ClearCache() {
-  // Called from the destructor, so must not call virtual functions.
   current_page_flushed_ = 0;
   current_page_used_ = 0;
   while (submitted_first_) {
