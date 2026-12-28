@@ -100,7 +100,6 @@ Result<void> CheckCore(const Config& config) {
                          ListText(g_state.core_modules, g_state.core_code_modules)));
 }
 
-/** Returns the modules compiled into the program that no listed name gives. */
 std::vector<IModule*> ListUnnamed(const std::vector<IModule*>& modules,
                                   const std::vector<ModuleName>& names) {
   std::vector<IModule*> unnamed;
@@ -112,7 +111,6 @@ std::vector<IModule*> ListUnnamed(const std::vector<IModule*>& modules,
   return unnamed;
 }
 
-/** Adds the module compiled into the program that has a listed name, or else loads the library. */
 Result<void> AddListed(ModuleGroup& group, const std::vector<IModule*>& modules,
                        const ModuleName& name) {
   const auto replacement = std::ranges::find_if(
@@ -120,7 +118,6 @@ Result<void> AddListed(ModuleGroup& group, const std::vector<IModule*>& modules,
   return replacement != modules.end() ? group.Add(**replacement) : group.Load(name.GetText());
 }
 
-/** Starts the process: crash reporter, settings, logger, group and the core modules. */
 Result<void> StartCore(const Config& config) {
   if (auto crash = platform::InstallCrashReporter({}); !crash) {
     return crash;
@@ -164,7 +161,6 @@ Result<void> StartCore(const Config& config) {
   return Ok();
 }
 
-/** Starts the modules above core. A failure after the first run unloads them again. */
 Result<void> StartRun(const Config& config, bool first_run) {
   ModuleGroup& group = *g_state.group;
   group.RemoveUnloaded();
