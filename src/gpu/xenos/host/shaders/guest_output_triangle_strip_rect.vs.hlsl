@@ -2,11 +2,9 @@
 // src/xenia/ui/shaders/guest_output_triangle_strip_rect.vs.xesl
 // Copyright 2022 Ben Vanik, BSD license in LICENSE
 
-// A rectangle of 4 vertices. If the constants change, the offsets in the pixel shaders do too.
 #ifdef XESL_LANGUAGE_GLSL
 layout(push_constant) uniform TriangleStripRectConstants {
   vec2 xe_triangle_strip_rect_offset;
-  // Can be negative.
   vec2 xe_triangle_strip_rect_size;
 };
 
@@ -18,7 +16,6 @@ void main() {
 #else
 cbuffer TriangleStripRectConstants : register(b0) {
   float2 xe_triangle_strip_rect_offset;
-  // Can be negative.
   float2 xe_triangle_strip_rect_size;
 };
 
