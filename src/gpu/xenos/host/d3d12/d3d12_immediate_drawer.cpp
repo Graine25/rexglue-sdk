@@ -277,7 +277,6 @@ Result<std::unique_ptr<gpu::OverlayTexture>> D3D12ImmediateDrawer::CreateTexture
     }
   }
   upload_buffer->Unmap(0, nullptr);
-  // The pending entry holds the texture and its upload buffer until the upload completes.
   texture_uploads_pending_.emplace_back(resource.Get(), upload_buffer.Get());
 
   SamplerIndex sampler_index;
@@ -324,7 +323,6 @@ void D3D12ImmediateDrawer::Begin(gpu::OverlayDrawContext& context, f32 width, f3
   }
   texture_uploads_submitted_.erase(texture_uploads_submitted_.begin(), erase_uploads_end);
 
-  // Upload textures created before this frame, else their upload buffers are kept forever.
   UploadTextures();
 
   texture_descriptor_pool_->Reclaim(last_completed_submission_index_);
@@ -568,7 +566,6 @@ void D3D12ImmediateDrawer::UploadTextures() {
       *static_cast<const D3D12OverlayDrawContext*>(GetOverlayDrawContext());
   ID3D12GraphicsCommandList* command_list = d3d12_overlay_draw_context.GetCommandList();
 
-  // Copy all, then transition all, without interleaving copies and barriers.
   std::vector<D3D12_RESOURCE_BARRIER> barriers;
   barriers.reserve(texture_uploads_pending_.size());
   for (const PendingTextureUpload& pending_upload : texture_uploads_pending_) {
