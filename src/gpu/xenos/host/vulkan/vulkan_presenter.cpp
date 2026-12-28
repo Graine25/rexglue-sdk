@@ -381,7 +381,6 @@ VulkanPresenter::ConnectOrReconnectPaintingToSurfaceFromUIThread(
     }
   }
 
-  // On failure from here, call paint_context_.DestroySwapchainAndVulkanSurface before returning.
   if (paint_context_.swapchain_render_pass_format != new_swapchain_format) {
     objects::DestroyAndNullHandle(dfn.vkDestroyRenderPass, device,
                                   paint_context_.swapchain_render_pass);
@@ -410,18 +409,15 @@ VulkanPresenter::ConnectOrReconnectPaintingToSurfaceFromUIThread(
     VkSubpassDependency render_pass_dependencies[2];
     render_pass_dependencies[0].srcSubpass = VK_SUBPASS_EXTERNAL;
     render_pass_dependencies[0].dstSubpass = 0;
-    // srcStageMask is the semaphore wait stage.
     render_pass_dependencies[0].srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
     render_pass_dependencies[0].dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
     render_pass_dependencies[0].srcAccessMask = VK_ACCESS_MEMORY_READ_BIT;
-    // UI drawing may blend at any moment, so the color attachment read access is included.
     render_pass_dependencies[0].dstAccessMask =
         VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
     render_pass_dependencies[0].dependencyFlags = VK_DEPENDENCY_BY_REGION_BIT;
     render_pass_dependencies[1].srcSubpass = 0;
     render_pass_dependencies[1].dstSubpass = VK_SUBPASS_EXTERNAL;
     render_pass_dependencies[1].srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
-    // Semaphores are signaled at VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT.
     render_pass_dependencies[1].dstStageMask = VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT;
     render_pass_dependencies[1].srcAccessMask =
         VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
@@ -461,7 +457,6 @@ VulkanPresenter::ConnectOrReconnectPaintingToSurfaceFromUIThread(
     swapchain_images_get_result = dfn.vkGetSwapchainImagesKHR(
         device, paint_context_.swapchain, &swapchain_image_count,
         swapchain_images_were_empty ? nullptr : paint_context_.swapchain_images.data());
-    // The first call with a count of 0 returns SUCCESS, not INCOMPLETE.
     if (swapchain_images_get_result == VK_SUCCESS || swapchain_images_get_result == VK_INCOMPLETE) {
       paint_context_.swapchain_images.resize(swapchain_image_count);
       if (swapchain_images_get_result == VK_SUCCESS &&
@@ -558,7 +553,6 @@ bool VulkanPresenter::DriverRefreshGuestOutput(
       objects::GetMax2DFramebufferExtent(vulkan_device_->GetProperties());
   if (frontbuffer_width > max_framebuffer_extent.width ||
       frontbuffer_height > max_framebuffer_extent.height) {
-    // Guest output writes do not rescale, and a guest texture above the maximum cannot load.
     return false;
   }
 
@@ -585,10 +579,8 @@ bool VulkanPresenter::DriverRefreshGuestOutput(
   if (refresher_succeeded) {
     image_instance.ever_successfully_refreshed = true;
   }
-  // The refresher may have submitted commands using the image even on failure.
   image_instance.last_refresher_submission =
       guest_output_image_refresher_submission_tracker_.GetCurrentSubmission();
-  // The fence is signaled here, as a vkQueueSubmit fence signal covers all earlier commands.
   const VulkanDevice::Functions& dfn = vulkan_device_->GetFunctions();
   {
     VulkanSubmissionTracker::FenceAcquisition fence_acquisition(
@@ -641,7 +633,6 @@ VkSwapchainKHR VulkanPresenter::PaintContext::CreateSwapchainForVulkanSurface(
   u32 queue_family_index_present = UINT32_MAX;
   const std::vector<VulkanDevice::QueueFamily>& queue_families = vulkan_device->GetQueueFamilies();
   VkBool32 queue_family_present_supported;
-  // Prefer the graphics and compute queue family to avoid the concurrent sharing mode.
   u32 queue_family_index_graphics_compute = vulkan_device->GetQueueFamilyGraphicsCompute();
   const VulkanDevice::QueueFamily& queue_family_graphics_compute =
       queue_families[queue_family_index_graphics_compute];
@@ -665,7 +656,6 @@ VkSwapchainKHR VulkanPresenter::PaintContext::CreateSwapchainForVulkanSurface(
     }
   }
   if (queue_family_index_present == UINT32_MAX) {
-    // Not unusable, as it may become presentable after moving to a different display.
     return VK_NULL_HANDLE;
   }
 
@@ -684,7 +674,6 @@ VkSwapchainKHR VulkanPresenter::PaintContext::CreateSwapchainForVulkanSurface(
     surface_formats_get_result = ifn.vkGetPhysicalDeviceSurfaceFormatsKHR(
         physical_device, surface, &surface_format_count,
         surface_formats_were_empty ? nullptr : surface_formats.data());
-    // The first call with a count of 0 returns SUCCESS, not INCOMPLETE.
     if (surface_formats_get_result == VK_SUCCESS || surface_formats_get_result == VK_INCOMPLETE) {
       surface_formats.resize(surface_format_count);
       if (surface_formats_get_result == VK_SUCCESS &&
@@ -698,17 +687,14 @@ VkSwapchainKHR VulkanPresenter::PaintContext::CreateSwapchainForVulkanSurface(
   if (surface_formats_get_result != VK_SUCCESS) {
     surface_formats.clear();
   }
-  // GNU/Linux X11 and Windows DWM use B8G8R8A8.
   static const VkFormat kFormat8888Primary = VK_FORMAT_B8G8R8A8_UNORM;
   static const VkFormat kFormat8888Secondary = VK_FORMAT_R8G8B8A8_UNORM;
   VkSurfaceFormatKHR image_format;
   if (surface_formats.empty() ||
       (surface_formats.size() == 1 && surface_formats[0].format == VK_FORMAT_UNDEFINED)) {
-    // Any format may be chosen when the implementation reports only UNDEFINED.
     image_format.format = kFormat8888Primary;
     image_format.colorSpace = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
   } else {
-    // Preference is OS preferred sRGB 8888, any sRGB 8888, any 8888, any sRGB, the first format.
     auto format_8888_primary_it = surface_formats.cend();
     auto format_8888_secondary_it = surface_formats.cend();
     auto any_non_8888_srgb_it = surface_formats.cend();
@@ -758,7 +744,6 @@ VkSwapchainKHR VulkanPresenter::PaintContext::CreateSwapchainForVulkanSurface(
     present_modes_get_result = ifn.vkGetPhysicalDeviceSurfacePresentModesKHR(
         physical_device, surface, &present_mode_count,
         present_modes_were_empty ? nullptr : present_modes.data());
-    // The first call with a count of 0 returns SUCCESS, not INCOMPLETE.
     if (present_modes_get_result == VK_SUCCESS || present_modes_get_result == VK_INCOMPLETE) {
       present_modes.resize(present_mode_count);
       if (present_modes_get_result == VK_SUCCESS &&
@@ -770,7 +755,6 @@ VkSwapchainKHR VulkanPresenter::PaintContext::CreateSwapchainForVulkanSurface(
     }
   }
   if (present_modes_get_result != VK_SUCCESS) {
-    // FIFO is required everywhere, so assume it alone on error.
     present_modes.clear();
   }
   std::string offered_formats;
@@ -824,7 +808,6 @@ VkSwapchainKHR VulkanPresenter::PaintContext::CreateSwapchainForVulkanSurface(
       (surface_capabilities.supportedTransforms & VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR)
           ? VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR
           : VK_SURFACE_TRANSFORM_INHERIT_BIT_KHR;
-  // Prefers opaque, then inherit, then any, as guest output writes alpha 1.
   if (surface_capabilities.supportedCompositeAlpha & VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR) {
     swapchain_create_info.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
   } else if (surface_capabilities.supportedCompositeAlpha & VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR) {
@@ -840,7 +823,6 @@ VkSwapchainKHR VulkanPresenter::PaintContext::CreateSwapchainForVulkanSurface(
     swapchain_create_info.compositeAlpha =
         static_cast<VkCompositeAlphaFlagBitsKHR>(static_cast<u32>(1) << composite_alpha_shift);
   }
-  // Update the cvar descriptions when these priorities change.
   const auto has_present_mode = [&present_modes](VkPresentModeKHR mode) {
     return std::find(present_modes.cbegin(), present_modes.cend(), mode) != present_modes.cend();
   };
@@ -1042,7 +1024,6 @@ Presenter::PaintResult VulkanPresenter::DriverPaintAndPresent(bool execute_ui_dr
                "VulkanPresenter: Failed to begin recording the command buffer for "
                "drawing to the swapchain");
   }
-  // vkResetCommandPool resets a command buffer left open, so early returns are safe.
 
   VkSemaphore acquire_semaphore = paint_submission.GetAcquireSemaphore();
   u32 swapchain_image_index;
@@ -1061,7 +1042,6 @@ Presenter::PaintResult VulkanPresenter::DriverPaintAndPresent(bool execute_ui_dr
     case VK_ERROR_OUT_OF_DATE_KHR:
     case VK_ERROR_SURFACE_LOST_KHR:
     case VK_ERROR_FULL_SCREEN_EXCLUSIVE_MODE_LOST_EXT:
-      // Not an error, as this may occur normally while resizing on some platforms.
       REXUI_INFO(
           "VulkanPresenter: Presentation to the swapchain image has been "
           "dropped as the swapchain or the surface has become outdated");
@@ -1080,7 +1060,6 @@ Presenter::PaintResult VulkanPresenter::DriverPaintAndPresent(bool execute_ui_dr
                                  &kPresentationLocation);
 #endif
 
-  // Nonzero extents are needed for the viewport width and the guest output rectangle.
   REX_ASSERT(paint_context_.swapchain_extent.width != 0);
   REX_ASSERT(paint_context_.swapchain_extent.height != 0);
 
@@ -1123,7 +1102,6 @@ Presenter::PaintResult VulkanPresenter::DriverPaintAndPresent(bool execute_ui_dr
       REX_ASSERT(guest_output_images_[guest_output_mailbox_index].ever_successfully_refreshed);
       guest_output_image = guest_output_images_[guest_output_mailbox_index].image;
     }
-    // Holding the reference makes leaving the consumer critical section safe.
   }
 
   if (guest_output_image) {
@@ -1164,7 +1142,6 @@ Presenter::PaintResult VulkanPresenter::DriverPaintAndPresent(bool execute_ui_dr
                   .first);
         }
         guest_output_image_paint_ref_index = guest_output_image_paint_ref_new_index;
-        // The submission index is set when the image is used and not discarded on error.
         paint_context_.guest_output_image_paint_refs[guest_output_image_paint_ref_index] =
             std::make_pair(static_cast<u64>(0), guest_output_image);
         VkDescriptorImageInfo guest_output_image_descriptor_image_info;
@@ -1319,7 +1296,6 @@ Presenter::PaintResult VulkanPresenter::DriverPaintAndPresent(bool execute_ui_dr
     }
   }
 
-  // Done after the paint tracker waits so the completed submission value is the most current.
   u64 completed_paint_submission =
       paint_context_.submission_tracker.UpdateAndGetCompletedSubmission();
   for (std::pair<u64, std::shared_ptr<GuestOutputImage>>& guest_output_image_paint_ref :
@@ -1369,7 +1345,6 @@ Presenter::PaintResult VulkanPresenter::DriverPaintAndPresent(bool execute_ui_dr
   VkPipelineStageFlags acquire_semaphore_wait_stage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
   VkCommandBuffer command_buffers[2];
   u32 command_buffer_count = 0;
-  // UI setup command buffers are accessed only when execute_ui_drawers identifies the UI thread.
   size_t ui_setup_command_buffer_index =
       execute_ui_drawers ? paint_context_.ui_setup_command_buffer_current_index : SIZE_MAX;
   if (ui_setup_command_buffer_index != SIZE_MAX) {
@@ -1377,7 +1352,6 @@ Presenter::PaintResult VulkanPresenter::DriverPaintAndPresent(bool execute_ui_dr
         paint_context_.ui_setup_command_buffers[ui_setup_command_buffer_index];
     dfn.vkEndCommandBuffer(ui_setup_command_buffer.command_buffer);
     command_buffers[command_buffer_count++] = ui_setup_command_buffer.command_buffer;
-    // Released regardless of the result, so UI drawers retry failed work themselves.
     paint_context_.ui_setup_command_buffer_current_index = SIZE_MAX;
   }
   command_buffers[command_buffer_count++] = draw_command_buffer;
@@ -1424,11 +1398,9 @@ Presenter::PaintResult VulkanPresenter::DriverPaintAndPresent(bool execute_ui_dr
       fence_acquisition.SubmissionFailedOrDiscarded();
       ui_fence_acquisition.SubmissionFailedOrDiscarded();
       if (ui_setup_command_buffer_index != SIZE_MAX) {
-        // Reusable now. The completed index would never recycle it.
         paint_context_.ui_setup_command_buffers[ui_setup_command_buffer_index]
             .last_usage_submission_index = 0;
       }
-      // An acquired image stays acquired, so request a new swapchain, not kNotPresented.
       return PaintResult::kNotPresentedConnectionOutdated;
     }
   }
@@ -1461,14 +1433,12 @@ Presenter::PaintResult VulkanPresenter::DriverPaintAndPresent(bool execute_ui_dr
     case VK_ERROR_OUT_OF_DATE_KHR:
     case VK_ERROR_SURFACE_LOST_KHR:
     case VK_ERROR_FULL_SCREEN_EXCLUSIVE_MODE_LOST_EXT:
-      // Not an error, as this may occur normally while resizing on some platforms.
       REXUI_INFO(
           "VulkanPresenter: Presentation to the swapchain image has been "
           "dropped as the swapchain or the surface has become outdated");
       return PaintResult::kNotPresentedConnectionOutdated;
     default:
       REXUI_ERROR("VulkanPresenter: Failed to present the swapchain image");
-      // An acquired image stays acquired, so request a new swapchain, not kNotPresented.
       return PaintResult::kNotPresentedConnectionOutdated;
   }
 }
@@ -1596,7 +1566,6 @@ bool VulkanPresenter::InitializeSurfaceIndependent() {
   guest_output_paint_descriptor_pool_sizes[0].type = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
   guest_output_paint_descriptor_pool_sizes[0].descriptorCount =
       PaintContext::kGuestOutputDescriptorSetCount;
-  // Required even with immutable samplers, or descriptor set allocation fails.
   guest_output_paint_descriptor_pool_sizes[1].type = VK_DESCRIPTOR_TYPE_SAMPLER;
   guest_output_paint_descriptor_pool_sizes[1].descriptorCount =
       PaintContext::kGuestOutputDescriptorSetCount;
