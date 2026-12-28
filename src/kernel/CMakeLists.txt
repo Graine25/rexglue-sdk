@@ -45,8 +45,6 @@ foreach (kernel_target rexkernel-objects rexkernel)
   )
 
   if (REXGLUE_ENABLE_TRACY)
-    # TARGET_NAME makes install(EXPORT) namespace the target, a plain name leaves consumers
-    # linking a bare TracyClient.
     target_link_libraries(
       ${kernel_target} PUBLIC $<$<NOT:$<CONFIG:Release>>:$<TARGET_NAME:TracyClient>>
     )
@@ -116,11 +114,9 @@ set(REXKERNEL_SOURCES
     guest_allocator.cpp
     workspace_heap.cpp
     function_dispatcher.cpp
-    # __imp__Xbdm* symbols
     xbdm/forward.cpp
     xbdm/xbdm_forwards.cpp
     xbdm/xbdm_module.cpp
-    # __imp__ symbols for generated code
     xboxkrnl/xboxkrnl_crypt.cpp
     xboxkrnl/xboxkrnl_debug.cpp
     xboxkrnl/xboxkrnl_error.cpp
