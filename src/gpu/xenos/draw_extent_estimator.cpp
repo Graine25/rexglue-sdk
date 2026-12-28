@@ -36,7 +36,6 @@ namespace rex::gpu {
 
 namespace {
 
-/** Returns the endianness of a DMA index, as the PrimitiveProcessor handles it. */
 xenos::Endian GetIndexEndian(xenos::IndexFormat format, xenos::Endian swap_mode) {
   if (format == xenos::IndexFormat::kInt16) {
     if (swap_mode == xenos::Endian::k8in32) {
@@ -161,7 +160,6 @@ u32 DrawExtentEstimator::EstimateVertexMaxY(const Shader& vertex_shader) {
         } else {
           vertex_index = index_buffer_32[i];
         }
-        // The Xenos uses 24 bits of the index, as reset_indx is 24 bit.
         vertex_index = xenos::GPUSwap(vertex_index, index_endian) & 0xFFFFFF;
       } else {
         vertex_index = 0;
@@ -178,7 +176,6 @@ u32 DrawExtentEstimator::EstimateVertexMaxY(const Shader& vertex_shader) {
 
     ++index_count;
 
-    // The result depends only on the clamped index.
     u64& index_bits = executed_index_bits_[vertex_index >> 6];
     const u64 index_bit = u64{1} << (vertex_index & 63);
     if (index_bits & index_bit) {
@@ -242,7 +239,6 @@ u32 DrawExtentEstimator::EstimateVertexMaxY(const Shader& vertex_shader) {
   if (pa_su_sc_mode_cntl.vtx_window_offset_enable) {
     max_y_24p8 += regs.Get<xenos::reg::PA_SC_WINDOW_OFFSET>().window_y_offset * 256;
   }
-  // Top left rule, so the 0.5 sample is exclusive without MSAA and the 1.0 sample with MSAA.
   auto rb_surface_info = regs.Get<xenos::reg::RB_SURFACE_INFO>();
   return (static_cast<u32>(std::max(static_cast<i32>(0), max_y_24p8)) +
           ((rb_surface_info.msaa_samples == xenos::MSAASamples::k1X) ? 127 : 255)) >>
@@ -347,7 +343,6 @@ std::optional<DrawExtentEstimator::PixelRectangle> DrawExtentEstimator::Estimate
     window_offset[1] = pa_sc_window_offset.window_y_offset;
   }
 
-  // Positions in 24.8 pixels, and before the viewport transform.
   i32 fixed[3][2];
   f32 ndc[3][2];
   f32 first_w = 0.0f;
@@ -371,7 +366,6 @@ std::optional<DrawExtentEstimator::PixelRectangle> DrawExtentEstimator::Estimate
     }
     f32 position[3] = {*sink.GetPositionX(), *sink.GetPositionY(), *sink.GetPositionZ()};
     const f32 w = vte.vtx_w0_fmt ? *sink.GetPositionW() : 1.0f / *sink.GetPositionW();
-    // The host builds the fourth vertex before the divide by W, so the 3 vertices share it.
     if (!std::isfinite(w) || !(w > 0.0f) || (i && w != first_w)) {
       usable = false;
       break;
@@ -411,7 +405,6 @@ std::optional<DrawExtentEstimator::PixelRectangle> DrawExtentEstimator::Estimate
     return std::nullopt;
   }
 
-  // Legs far apart in length round to the hypotenuse's length, and the host picks the wrong edge.
   constexpr i64 kMaxLegRatio = 256;
   bool is_rectangle = false;
   for (u32 corner = 0; !is_rectangle && corner < 3; ++corner) {
@@ -435,7 +428,6 @@ std::optional<DrawExtentEstimator::PixelRectangle> DrawExtentEstimator::Estimate
     return std::nullopt;
   }
 
-  // A pixel is covered by its center with the top left rule, or in full when it has more samples.
   const bool whole_pixels =
       resolution_scaled ||
       regs.Get<xenos::reg::RB_SURFACE_INFO>().msaa_samples != xenos::MSAASamples::k1X;
