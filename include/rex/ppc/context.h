@@ -741,12 +741,6 @@ REX_PPC_API BoundThread GetBoundThread();
 
 namespace detail {
 
-/**
- * Checks in Debug builds that a hook runs on the register file of its thread.
- *
- * @param ctx The register file the hook was given.
- * @param name The hook, for the log.
- */
 #ifndef NDEBUG
 REX_PPC_API void CheckHookContext(const PPCContext& ctx, const char* name);
 #else
