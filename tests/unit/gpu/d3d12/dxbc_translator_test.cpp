@@ -45,7 +45,6 @@ bool StartsWithDXBC(const std::vector<u8>& bytes) {
   return bytes.size() >= 4 && std::memcmp(bytes.data(), "DXBC", 4) == 0;
 }
 
-/** A container of one SHEX chunk that holds custom data of one dword, then ret. */
 std::vector<u8> HandBuiltContainer() {
   namespace dxbc = rex::gpu::dxbc;
   const u32 code[] = {
@@ -145,7 +144,6 @@ REX_TEST_CASE("The DXBC walker counts every instruction of the chunk", "[gpu]") 
 
   SECTION("a cut chunk stops short") {
     std::vector<u8> bytes = HandBuiltContainer();
-    // The custom data claims 9 dwords, past the end of the chunk.
     const size_t custom_length = bytes.size() - 3 * sizeof(u32);
     const u32 length = 9;
     std::memcpy(bytes.data() + custom_length, &length, sizeof(length));
@@ -207,7 +205,6 @@ REX_TEST_CASE("The DXBC memexport checks all 12 bits of the Z marker of eA", "[g
        rex::xenos::kMemExportAddressCheckValues[2], rex::xenos::kMemExportAddressCheckValues[3]}));
   CHECK(has_immediate({30, 23, 20, 23}));
   CHECK(has_immediate({0x1, 0x96, 0x4B0, 0x96}));
-  // The exponent only check of Z.
   CHECK_FALSE(has_immediate({30, 23, 23, 23}));
   CHECK_FALSE(has_immediate({0x1, 0x96, 0x96, 0x96}));
 }
@@ -217,7 +214,6 @@ REX_TEST_CASE("The DXBC vertex fetch masks the buffer base to physical memory", 
   const rex::test::DXBCShaderStats stats = rex::test::WalkDXBCShader(rex::test::TranslateDXBC(
       rex::test::BuildVertexUcode(1, 0), rex::xenos::ShaderType::kVertex, false, settings));
   REQUIRE(stats.found);
-  // The base of the strided address, then the base of the bounds check with the size mask.
   CHECK(rex::test::CountOpcodeWithImmediate(stats, rex::gpu::dxbc::Opcode::kAnd, 0x1FFFFFFC) >= 1);
   const std::initializer_list<u32> bounds_masks = {0x1FFFFFFC, 0x03FFFFFC, 0x40000000, 0};
   CHECK_FALSE(std::ranges::search(stats.code, bounds_masks).empty());
@@ -234,17 +230,13 @@ REX_TEST_CASE("The DXBC memexport masks the stream base to physical memory", "[g
 
 namespace {
 
-/** A decoded operand of a DXBC instruction. */
 struct DXBCOperand {
   u32 type = 0;
-  /** The write mask of a destination, or 0. */
   u32 mask = 0;
-  /** The register index of a temp. */
   u32 index = 0;
   std::vector<u32> immediate;
 };
 
-/** The operands of the instruction at the sequence index. */
 std::vector<DXBCOperand> DecodeDXBCOperands(const rex::test::DXBCShaderStats& stats, size_t i) {
   const std::span<const u32> dwords = rex::test::InstructionDwords(stats, i);
   std::vector<DXBCOperand> operands;
@@ -301,7 +293,6 @@ REX_TEST_CASE("The DXBC memexport adds the signed round bias to the value", "[gp
       continue;
     }
     const std::vector<DXBCOperand> bfi = DecodeDXBCOperands(stats, i);
-    // bfi bias, 31, 0, 0.5, value: copysign(0.5, value).
     if (bfi.size() != 5 || !IsImmediate(bfi[1], 31) || !IsImmediate(bfi[2], 0) ||
         !IsImmediate(bfi[3], 0x3F000000) || !IsTemp(bfi[0]) || !IsTemp(bfi[4])) {
       continue;
@@ -315,7 +306,6 @@ REX_TEST_CASE("The DXBC memexport adds the signed round bias to the value", "[gp
     CHECK(add[1].index == bfi[4].index);
     CHECK(add[2].index == bfi[0].index);
   }
-  // The packed 8, 16 and 32 bpp formats and 16_16_16_16.
   CHECK(round_biases >= 2);
 }
 
@@ -364,7 +354,6 @@ REX_TEST_CASE("Each RTV output is multiplied by the source alpha by its own DXBC
     CHECK(count_muls(bit, 0) == plain + 1);
     CHECK(count_muls(0, bit) == plain + 1);
     CHECK(count_muls(bit, bit) == plain + 2);
-    // Bits of other render targets leave this one alone.
     CHECK(count_muls(0b1111 & ~bit, 0b1111 & ~bit) == plain);
   }
 }
@@ -390,7 +379,6 @@ REX_TEST_CASE("The DXBC RTV view of the pixel modification shares the common fie
         Modification::DepthStencilMode::kFloat24Rounding);
   CHECK(modification.pixel_rtv.premultiply_color_by_source_alpha == 0);
   CHECK(modification.pixel_rtv.premultiply_alpha_by_source_alpha == 0);
-  // The masks end inside the 64 bits.
   modification.pixel_rtv.premultiply_color_by_source_alpha = 0b1111;
   modification.pixel_rtv.premultiply_alpha_by_source_alpha = 0b1111;
   CHECK(modification.pixel.interpolator_mask == 0x8421);
@@ -433,7 +421,6 @@ REX_TEST_CASE("The DXBC translator reports the fetch constants that a fetch filt
 
 namespace {
 
-/** Translates a pixel shader with the console's vertex math and the given texture_fetch. */
 rex::test::DXBCShaderStats TranslateTextureFetches(const std::vector<u32>& ucode,
                                                    const XenosOwner& settings,
                                                    rex::gpu::MathAccuracy texture_fetch) {
@@ -457,7 +444,6 @@ REX_TEST_CASE("DXBC fast texture fetches leave the coordinates and fractions to 
   XenosOwner settings;
   CHECK(settings.texture_fetch.Get() == "fast");
   CHECK(rex::gpu::DXBCOptions{}.texture_fetch == rex::gpu::MathAccuracy::kFast);
-  // A bilinear 2D fetch, linear mag and min filters in the instruction.
   detail::Instruction fetch = detail::TextureFetch2D(1, 0, 0);
   constexpr u32 kLinear = std::to_underlying(rex::xenos::TextureFilter::kLinear);
   fetch.words[1] = (fetch.words[1] & ~(u32{0b1111} << 12)) | (kLinear << 12) | (kLinear << 14);
@@ -479,10 +465,6 @@ REX_TEST_CASE("DXBC fast texture fetches leave the coordinates and fractions to 
 
 namespace {
 
-/**
- * Counts the instructions of an opcode in the shader body that are outside every branch of the
- * body. The body is the if or switch that follows the first loop.
- */
 u32 CountOutsideBranches(const rex::test::DXBCShaderStats& stats, rex::gpu::dxbc::Opcode opcode) {
   using Opcode = rex::gpu::dxbc::Opcode;
   const size_t loop = rex::test::FirstIndexOf(stats, {Opcode::kLoop});
@@ -511,7 +493,6 @@ REX_TEST_CASE("DXBC fast 2D fetches without an offset read the size only in the 
   XenosOwner settings;
   const auto translate = [&](u32 offsets) {
     detail::Instruction fetch = detail::TextureFetch2D(1, 0, 0);
-    // The offsets of X and Y in 1/2 texel steps.
     fetch.words[2] |= (offsets << 16) | (offsets << 21);
     const std::vector<u32> ucode = detail::AssembleExecs(
         {fetch,
@@ -535,7 +516,6 @@ REX_TEST_CASE("DXBC fast texture fetches keep the cut on constants that getWeigh
   namespace detail = rex::test::ucode_corpus_detail;
   XenosOwner settings;
   constexpr u32 kLinear = std::to_underlying(rex::xenos::TextureFilter::kLinear);
-  // getWeights of the constant, then bilinear tfetch2D of tf0 and of tf1.
   const auto cuts = [&](u32 weights_constant, rex::gpu::MathAccuracy texture_fetch) {
     detail::Instruction weights = detail::TextureFetch2D(3, 0, weights_constant);
     weights.words[0] = (weights.words[0] & ~u32{0b11111}) |
