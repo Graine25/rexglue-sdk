@@ -45,7 +45,6 @@ struct Fixture {
 constexpr std::array<Endian, 4> kEndians = {Endian::kNone, Endian::k8in16, Endian::k8in32,
                                             Endian::k16in32};
 
-/** Where each memory byte of a dword comes from in the GPU's little endian dword, per mode. */
 constexpr std::array<std::array<u32, 4>, 4> kBytePermutations = {{
     {0, 1, 2, 3},
     {1, 0, 3, 2},
@@ -53,7 +52,6 @@ constexpr std::array<std::array<u32, 4>, 4> kBytePermutations = {{
     {2, 3, 0, 1},
 }};
 
-/** The memory bytes for little endian GPU bytes under a swap, built without GPUSwap. */
 std::vector<u8> Swapped(const std::vector<u8>& little_endian, Endian endian) {
   const auto& permutation = kBytePermutations[std::to_underlying(endian)];
   std::vector<u8> result(little_endian.size());
@@ -82,7 +80,6 @@ u32 GetBig(rex::kernel::GuestAddressSpace& memory, u32 physical) {
   return memory.TranslatePhysical<const be_u32*>(physical)->Load(std::memory_order_acquire);
 }
 
-/** Records StoreRelease32 calls and fails the ones outside physical memory. */
 class RecordingPhysicalMemory final : public rex::IPhysicalMemory {
  public:
   std::vector<std::pair<u32, u32>> stores;
@@ -141,7 +138,6 @@ REX_TEST_CASE_METHOD(Fixture, "Guest endian stores and loads follow each swap mo
     REQUIRE(loaded);
     CHECK(*loaded == 0x11223344);
   }
-  // k8in32 is the guest CPU's own order, kNone the GPU's.
   CHECK(GetBig(memory, base + 0x20) == 0x11223344);
   CHECK(GetBig(memory, base + 0x00) == 0x44332211);
 }
@@ -163,7 +159,6 @@ REX_TEST_CASE_METHOD(Fixture, "Guest endian word stores pack two words per dword
     std::memset(memory.TranslatePhysical<u8*>(address), 0xEE, 0x10);
     REQUIRE(rex::gpu::StoreReleaseWordsWithEndian(title, address | i, words));
     CHECK(ReadBytes(memory, address, 8) == expected[i]);
-    // Nothing past the last word.
     CHECK(ReadBytes(memory, address + 8, 4) == std::vector<u8>(4, 0xEE));
   }
 }
@@ -171,12 +166,10 @@ REX_TEST_CASE_METHOD(Fixture, "Guest endian word stores pack two words per dword
 REX_TEST_CASE("Guest endian word stores write nothing past the end of physical memory", "[gpu]") {
   const std::array<u16, 6> words = {1, 2, 3, 4, 5, 6};
   RecordingPhysicalMemory memory;
-  // 12 bytes from 0x1FFFFFF8 would wrap the last dword to physical 0.
   CHECK_FALSE(rex::gpu::StoreReleaseWordsWithEndian(memory, 0x1FFFFFF9, words));
   CHECK_FALSE(rex::gpu::StoreReleaseWordsWithEndian(memory, 0xBFFFFFF9, words));
   CHECK(memory.stores.empty());
 
-  // A range that ends exactly at the end is stored, at the masked address.
   REQUIRE(rex::gpu::StoreReleaseWordsWithEndian(memory, 0xBFFFFFF4 | 2, words));
   REQUIRE(memory.stores.size() == 3);
   CHECK(memory.stores[0].first == 0x1FFFFFF4);
@@ -225,7 +218,6 @@ REX_TEST_CASE_METHOD(Fixture, "EVENT_WRITE_EXT writes the screen extent in its e
     CHECK(ReadBytes(memory, address, 12) == Swapped(little_endian, kEndians[i]));
     CHECK(ReadBytes(memory, address + 12, 4) == std::vector<u8>(4, 0xEE));
   }
-  // k8in16, the mode D3D uses, gives the guest CPU big endian words.
   for (u32 w = 0; w < report.size(); ++w) {
     CHECK(memory.TranslatePhysical<const be_u16*>(reports + kStride + w * 2)
               ->Load(std::memory_order_acquire) == report[w]);
