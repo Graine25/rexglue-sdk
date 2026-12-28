@@ -10,7 +10,6 @@
  */
 
 #if defined(__APPLE__) && !defined(_XOPEN_SOURCE)
-// Darwin exposes ucontext only with a feature level set before <ucontext.h>.
 #define _XOPEN_SOURCE 700
 #endif
 
@@ -113,7 +112,6 @@ static void ExceptionHandlerCallback(int signal_number, siginfo_t* signal_info,
 #else
   thread_context.rip = static_cast<u64>(mcontext.gregs[REG_RIP]);
   thread_context.eflags = static_cast<u32>(mcontext.gregs[REG_EFL]);
-  // The REG_ order differs from the register numbers in the instruction encoding.
   thread_context.rax = static_cast<u64>(mcontext.gregs[REG_RAX]);
   thread_context.rcx = static_cast<u64>(mcontext.gregs[REG_RCX]);
   thread_context.rdx = static_cast<u64>(mcontext.gregs[REG_RDX]);
@@ -181,8 +179,8 @@ static void ExceptionHandlerCallback(int signal_number, siginfo_t* signal_info,
     thread_context.fpcr = mcontext_fpsimd->fpcr;
     std::memcpy(thread_context.v, mcontext_fpsimd->vregs, sizeof(thread_context.v));
   }
-#endif  // REX_PLATFORM_MAC
-#endif  // REX_ARCH
+#endif
+#endif
 
   Exception ex;
   switch (signal_number) {
@@ -190,7 +188,6 @@ static void ExceptionHandlerCallback(int signal_number, siginfo_t* signal_info,
       ex.InitializeIllegalInstruction(&thread_context);
       break;
     case SIGBUS:
-      // macOS raises SIGBUS for a write to a protected page, elsewhere it is a misaligned access.
 #if !REX_PLATFORM_MAC
       REX_UNHANDLED_CASE(signal_number);
       return;
@@ -200,11 +197,8 @@ static void ExceptionHandlerCallback(int signal_number, siginfo_t* signal_info,
       Exception::AccessViolationOperation access_violation_operation;
       u64 fault_address = reinterpret_cast<u64>(signal_info->si_addr);
 #if REX_ARCH_AMD64
-      // X86_PF_WRITE bit of the page fault error code.
       constexpr u64 kX86PageFaultErrorCodeWrite = UINT64_C(1) << 1;
 #if REX_PLATFORM_MAC
-      // Only a page fault records the address in CR2 and a page fault error code. A general
-      // protection fault from a noncanonical address records neither, and si_addr is 0 for it.
       constexpr u16 kX86TrapPageFault = 14;
       if (mcontext->__es.__trapno == kX86TrapPageFault) {
         fault_address = static_cast<u64>(mcontext->__es.__faultvaddr);
@@ -222,10 +216,8 @@ static void ExceptionHandlerCallback(int signal_number, siginfo_t* signal_info,
               : Exception::AccessViolationOperation::kRead;
 #endif
 #elif REX_ARCH_ARM64
-      // Bit 6 of a Data Abort syndrome is set for a write.
 #if REX_PLATFORM_MAC
       {
-        // Darwin keeps the syndrome and the fault address of the last exception in __es.
         const u32 mac_esr = mcontext->__es.__esr;
         const u32 mac_exception_class = mac_esr >> 26;
         if ((mac_exception_class & 0b111110) == 0b100100) {
@@ -235,9 +227,6 @@ static void ExceptionHandlerCallback(int signal_number, siginfo_t* signal_info,
                                            : Exception::AccessViolationOperation::kRead;
         } else if ((mac_exception_class & 0b111110) == 0b100000 ||
                    mac_exception_class == 0b010101 || !thread_context.pc) {
-          // An Instruction Abort faulted fetching pc itself, so reading it here would fault again.
-          // After a system call the instruction at pc raised nothing: another thread sent the
-          // signal, or it was left pending while it was blocked.
           access_violation_operation = Exception::AccessViolationOperation::kUnknown;
         } else {
           bool instruction_is_store;
@@ -262,7 +251,6 @@ static void ExceptionHandlerCallback(int signal_number, siginfo_t* signal_info,
                                          ? Exception::AccessViolationOperation::kWrite
                                          : Exception::AccessViolationOperation::kRead;
       } else {
-        // Without esr_context the faulting instruction gives the access direction.
         bool instruction_is_store;
         if (IsARM64LoadPrefetchStore(*reinterpret_cast<const u32*>(mcontext.pc),
                                      instruction_is_store)) {
@@ -277,10 +265,10 @@ static void ExceptionHandlerCallback(int signal_number, siginfo_t* signal_info,
           access_violation_operation = Exception::AccessViolationOperation::kUnknown;
         }
       }
-#endif  // REX_PLATFORM_MAC
+#endif
 #else
       access_violation_operation = Exception::AccessViolationOperation::kUnknown;
-#endif  // REX_ARCH
+#endif
       ex.InitializeAccessViolation(&thread_context, fault_address, access_violation_operation);
     } break;
     default:
@@ -361,7 +349,6 @@ static void ExceptionHandlerCallback(int signal_number, siginfo_t* signal_info,
       mcontext.gregs[REG_RIP] = static_cast<greg_t>(thread_context.rip);
       mcontext.gregs[REG_EFL] = static_cast<greg_t>(thread_context.eflags);
       u32 modified_register_index;
-      // The order must match the order in X64Register.
       static const size_t kIntRegisterMap[] = {
           REG_RAX, REG_RCX, REG_RDX, REG_RBX, REG_RSP, REG_RBP, REG_RSI, REG_RDI,
           REG_R8,  REG_R9,  REG_R10, REG_R11, REG_R12, REG_R13, REG_R14, REG_R15,
@@ -438,8 +425,8 @@ static void ExceptionHandlerCallback(int signal_number, siginfo_t* signal_info,
           mcontext.regs[modified_register_index] = thread_context.x[modified_register_index];
         }
       }
-#endif  // REX_PLATFORM_MAC
-#endif  // REX_ARCH
+#endif
+#endif
       return;
     }
   }
@@ -515,4 +502,4 @@ void ExceptionHandler::Uninstall(Handler fn, void* data) {
 
 }  // namespace rex::platform
 
-#endif  // REX_PLATFORM_LINUX || REX_PLATFORM_MAC
+#endif
