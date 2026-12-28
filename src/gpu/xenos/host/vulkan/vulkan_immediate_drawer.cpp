@@ -322,7 +322,6 @@ void VulkanImmediateDrawer::Draw(const gpu::OverlayDraw& draw) {
   u32 scissor_left, scissor_top;
   if (!ScissorToRenderTarget(draw, scissor_left, scissor_top, scissor.extent.width,
                              scissor.extent.height)) {
-    // Zero area, the default current_scissor_ value, means nothing is visible.
     return;
   }
   scissor.offset.x = static_cast<i32>(scissor_left);
@@ -491,7 +490,6 @@ bool VulkanImmediateDrawer::CreatePipelinesForCurrentRenderPass() {
   VkFormat render_pass_format = vulkan_overlay_draw_context.GetRenderPassFormat();
 
   if (render_pass_format == pipeline_framebuffer_format_) {
-    // True when the pipelines exist. A failed creation is not retried.
     return pipeline_triangle_ != VK_NULL_HANDLE && pipeline_line_ != VK_NULL_HANDLE;
   }
 
@@ -683,7 +681,6 @@ u32 VulkanImmediateDrawer::AllocateTextureDescriptor() {
     if (allocate_result == VK_SUCCESS) {
       --pool->unallocated_count;
     } else {
-      // Never retry a pool that failed to allocate.
       pool->unallocated_count = 0;
     }
     if (!pool->unallocated_count) {
@@ -924,7 +921,6 @@ void VulkanImmediateDrawer::OnImmediateTextureDestroyed(VulkanOverlayTexture& te
   size_t pending_upload_index = texture.pending_upload_index;
   if (pending_upload_index != SIZE_MAX) {
     PendingTextureUpload& pending_upload = texture_uploads_pending_[pending_upload_index];
-    // Frees the upload buffer of the copy not yet recorded.
     const VulkanDevice::Functions& dfn = vulkan_device_->GetFunctions();
     const VkDevice device = vulkan_device_->GetDevice();
     objects::DestroyAndNullHandle(dfn.vkDestroyBuffer, device, pending_upload.buffer);
