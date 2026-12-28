@@ -34,7 +34,6 @@ void DXBCShaderTranslator::ExportToMemory(u8 export_em) {
   a_.OpIf(true, dxbc::Src::R(system_temp_memexport_enabled_and_em_written_, dxbc::Src::kXXXX));
 
   {
-    // Z takes all 12 bits of 0x4B0, as draw_state::AddMemExportRanges does.
     using xenos::kMemExportAddressCheckShifts;
     using xenos::kMemExportAddressCheckValues;
     u32 address_check_temp = PushSystemTemp();
@@ -57,8 +56,6 @@ void DXBCShaderTranslator::ExportToMemory(u8 export_em) {
   u32 em_index;
 
   {
-    // Bit 19 of the format swaps red and blue. The second of two components, and a single one, is W
-    // then.
     u32 red_blue_swap_temp = PushSystemTemp();
     a_.OpUBFE(dxbc::Dest::R(red_blue_swap_temp, 0b0011), dxbc::Src::LU(1, 6, 0, 0),
               dxbc::Src::LU(19, 8, 0, 0),
@@ -99,14 +96,12 @@ void DXBCShaderTranslator::ExportToMemory(u8 export_em) {
   a_.OpUBFE(dxbc::Dest::R(temp, 0b0111), dxbc::Src::LU(6, 1, 1, 0), dxbc::Src::LU(8, 16, 17, 0),
             dxbc::Src::R(system_temp_memexport_address_, dxbc::Src::kZZZZ));
 
-  // temp.x must hold log2 of the element size in bytes after switch, or UINT32_MAX if unknown.
   a_.OpSwitch(dxbc::Src::R(temp, dxbc::Src::kXXXX));
   {
     dxbc::Dest element_size_dest(dxbc::Dest::R(temp, 0b0001));
     dxbc::Src num_format_signed(dxbc::Src::R(temp, dxbc::Src::kYYYY));
     dxbc::Src num_format_integer(dxbc::Src::R(temp, dxbc::Src::kZZZZ));
 
-    // A NaN converts as the infinity with its sign.
     auto replace_nan = [this, export_em](u32 components) {
       u8 em_remaining = export_em;
       u32 em_index;
@@ -124,7 +119,6 @@ void DXBCShaderTranslator::ExportToMemory(u8 export_em) {
       PopSystemTemp(2);
     };
 
-    // Widths must have no holes and sum to the texel size (8, 16 or 32 bits), upper bits are junk.
     auto pack_8_16_32 = [&](std::array<u32, 4> widths) {
       u8 em_remaining;
       u32 em_index;
@@ -133,7 +127,6 @@ void DXBCShaderTranslator::ExportToMemory(u8 export_em) {
       std::array<u32, 4> offsets = {};
       for (u32 i = 0; i < 4; ++i) {
         if (widths[i]) {
-          // Only formats for which max + 0.5 is exactly representable.
           assert(widths[i] <= 23);
           components |= static_cast<u32>(1) << i;
         }
@@ -171,7 +164,6 @@ void DXBCShaderTranslator::ExportToMemory(u8 export_em) {
           u32 scale_components = 0;
           f32 scale[4] = {};
           for (u32 i = 0; i < 4; ++i) {
-            // Width 2 scales by 1, width 1 by 0 as in SPIR-V.
             if (widths[i] && widths[i] != 2) {
               scale_components |= static_cast<u32>(1) << i;
               scale[i] = static_cast<f32>((static_cast<u32>(1) << (widths[i] - 1)) - 1);
@@ -580,7 +572,6 @@ void DXBCShaderTranslator::ExportToMemory(u8 export_em) {
   a_.OpIShL(dxbc::Dest::R(temp, 0b1000),
             dxbc::Src::R(system_temp_memexport_address_, dxbc::Src::kXXXX), dxbc::Src::LU(2));
   dxbc::Src base_address_src(dxbc::Src::R(temp, dxbc::Src::kWWWW));
-  // The base is masked to physical memory, which the mirrors above 512 MB map to.
   a_.OpAnd(dxbc::Dest::R(temp, 0b1000), base_address_src, dxbc::Src::LU(kPhysicalAddressMask));
 
   u8 export_em14 = export_em >> 1;
@@ -612,7 +603,6 @@ void DXBCShaderTranslator::ExportToMemory(u8 export_em) {
   }
   dxbc::Src em0_written_src(dxbc::Src::R(temp, dxbc::Src::kZZZZ));
 
-  // An unknown format (UINT32_MAX size) enters no case, so nothing is written.
   if (uav_index_shared_memory_ == kBindingIndexUnallocated) {
     uav_index_shared_memory_ = uav_count_++;
   }
