@@ -140,7 +140,6 @@ VkDescriptorSet LinkedTypeDescriptorSetAllocator::Allocate(
       if (dfn.vkAllocateDescriptorSets(device, &descriptor_set_allocate_info, &descriptor_set) !=
           VK_SUCCESS) {
         descriptor_set = VK_NULL_HANDLE;
-        // Never allocate again from a pool that failed internally despite enough space.
         latest_page_becomes_full = true;
       }
       if (latest_page_becomes_full) {
@@ -179,7 +178,6 @@ VkDescriptorSet LinkedTypeDescriptorSetAllocator::Allocate(
     auto page_usable_it = page_usable_it_next;
     ++page_usable_it_next;
     if (page_usable_it->first < max_descriptors_per_type) {
-      // Remaining entries have smaller keys, so none can fit.
       break;
     }
     bool map_page_has_sufficient_space = true;
@@ -209,14 +207,12 @@ VkDescriptorSet LinkedTypeDescriptorSetAllocator::Allocate(
     if (!map_page_has_sufficient_space) {
       continue;
     }
-    // Erase unconditionally as success changes the free counts that make up the map key.
     Page map_page = std::move(page_usable_it->second);
     pages_usable_.erase(std::next(page_usable_it).base());
     descriptor_set_allocate_info.descriptorPool = map_page.pool;
     if (dfn.vkAllocateDescriptorSets(device, &descriptor_set_allocate_info, &descriptor_set) !=
         VK_SUCCESS) {
       descriptor_set = VK_NULL_HANDLE;
-      // Never allocate again from a pool that failed internally despite enough space.
       map_page_becomes_full = true;
     }
     if (map_page_becomes_full) {
