@@ -74,8 +74,6 @@ void InitializeWaitList(X_DISPATCH_HEADER& header, u32 address) {
 
 }  // namespace
 
-// r13+0x100 is the thread state, ID at 0x14C, last error at 0x160 stored only while 0x150 is 0.
-
 u32 ExCreateThread_entry(MappedU32 handle_ptr, u32 stack_size, MappedU32 thread_id_ptr,
                          u32 xapi_thread_startup, MappedVoid start_address,
                          MappedVoid start_context, u32 creation_flags) {
@@ -153,7 +151,6 @@ u32 NtResumeThread_entry(u32 handle, MappedU32 suspend_count_ptr) {
   return result;
 }
 
-// Returns the previous suspend count, not a status.
 u32 KeResumeThread_entry(MappedVoid thread_ptr) {
   u32 previous_suspend_count = 0;
   auto thread = FindThread(thread_ptr.GetGuestAddress());
@@ -188,7 +185,6 @@ u32 NtSuspendThread_entry(u32 handle, MappedU32 suspend_count_ptr) {
     result = X_STATUS_INVALID_HANDLE;
   }
 
-  // A count past the limit fails with STATUS_SUSPEND_COUNT_EXCEEDED and leaves the caller's alone.
   if (suspend_count_ptr && XSUCCEEDED(result)) {
     *suspend_count_ptr = suspend_count;
   }
@@ -228,13 +224,6 @@ void KeSetCurrentStackPointers_entry(MappedVoid stack_ptr, GuestPtrT<X_KTHREAD> 
                            stack_limit.GetValue());
 }
 
-/**
- * Writes the previous affinity through a pointer and returns a status, unlike Windows NT.
- *
- * @param affinity The new affinity mask.
- * @param previous_affinity_ptr Receives the previous affinity mask, may be null.
- * @return X_STATUS_SUCCESS or an error status.
- */
 u32 KeSetAffinityThread_entry(MappedVoid thread_ptr, u32 affinity,
                               MappedU32 previous_affinity_ptr) {
   REXKRNL_TRACE(
@@ -408,7 +397,6 @@ u32 KeTlsFree_entry(u32 tls_index) {
   return 1;
 }
 
-/** Returns the value of a TLS slot, or 0 for an index past the slots. */
 u32 KeTlsGetValue_entry(u32 tls_index) {
   u32 value = 0;
   if (KernelThread::GetCallingThread()->GetTLSValue(tls_index, &value)) {
@@ -418,13 +406,6 @@ u32 KeTlsGetValue_entry(u32 tls_index) {
   return 0;
 }
 
-/**
- * Stores the value of a TLS slot. An index past the slots is undefined behavior in the XDK and
- * here stores nothing.
- *
- * @param tls_value The value to store.
- * @return 1 when stored, otherwise 0.
- */
 u32 KeTlsSetValue_entry(u32 tls_index, u32 tls_value) {
   REXKRNL_TRACE(
       "KeTlsSetValue "
@@ -580,7 +561,6 @@ u32 NtClearEvent_entry(u32 handle) {
 
 void KeInitializeSemaphore_entry(GuestPtrT<X_KSEMAPHORE> semaphore_ptr, u32 count, u32 limit) {
   kernel::GetCurrent().GetObjectTable().ForgetAddress(semaphore_ptr.GetGuestAddress());
-  // The header type 5 marks a semaphore.
   semaphore_ptr->header.type = 5;
   InitializeWaitList(semaphore_ptr->header, semaphore_ptr.GetGuestAddress());
   semaphore_ptr->header.signal_state = count;
@@ -667,7 +647,6 @@ u32 NtReleaseSemaphore_entry(u32 sem_handle, u32 release_count, MappedU32 previo
   } else {
     result = X_STATUS_INVALID_HANDLE;
   }
-  // A release past the limit leaves the count and the caller's previous count alone.
   if (previous_count_ptr && XSUCCEEDED(result)) {
     *previous_count_ptr = static_cast<u32>(previous_count);
   }
@@ -711,7 +690,6 @@ u32 NtReleaseMutant_entry(u32 mutant_handle, MappedU32 previous_count_ptr) {
   if (!mutant) {
     return X_STATUS_INVALID_HANDLE;
   }
-  // A release by a thread that does not own the mutant fails, and titles test ownership that way.
   i32 previous_count = 0;
   const X_STATUS result = mutant->Release(false, &previous_count);
   if (XSUCCEEDED(result) && previous_count_ptr.GetGuestAddress() != 0) {
@@ -763,14 +741,6 @@ u32 KeReleaseMutant_entry(GuestPtrT<X_KMUTANT> mutant, [[maybe_unused]] u32 incr
 
 constexpr u32 kNtTimerBodySize = 0x80;
 
-/**
- * Creates a timer, where type 0 is NotificationTimer and 1 is SynchronizationTimer.
- *
- * @param handle_ptr Receives the timer handle.
- * @param obj_attributes_ptr The object attributes, may be null.
- * @param timer_type Values 0 or 1.
- * @return X_STATUS_SUCCESS or an error status.
- */
 u32 NtCreateTimer_entry(MappedU32 handle_ptr, MappedVoid obj_attributes_ptr, u32 timer_type) {
   REX_KERNEL_NAMED_CREATE(kTimer, handle_ptr, obj_attributes_ptr);
   if (timer_type > 1) {
@@ -977,7 +947,6 @@ u32 NtWaitForMultipleObjectsEx(u32 count, be_u32* handles, u32 wait_type, u32 wa
     return X_STATUS_INVALID_PARAMETER;
   }
 
-  // A wait for all can't name an object twice, by any handle.
   if (wait_type == 0) {
     for (size_t i = 0; i < objects->size(); ++i) {
       for (size_t j = i + 1; j < objects->size(); ++j) {
@@ -1022,12 +991,6 @@ u32 NtSignalAndWaitForSingleObjectEx_entry(u32 signal_handle, u32 wait_handle, u
   return result;
 }
 
-/**
- * Raises the IRQL through an explicit context, so host threads can call it.
- *
- * @param ctx The context whose IRQL changes.
- * @return The previous IRQL.
- */
 static unsigned char KfRaiseIrql(kernel::GuestAddressSpace& memory, PPCContext* ctx,
                                  unsigned char new_irql) {
   auto pcr = memory.TranslateVirtual<X_KPCR*>(static_cast<u32>(ctx->r13.u64));
@@ -1042,17 +1005,6 @@ static void KfLowerIrql(kernel::GuestAddressSpace& memory, PPCContext* ctx,
   pcr->current_irql = new_irql;
 }
 
-/**
- * Spins until the lock is acquired.
- *
- * @param ctx The context of the acquiring thread.
- * @param lock The spin lock.
- * @param change_irql True to raise the IRQL to dispatch level.
- * @param stoppable True to end the spin with ThreadStop when KernelThread::IsStopPending is true,
- * false for host teardown.
- *
- * @return The previous IRQL, or 0 when change_irql is false.
- */
 static u32 AcquireSpinLock(kernel::GuestAddressSpace& memory, PPCContext* ctx, X_KSPINLOCK* lock,
                            bool change_irql, bool stoppable) {
   u32 old_irql = change_irql ? KfRaiseIrql(memory, ctx, kIRQLDispatch) : 0;
@@ -1089,7 +1041,6 @@ void KeInitializeApc(XAPC* apc, u32 thread_ptr, u32 kernel_routine, u32 rundown_
   apc->kernel_routine = kernel_routine;
   apc->rundown_routine = rundown_routine;
   apc->normal_routine = normal_routine;
-  // The type 18 marks an APC.
   apc->type = 18;
   if (normal_routine) {
     apc->apc_mode = apc_mode;
@@ -1122,7 +1073,6 @@ u32 KeInsertQueueApc(kernel::GuestAddressSpace& memory, XAPC* apc, u32 arg1, u32
     if (apc->normal_routine) {
       which_list.InsertTail(apc, mem);
     } else {
-      // Kernel mode APCs without a normal_routine go before those with one.
       XAPC* insertion_pos = nullptr;
       for (auto&& sub_apc : which_list.IterateForward(mem)) {
         insertion_pos = &sub_apc;
@@ -1260,7 +1210,6 @@ void NtQueueApcThread_entry(u32 thread_handle, MappedVoid apc_routine,
     return;
   }
   XAPC* apc = mem->TranslateVirtual<XAPC*>(apc_ptr);
-  // apc_mode 1 is user mode.
   KeInitializeApc(apc, thread->GetGuestObject(), XAPC::kDummyKernelRoutine, 0,
                   apc_routine.GetGuestAddress(), 1, apc_routine_context.GetGuestAddress());
 
@@ -1269,7 +1218,6 @@ void NtQueueApcThread_entry(u32 thread_handle, MappedVoid apc_routine,
     mem->GetPool().Free(apc_ptr);
     return;
   }
-  // The callback is a wakeup hint and alertable wait handling delivers the APCs.
   thread->GetThread()->QueueUserCallback([]() {});
 }
 
@@ -1497,8 +1445,6 @@ void ExReleaseReadWriteLock_entry(GuestPtrT<X_ERWLOCK> lock_ptr) {
   }
 
   if (!lock_ptr->readers_entry_count) {
-    // The exclusive owner is releasing, so the lock goes to the waiting readers, or else to a
-    // waiting writer.
     auto readers_waiting_count = lock_ptr->readers_waiting_count;
     if (readers_waiting_count) {
       lock_ptr->readers_waiting_count = 0;
@@ -1510,7 +1456,6 @@ void ExReleaseReadWriteLock_entry(GuestPtrT<X_ERWLOCK> lock_ptr) {
       return;
     }
   } else if (--lock_ptr->readers_entry_count) {
-    // Other readers still hold the lock.
     KeKfReleaseSpinLock(*kernel::GetCurrentState().GetAddressSpace(), ctx, &lock_ptr->spin_lock,
                         old_irql);
     return;
@@ -1533,13 +1478,6 @@ bool SListCompareExchange(GuestPtrT<X_SLIST_HEADER> plist_ptr, const X_SLIST_HEA
 
 }  // namespace
 
-/**
- * Pushes an entry and returns the previous first entry. Titles commonly inline this function.
- *
- * @param plist_ptr The list header.
- * @param entry The entry to push.
- * @return The previous first entry, or 0 for an empty list.
- */
 u32 InterlockedPushEntrySList_entry(GuestPtrT<X_SLIST_HEADER> plist_ptr,
                                     GuestPtrT<X_SINGLE_LIST_ENTRY> entry) {
   REX_ASSERT(plist_ptr != nullptr);
