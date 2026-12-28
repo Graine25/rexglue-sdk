@@ -28,16 +28,13 @@ namespace rex::test {
 
 using TapBlender = gpu::fetch::TapBlendCodeEmitter<CPUCodeEmitter>;
 
-/** The two taps of a linear fetch along one axis. */
 struct LinearAxisTaps {
   gpu::fetch::TapIndexCodeEmitter<CPUCodeEmitter>::TapTexel first;
   gpu::fetch::TapIndexCodeEmitter<CPUCodeEmitter>::TapTexel second;
-  /** The weights of the taps in 64ths. */
   u32 first_weight = 0;
   u32 second_weight = 0;
 };
 
-/** The two taps of a linear fetch at the float32 bits of a coordinate. */
 inline LinearAxisTaps GetLinearAxisTaps(CPUCodeEmitter& e, u32 bits, u32 size, u32 clamp_mode,
                                         bool is_unnormalized) {
   gpu::fetch::TexelCoordinateCodeEmitter coordinates(e);
@@ -49,14 +46,6 @@ inline LinearAxisTaps GetLinearAxisTaps(CPUCodeEmitter& e, u32 bits, u32 size, u
           taps.second_weight};
 }
 
-/**
- * The four components of a fetch of one mip level, before the exponent bias and the swizzle.
- *
- * @param layers The taps of one layer, or of the two layers of a blend.
- * @param layer_weights The weight of each layer in 64ths.
- * @param positions The result of TexelDecodeCodeEmitter::PositionOffset for each tap, or the texel
- *     of the tap in its block.
- */
 inline std::array<u32, 4> BlendLayers(CPUCodeEmitter& e, const gpu::fetch::TextureFormatRow& row,
                                       std::span<const TapBlender::Taps> layers,
                                       std::span<const u32> layer_weights,
@@ -105,7 +94,6 @@ inline std::array<u32, 4> BlendLayers(CPUCodeEmitter& e, const gpu::fetch::Textu
   return result;
 }
 
-/** The four components of a fetch of one layer of one mip level. */
 inline std::array<u32, 4> BlendTaps(CPUCodeEmitter& e, const gpu::fetch::TextureFormatRow& row,
                                     const TapBlender::Taps& taps, std::span<const u32, 4> positions,
                                     std::span<const u32, 4> signs, u32 number_mode,
@@ -115,7 +103,6 @@ inline std::array<u32, 4> BlendTaps(CPUCodeEmitter& e, const gpu::fetch::Texture
                      border_color, force_alpha);
 }
 
-/** The four components of a point fetch, before the exponent bias and the swizzle. */
 inline std::array<u32, 4> DecodeTexel(CPUCodeEmitter& e, const gpu::fetch::TextureFormatRow& row,
                                       const std::array<u32, 4>& words, u32 position,
                                       std::span<const u32, 4> signs, u32 number_mode,
