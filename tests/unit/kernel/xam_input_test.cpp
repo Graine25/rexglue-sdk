@@ -144,7 +144,6 @@ REX_TEST_CASE("a keyboard-only keystroke query reports connected only with mnk_p
     rex::xam::X_INPUT_KEYSTROKE out{};
     const u32 any_user = rex::xam::kXInputFlagAnyUser;
 
-    // With mnk_passthrough off, no keyboard is attached even when gamepads are connected.
     u32 user = 0;
     CHECK(rex::xam::TakeInputKeystroke(input, user, rex::xam::kXInputFlagKeyboard, out) ==
           rex::kernel::X_ERROR_DEVICE_NOT_CONNECTED);
@@ -153,7 +152,6 @@ REX_TEST_CASE("a keyboard-only keystroke query reports connected only with mnk_p
     CHECK(rex::xam::TakeInputKeystroke(input, user, 0, out) ==
           rex::kernel::X_ERROR_DEVICE_NOT_CONNECTED);
 
-    // With mnk_passthrough on, user 0 has a keyboard (empty queue) while user 1 does not.
     REQUIRE(input.GetSettings().mnk_passthrough.Set(true));
     user = 0;
     CHECK(rex::xam::TakeInputKeystroke(input, user, rex::xam::kXInputFlagKeyboard, out) ==
