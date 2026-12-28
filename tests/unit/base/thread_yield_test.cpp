@@ -36,10 +36,6 @@ unsigned CoreCount() {
   return std::max(1U, std::thread::hardware_concurrency());
 }
 
-/**
- * One busy thread per core until destroyed. They run in the default QoS class, below a
- * user interactive caller, like the work of other programs on a loaded machine.
- */
 class BusyCores {
  public:
   BusyCores() {
@@ -78,7 +74,6 @@ class BusyCores {
   std::atomic<rex::u64> sink_{0};
 };
 
-/** Moves the calling thread to the user interactive QoS class until destroyed. */
 class InteractiveClass {
  public:
   InteractiveClass() {
@@ -87,7 +82,6 @@ class InteractiveClass {
   }
 
   ~InteractiveClass() {
-    // A thread can't go back to no class, and the default class runs at the same priority.
     pthread_set_qos_class_self_np(
         previous_ == QOS_CLASS_UNSPECIFIED ? QOS_CLASS_DEFAULT : previous_, relative_);
   }
@@ -113,8 +107,6 @@ REX_TEST_CASE("A yield with nothing else to run", "[base][thread][benchmark]") {
 
 REX_TEST_CASE("A user interactive yield while default QoS threads keep every core busy",
               "[base][thread][benchmark]") {
-  // A batch of calls per sample, since a yield that gives up its core does so on a few calls in a
-  // thousand, for milliseconds each.
   constexpr int kCalls = 1000;
   InteractiveClass interactive;
   BusyCores busy;
@@ -135,9 +127,6 @@ REX_TEST_CASE("MaybeYield keeps the core of a user interactive caller from lower
   using Clock = std::chrono::steady_clock;
   InteractiveClass interactive;
   BusyCores busy;
-  // Windows that spin, call MaybeYield or call sched_yield take turns, so each sees the same load
-  // from other programs. sched_yield drops the caller to priority 0, which lets the busy threads
-  // take its core for up to a 10 ms quantum per call.
   enum Kind : rex::u8 { kSpin, kMaybeYield, kSchedYield, kKinds };
   std::array<Clock::duration, kKinds> lost{};
   for (int round = 0; round < 60; ++round) {
@@ -158,8 +147,6 @@ REX_TEST_CASE("MaybeYield keeps the core of a user interactive caller from lower
       }
     }
   }
-  // Under 60% of the extra loss of sched_yield, which measures near 100% when MaybeYield is
-  // sched_yield and under 30% with the switch that keeps the priority.
   CHECK((lost[kMaybeYield] - lost[kSpin]) * 5 < (lost[kSchedYield] - lost[kSpin]) * 3);
 }
 
