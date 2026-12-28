@@ -33,10 +33,8 @@ void DeferredCommandList::Execute(ID3D12GraphicsCommandList* command_list,
   const uintmax_t* stream = command_stream_.Data();
   size_t stream_remaining = command_stream_.Size();
   ID3D12PipelineState* current_pipeline_state = nullptr;
-  // Queried at the first per-face stencil reference.
   Microsoft::WRL::ComPtr<ID3D12GraphicsCommandList8> command_list_8;
   bool command_list_8_queried = false;
-  // Queried at the first depth bias.
   Microsoft::WRL::ComPtr<ID3D12GraphicsCommandList9> command_list_9;
   bool command_list_9_queried = false;
   while (stream_remaining != 0) {
