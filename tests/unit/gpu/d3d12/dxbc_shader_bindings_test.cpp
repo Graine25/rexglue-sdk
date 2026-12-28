@@ -59,7 +59,6 @@ std::unique_ptr<DXBCShader> MakeAnalyzedPixelShader(const std::vector<u32>& ucod
   return shader;
 }
 
-/** The default pixel modification with distinct depth modes, so each index is a new translation. */
 u64 PixelModification(const DXBCShaderTranslator& translator, const DXBCShader& shader, u32 index) {
   Modification modification(
       translator.GetDefaultPixelShaderModification(shader.GetDynamicAddressableRegisterCount(2)));
@@ -147,7 +146,6 @@ REX_TEST_CASE("Concurrent DXBC translations of a shader all return with its bind
           invalid.fetch_add(1, std::memory_order_relaxed);
           return;
         }
-        // Checked as soon as this translation returns, before joining the others.
         if (shader->GetPublishedTextureBindingCount() != texture_count ||
             shader->GetPublishedSamplerBindingCount() != sampler_count) {
           unpublished.fetch_add(1, std::memory_order_relaxed);
