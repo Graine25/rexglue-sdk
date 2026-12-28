@@ -14,12 +14,6 @@
 
 namespace rex::gpu {
 
-/**
- * Moves the submitted pages the GPU has finished with to the end of the writable list.
- *
- * @tparam Page A page with last_submission_index and next.
- * @param completed_submission_index The newest submission the GPU has completed.
- */
 template <typename Page>
 void ReclaimPages(Page*& submitted_first, Page*& submitted_last, Page*& writable_first,
                   Page*& writable_last, u64 completed_submission_index) {
@@ -41,12 +35,6 @@ void ReclaimPages(Page*& submitted_first, Page*& submitted_last, Page*& writable
   }
 }
 
-/**
- * Makes every submitted page writable and resets the submission index of all writable pages, for
- * a submission timeline that restarts.
- *
- * @tparam Page A page with last_submission_index and next.
- */
 template <typename Page>
 void ResetPageTimeline(Page*& submitted_first, Page*& submitted_last, Page*& writable_first,
                        Page*& writable_last) {
