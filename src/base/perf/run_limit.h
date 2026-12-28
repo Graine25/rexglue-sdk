@@ -15,15 +15,8 @@
 
 namespace rex::platform::detail {
 
-/** Counts frame ends and reports the one where every enabled limit is met. One thread. */
 class RunLimit {
  public:
-  /**
-   * Sets the limits and starts counting again.
-   *
-   * @param seconds Seconds from the first frame end, 0 for no limit.
-   * @param frames Frame ends, the first included, 0 for no limit.
-   */
   constexpr void Configure(f64 seconds, u32 frames) {
     seconds_ = seconds > 0 ? seconds : 0;
     frames_ = frames;
@@ -33,15 +26,8 @@ class RunLimit {
     fired_ = false;
   }
 
-  /** True when any limit is set. */
   constexpr bool IsEnabled() const { return seconds_ > 0 || frames_ > 0; }
 
-  /**
-   * Counts a frame end.
-   *
-   * @param now_ns A monotonic time in nanoseconds.
-   * @return True once, at the first frame end where every enabled limit is met.
-   */
   constexpr bool OnFrameEnd(u64 now_ns) {
     if (!IsEnabled() || fired_) {
       return false;
@@ -57,10 +43,8 @@ class RunLimit {
     return fired_;
   }
 
-  /** Returns the frame ends counted. */
   constexpr u64 GetFrames() const { return frames_seen_; }
 
-  /** Returns the seconds from the first frame end to the last. */
   constexpr f64 GetElapsedSeconds() const {
     return last_ns_ > first_ns_ ? static_cast<f64>(last_ns_ - first_ns_) / 1e9 : 0.0;
   }
