@@ -39,13 +39,6 @@ std::unique_ptr<u32[]> AllocateWords(u64 size) {
   return std::make_unique_for_overwrite<u32[]>(static_cast<size_t>((size + 3) / 4));
 }
 
-/**
- * Checks the decoded size of a target against the end of the last object of the entries, then
- * reads the decoded size from the header of the frame.
- *
- * @return The decoded size of the frame, no value when the target was not built, or a kFormat
- *         error.
- */
 Result<std::optional<u64>> ReadFrameSize(std::span<const ShaderCacheEntry> entries, bool spirv,
                                          const ShaderBlock& block) {
   const char* target = spirv ? kSPIRVName : kDXILName;
@@ -93,14 +86,6 @@ u32 ReadLittleEndian32(const u8* bytes) {
   return value;
 }
 
-/**
- * Decodes the module at a position of the SPIR-V stream into its place among the objects and moves
- * the position past it.
- *
- * @param shader The shader and, for the second module, its variant, for the error message.
- * @param out The place of the module, empty when the entry has none.
- * @return A kFormat error when the stream does not hold the module of that size.
- */
 Result<void> DecodeStreamModule(std::span<const u8> stream, size_t& position,
                                 std::string_view shader, std::span<u8> out) {
   if (stream.size() - position < 4) {
