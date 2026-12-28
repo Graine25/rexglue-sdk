@@ -35,7 +35,6 @@ struct detail::LockHandle {
 Result<InstanceLock> InstanceLock::Acquire(std::string_view name) {
   std::string runtime_dir = GetEnvironmentValue("XDG_RUNTIME_DIR").value_or("");
 #if REX_PLATFORM_ANDROID
-  // Android has no /tmp. adb shell sets TMPDIR.
   if (runtime_dir.empty()) {
     runtime_dir = GetEnvironmentValue("TMPDIR").value_or("/data/local/tmp");
   }
