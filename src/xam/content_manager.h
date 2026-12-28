@@ -53,7 +53,6 @@ std::filesystem::path ResolveChain(std::filesystem::path path, const Names&... n
   return path;
 }
 
-/** Writes each text as a Warn line, called after the lock that guarded the work is released. */
 void LogWarnings(const std::vector<std::string>& warnings);
 
 }  // namespace detail
@@ -84,10 +83,6 @@ class ContentPackage {
 
 class ContentManager final : public rex::xam::IContentManager {
  public:
-  /**
-   * @param title The kernel interfaces of the title. The user data root is taken from it.
-   * @param user_profile The signed in profile.
-   */
   ContentManager(const XAMTitle& title, rex::xam::UserProfile& user_profile);
   ~ContentManager() override;
 
@@ -124,18 +119,12 @@ class ContentManager final : public rex::xam::IContentManager {
   [[nodiscard]] std::vector<InstalledPackage> ListInstalledPackages(
       u32 title_id = kernel::kRunningTitleID) const override;
   [[nodiscard]] rex::ScopeGuard OnContentChanged(rex::MoveOnlyFunction<void()> callback) override;
-  /** Returns the title ID of the executable, 0 when the executable has no execution info. */
   u32 GetTitleID() const;
   Result<u32> GetContentDeviceID(std::string_view root_name) const override;
 
-  /**
-   * Returns the XDBF data of the executable, which reports invalid when the executable has no XDBF
-   * section.
-   */
   std::unique_ptr<rex::filesystem::IXDBFTitleData> GetTitleXDBF() const;
 
  private:
-  /** One enable flag, for all profiles when xuid is empty. */
   struct EnableEntry {
     u32 title_id = 0;
     kernel::XContentType content_type = kernel::XContentType::kInvalid;
