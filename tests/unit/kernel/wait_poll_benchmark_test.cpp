@@ -24,12 +24,10 @@ namespace {
 
 constexpr u32 kTimeout = rex::kernel::X_STATUS_TIMEOUT;
 
-/** An export that does nothing, for the baseline of the call path. */
 REX_FUNC(NoOp) {}
 
 constexpr u32 kProofCalls = 2000;
 
-/** Runs a call outside the timed loop and returns how many of the calls returned expected. */
 template <typename Call>
 u32 CountResults(Call&& call, u32 expected) {
   u32 matched = 0;
