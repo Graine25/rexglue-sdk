@@ -23,10 +23,6 @@ namespace rex::hid {
 
 class KeyCapture final : public IKeyCapture {
  public:
-  /**
-   * @param input Keyboard and mouse state to watch, which must outlive the capture.
-   * @param config Cancel behavior.
-   */
   explicit KeyCapture(const IInputSystem& input, KeyCaptureConfig config = {});
 
   void SetPadButtons(EnumSet<PadInput> buttons) override;
