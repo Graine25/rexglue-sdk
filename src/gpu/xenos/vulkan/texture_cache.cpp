@@ -71,13 +71,10 @@ namespace shaders {
 
 namespace {
 
-// Invalid fetch constant reads sample 0 in all channels.
 constexpr VkFormat kInvalidTextureFetchFallbackFormat = VK_FORMAT_R8G8B8A8_UNORM;
 const VkClearColorValue kInvalidTextureFetchFallbackColor = {{0.0f, 0.0f, 0.0f, 0.0f}};
 
 }  // namespace
-
-// 4:2:2 subsampled images need an even width on Vulkan, so unaligned ones decompress to RGBA8.
 
 const VulkanTextureCache::HostFormatPair VulkanTextureCache::kHostFormatGBGRUnaligned = {
     {kLoadShaderIndexGBGR8ToRGB8, VK_FORMAT_R8G8B8A8_UNORM, false, true},
@@ -143,7 +140,6 @@ VulkanTextureCache::~VulkanTextureCache() {
     dfn.vkDestroyPipelineLayout(device, load_pipeline_layout_, nullptr);
   }
 
-  // Destroy all textures before VMA, which allocated their memory.
   DestroyAllTextures(true);
 
   if (vma_allocator_ != VK_NULL_HANDLE) {
@@ -391,7 +387,6 @@ VkSampler VulkanTextureCache::UseSampler(SamplerParameters parameters, bool& has
     }
   }
 
-  // Values are normalized and unsupported ones excluded in GetSamplerParameters.
   VkSamplerCreateInfo sampler_create_info = {};
   sampler_create_info.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
   sampler_create_info.magFilter = parameters.mag_linear ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
@@ -399,27 +394,14 @@ VkSampler VulkanTextureCache::UseSampler(SamplerParameters parameters, bool& has
   sampler_create_info.mipmapMode =
       parameters.mip_linear ? VK_SAMPLER_MIPMAP_MODE_LINEAR : VK_SAMPLER_MIPMAP_MODE_NEAREST;
   static const VkSamplerAddressMode kAddressModeMap[] = {
-      // kRepeat
-      VK_SAMPLER_ADDRESS_MODE_REPEAT,
-      // kMirroredRepeat
-      VK_SAMPLER_ADDRESS_MODE_MIRRORED_REPEAT,
-      // kClampToEdge
-      VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
-      // kMirrorClampToEdge
-      VK_SAMPLER_ADDRESS_MODE_MIRROR_CLAMP_TO_EDGE,
-      // kClampToHalfway
-      VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
-      // kMirrorClampToHalfway
-      VK_SAMPLER_ADDRESS_MODE_MIRROR_CLAMP_TO_EDGE,
-      // kClampToBorder
-      VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER,
-      // kMirrorClampToBorder
-      VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER,
+      VK_SAMPLER_ADDRESS_MODE_REPEAT,          VK_SAMPLER_ADDRESS_MODE_MIRRORED_REPEAT,
+      VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,   VK_SAMPLER_ADDRESS_MODE_MIRROR_CLAMP_TO_EDGE,
+      VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,   VK_SAMPLER_ADDRESS_MODE_MIRROR_CLAMP_TO_EDGE,
+      VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER,
   };
   sampler_create_info.addressModeU = kAddressModeMap[static_cast<u32>(parameters.clamp_x)];
   sampler_create_info.addressModeV = kAddressModeMap[static_cast<u32>(parameters.clamp_y)];
   sampler_create_info.addressModeW = kAddressModeMap[static_cast<u32>(parameters.clamp_z)];
-  // LOD biasing is performed in shaders.
   if (parameters.aniso_filter != xenos::AnisoFilter::kDisabled) {
     sampler_create_info.anisotropyEnable = VK_TRUE;
     sampler_create_info.maxAnisotropy =
@@ -429,7 +411,6 @@ VkSampler VulkanTextureCache::UseSampler(SamplerParameters parameters, bool& has
   sampler_create_info.minLod = static_cast<f32>(parameters.mip_min_level);
   const bool anisotropic = parameters.aniso_filter != xenos::AnisoFilter::kDisabled;
   REX_ASSERT(!parameters.mip_base_map || anisotropic || !parameters.mip_linear);
-  // The lowest level stays above 0 for a base map without a base address.
   sampler_create_info.maxLod =
       std::max(sampler_create_info.minLod,
                std::min(GetSamplerMaxLOD(parameters.mip_base_map, anisotropic), VK_LOD_CLAMP_NONE));
@@ -440,8 +421,6 @@ VkSampler VulkanTextureCache::UseSampler(SamplerParameters parameters, bool& has
       custom_border_color_sampler_count_ <
       vulkan_device->GetProperties().maxCustomBorderColorSamplers;
   const bool force_bc_w_to_max = parameters.force_bc_w_to_max != 0;
-  // Opaque black and custom border colors with swizzled views are only defined with
-  // borderColorSwizzleFromImage; without it, drivers may or may not swizzle them.
   auto builtin_border_color_to_vk = [](BuiltinTextureBorderColor color) {
     switch (color) {
       case BuiltinTextureBorderColor::kOpaqueBlack:
@@ -586,7 +565,6 @@ VkImageView VulkanTextureCache::RequestSwapTexture(u32& width_scaled_out, u32& h
         texture->GetImage(), gpu::vulkan::objects::BuildSubresourceRange(), src_stage_mask,
         dst_stage_mask, src_access_mask, dst_access_mask, old_layout, new_layout);
   }
-  // Only the texture key decides whether it is scaled.
   key = texture->GetKey();
   if (width_unscaled_out) {
     *width_unscaled_out = key.GetWidth();
@@ -610,7 +588,6 @@ bool VulkanTextureCache::IsSignedVersionSeparateForFormat(TextureKey key) const 
 }
 
 bool VulkanTextureCache::IsScaledResolveSupportedForFormat(TextureKey key) const {
-  // Block compressed textures are not loaded from scaled resolves.
   if (!IsDrawResolutionScaled() || IsKeySampledBlockCompressed(key)) {
     return false;
   }
@@ -639,7 +616,6 @@ u32 VulkanTextureCache::GetMaxHostTextureWidthHeight(xenos::DataDimension dimens
     case xenos::DataDimension::k1D:
     case xenos::DataDimension::k2DOrStacked:
     case xenos::DataDimension::kCube:
-      // All are 2D arrays.
       return device_properties.maxImageDimension2D;
     case xenos::DataDimension::k3D:
       return device_properties.maxImageDimension3D;
@@ -655,7 +631,6 @@ u32 VulkanTextureCache::GetMaxHostTextureDepthOrArraySize(xenos::DataDimension d
   switch (dimension) {
     case xenos::DataDimension::k1D:
     case xenos::DataDimension::k2DOrStacked:
-      // 1D and 2D are emulated as 2D arrays.
       return device_properties.maxImageArrayLayers;
     case xenos::DataDimension::k3D:
       return device_properties.maxImageDimension3D;
@@ -792,7 +767,6 @@ bool VulkanTextureCache::LoadHostTextureDataFromResidentMemory(Texture& texture,
   u32 texture_resolution_scale_x = texture_key.scaled_resolve ? GetDrawResolutionScaleX() : 1;
   u32 texture_resolution_scale_y = texture_key.scaled_resolve ? GetDrawResolutionScaleY() : 1;
 
-  // Iteration 0 is the base packed tail and 1 the mips packed tail when level 0 is packed.
   u32 loop_level_first, loop_level_last;
   if (level_packed == 0) {
     loop_level_first = static_cast<u32>(level_first != 0);
@@ -816,7 +790,6 @@ bool VulkanTextureCache::LoadHostTextureDataFromResidentMemory(Texture& texture,
     u32 y_pitch_blocks;
   };
   HostLayout host_layout_base;
-  // Holds mips 1 to min(level_last, level_packed), or only mip 0 when level_packed is 0.
   HostLayout host_layout_mips[xenos::kTextureMaxMips];
   for (u32 loop_level = loop_level_first; loop_level <= loop_level_last; ++loop_level) {
     bool is_base = loop_level == 0;
@@ -827,7 +800,6 @@ bool VulkanTextureCache::LoadHostTextureDataFromResidentMemory(Texture& texture,
     u32 level_guest_y_extent_texels_unscaled;
     u32 level_guest_z_extent_texels;
     if (level == level_packed) {
-      // The whole packed tail loads to copy regions out of it.
       const xenos::GuestTextureLayout::Level& guest_layout_packed =
           is_base ? guest_layout.base : guest_layout.mips[level];
       level_guest_x_extent_texels_unscaled = guest_layout_packed.x_extent_blocks * block_width;
@@ -890,7 +862,6 @@ bool VulkanTextureCache::LoadHostTextureDataFromResidentMemory(Texture& texture,
     write_descriptor_set_dest.pBufferInfo = &write_descriptor_set_dest_buffer_info;
     write_descriptor_set_dest.pTexelBufferView = nullptr;
   }
-  // Aligned because a partially provided vector reads as zero and breaks small linear textures.
   u32 source_length_alignment = UINT32_C(1) << load_shader_info.source_bpe_log2;
   VkDescriptorSet descriptor_set_source_base = VK_NULL_HANDLE;
   VkDescriptorSet descriptor_set_source_mips = VK_NULL_HANDLE;
@@ -1016,7 +987,6 @@ bool VulkanTextureCache::LoadHostTextureDataFromResidentMemory(Texture& texture,
   VkDescriptorSet descriptor_set_source_current = VK_NULL_HANDLE;
 
   LoadConstants load_constants;
-  // 3 bits for each.
   REX_ASSERT(texture_resolution_scale_x <= 7);
   REX_ASSERT(texture_resolution_scale_y <= 7);
   load_constants.is_tiled_3d_endian_scale =
@@ -1057,7 +1027,6 @@ bool VulkanTextureCache::LoadHostTextureDataFromResidentMemory(Texture& texture,
         is_base ? guest_layout.base : guest_layout.mips[level];
     u32 level_guest_pitch = level_guest_layout.row_pitch_bytes;
     if (texture_key.tiled) {
-      // Shaders expect pitch in blocks for tiled textures.
       level_guest_pitch /= bytes_per_block;
       REX_ASSERT((level_guest_pitch & (xenos::kTextureTileWidthHeight - 1)) == 0);
     }
@@ -1068,7 +1037,6 @@ bool VulkanTextureCache::LoadHostTextureDataFromResidentMemory(Texture& texture,
 
     u32 level_width, level_height, level_depth;
     if (level == level_packed) {
-      // The packed mip tail holds other levels at other offsets, so the extents load.
       level_width = level_guest_layout.x_extent_blocks * block_width;
       level_height = level_guest_layout.y_extent_blocks * block_height;
       level_depth = level_guest_layout.z_extent;
@@ -1142,8 +1110,6 @@ bool VulkanTextureCache::LoadHostTextureDataFromResidentMemory(Texture& texture,
         texture_src_stage_mask, texture_dst_stage_mask, texture_src_access_mask,
         texture_dst_access_mask, texture_old_layout, texture_new_layout);
   } else {
-    // Orders this copy after an earlier upload to the image in the same submission. The masks
-    // match on both sides, so the barrier must not be skipped as a no-op.
     command_processor_.PushImageMemoryBarrier(
         vulkan_texture.GetImage(), gpu::vulkan::objects::BuildSubresourceRange(),
         VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
@@ -1186,8 +1152,6 @@ bool VulkanTextureCache::LoadHostTextureDataFromResidentMemory(Texture& texture,
     copy_region.imageOffset.x = 0;
     copy_region.imageOffset.y = 0;
     copy_region.imageOffset.z = 0;
-    // A scaled host mip can be a row or column larger than the footprint, so the copy is
-    // clamped to stay inside the buffer.
     copy_region.imageExtent.width = ClampScaledMipCopyExtent(width, texture_resolution_scale_x,
                                                              level, copy_region.bufferRowLength);
     copy_region.imageExtent.height = ClampScaledMipCopyExtent(height, texture_resolution_scale_y,
@@ -1287,7 +1251,6 @@ VkImageView VulkanTextureCache::VulkanTexture::GetView(bool is_signed, u32 host_
   if (format == VK_FORMAT_UNDEFINED) {
     return VK_NULL_HANDLE;
   }
-  // Unsigned and signed share one view when the formats match within an image.
   view_key.is_signed_separate_view = is_signed && (host_format_pair.format_signed.format !=
                                                    host_format_pair.format_unsigned.format);
 
@@ -1375,7 +1338,6 @@ VkImageView VulkanTextureCache::VulkanTexture::GetOrCreate3DAs2DImageView(bool i
       return VK_NULL_HANDLE;
     }
 
-    // A scaled resolve loads scaled, so the wrapper has the host size of the texture.
     const TextureHostExtent host_extent = vulkan_texture_cache.GetHostExtent(GetKey());
     const VkImageCreateInfo image_create_info = {
         .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
@@ -1464,7 +1426,6 @@ bool VulkanTextureCache::VulkanTexture::Reload3DAs2DIfOutdated() {
   if (!texture_3d_as_2d_) {
     return true;
   }
-  // The wrapper watches its own copy of the guest data, so a write leaves it outdated here.
   VulkanTextureCache& vulkan_texture_cache = static_cast<VulkanTextureCache&>(GetTextureCache());
   if (!vulkan_texture_cache.LoadTextureData(*texture_3d_as_2d_)) {
     REXGPU_ERROR("VulkanTextureCache: Failed to reload 3D as 2D wrapper data");
@@ -1826,7 +1787,6 @@ bool VulkanTextureCache::Initialize() {
     host_format_r5g6b5.format_unsigned.block_compressed = false;
     host_format_r5g6b5.unsigned_signed_compatible = false;
   }
-  // MoltenVK lacks B4G4R4A4 sampling on some Metal devices, so RGBA4 expands to RGBA8.
   HostFormatPair& host_format_rgba4 =
       host_formats_[std::to_underlying(xenos::TextureFormat::k_4_4_4_4)];
   REX_ASSERT(host_format_rgba4.format_unsigned.format == VK_FORMAT_B4G4R4A4_UNORM_PACK16);
@@ -1838,7 +1798,6 @@ bool VulkanTextureCache::Initialize() {
     host_format_rgba4.format_unsigned.block_compressed = false;
     host_format_rgba4.unsigned_signed_compatible = false;
   }
-  // Without filterable RGBA16 UNORM and SNORM, the packed formats load as float16.
   bool rgba16_norm_filterable =
       (r16g16b16a16_unorm_properties.optimalTilingFeatures & kLinearFilterFeatures) ==
           kLinearFilterFeatures &&
@@ -1854,7 +1813,6 @@ bool VulkanTextureCache::Initialize() {
     }
     REXGPU_WARN("VulkanTextureCache: Using RGBA16 float fallback for packed textures");
   }
-  // VK_FORMAT_A2B10G10R10_SNORM_PACK32 is optional.
   ifn.vkGetPhysicalDeviceFormatProperties(physical_device, VK_FORMAT_A2B10G10R10_SNORM_PACK32,
                                           &format_properties);
   const bool rgb10a2_snorm_filterable =
@@ -1873,7 +1831,6 @@ bool VulkanTextureCache::Initialize() {
       }
     }
   }
-  // textureCompressionBC is not checked because devices may expose some BC formats without it.
   HostFormatPair& host_format_dxt1 =
       host_formats_[std::to_underlying(xenos::TextureFormat::k_DXT1)];
   REX_ASSERT(host_format_dxt1.format_unsigned.format == VK_FORMAT_BC1_RGBA_UNORM_BLOCK);
@@ -1931,7 +1888,6 @@ bool VulkanTextureCache::Initialize() {
     host_format_dxt5a.format_unsigned.block_compressed = false;
     host_format_dxt5a.unsigned_signed_compatible = false;
   }
-  // 16 bit UNORM and SNORM are optional, the mandatory filterable SFLOAT is the fallback.
   VkFormatFeatureFlags norm16_required_features = kLinearFilterFeatures;
   HostFormatPair& host_format_16 = host_formats_[std::to_underlying(xenos::TextureFormat::k_16)];
   REX_ASSERT(host_format_16.format_unsigned.format == VK_FORMAT_R16_UNORM);
@@ -1989,7 +1945,6 @@ bool VulkanTextureCache::Initialize() {
        host_format_16_16_16_16.format_signed.format == VK_FORMAT_R16G16B16A16_SNORM) ||
       (host_format_16_16_16_16.format_unsigned.format == VK_FORMAT_R16G16B16A16_SFLOAT &&
        host_format_16_16_16_16.format_signed.format == VK_FORMAT_R16G16B16A16_SFLOAT);
-  // These are loaded like the plain 16 bit formats, without clamping the MPEG ones in fallbacks.
   host_formats_[std::to_underlying(xenos::TextureFormat::k_16_INTERLACED)] = host_format_16;
   if (host_format_16.format_unsigned.format != VK_FORMAT_R16_UNORM ||
       host_format_16.format_signed.format != VK_FORMAT_R16_SNORM) {
@@ -2008,7 +1963,6 @@ bool VulkanTextureCache::Initialize() {
 
   for (size_t i = 0; i < rex::CountOf(host_formats_); ++i) {
     HostFormatPair& host_format = host_formats_[i];
-    // load_shader is uninitialized for tail formats and kLoadShaderIndexUnknown may be nonzero.
     if (host_format.format_unsigned.format == VK_FORMAT_UNDEFINED) {
       host_format.format_unsigned.load_shader = kLoadShaderIndexUnknown;
     }
@@ -2095,7 +2049,6 @@ bool VulkanTextureCache::Initialize() {
       }
     }
 
-    // Different load shaders need different data, so signednesses cannot share the image.
     if (host_format.format_unsigned.format != VK_FORMAT_UNDEFINED &&
         host_format.format_signed.format != VK_FORMAT_UNDEFINED) {
       if (host_format.format_unsigned.load_shader == host_format.format_signed.load_shader) {
@@ -2105,7 +2058,6 @@ bool VulkanTextureCache::Initialize() {
       } else {
         host_format.unsigned_signed_compatible = false;
       }
-      // Formats in one compatibility class must have the same block size.
       REX_ASSERT(!(host_format.unsigned_signed_compatible &&
                    host_format.format_unsigned.block_compressed !=
                        host_format.format_signed.block_compressed));
@@ -2145,8 +2097,6 @@ bool VulkanTextureCache::Initialize() {
     REXGPU_FAIL(false, "VulkanTextureCache: Failed to create the texture load pipeline layout");
   }
 
-  // Unscaled loads and resolves address shared memory through one set, or through transient sets
-  // without it.
   if (CanBindWholeSharedMemory(device_properties.maxStorageBufferRange,
                                SharedMemory::kBufferSize)) {
     VkDescriptorPoolSize shared_memory_descriptor_pool_size;
@@ -2208,7 +2158,6 @@ bool VulkanTextureCache::Initialize() {
     const xenos::TextureFormat format = static_cast<xenos::TextureFormat>(i);
     host_formats_decompressed_[i] = GetDecompressedHostFormatPair(format);
     mark_host_format_pair_load_shaders_needed(host_formats_decompressed_[i]);
-    // Blocks with gamma components are decompressed.
     HostFormatPair& host_format_linear = host_formats_linear_[i];
     host_format_linear = host_formats_[i];
     host_format_linear.unsigned_signed_compatible = false;
@@ -2228,7 +2177,6 @@ bool VulkanTextureCache::Initialize() {
     } else if (host_format_linear.format_unsigned.load_shader < kLoadShaderIndexR16UNormToFloat ||
                host_format_linear.format_unsigned.load_shader >
                    kLoadShaderIndexRGBA16SNormToFloat) {
-      // The fallbacks with float16 for 16 bits convert gamma too.
       host_format_linear.format_unsigned.load_shader = linear_load_shader;
     }
     mark_host_format_pair_load_shaders_needed(host_format_linear);
@@ -2430,7 +2378,6 @@ bool VulkanTextureCache::Initialize() {
             null_image_memory_requirements_3d.memoryTypeBits,
         gpu::vulkan::objects::MemoryPurpose::kDeviceLocal);
     if (null_image_memory_type_common != UINT32_MAX) {
-      // One allocation for both null images because the total allocation count is limited.
       VkDeviceSize null_image_memory_offset_3d = rex::RoundUpPow2(
           null_image_memory_requirements_2d_array.size,
           std::max(null_image_memory_requirements_3d.alignment, static_cast<VkDeviceSize>(1)));
@@ -2544,7 +2491,6 @@ bool VulkanTextureCache::Initialize() {
     null_images_cleared_ = false;
   }
 
-  // Some MoltenVK devices allow only 96 to 2048 samplers, below the Vulkan minimum of 4000.
   sampler_max_count_ =
       device_properties.maxSamplerAllocationCount - gpu::vulkan::UISamplerSet::kSamplerCount - 16;
 
@@ -2644,7 +2590,6 @@ const VulkanTextureCache::HostFormatPair& VulkanTextureCache::GetHostFormatPair(
                ? block_compressed
                : decompressed;
   }
-  // Block compressed images only have aligned sizes.
   return (host_format_pair.format_unsigned.block_compressed ||
           host_format_pair.format_signed.block_compressed) &&
                  ((key.GetWidth() & (format_info->block_width - 1)) ||
@@ -2674,7 +2619,6 @@ void VulkanTextureCache::GetTextureUsageMasks(VulkanTexture::Usage usage,
       layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
       break;
     case VulkanTexture::Usage::kSwapSampled:
-      // The swap texture is used only by the presentation post processing passes.
       stage_mask = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
       access_mask = VK_ACCESS_SHADER_READ_BIT;
       layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
