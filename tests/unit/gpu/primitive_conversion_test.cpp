@@ -59,32 +59,25 @@ struct Draw {
   SourceSelect source = SourceSelect::kDMA;
   IndexFormat format = IndexFormat::kInt16;
   Endian endian = Endian::kNone;
-  /** Host values of DMA indices, swapped by endian in guest memory, or of immediate indices. */
   // NOLINTNEXTLINE(readability-redundant-member-init): designated initializers leave it out
   std::vector<u32> indices = {};
-  /** Auto indexed vertex count. */
   u32 count = 0;
   bool reset = false;
   u32 reset_index = kReset16;
-  /** PA_SU_SC_MODE_CNTL::provoking_vtx_last. */
   bool last = false;
   bool fans_supported = false;
   bool convert_quad_lists = false;
   bool full_32bit_indices = true;
   bool tessellated = false;
   TessellationMode mode = TessellationMode::kDiscrete;
-  /** Whether the host tessellates lines. */
   bool line_tessellation = false;
-  /** Whether the vertex shader expands points and rectangles. */
   bool expand_in_vertex_shader = false;
-  /** Immediate index dwords the packet lacks. */
   u32 missing_dwords = 0;
 };
 
 struct Outcome {
   bool processed = false;
   PrimitiveProcessor::ProcessingResult result{};
-  /** Host indices, sequential for auto indexed draws without an index buffer. */
   // NOLINTNEXTLINE(readability-redundant-member-init): designated initializers leave it out
   std::vector<u32> indices = {};
 };
@@ -134,7 +127,6 @@ std::vector<u32> ReadHostIndices(const RecordingPrimitiveProcessor& processor,
   return indices;
 }
 
-/** The dwords of immediate indices after byte swapping the packet. */
 std::vector<u32> PackImmediateIndices(const Draw& draw) {
   std::vector<u32> dwords = draw.indices;
   if (draw.format == IndexFormat::kInt16) {
@@ -147,7 +139,6 @@ std::vector<u32> PackImmediateIndices(const Draw& draw) {
   return dwords;
 }
 
-/** Processes each draw in order with one processor, so later draws may reuse cached indices. */
 std::vector<Outcome> ProcessDraws(const std::vector<Draw>& draws, size_t* conversions = nullptr) {
   XenosOwner settings;
   REQUIRE(
@@ -164,7 +155,6 @@ std::vector<Outcome> ProcessDraws(const std::vector<Draw>& draws, size_t* conver
   std::vector<Outcome> outcomes;
   for (const Draw& draw : draws) {
     if (draw.source == SourceSelect::kImmediate) {
-      // Draws with immediate indices leave guest memory unread.
       std::memset(memory.TranslatePhysical<u8*>(kIndexBase), 0xA5, 0x1000);
     } else if (draw.format == IndexFormat::kInt16) {
       auto* guest = memory.TranslatePhysical<u16*>(kIndexBase);
@@ -230,7 +220,6 @@ Outcome ProcessDraw(const Draw& draw) {
 REX_TEST_CASE_METHOD(MemoryFixture,
                      "An auto indexed quad strip is drawn as a triangle list of its quads",
                      "[gpu]") {
-  // Quad i is (2i, 2i + 1, 2i + 3, 2i + 2), and the seventh vertex starts no quad.
   const Outcome outcome = ProcessDraw(
       {.type = PrimitiveType::kQuadStrip, .source = SourceSelect::kAutoIndex, .count = 7});
   REQUIRE(outcome.processed);
@@ -241,7 +230,6 @@ REX_TEST_CASE_METHOD(MemoryFixture,
   CHECK_FALSE(outcome.result.host_primitive_reset_enabled);
   CHECK(outcome.indices == std::vector<u32>{0, 1, 3, 0, 3, 2, 2, 3, 5, 2, 5, 4});
 
-  // Fewer than four vertices make no quad.
   for (const u32 count : {0u, 1u, 2u, 3u}) {
     CAPTURE(count);
     const Outcome empty = ProcessDraw(
@@ -262,7 +250,6 @@ REX_TEST_CASE_METHOD(MemoryFixture,
   CHECK(plain.result.host_index_format == IndexFormat::kInt16);
   CHECK(plain.indices == std::vector<u32>{10, 11, 13, 10, 13, 12, 12, 13, 15, 12, 15, 14});
 
-  // The three index strip between the resets makes no quad, and the odd tail is dropped.
   const Outcome reset =
       ProcessDraw({.type = PrimitiveType::kQuadStrip,
                    .indices = {10, 11, 12, 13, kReset16, 20, 21, 22, kReset16, 30, 31, 32, 33, 34},
@@ -271,7 +258,6 @@ REX_TEST_CASE_METHOD(MemoryFixture,
   CHECK_FALSE(reset.result.host_primitive_reset_enabled);
   CHECK(reset.indices == std::vector<u32>{10, 11, 13, 10, 13, 12, 30, 31, 33, 30, 33, 32});
 
-  // Without multi_prim_ib_ena, 0xFFFF is a vertex index.
   const Outcome no_reset =
       ProcessDraw({.type = PrimitiveType::kQuadStrip, .indices = {10, 11, 12, kReset16, 14, 15}});
   REQUIRE(no_reset.processed);
@@ -314,7 +300,6 @@ REX_TEST_CASE_METHOD(MemoryFixture, "A polygon is drawn as a triangle fan", "[gp
   CHECK(auto_indexed.result.guest_primitive_type == PrimitiveType::kPolygon);
   CHECK(auto_indexed.result.host_primitive_type == PrimitiveType::kTriangleList);
   CHECK(auto_indexed.result.index_buffer_type == PrimitiveProcessor::kHostBuiltinForAuto);
-  // The flat color is from the first vertex of the polygon.
   CHECK(auto_indexed.indices == std::vector<u32>{0, 1, 2, 0, 2, 3, 0, 3, 4});
 
   const Outcome reset = ProcessDraw({.type = PrimitiveType::kPolygon,
@@ -326,7 +311,6 @@ REX_TEST_CASE_METHOD(MemoryFixture, "A polygon is drawn as a triangle fan", "[gp
   CHECK_FALSE(reset.result.host_primitive_reset_enabled);
   CHECK(reset.indices == std::vector<u32>{10, 11, 12, 10, 12, 13, 20, 21, 22});
 
-  // A host that draws fans draws the polygon as one.
   const Outcome host_fan = ProcessDraw({.type = PrimitiveType::kPolygon,
                                         .source = SourceSelect::kAutoIndex,
                                         .count = 5,
@@ -417,7 +401,6 @@ REX_TEST_CASE_METHOD(MemoryFixture, "2D line and triangle strips are drawn as 3D
   CHECK(lines.result.index_buffer_type == PrimitiveProcessor::kNone);
   CHECK(lines.result.host_draw_vertex_count == 4);
 
-  // A 0xFFFF reset index goes to the host unchanged.
   const Outcome triangles = ProcessDraw(
       {.type = PrimitiveType::k2DTriStrip, .indices = {0, 1, 2, kReset16, 3, 4, 5}, .reset = true});
   REQUIRE(triangles.processed);
@@ -427,7 +410,6 @@ REX_TEST_CASE_METHOD(MemoryFixture, "2D line and triangle strips are drawn as 3D
   CHECK(triangles.result.host_primitive_reset_enabled);
   CHECK(triangles.indices == std::vector<u32>{0, 1, 2, kReset16, 3, 4, 5});
 
-  // Another reset index is replaced with 0xFFFF.
   const Outcome replaced = ProcessDraw({.type = PrimitiveType::k2DLineStrip,
                                         .indices = {0, 1, 2, 0x1234, 3, 4},
                                         .reset = true,
@@ -492,7 +474,6 @@ REX_TEST_CASE_METHOD(MemoryFixture,
     CHECK_FALSE(auto_indexed.result.host_primitive_reset_enabled);
     CHECK(auto_indexed.indices == std::vector<u32>{0, 1, 1, 2, 2, 3});
 
-    // A single vertex makes no line.
     for (const u32 count : {0u, 1u}) {
       CAPTURE(count);
       const Outcome empty = ProcessDraw({.type = PrimitiveType::kLineStrip,
@@ -505,7 +486,6 @@ REX_TEST_CASE_METHOD(MemoryFixture,
       CHECK(empty.result.host_draw_vertex_count == 0);
     }
 
-    // The one vertex strip between the resets makes no line.
     const Outcome reset = ProcessDraw({.type = PrimitiveType::kLineStrip,
                                        .indices = {10, 11, 12, kReset16, 20, kReset16, 30, 31},
                                        .reset = true,
@@ -583,7 +563,6 @@ REX_TEST_CASE_METHOD(MemoryFixture, "A tessellated line patch is drawn from its 
     CHECK(auto_indexed.result.host_draw_vertex_count == 3);
   }
 
-  // Per edge factors are one 32 bit float per line patch.
   const std::vector<u32> factors = {0x3F800000, 0x40400000, 0x40E00000};
   for (const bool full_32bit_indices : {true, false}) {
     CAPTURE(full_32bit_indices);
@@ -607,7 +586,6 @@ REX_TEST_CASE_METHOD(MemoryFixture, "A tessellated line patch is drawn from its 
 }
 
 #ifdef NDEBUG
-// Debug asserts on unsupported primitive types.
 REX_TEST_CASE_METHOD(MemoryFixture, "2D rectangle lists are dropped", "[gpu]") {
   for (const PrimitiveType type :
        {PrimitiveType::k2DCopyRectListV0, PrimitiveType::k2DCopyRectListV3,
@@ -620,7 +598,6 @@ REX_TEST_CASE_METHOD(MemoryFixture, "2D rectangle lists are dropped", "[gpu]") {
 
 REX_TEST_CASE_METHOD(MemoryFixture, "Adaptive tessellation of quad strips and polygons is dropped",
                      "[gpu]") {
-  // Per edge factors come only with patches.
   CHECK_FALSE(ProcessDraw({.type = PrimitiveType::kQuadStrip,
                            .format = IndexFormat::kInt32,
                            .indices = {0x3F800000, 0x3F800000, 0x3F800000, 0x3F800000},
@@ -646,7 +623,6 @@ REX_TEST_CASE_METHOD(MemoryFixture, "Tessellated lines are dropped without host 
                              .mode = TessellationMode::kContinuous})
                     .processed);
   }
-  // Per edge factors come only with patches.
   for (const PrimitiveType type : {PrimitiveType::kLineList, PrimitiveType::kLineStrip}) {
     CAPTURE(static_cast<u32>(type));
     CHECK_FALSE(ProcessDraw({.type = type,
@@ -670,7 +646,6 @@ REX_TEST_CASE_METHOD(MemoryFixture, "Converted triangles have the vertex of the 
   const Case cases[] = {
       {PrimitiveType::kTriangleFan, {1, 2, 0, 2, 3, 0}, {2, 0, 1, 3, 0, 2}},
       {PrimitiveType::kPolygon, {0, 1, 2, 0, 2, 3}, {0, 1, 2, 0, 2, 3}},
-      // Split where both triangles have it.
       {PrimitiveType::kQuadList, {0, 1, 2, 0, 2, 3}, {3, 0, 1, 3, 1, 2}},
       {PrimitiveType::kQuadStrip, {0, 1, 3, 0, 3, 2}, {3, 0, 1, 3, 2, 0}},
   };
@@ -721,7 +696,6 @@ REX_TEST_CASE_METHOD(MemoryFixture, "Immediate indices draw like the same indice
                          .full_32bit_indices = full_32bit_indices};
             const Outcome dma = ProcessDraw(draw);
             draw.source = SourceSelect::kImmediate;
-            // The endian of an earlier DMA draw stays in the register.
             draw.endian = Endian::k8in32;
             const Outcome immediate = ProcessDraw(draw);
             REQUIRE(dma.processed);
@@ -772,7 +746,6 @@ REX_TEST_CASE_METHOD(MemoryFixture, "Immediate edge factors keep their bits", "[
 }
 
 REX_TEST_CASE_METHOD(MemoryFixture, "Immediate indices that cannot be drawn are refused", "[gpu]") {
-  // The packet holds fewer indices than the draw.
   for (const IndexFormat format : {IndexFormat::kInt16, IndexFormat::kInt32}) {
     CAPTURE(static_cast<u32>(format));
     CHECK_FALSE(ProcessDraw({.type = PrimitiveType::kTriangleList,
@@ -782,7 +755,6 @@ REX_TEST_CASE_METHOD(MemoryFixture, "Immediate indices that cannot be drawn are 
                              .missing_dwords = 1})
                     .processed);
   }
-  // The vertex shader loads the indices of expanded primitives from guest memory.
   for (const PrimitiveType type : {PrimitiveType::kPointList, PrimitiveType::kRectangleList}) {
     CAPTURE(static_cast<u32>(type));
     CHECK_FALSE(ProcessDraw({.type = type,
