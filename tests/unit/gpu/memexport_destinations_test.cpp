@@ -40,7 +40,6 @@ namespace draw_state = rex::gpu::draw_state;
 constexpr u32 kBaseDwords = 0x1000;
 constexpr u32 kIndexCount = 64;
 
-/** A stream constant as GPU_SET_MEMEXPORT_STREAM_CONSTANT builds it. */
 MemExportStream MakeStream(ColorFormat format, u32 base_dwords = kBaseDwords,
                            u32 index_count = kIndexCount) {
   MemExportStream stream{};
@@ -81,7 +80,6 @@ REX_TEST_CASE("Earlier eM writes reach every branch of a shader", "[gpu]") {
   constexpr u32 kUnconditional = u32{1} << 13;
   constexpr u32 kFirst = 5;
   std::vector<u32> ucode(size_t{kFirst + 2} * 3);
-  // Jumps 1 and 2 may go to 8 and 6, and 3 always goes to 6, where the shader ends.
   detail::WriteExec(ucode, 0, false, kFirst, 1, 0);
   detail::WriteControlFlow(ucode, 1, 8, kJump);
   detail::WriteControlFlow(ucode, 2, 6, kJump);
@@ -120,7 +118,6 @@ REX_TEST_CASE("A memexport element takes the vector result in the components of 
     detail::Instruction instruction =
         detail::Alu(Vector::kMax, dest, true, vector_mask, {1, true}, {1, true}, {0, true},
                     rex::xenos::ucode::AluScalarOpcode::kRetainPrev, 0, scalar_mask);
-    // The relative scalar destination.
     instruction.words[0] |= u32{has_constant_0} << 14;
     const auto op = std::bit_cast<rex::xenos::ucode::AluInstruction>(instruction.words);
     rex::gpu::ParsedALUInstruction parsed;
@@ -144,11 +141,9 @@ REX_TEST_CASE("A memexport element takes the vector result in the components of 
 REX_TEST_CASE("A memexport stream is written when the host shader address checks pass", "[gpu]") {
   CHECK(draw_state::IsMemExportStreamWritten(MakeStream(ColorFormat::k_8_8_8_8)));
   CHECK(draw_state::IsMemExportStreamWritten(MakeStream(ColorFormat::k_32_32_32_32_FLOAT)));
-  // The unused format bits below the Z marker are not checked.
   MemExportStream unused_bits = MakeStream(ColorFormat::k_8_8_8_8);
   unused_bits.dword_2 |= (u32{0b11111} << 3) | (u32{0b11} << 14);
   CHECK(draw_state::IsMemExportStreamWritten(unused_bits));
-  // Y holds the index the shader adds at run time, so it is not checked.
   MemExportStream any_y = MakeStream(ColorFormat::k_8_8_8_8);
   any_y.dword_1 = 0;
   CHECK(draw_state::IsMemExportStreamWritten(any_y));
@@ -165,12 +160,10 @@ REX_TEST_CASE("The host shader eA checks accept a stream constant plus an index"
   CHECK(passes(0, stream.dword_0));
   CHECK(passes(2, stream.dword_2));
   CHECK(passes(3, stream.dword_3));
-  // Y is 2^23 plus the element index, valid until the index leaves the mantissa.
   CHECK(passes(1, stream.dword_1));
   CHECK(passes(1, stream.dword_1 + 0x7FFFFF));
   CHECK_FALSE(passes(1, stream.dword_1 + 0x800000));
   CHECK_FALSE(passes(1, stream.dword_1 | 0x80000000));
-  // The Z marker is the whole 0x4B0 field of the constant.
   CHECK(stream.const_0x4b0 == kMemExportAddressCheckValues[2]);
   CHECK(32 - kMemExportAddressCheckShifts[2] == 12);
 }
@@ -182,7 +175,6 @@ REX_TEST_CASE("A memexport stream the host shader drops is not written", "[gpu]"
   MemExportStream bad_z = MakeStream(ColorFormat::k_8_8_8_8);
   bad_z.dword_2 ^= u32{1} << 23;
   CHECK_FALSE(draw_state::IsMemExportStreamWritten(bad_z));
-  // The shaders check all 12 bits of 0x4B0, the low 3 included.
   for (u32 bit = 20; bit < 23; ++bit) {
     MemExportStream low_marker_bit = MakeStream(ColorFormat::k_8_8_8_8);
     low_marker_bit.dword_2 |= u32{1} << bit;
@@ -192,7 +184,6 @@ REX_TEST_CASE("A memexport stream the host shader drops is not written", "[gpu]"
   bad_w.dword_3 ^= u32{1} << 23;
   CHECK_FALSE(draw_state::IsMemExportStreamWritten(bad_w));
   CHECK_FALSE(draw_state::IsMemExportStreamWritten(MakeStream(ColorFormat::k_8_8_8_8, 0x1000, 0)));
-  // 18 is DXT1 as a texture format, which no memexport format case handles.
   CHECK_FALSE(draw_state::IsMemExportStreamWritten(MakeStream(static_cast<ColorFormat>(18))));
   CHECK_FALSE(draw_state::IsMemExportStreamWritten(MemExportStream{}));
 }
@@ -224,7 +215,6 @@ REX_TEST_CASE("Memexport ranges follow the streams the host shader writes", "[gp
     std::vector<draw_state::MemExportRange> ranges;
     draw_state::AddMemExportRanges(*regs, *shader, ranges);
     CHECK(ranges.empty());
-    // With a zero multiplier the shader sees the same Z and skips the stream too.
     CHECK(draw_state::AreMemExportRangesComplete(*regs, *shader));
   }
 }
@@ -233,7 +223,6 @@ REX_TEST_CASE("Memexport ranges mask the stream base to physical memory", "[gpu]
   const auto shader = AnalyzedMemExportShader(rex::test::SecondMemExportStream::kConstant);
   REQUIRE(shader->GetMemExportStreamConstants().size() == 2);
   auto regs = std::make_unique<RegisterFile>();
-  // 0xC0004000 in dwords, which mirrors physical 0x4000.
   constexpr u32 kMirrorDwords = (0xC0000000u >> 2) | kBaseDwords;
 
   SECTION("a stream in a mirror adds the physical range") {
@@ -258,7 +247,6 @@ REX_TEST_CASE("Memexport ranges mask the stream base to physical memory", "[gpu]
 
 REX_TEST_CASE("Memexport ranges read the float constant bank the host shaders use", "[gpu]") {
   auto regs = std::make_unique<RegisterFile>();
-  // SQ_PS_CONST of 0, which the drivers accept, still uploads pixel constants from c256.
   (*regs)[std::to_underlying(rex::xenos::Register::SQ_VS_CONST)] = 0;
   (*regs)[std::to_underlying(rex::xenos::Register::SQ_PS_CONST)] = 0;
   WriteStream(*regs, 5, MakeStream(ColorFormat::k_8_8_8_8));
@@ -307,7 +295,6 @@ REX_TEST_CASE("Mixed known and unknown memexport streams take the whole memory",
   WriteStream(*regs, 5, MakeStream(ColorFormat::k_8_8_8_8));
   std::vector<draw_state::MemExportRange> ranges;
   draw_state::AddMemExportRanges(*regs, *shader, ranges);
-  // The known stream alone would cover only its own range.
   REQUIRE(ranges.size() == 1);
   const auto destinations = draw_state::ClassifyMemExportDestinations(
       shader->HasUnknownMemExportStream(), ranges.size(),
@@ -341,7 +328,6 @@ REX_TEST_CASE("Memexport ranges are complete only when the eA markers come from 
     draw_state::AddMemExportRanges(*regs, *shader, ranges);
     CHECK(draw_state::IsMemExportWholeMemory(draw_state::ClassifyMemExportDestinations(
         false, ranges.size(), draw_state::AreMemExportRangesComplete(*regs, *shader))));
-    // With every stream valid the CPU sees them all.
     WriteStream(*regs, 5, MakeStream(ColorFormat::k_8_8_8_8));
     WriteStream(*regs, 6, MakeStream(ColorFormat::k_8_8_8_8, kBaseDwords + 0x400));
     CHECK(draw_state::AreMemExportRangesComplete(*regs, *shader));
@@ -370,7 +356,6 @@ REX_TEST_CASE("A scalar eA write is an unknown stream the SPIR-V translator stor
   REQUIRE(AnalyzedMemExportShader(SecondMemExportStream::kScalarW)->HasUnknownMemExportStream());
   rex::test::SPIRVTranslateOptions options;
   options.type = rex::xenos::ShaderType::kVertex;
-  // Counts OpStore, as the scalar W is one more store to eA.
   auto count_stores = [&](SecondMemExportStream second) {
     const std::vector<u32> ucode = rex::test::BuildMemExportVertexUcode(second);
     rex::test::PreparedSPIRV prepared(ucode, options);
@@ -397,20 +382,15 @@ REX_TEST_CASE("Byte ranges overlap with addresses wrapping at the buffer size", 
   CHECK(draw_state::DoWrappedByteRangesOverlap(0x100, 0x10, 0x108, 0x10, kSize));
   CHECK(draw_state::DoWrappedByteRangesOverlap(0x108, 0x10, 0x100, 0x10, kSize));
   CHECK(draw_state::DoWrappedByteRangesOverlap(0x100, 0x100, 0x140, 0x10, kSize));
-  // Adjacent ranges do not overlap.
   CHECK_FALSE(draw_state::DoWrappedByteRangesOverlap(0x100, 0x10, 0x110, 0x10, kSize));
   CHECK_FALSE(draw_state::DoWrappedByteRangesOverlap(0x110, 0x10, 0x100, 0x10, kSize));
-  // Empty ranges overlap nothing.
   CHECK_FALSE(draw_state::DoWrappedByteRangesOverlap(0x100, 0, 0x100, 0x10, kSize));
   CHECK_FALSE(draw_state::DoWrappedByteRangesOverlap(0x100, 0x10, 0x100, 0, kSize));
-  // A range past the end wraps to the start, from either side.
   CHECK(draw_state::DoWrappedByteRangesOverlap(0xFF0, 0x20, 0x8, 0x4, kSize));
   CHECK(draw_state::DoWrappedByteRangesOverlap(0x8, 0x4, 0xFF0, 0x20, kSize));
   CHECK_FALSE(draw_state::DoWrappedByteRangesOverlap(0xFF0, 0x20, 0x10, 0x4, kSize));
-  // Addresses above the buffer size are taken modulo it.
   CHECK(draw_state::DoWrappedByteRangesOverlap(0x3100, 0x10, 0x100, 0x10, kSize));
   CHECK_FALSE(draw_state::DoWrappedByteRangesOverlap(0x3100, 0x10, 0x200, 0x10, kSize));
-  // A range as large as the buffer covers all of it.
   CHECK(draw_state::DoWrappedByteRangesOverlap(0x0, kSize, 0x800, 0x4, kSize));
   CHECK(draw_state::DoWrappedByteRangesOverlap(0x800, 0x4, 0x10, kSize, kSize));
 }
@@ -419,21 +399,17 @@ REX_TEST_CASE("Memexporting draws copy guest indices only when an export may wri
   constexpr u32 kSize = u32{1} << 29;
   const std::vector<draw_state::MemExportRange> ranges = {
       draw_state::MemExportRange(0x1000, 0x400), draw_state::MemExportRange(0x2000, 0x100)};
-  // The export ranges are 0x4000 to 0x4400 and 0x8000 to 0x8100 in bytes.
   CHECK_FALSE(draw_state::IsMemExportIndexSnapshotNeeded(0x5000, 0x200, false, ranges, kSize));
   CHECK_FALSE(draw_state::IsMemExportIndexSnapshotNeeded(0x4400, 0x200, false, ranges, kSize));
   CHECK_FALSE(draw_state::IsMemExportIndexSnapshotNeeded(0x3E00, 0x200, false, ranges, kSize));
   CHECK(draw_state::IsMemExportIndexSnapshotNeeded(0x3E00, 0x202, false, ranges, kSize));
   CHECK(draw_state::IsMemExportIndexSnapshotNeeded(0x43FE, 0x2, false, ranges, kSize));
   CHECK(draw_state::IsMemExportIndexSnapshotNeeded(0x80F0, 0x20, false, ranges, kSize));
-  // An index range spanning a whole export range overlaps it.
   CHECK(draw_state::IsMemExportIndexSnapshotNeeded(0x7000, 0x2000, false, ranges, kSize));
-  // Exports that may write anywhere need the copy, and no indices need none.
   CHECK(draw_state::IsMemExportIndexSnapshotNeeded(0x5000, 0x200, true, ranges, kSize));
   CHECK(draw_state::IsMemExportIndexSnapshotNeeded(0x5000, 0x200, true, {}, kSize));
   CHECK_FALSE(draw_state::IsMemExportIndexSnapshotNeeded(0x4000, 0, true, ranges, kSize));
   CHECK_FALSE(draw_state::IsMemExportIndexSnapshotNeeded(0x4000, 0x200, false, {}, kSize));
-  // An export base in a mirror of physical memory still aliases the indices.
   const std::vector<draw_state::MemExportRange> mirrored = {
       draw_state::MemExportRange((u32{0xA0000000} >> 2) | 0x1000, 0x400)};
   CHECK(draw_state::IsMemExportIndexSnapshotNeeded(0x4100, 0x20, false, mirrored, kSize));
@@ -460,7 +436,6 @@ REX_TEST_CASE("A memexporting shader selects synchronous pipeline creation", "[g
   REQUIRE(export_vertex->GetMemExportEMWritten());
   REQUIRE(export_pixel->GetMemExportEMWritten());
 
-  // Either stage exporting creates the pipeline at the draw.
   CHECK(draw_state::IsAsyncPipelineCreationAllowed(*plain_vertex, plain_pixel.get(), false));
   CHECK(draw_state::IsAsyncPipelineCreationAllowed(*plain_vertex, nullptr, false));
   CHECK_FALSE(draw_state::IsAsyncPipelineCreationAllowed(*export_vertex, plain_pixel.get(), false));
