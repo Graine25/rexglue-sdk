@@ -22,19 +22,9 @@
 
 namespace rex::gpu::vulkan {
 
-/**
- * Builds the SPIR-V of a built-in primitive expansion geometry shader. Uses the SPIR-V version and
- * the float controls of features.
- */
 std::vector<unsigned int> BuildGeometryShader(GeometryShaderKey key,
                                               const SPIRVShaderTranslator::Features& features);
 
-/**
- * Builds the bool condition for culling a primitive by its input cull distances
- * [distance_first, distance_end) over vertex_count vertices: any one distance negative at every
- * vertex. is_negative(distance, vertex) returns the bool id of that distance being negative.
- * Returns spv::NoResult for an empty range.
- */
 template <typename IsNegative>
 spv::Id BuildPrimitiveCullCondition(SPIRVBuilder& builder, u32 distance_first, u32 distance_end,
                                     u32 vertex_count, IsNegative&& is_negative) {
