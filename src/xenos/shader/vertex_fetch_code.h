@@ -22,21 +22,13 @@
 
 namespace rex::gpu::fetch {
 
-/**
- * Constants of value / max for max = 2^bits - 1, rounded toward zero. The quotient repeats the
- * value's bits without end, so it is value * scale, the first 24 or fewer bits, plus what the mask
- * leaves of the value's float bits * rest_scale. Both products and the sum are exact, so a host
- * may round or fuse them in any way.
- */
 struct NormConstants {
   f32 max = 0.0f;
   f32 scale = 0.0f;
-  /** 0 if scale has all 24 bits. */
   f32 rest_scale = 0.0f;
   u32 rest_mask = 0;
 };
 
-/** @param bits 1 to 16, without the sign. */
 constexpr NormConstants GetNormConstants(u32 bits) {
   REX_ASSERT(bits >= 1 && bits <= 16);
   NormConstants constants;
@@ -53,12 +45,10 @@ constexpr NormConstants GetNormConstants(u32 bits) {
   return constants;
 }
 
-/** Returns the value with the bits removed that a conversion to float would round. */
 constexpr u32 TruncateToFloatPrecision(u32 value) {
   return value & ~(value >> 24);
 }
 
-/** Converts a sign extended or zero extended component. */
 inline f32 FixedToFloat(u32 value, u32 width, bool is_signed, bool is_normalized) {
   const bool is_negative = is_signed && (value >> 31);
   const u32 magnitude = is_negative ? 0u - value : value;
@@ -83,10 +73,6 @@ inline f32 FixedToFloat(u32 value, u32 width, bool is_signed, bool is_normalized
   return is_negative ? -result : result;
 }
 
-/**
- * Returns whether the exponent bias of a format is a multiplication, as no component becomes too
- * small or too large for a float.
- */
 constexpr bool IsExponentBiasExact(xenos::VertexFormat format) {
   return format != xenos::VertexFormat::k_32_FLOAT &&
          format != xenos::VertexFormat::k_32_32_FLOAT &&
@@ -94,13 +80,6 @@ constexpr bool IsExponentBiasExact(xenos::VertexFormat format) {
          format != xenos::VertexFormat::k_32_32_32_32_FLOAT;
 }
 
-/**
- * Emits the exponent bias of a fetch for float bits. It is added to the exponent field and the
- * mantissa is kept. Zero, denormals, infinity and NaN are not changed, a sum below 1 gives exponent
- * 0 and one above 255 gives 254.
- *
- * @param bias_exponent Returns the limited sum for an exponent field.
- */
 template <typename Emitter, typename BiasExponent>
 Emitter::Value EmitExponentBias(Emitter& e, typename Emitter::Value bits,
                                 const BiasExponent& bias_exponent) {
@@ -113,13 +92,11 @@ Emitter::Value EmitExponentBias(Emitter& e, typename Emitter::Value bits,
   const Value kept = e.Int(IntOp::kAnd, bits, e.Constant(UINT32_C(0x807FFFFF)));
   const Value biased_bits = e.Int(IntOp::kShiftLeft, biased, e.Constant(23));
   const Value result = e.Int(IntOp::kOr, kept, biased_bits);
-  // Exponents 1 to 254.
   const Value offset = e.Int(IntOp::kSubtract, exponent, e.Constant(1));
   const Value is_normal = e.Compare(IntCompare::kLess, offset, e.Constant(254));
   return e.Select(is_normal, result, bits);
 }
 
-/** Emits the exponent bias of a vertex fetch instruction. */
 template <typename Emitter>
 Emitter::Value EmitVertexExponentBias(Emitter& e, typename Emitter::Value bits, i32 bias) {
   using Value = Emitter::Value;
@@ -137,11 +114,6 @@ Emitter::Value EmitVertexExponentBias(Emitter& e, typename Emitter::Value bits, 
   });
 }
 
-/**
- * Emits the exponent bias of a texture fetch constant.
- *
- * @param bias Signed, a value for each component.
- */
 template <typename Emitter>
 Emitter::Value EmitTextureExponentBias(Emitter& e, typename Emitter::Value bits,
                                        typename Emitter::Value bias) {
@@ -157,7 +129,6 @@ Emitter::Value EmitTextureExponentBias(Emitter& e, typename Emitter::Value bits,
   });
 }
 
-/** Calculates the steps above for one component on the CPU. */
 class HostCodeEmitter {
  public:
   using Value = u32;
@@ -195,7 +166,6 @@ class HostCodeEmitter {
     }
     return 0;
   }
-  /** The low 32 bits of the unsigned product. */
   Value MultiplyLow(Value a, Value b) const { return a * b; }
   Value Compare(alu::IntCompare op, Value a, Value b) const {
     switch (op) {
