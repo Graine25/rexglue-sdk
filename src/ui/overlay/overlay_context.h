@@ -39,11 +39,8 @@ using FrameStatsProvider = MoveOnlyFunction<rex::gpu::FrameStats()>;
 struct OverlayContext {
   IUISystem& ui;
   ISettingsRegistry& settings;
-  /** The keyboard bindings the overlays check for conflicts, null without an input system. */
   const hid::IBindingSet* key_bindings = nullptr;
-  /** The input system that reads and writes key chords, null without one. */
   const hid::IInputSystem* input = nullptr;
-  /** The input settings the overlays read, null without an input system. */
   const rex::hid::InputSettings* input_settings = nullptr;
 };
 
