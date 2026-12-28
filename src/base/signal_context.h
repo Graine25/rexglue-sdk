@@ -24,25 +24,15 @@ namespace rex::platform::detail {
 
 #if REX_PLATFORM_MAC
 
-/** Calls the frame target with the interrupted state as its caller. */
 extern "C" void rex_redirect_trampoline();
 
 inline constexpr size_t kRedirectFrameFP = 0;
-/** Link register slot, unused on x86-64. */
 inline constexpr size_t kRedirectFrameLR = 8;
 inline constexpr size_t kRedirectFrameSP = 16;
 inline constexpr size_t kRedirectFramePC = 24;
 inline constexpr size_t kRedirectFrameTarget = 32;
-/** Frame size, a multiple of the 16 byte stack alignment. */
 inline constexpr size_t kRedirectFrameSize = 48;
 
-/**
- * Makes the thread call target when the signal handler returns. An exception thrown by target
- * unwinds into the interrupted frames.
- *
- * @param signal_context The ucontext_t the signal handler receives.
- * @param target The function the thread calls.
- */
 inline void CallOnSignalReturn(void* signal_context, void (*target)()) {
   auto& state = static_cast<ucontext_t*>(signal_context)->uc_mcontext->__ss;
   const auto write = [](u64 frame, size_t slot, u64 value) {
