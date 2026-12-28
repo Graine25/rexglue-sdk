@@ -38,10 +38,8 @@
 
 namespace rex::test {
 
-/** Changes the default modification before the translation. */
 using DXBCModificationEdit = std::function<void(rex::gpu::DXBCShaderTranslator::Modification&)>;
 
-/** The default options with the console's results, which the tests expect. */
 inline rex::gpu::DXBCOptions ConsoleDXBCOptions() {
   rex::gpu::DXBCOptions options;
   options.vertex_math = rex::gpu::MathAccuracy::kExact;
@@ -50,10 +48,6 @@ inline rex::gpu::DXBCOptions ConsoleDXBCOptions() {
   return options;
 }
 
-/**
- * A DXBC translator with bindless resources, an analyzed shader and its translation with the
- * default modification, optionally edited, built once and translated many times.
- */
 class PreparedDXBC {
  public:
   PreparedDXBC(std::span<const rex::u32> ucode, rex::xenos::ShaderType type, bool rov,
@@ -80,10 +74,8 @@ class PreparedDXBC {
   PreparedDXBC(const PreparedDXBC&) = delete;
   PreparedDXBC& operator=(const PreparedDXBC&) = delete;
 
-  /** Translates the analyzed shader again, with no early return for a done translation. */
   bool Translate() { return translator_.TranslateAnalyzedShader(*translation_); }
 
-  /** Returns the container of the last translation. */
   const std::vector<rex::u8>& Bytes() const { return translation_->GetTranslatedBinary(); }
 
   bool IsValid() const { return translation_->IsValid(); }
@@ -98,7 +90,6 @@ class PreparedDXBC {
   rex::gpu::Shader::Translation* translation_ = nullptr;
 };
 
-/** Translates ucode once and returns the DXBC container, requiring success. */
 inline std::vector<rex::u8> TranslateDXBC(std::span<const rex::u32> ucode,
                                           rex::xenos::ShaderType type, bool rov,
                                           const rex::gpu::XenosSettings& settings,
@@ -111,28 +102,17 @@ inline std::vector<rex::u8> TranslateDXBC(std::span<const rex::u32> ucode,
   return prepared.Bytes();
 }
 
-/** What WalkDXBCShader found in the SHEX or SHDR chunk of a container. */
 struct DXBCShaderStats {
   bool found = false;
   rex::u32 instruction_count = 0;
-  /** Instructions by opcode, declarations included. */
   std::map<rex::u32, rex::u32> opcodes;
-  /** Opcodes in shader order, declarations included. */
   std::vector<rex::u32> sequence;
-  /** The dwords of the chunk from the version token to the end of the walk. */
   std::vector<rex::u32> code;
-  /** The offset in code of each instruction in sequence. */
   std::vector<rex::u32> offsets;
-  /** The length token of the chunk, in dwords, with the version and length tokens. */
   rex::u32 length_dwords = 0;
-  /** The dwords of the version and length tokens plus every walked instruction. */
   rex::u32 walked_dwords = 0;
 };
 
-/**
- * Walks the instructions of the SHEX or SHDR chunk. The walk stops at an instruction of length 0
- * or one that runs past the chunk, so a malformed chunk leaves walked_dwords short.
- */
 inline DXBCShaderStats WalkDXBCShader(std::span<const rex::u8> container) {
   namespace dxbc = rex::gpu::dxbc;
   constexpr rex::u32 kShaderEx = std::to_underlying(dxbc::BlobHeader::FourCC::kShaderEx);
@@ -188,13 +168,11 @@ inline DXBCShaderStats WalkDXBCShader(std::span<const rex::u8> container) {
   return stats;
 }
 
-/** The number of instructions with the opcode. */
 inline rex::u32 CountOpcode(const DXBCShaderStats& stats, rex::gpu::dxbc::Opcode opcode) {
   const auto it = stats.opcodes.find(rex::u32{std::to_underlying(opcode)});
   return it != stats.opcodes.end() ? it->second : 0;
 }
 
-/** The index in the sequence of the first instruction with one of the opcodes, or SIZE_MAX. */
 inline size_t FirstIndexOf(const DXBCShaderStats& stats,
                            std::initializer_list<rex::gpu::dxbc::Opcode> opcodes) {
   for (size_t i = 0; i < stats.sequence.size(); ++i) {
@@ -207,7 +185,6 @@ inline size_t FirstIndexOf(const DXBCShaderStats& stats,
   return std::numeric_limits<size_t>::max();
 }
 
-/** The index in the sequence of the last instruction with one of the opcodes, or SIZE_MAX. */
 inline size_t LastIndexOf(const DXBCShaderStats& stats,
                           std::initializer_list<rex::gpu::dxbc::Opcode> opcodes) {
   for (size_t i = stats.sequence.size(); i-- > 0;) {
@@ -220,7 +197,6 @@ inline size_t LastIndexOf(const DXBCShaderStats& stats,
   return std::numeric_limits<size_t>::max();
 }
 
-/** The dwords of the instruction at the sequence index, the opcode token included. */
 inline std::span<const rex::u32> InstructionDwords(const DXBCShaderStats& stats, size_t index) {
   const rex::u32 begin = stats.offsets[index];
   const rex::u32 end =
@@ -228,18 +204,15 @@ inline std::span<const rex::u32> InstructionDwords(const DXBCShaderStats& stats,
   return std::span<const rex::u32>(stats.code).subspan(begin, end - begin);
 }
 
-/** The operand token of a scalar 32-bit immediate. */
 inline constexpr rex::u32 kDXBCScalarImmediateToken =
     (rex::u32{std::to_underlying(rex::gpu::dxbc::OperandType::kImmediate32)} << 12) | 1;
 
-/** A component of a temp register. */
 struct DXBCTempComponent {
   rex::u32 temp = 0;
   rex::u32 component = 0;
   bool operator==(const DXBCTempComponent&) const = default;
 };
 
-/** The dwords of the operand at the offset, or 0 for an operand with non-immediate indices. */
 inline rex::u32 DXBCOperandDwords(std::span<const rex::u32> dwords, size_t at) {
   if (at >= dwords.size()) {
     return 0;
@@ -259,17 +232,12 @@ inline rex::u32 DXBCOperandDwords(std::span<const rex::u32> dwords, size_t at) {
   return at + length <= dwords.size() ? length : 0;
 }
 
-/**
- * Decodes a temp operand at the offset that names a single component: a one-bit write mask, a
- * select, or a swizzle of one component. Returns nullopt for anything else.
- */
 inline std::optional<DXBCTempComponent> DecodeDXBCTempComponent(std::span<const rex::u32> dwords,
                                                                 size_t at) {
   if (at + 1 >= dwords.size()) {
     return std::nullopt;
   }
   const rex::u32 token = dwords[at];
-  // A 4-component temp with an immediate 1D index and no modifier.
   if ((token & 3) != 2 || (token & 0xFFFFF000) != (1 << 20)) {
     return std::nullopt;
   }
@@ -300,7 +268,6 @@ inline std::optional<DXBCTempComponent> DecodeDXBCTempComponent(std::span<const 
   return DXBCTempComponent{dwords[at + 1], component};
 }
 
-/** True if the instruction at the sequence index writes the temp component. */
 inline bool WritesDXBCTempComponent(const DXBCShaderStats& stats, size_t index,
                                     DXBCTempComponent target) {
   const std::span<const rex::u32> dwords = InstructionDwords(stats, index);
@@ -313,7 +280,6 @@ inline bool WritesDXBCTempComponent(const DXBCShaderStats& stats, size_t index,
     if (!length) {
       break;
     }
-    // Destinations use a write mask, sources a swizzle or a select.
     const rex::u32 token = dwords[at];
     if ((token & 3) == 2 && !((token >> 2) & 3) && (token & 0xFF000) == 0 &&
         ((token >> 20) & 3) == 1 && dwords[at + 1 + (token >> 31)] == target.temp &&
@@ -325,13 +291,11 @@ inline bool WritesDXBCTempComponent(const DXBCShaderStats& stats, size_t index,
   return false;
 }
 
-/** An `iadd rN.c, rN.c, l(step)` instruction. */
 struct DXBCTempStep {
   DXBCTempComponent target;
   rex::i32 step = 0;
 };
 
-/** Decodes the instruction at the sequence index as a DXBCTempStep, or nullopt. */
 inline std::optional<DXBCTempStep> DecodeDXBCTempStep(const DXBCShaderStats& stats, size_t index) {
   if (stats.sequence[index] != rex::u32{std::to_underlying(rex::gpu::dxbc::Opcode::kIAdd)}) {
     return std::nullopt;
@@ -348,7 +312,6 @@ inline std::optional<DXBCTempStep> DecodeDXBCTempStep(const DXBCShaderStats& sta
   return DXBCTempStep{*dest, static_cast<rex::i32>(dwords[6])};
 }
 
-/** The temp component of the address of the ld_uav_typed or store_uav_typed, or nullopt. */
 inline std::optional<DXBCTempComponent> DecodeDXBCUAVTypedAddress(const DXBCShaderStats& stats,
                                                                   size_t index) {
   const rex::u32 opcode = stats.sequence[index];
@@ -364,7 +327,6 @@ inline std::optional<DXBCTempComponent> DecodeDXBCUAVTypedAddress(const DXBCShad
   return dest_length ? DecodeDXBCTempComponent(dwords, 1 + dest_length) : std::nullopt;
 }
 
-/** The number of instructions with the opcode whose last source is the scalar immediate. */
 inline rex::u32 CountOpcodeWithImmediate(const DXBCShaderStats& stats,
                                          rex::gpu::dxbc::Opcode opcode, rex::u32 immediate) {
   rex::u32 count = 0;
