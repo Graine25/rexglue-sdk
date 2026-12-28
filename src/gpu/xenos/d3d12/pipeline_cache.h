@@ -68,15 +68,8 @@ class PipelineCache {
   void EndSubmission();
 
   D3D12Shader* LoadShader(xenos::ShaderType shader_type, const u32* host_address, u32 dword_count);
-  /** Analyzes shader microcode on the translator thread. */
   void AnalyzeShaderUCode(Shader& shader);
 
-  /**
-   * Returns the shader modification for the current state. The shader must have microcode
-   * analyzed.
-   *
-   * @param interpolator_mask Mask of the interpolators the pixel shader reads.
-   */
   DXBCShaderTranslator::Modification GetCurrentVertexShaderModification(
       const Shader& shader, Shader::HostVertexShaderType host_vertex_shader_type,
       u32 interpolator_mask) const;
@@ -84,18 +77,6 @@ class PipelineCache {
       const Shader& shader, u32 interpolator_mask, u32 param_gen_pos,
       xenos::reg::RB_DEPTHCONTROL normalized_depth_control) const;
 
-  /**
-   * Configures the pipeline for the current state. When draw_state::IsRasterizationDone is false,
-   * the pixel shader must be null.
-   *
-   * @param pixel_shader Translated pixel shader, or null.
-   * @param normalized_depth_control Normalized RB_DEPTHCONTROL.
-   * @param pipeline_handle_out Receives the pipeline handle.
-   * @param root_signature_out Receives the root signature.
-   * @param transfer_skipped True when a render target transfer of the draw was skipped, which
-   *                         creates the pipeline before returning.
-   * @return True when the pipeline was configured.
-   */
   bool ConfigurePipeline(D3D12Shader::D3D12Translation* vertex_shader,
                          D3D12Shader::D3D12Translation* pixel_shader,
                          const PrimitiveProcessor::ProcessingResult& primitive_processing_result,
@@ -105,32 +86,20 @@ class PipelineCache {
                          void** pipeline_handle_out, ID3D12RootSignature** root_signature_out,
                          bool transfer_skipped);
 
-  /**
-   * Returns a pipeline by its handle, or null while it is being created and when creation failed.
-   *
-   * @param handle Handle from ConfigurePipeline.
-   * @param is_pending_out If not null, true while the pipeline is being created.
-   */
   ID3D12PipelineState* GetD3D12PipelineByHandle(void* handle,
                                                 bool* is_pending_out = nullptr) const {
     const Pipeline* pipeline = reinterpret_cast<const Pipeline*>(handle);
-    // Pending first. The state is stored before the creation is marked done.
     if (is_pending_out) {
       *is_pending_out = pipeline->creation.IsPending();
     }
     return pipeline->state.load(std::memory_order_acquire);
   }
-  /**
-   * The root signature of the pipeline. Async creation replaces it before publishing the state, so
-   * read it again after GetD3D12PipelineByHandle returns non-null.
-   */
   ID3D12RootSignature* GetRootSignatureByHandle(void* handle) const {
     return reinterpret_cast<const Pipeline*>(handle)->root_signature.load(
         std::memory_order_acquire);
   }
 
  private:
-  // Changing any Pipeline* enum requires bumping PipelineDescription::kVersion.
   // NOLINTNEXTLINE(performance-enum-size): packed key bit field, MSVC packs per type
   enum class PipelineStripCutIndex : u32 {
     kNone,
@@ -163,7 +132,6 @@ class PipelineCache {
     kNone,
     kFront,
     kBack,
-    /** Disables the pixel shader and depth and stencil. */
     kDisableRasterization,
   };
 
@@ -186,7 +154,6 @@ class PipelineCache {
     kInvAlphaFactor,
   };
 
-  // Changing PipelineRenderTarget requires bumping PipelineDescription::kVersion.
   REX_PACKED_STRUCT(PipelineRenderTarget, {
     u32 used : 1;
     xenos::ColorRenderTargetFormat format : 4;
@@ -204,7 +171,6 @@ class PipelineCache {
   REX_PACKED_STRUCT(PipelineDescription, {
     u64 vertex_shader_hash;
     u64 vertex_shader_modification;
-    /** 0 if drawing without a pixel shader. */
     u64 pixel_shader_hash;
     u64 pixel_shader_modification;
 
@@ -212,14 +178,8 @@ class PipelineCache {
     f32 depth_bias_slope_scaled;
 
     PipelineStripCutIndex strip_cut_index : 2;
-    /**
-     * PipelinePrimitiveTopologyType for a vertex shader, xenos::TessellationMode for a domain
-     * shader.
-     */
     u32 primitive_topology_type_or_tessellation_mode : 2;
-    /** 0 for non kVertex host_vertex_shader_type. */
     PipelineGeometryShader geometry_shader : 2;
-    /** PA_SU_SC_MODE_CNTL::provoking_vtx_last with a geometry shader that uses it. */
     u32 provoking_vertex_last : 1;
     u32 fill_mode_wireframe : 1;
     PipelineCullMode cull_mode : 2;
@@ -242,7 +202,6 @@ class PipelineCache {
     xenos::StencilOp stencil_back_pass_op : 3;
     xenos::CompareFunction stencil_back_func : 3;
 
-    /** The front masks without support for separate ones. */
     u32 stencil_back_read_mask : 8;
     u32 stencil_back_write_mask : 8;
 
@@ -273,30 +232,12 @@ class PipelineCache {
   D3D12Shader* LoadShader(xenos::ShaderType shader_type, const u32* host_address, u32 dword_count,
                           u64 data_hash);
 
-  /** Can be called from multiple threads. */
   bool TranslateAnalyzedShader(DXBCShaderTranslator& translator,
                                D3D12Shader::D3D12Translation& translation,
                                IDxbcConverter* dxbc_converter = nullptr,
                                IDxcUtils* dxc_utils = nullptr,
                                IDxcCompiler* dxc_compiler = nullptr);
 
-  /**
-   * Builds the pipeline description of the current state. When draw_state::IsRasterizationDone is
-   * false, the pixel shader must be null. The shaders must be translated and valid unless
-   * for_placeholder is true.
-   *
-   * Direct3D 12 has no per side fill mode and depth bias, so the culled side selects the values.
-   * Without culling, wireframe on either side applies and the front side depth bias is used.
-   * Point fill mode becomes wireframe. Only one side may be culled, as culling both disables
-   * rasterization.
-   *
-   * @param pixel_shader The pixel shader translation, may be null.
-   * @param normalized_depth_control The depth control with the guest quirks applied.
-   * @param normalized_color_mask The color write mask with the guest quirks applied.
-   * @param runtime_description_out Receives the description.
-   * @param for_placeholder True to build the description of a placeholder pipeline.
-   * @return True on success.
-   */
   bool GetCurrentStateDescription(
       D3D12Shader::D3D12Translation* vertex_shader, D3D12Shader::D3D12Translation* pixel_shader,
       const PrimitiveProcessor::ProcessingResult& primitive_processing_result,
@@ -312,13 +253,10 @@ class PipelineCache {
                                    GeometryShaderKey& key_out);
   const std::vector<u32>& GetGeometryShader(GeometryShaderKey key);
 
-  /** Creates the pipeline state object, or returns null on failure. */
   ID3D12PipelineState* CreateD3D12Pipeline(const PipelineRuntimeDescription& runtime_description);
   bool PrepareRuntimeDescriptionForQueuedCreation(Pipeline* pipeline,
                                                   PipelineRuntimeDescription& runtime_description);
-  /** Translates and creates a queued pipeline and stores its state or null. */
   ID3D12PipelineState* CreateQueuedPipeline(Pipeline* pipeline);
-  /** Creates a pipeline still queued on this thread, or waits for the creation thread. */
   void AwaitPendingPipeline(Pipeline* pipeline);
 
   D3D12CommandProcessor& command_processor_;
@@ -327,16 +265,13 @@ class PipelineCache {
   bool bindless_resources_used_;
 
   string::StringBuffer ucode_disasm_buffer_;
-  /** Used on the processor thread and, under translation_request_lock_, the creation threads. */
   std::unique_ptr<DXBCShaderTranslator> shader_translator_;
   std::mutex translation_request_lock_;
 
-  /** Command processor thread DXIL conversion interfaces, null unless DXIL disassembly is on. */
   IDxbcConverter* dxbc_converter_ = nullptr;
   IDxcUtils* dxc_utils_ = nullptr;
   IDxcCompiler* dxc_compiler_ = nullptr;
 
-  /** Keyed by ucode hash. */
   std::unordered_map<u64, std::unique_ptr<D3D12Shader>, rex::IdentityHasher<u64>> shaders_;
 
   struct LayoutUID {
@@ -346,14 +281,8 @@ class PipelineCache {
   };
   std::mutex layouts_mutex_;
   std::vector<D3D12Shader::TextureBinding> texture_binding_layouts_;
-  /**
-   * Keys are XXH3 hashes of layouts. Values need collision resolution using the span in
-   * texture_binding_layouts_.
-   */
   std::unordered_multimap<u64, LayoutUID, rex::IdentityHasher<u64>> texture_binding_layout_map_;
-  /** For bindful, the sampler count is the UID instead. */
   std::vector<u32> bindless_sampler_layouts_;
-  /** Keys are XXH3 hashes of used bindless sampler indices. */
   std::unordered_multimap<u64, LayoutUID, rex::IdentityHasher<u64>> bindless_sampler_layout_map_;
 
   std::unordered_map<GeometryShaderKey, std::vector<u32>, GeometryShaderKey::Hasher>
@@ -362,13 +291,11 @@ class PipelineCache {
   std::vector<u8> depth_only_pixel_shader_;
 
   struct Pipeline {
-    /** Null if creation failed. */
     std::atomic<ID3D12PipelineState*> state{nullptr};
     std::atomic<ID3D12RootSignature*> root_signature{nullptr};
     PipelineRuntimeDescription description;
     D3D12Shader::D3D12Translation* pending_vertex_shader = nullptr;
     D3D12Shader::D3D12Translation* pending_pixel_shader = nullptr;
-    /** Set when creation failed, so draws stop retrying it. */
     PipelineCreationFailure failure;
     u8 priority = 0;
     AsyncPipelineCreation creation;
@@ -387,39 +314,18 @@ class PipelineCache {
   void StorageWriteThread();
   gpu::ShaderStorage<Shader, PipelineStoredDescription> storage_;
 
-  /** Whether a draw should create a failed stored pipeline again. Clears its failure if so. */
   static bool TakeFailedPipelineRebuild(Pipeline& pipeline);
 
   void CreationThread(size_t thread_index);
-  /**
-   * Creates the queued pipelines on the processor thread.
-   *
-   * @return The number of pipelines created.
-   */
   size_t CreateQueuedPipelinesOnProcessorThread();
   std::mutex creation_request_lock_;
   std::condition_variable creation_request_cond_;
-  /** Protected with creation_request_lock_, notify_one creation_request_cond_ when set. */
   std::priority_queue<Pipeline*, std::vector<Pipeline*>, PipelineCreationPriorityComparator>
       creation_queue_;
-  /**
-   * Number of threads creating a pipeline, incremented on dequeue as the completion event must
-   * not trigger before this is 0. Protected with creation_request_lock_.
-   */
   size_t creation_threads_busy_ = 0;
-  /** Notified with creation_request_lock_ when a pipeline's creation is done. */
   std::condition_variable creation_done_cond_;
-  /** Manual reset event set by the thread creating the last queued pipeline. */
   std::unique_ptr<rex::platform::Event> creation_completion_event_;
-  /**
-   * True when setting the event on completion is queued. Protected with creation_request_lock_,
-   * notify_one creation_request_cond_ when set.
-   */
   bool creation_completion_set_event_ = false;
-  /**
-   * Creation threads with this index or above must shut down. Protected with
-   * creation_request_lock_, notify_all creation_request_cond_ when set.
-   */
   size_t creation_threads_shutdown_from_ = SIZE_MAX;
   std::vector<std::unique_ptr<rex::platform::Thread>> creation_threads_;
 };
