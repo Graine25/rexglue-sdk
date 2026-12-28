@@ -100,7 +100,6 @@ struct TitleApp::State {
   bool com_initialized = false;
   bool unloading = false;
   bool stopped = false;
-  /** Counts the launches. A title exit posted by an earlier launch is discarded. */
   std::atomic<u32> launch_count{0};
   std::atomic<bool> restart_queued{false};
 };
@@ -227,7 +226,6 @@ Result<void> TitleApp::LaunchTitle() {
     if (game_root.empty()) {
       return failure("--game_data_root was not provided");
     }
-    // A folder with the game files, or a package or disc image file.
     std::error_code exists_ec;
     if (!rex::platform::IsContentURI(game_root) && !std::filesystem::exists(game_root, exists_ec)) {
       if (exists_ec) {
