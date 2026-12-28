@@ -173,9 +173,7 @@ bool D3D12RenderTargetCache::Initialize() {
   D3D12_RESOURCE_DESC edram_buffer_desc;
   gpu::d3d12::objects::FillBufferResourceDesc(edram_buffer_desc, edram_buffer_size,
                                               D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
-  // Depth self comparison with host render targets and ROV drawing use the buffer as a UAV.
   edram_buffer_state_ = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
-  // Zeroed for a stable initial value with ROV and to not leak data outside host render targets.
   if (FAILED(device->CreateCommittedResource(
           &gpu::d3d12::objects::kHeapPropertiesDefault, D3D12_HEAP_FLAG_NONE, &edram_buffer_desc,
           edram_buffer_state_, nullptr, IID_PPV_ARGS(&edram_buffer_)))) {
@@ -251,7 +249,6 @@ bool D3D12RenderTargetCache::Initialize() {
   resolve_copy_root_parameters[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
   resolve_copy_root_parameters[0].Constants.ShaderRegister = 0;
   resolve_copy_root_parameters[0].Constants.RegisterSpace = 0;
-  // Shared memory is bound whole at 1x resolution, and in portions with scaled resolution.
   resolve_copy_root_parameters[0].Constants.Num32BitValues =
       (draw_resolution_scaled ? sizeof(draw_state::ResolveCopyShaderConstants::DestRelative)
                               : sizeof(draw_state::ResolveCopyShaderConstants)) /
@@ -319,7 +316,6 @@ bool D3D12RenderTargetCache::Initialize() {
     resolve_copy_pipelines_[i] = resolve_copy_pipeline;
   }
 
-  // Read at initialization so pipelines stay consistent across titles in one instance.
   use_stencil_reference_output_ =
       command_processor_.GetD3D12Settings().native_stencil_value_output.Get() &&
       provider.IsPSSpecifiedStencilReferenceSupported() &&
@@ -337,21 +333,13 @@ bool D3D12RenderTargetCache::Initialize() {
     if (command_processor_.GetXenosSettings().native_2x_msaa.Get()) {
       msaa_2x_supported_ = true;
       static const DXGI_FORMAT kRenderTargetDXGIFormats[] = {
-          DXGI_FORMAT_R16G16B16A16_FLOAT,
-          DXGI_FORMAT_R16G16B16A16_SNORM,
-          DXGI_FORMAT_R32G32_FLOAT,
-          DXGI_FORMAT_D32_FLOAT_S8X24_UINT,
-          DXGI_FORMAT_R10G10B10A2_UNORM,
-          DXGI_FORMAT_R8G8B8A8_UNORM,
-          DXGI_FORMAT_R16G16_FLOAT,
-          DXGI_FORMAT_R16G16_SNORM,
-          DXGI_FORMAT_R32_FLOAT,
-          DXGI_FORMAT_D24_UNORM_S8_UINT,
-          // For ownership transfer.
-          DXGI_FORMAT_R16G16B16A16_UINT,
-          DXGI_FORMAT_R32G32_UINT,
-          DXGI_FORMAT_R16G16_UINT,
-          DXGI_FORMAT_R32_UINT,
+          DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_FORMAT_R16G16B16A16_SNORM,
+          DXGI_FORMAT_R32G32_FLOAT,       DXGI_FORMAT_D32_FLOAT_S8X24_UINT,
+          DXGI_FORMAT_R10G10B10A2_UNORM,  DXGI_FORMAT_R8G8B8A8_UNORM,
+          DXGI_FORMAT_R16G16_FLOAT,       DXGI_FORMAT_R16G16_SNORM,
+          DXGI_FORMAT_R32_FLOAT,          DXGI_FORMAT_D24_UNORM_S8_UINT,
+          DXGI_FORMAT_R16G16B16A16_UINT,  DXGI_FORMAT_R32G32_UINT,
+          DXGI_FORMAT_R16G16_UINT,        DXGI_FORMAT_R32_UINT,
       };
       D3D12_FEATURE_DATA_MULTISAMPLE_QUALITY_LEVELS multisample_quality_levels;
       multisample_quality_levels.SampleCount = 2;
@@ -403,7 +391,6 @@ bool D3D12RenderTargetCache::Initialize() {
       return false;
     }
     D3D12_RENDER_TARGET_VIEW_DESC null_rtv_desc;
-    // Any format bindable as a render target works, but not DXGI_FORMAT_UNKNOWN.
     null_rtv_desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
     null_rtv_desc.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2D;
     null_rtv_desc.Texture2D.MipSlice = 0;
@@ -713,7 +700,6 @@ bool D3D12RenderTargetCache::Initialize() {
       return false;
     }
 
-    // The direct resolve signatures add the resolve constants after the dump parameters.
     D3D12_ROOT_PARAMETER direct_root_resolve;
     direct_root_resolve.ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
     direct_root_resolve.Constants.ShaderRegister = kDumpCbufferDirectResolve;
@@ -738,7 +724,6 @@ bool D3D12RenderTargetCache::Initialize() {
     direct_resolve_root_signature_depth_ =
         gpu::d3d12::objects::CreateRootSignature(provider, dump_root_desc);
     if (!direct_resolve_root_signature_color_ || !direct_resolve_root_signature_depth_) {
-      // Optional, as resolves can always go through the EDRAM buffer.
       REXGPU_WARN(
           "D3D12RenderTargetCache: Failed to create the direct resolve root signatures, resolving "
           "through the EDRAM buffer");
@@ -787,7 +772,6 @@ bool D3D12RenderTargetCache::Initialize() {
       for (size_t j = static_cast<size_t>(xenos::MSAASamples::k1X);
            j <= static_cast<size_t>(xenos::MSAASamples::k4X); ++j) {
         if (static_cast<xenos::MSAASamples>(j) == xenos::MSAASamples::k2X && !msaa_2x_supported_) {
-          // Emulated 2x uses samples 0 and 3 of 4x as its samples 0 and 1.
           uint32_rtv_clear_pipeline_desc.SampleMask = 0b1001;
           uint32_rtv_clear_pipeline_desc.SampleDesc.Count = 4;
         } else {
@@ -813,17 +797,13 @@ bool D3D12RenderTargetCache::Initialize() {
       }
     }
 
-    // The FXC compiled dump shader is about 2 KB, so 1024 words (4 KB) leave headroom.
     built_shader_.reserve(1024);
   } else if (path_ == Path::kPixelShaderInterlock) {
-    // Blending is done in linear space in shaders.
     gamma_render_target_as_unorm16_ = false;
 
-    // Float24 depth is always rounded to the nearest, ties up.
     depth_float24_round_ = true;
     depth_float24_convert_in_pixel_shader_ = true;
 
-    // Only ForcedSampleCount, which doesn't support 2x.
     msaa_2x_supported_ = false;
 
     std::array<D3D12_ROOT_PARAMETER, 2> resolve_rov_clear_root_parameters;
@@ -981,7 +961,6 @@ void D3D12RenderTargetCache::CompletedSubmissionUpdated() {
 
 void D3D12RenderTargetCache::BeginSubmission() {
   InvalidateCommandListRenderTargets();
-  // ExecuteCommandLists is a full UAV barrier.
   if (edram_buffer_modification_status_ != EDRAMBufferModificationStatus::kUnmodified) {
     REX_ASSERT(edram_buffer_state_ == D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     edram_buffer_modification_status_ = EDRAMBufferModificationStatus::kUnmodified;
@@ -1007,14 +986,12 @@ bool D3D12RenderTargetCache::Update(bool is_rasterization_done,
       std::copy_n(depth_and_color_render_targets, bound_render_targets.size(),
                   bound_render_targets.begin());
       if (!normalized_depth_control.z_enable && !normalized_depth_control.stencil_enable) {
-        // The pipeline has no depth format.
         bound_render_targets[0] = nullptr;
       }
       SetCommandListRenderTargets(bound_render_targets.data());
     } break;
     case Path::kPixelShaderInterlock: {
       TransitionEDRAMBuffer(D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-      // UAV writes such as clears are not synchronized with ROV accesses, so commit them first.
       CommitEDRAMBufferUAVWrites(EDRAMBufferModificationStatus::kAsUAV);
       MarkEDRAMBufferModified(EDRAMBufferModificationStatus::kAsROV);
     } break;
@@ -1138,8 +1115,6 @@ bool D3D12RenderTargetCache::Resolve(IPhysicalMemory& memory, D3D12SharedMemory&
         resolve_info.GetCopyEDRAMTileSpan(dump_base, dump_row_length_used, dump_rows, dump_pitch);
         PrepareResolveCopyStencilRestores(dump_base, dump_row_length_used, dump_rows, dump_pitch);
         PerformStencilRestores();
-        // Read the render targets straight into shared memory where the copy would not convert
-        // anything, otherwise dump the ones owning the source to edram_buffer_ for the copy.
         if (command_processor_.GetXenosSettings().direct_host_resolve.Get()) {
           if (GetDirectResolveEligibility(resolve_info, copy_shader, dump_rectangles_) ==
               DirectResolveEligibility::kEligible) {
@@ -1156,7 +1131,6 @@ bool D3D12RenderTargetCache::Resolve(IPhysicalMemory& memory, D3D12SharedMemory&
       }
 
       if (direct_resolved) {
-        // The direct shaders only write the unscaled layout.
         texture_cache.MarkRangeAsResolved(resolve_info.copy_dest_extent_start,
                                           resolve_info.copy_dest_extent_length);
         written_address_out = resolve_info.copy_dest_extent_start;
@@ -1165,7 +1139,6 @@ bool D3D12RenderTargetCache::Resolve(IPhysicalMemory& memory, D3D12SharedMemory&
       } else {
         bool copy_dest_committed;
         if (draw_resolution_scaled) {
-          // Commits from the extent start, while the bound buffer begins at the base.
           copy_dest_committed =
               texture_cache.CommitScaledResolveMemory(resolve_info.copy_dest_extent_start,
                                                       resolve_info.copy_dest_extent_length) &&
@@ -1269,7 +1242,6 @@ bool D3D12RenderTargetCache::Resolve(IPhysicalMemory& memory, D3D12SharedMemory&
       case Path::kHostRenderTargets: {
         Transfer::Rectangle clear_rectangle;
         RenderTarget* clear_render_targets[2];
-        // A false result is an empty region (success) or an error, both ignored.
         if (PrepareHostRenderTargetsResolveClear(resolve_info, clear_rectangle,
                                                  clear_render_targets[0], clear_transfers_[0],
                                                  clear_render_targets[1], clear_transfers_[1])) {
@@ -1298,7 +1270,6 @@ bool D3D12RenderTargetCache::Resolve(IPhysicalMemory& memory, D3D12SharedMemory&
         }
         if (descriptor_edram_obtained) {
           TransitionEDRAMBuffer(D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-          // The depth and color ranges are assumed not to overlap, so committing once is enough.
           CommitEDRAMBufferUAVWrites();
           command_list.D3DSetComputeRootSignature(resolve_rov_clear_root_signature_);
           command_list.D3DSetComputeRootDescriptorTable(1, descriptor_edram.second);
@@ -1318,7 +1289,6 @@ bool D3D12RenderTargetCache::Resolve(IPhysicalMemory& memory, D3D12SharedMemory&
             draw_state::ResolveClearShaderConstants color_clear_constants;
             resolve_info.GetColorClearShaderConstants(color_clear_constants);
             if (clear_depth) {
-              // The depth clear already set the constants that are not render target specific.
               command_list.D3DSetComputeRoot32BitConstants(
                   0, sizeof(color_clear_constants.rt_specific) / sizeof(u32),
                   &color_clear_constants.rt_specific,
@@ -1349,7 +1319,6 @@ bool D3D12RenderTargetCache::Resolve(IPhysicalMemory& memory, D3D12SharedMemory&
 
 DXGI_FORMAT D3D12RenderTargetCache::GetColorResourceDXGIFormat(
     xenos::ColorRenderTargetFormat format) const {
-  // Typed is preferred over typeless for more compression opportunities.
   switch (format) {
     case xenos::ColorRenderTargetFormat::k_8_8_8_8:
       return DXGI_FORMAT_R8G8B8A8_UNORM;
@@ -1362,12 +1331,10 @@ DXGI_FORMAT D3D12RenderTargetCache::GetColorResourceDXGIFormat(
     case xenos::ColorRenderTargetFormat::k_2_10_10_10_FLOAT:
     case xenos::ColorRenderTargetFormat::k_2_10_10_10_FLOAT_AS_16_16_16_16:
       return DXGI_FORMAT_R16G16B16A16_FLOAT;
-    // SNORM has two representations of -1.
     case xenos::ColorRenderTargetFormat::k_16_16:
       return DXGI_FORMAT_R16G16_TYPELESS;
     case xenos::ColorRenderTargetFormat::k_16_16_16_16:
       return DXGI_FORMAT_R16G16B16A16_TYPELESS;
-    // Floating point formats stay typeless to propagate NaN during unmodified ownership transfers.
     case xenos::ColorRenderTargetFormat::k_16_16_FLOAT:
       return DXGI_FORMAT_R16G16_TYPELESS;
     case xenos::ColorRenderTargetFormat::k_16_16_16_16_FLOAT:
@@ -1509,13 +1476,11 @@ std::unique_ptr<RenderTargetCache::RenderTarget> D3D12RenderTargetCache::CreateR
   resource_desc.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
   resource_desc.Flags = key.is_depth ? D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL
                                      : D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
-  // The first access is an ownership transfer into this render target or direct drawing.
   D3D12_RESOURCE_STATES resource_state =
       key.is_depth ? D3D12_RESOURCE_STATE_DEPTH_WRITE : D3D12_RESOURCE_STATE_RENDER_TARGET;
   D3D12_CLEAR_VALUE optimized_clear_value;
   if (key.is_depth) {
     optimized_clear_value.Format = GetDepthDSVDXGIFormat(key.GetDepthFormat());
-    // Fixed point depth has 1 farthest, while floating point depth has 0 farthest.
     optimized_clear_value.DepthStencil.Depth =
         key.GetDepthFormat() == xenos::DepthRenderTargetFormat::kD24S8 ? 1.0f : 0.0f;
     optimized_clear_value.DepthStencil.Stencil = 0;
@@ -1526,7 +1491,6 @@ std::unique_ptr<RenderTargetCache::RenderTarget> D3D12RenderTargetCache::CreateR
     optimized_clear_value.Color[2] = 0.0f;
     optimized_clear_value.Color[3] = 0.0f;
   }
-  // Created zeroed for determinism with compression and float24 / float32 depth mirroring.
   Microsoft::WRL::ComPtr<ID3D12Resource> resource;
   if (FAILED(device->CreateCommittedResource(&gpu::d3d12::objects::kHeapPropertiesDefault,
                                              D3D12_HEAP_FLAG_NONE, &resource_desc, resource_state,
@@ -1633,9 +1597,7 @@ void D3D12RenderTargetCache::RenderTargetReused(RenderTarget& render_target,
     std::u16string resource_name = rex::string::ToUTF16(key.GetDebugName());
     d3d12_rt.GetResource()->SetName(reinterpret_cast<LPCWSTR>(resource_name.c_str()));
   }
-  // It may still be bound to the command list under the old key.
   InvalidateCommandListRenderTargets();
-  // Zeroed like a new render target.
   DeferredCommandList& command_list = command_processor_.GetDeferredCommandList();
   if (key.is_depth) {
     command_processor_.PushTransitionBarrier(
@@ -1674,7 +1636,6 @@ void D3D12RenderTargetCache::RequestPixelShaderInterlockBarrier() {
 
 void D3D12RenderTargetCache::TransitionEDRAMBuffer(D3D12_RESOURCE_STATES new_state) {
   if (command_processor_.PushTransitionBarrier(edram_buffer_, edram_buffer_state_, new_state)) {
-    // Resets only when a barrier is inserted, as an unchanged state gets no barrier.
     edram_buffer_modification_status_ = EDRAMBufferModificationStatus::kUnmodified;
   }
   edram_buffer_state_ = new_state;
@@ -1687,7 +1648,6 @@ void D3D12RenderTargetCache::MarkEDRAMBufferModified(
   if (edram_buffer_state_ != D3D12_RESOURCE_STATE_UNORDERED_ACCESS) {
     return;
   }
-  // Modification as a UAV needs stricter synchronization than as ROV, hence the max.
   edram_buffer_modification_status_ =
       std::max(edram_buffer_modification_status_, modification_status);
 }
@@ -1752,10 +1712,8 @@ ID3D12PipelineState* const* D3D12RenderTargetCache::GetOrCreateTransferPipelines
         xenos::GetColorRenderTargetFormatComponentCount(source_color_format);
     if (dest_is_stencil_bit) {
       if (source_is_64bpp && !dest_is_64bpp) {
-        // Needs one component, chosen from the two 32bpp halves of the 64bpp sample.
         source_color_srv_component_mask = 0b1 | (0b1 << (source_color_format_component_count >> 1));
       } else {
-        // Red is at least 8 bits per component in all formats.
         source_color_srv_component_mask = 0b1;
       }
     } else {
@@ -1773,11 +1731,8 @@ ID3D12PipelineState* const* D3D12RenderTargetCache::GetOrCreateTransferPipelines
   bool shader_uses_stencil_reference_output =
       mode.output == TransferOutput::kDepth && use_stencil_reference_output_;
 
-  // built_shader_.resize() invalidates pointers and zeroes the new memory.
-
   built_shader_.clear();
 
-  // RDEF, ISGN, OSGN, SHEX, optionally SFI0, STAT.
   u32 blob_count = 5 + static_cast<u32>(shader_uses_stencil_reference_output);
 
   built_shader_.resize(sizeof(dxbc::ContainerHeader) / sizeof(u32) + blob_count);
@@ -1792,7 +1747,6 @@ ID3D12PipelineState* const* D3D12RenderTargetCache::GetOrCreateTransferPipelines
   built_shader_.resize(rdef_position_dwords + sizeof(dxbc::RDEFHeader) / sizeof(u32));
   dxbc::AppendAlignedString(built_shader_, "ReXGlue");
 
-  // Constant types are uint only, named "dword" when scalar.
   name_ptr = static_cast<u32>((built_shader_.size() - rdef_position_dwords) * sizeof(u32));
   u32 rdef_dword_name_ptr = name_ptr;
   name_ptr += dxbc::AppendAlignedString(built_shader_, "dword");
@@ -1876,7 +1830,6 @@ ID3D12PipelineState* const* D3D12RenderTargetCache::GetOrCreateTransferPipelines
     }
   }
 
-  // Constant buffers reuse the constant names.
   u32 rdef_cbuffer_count = 0;
   u32 cbuffer_index_stencil_mask =
       rdef_constant_index_stencil_mask != UINT32_MAX ? rdef_cbuffer_count++ : UINT32_MAX;
@@ -2008,7 +1961,6 @@ ID3D12PipelineState* const* D3D12RenderTargetCache::GetOrCreateTransferPipelines
       rdef_binding_host_depth.name_ptr = rdef_xe_transfer_host_depth_name_ptr;
       rdef_binding_host_depth.type = dxbc::RDEFInputType::kTexture;
       if (key.host_depth_source_is_copy) {
-        // Float as uint.
         rdef_binding_host_depth.return_type = dxbc::ResourceReturnType::kUInt;
         rdef_binding_host_depth.dimension = dxbc::RDEFDimension::kSRVBuffer;
         rdef_binding_host_depth.sample_count = UINT32_MAX;
@@ -2199,7 +2151,6 @@ ID3D12PipelineState* const* D3D12RenderTargetCache::GetOrCreateTransferPipelines
       dxbc::SignatureParameter& osgn_sv_stencil_ref =
           osgn_parameters[osgn_parameter_index_sv_stencil_ref];
       osgn_sv_stencil_ref.semantic_name_ptr = osgn_sv_stencil_ref_name_ptr;
-      // SV_StencilRef is uint in DXC and recent FXC, but older FXC wrongly expects float.
       osgn_sv_stencil_ref.component_type = dxbc::SignatureRegisterComponentType::kUInt32;
       osgn_sv_stencil_ref.register_index = UINT32_MAX;
       osgn_sv_stencil_ref.mask = 0b0001;
@@ -2295,7 +2246,6 @@ ID3D12PipelineState* const* D3D12RenderTargetCache::GetOrCreateTransferPipelines
   if (osgn_parameter_index_sv_stencil_ref != UINT32_MAX) {
     a.OpDclOutput(dxbc::Dest::OStencilRef());
   }
-  // 3 temps suffice, as texture loads can overwrite addressing temps after using them.
   a.OpDclTemps(3);
 
   u32 draw_resolution_scale_x = this->GetDrawResolutionScaleX();
@@ -2310,22 +2260,14 @@ ID3D12PipelineState* const* D3D12RenderTargetCache::GetOrCreateTransferPipelines
                              static_cast<u32>(key.dest_msaa_samples >= xenos::MSAASamples::k4X));
   u32 dest_tile_height_pixels =
       tile_height_samples >> static_cast<u32>(key.dest_msaa_samples >= xenos::MSAASamples::k2X);
-  // After the divide, r0.xy = pixel XY within the 32bpp tile and r0.zw = 32bpp tile XY.
   a.OpUDiv(dxbc::Dest::R(0, 0b1100), dxbc::Dest::R(0, 0b0011), dxbc::Src::R(0, 0b01000100),
            dxbc::Src::LU(dest_tile_width_pixels, dest_tile_height_pixels, dest_tile_width_pixels,
                          dest_tile_height_pixels));
 
   a.OpUBFE(dxbc::Dest::R(1, 0b0001), dxbc::Src::LU(xenos::kEDRAMPitchTilesBits), dxbc::Src::LU(0),
            dxbc::Src::CB(cbuffer_index_address, kTransferCBVRegisterAddress, 0, dxbc::Src::kXXXX));
-  // r0.z = 32bpp tile index relative to the destination base, r0.w and r1.x are free.
   a.OpUMAd(dxbc::Dest::R(0, 0b0100), dxbc::Src::R(1, dxbc::Src::kXXXX),
            dxbc::Src::R(0, dxbc::Src::kWWWW), dxbc::Src::R(0, dxbc::Src::kZZZZ));
-
-  // Source is 64bpp or 32bpp, depth if only depth is available and color otherwise.
-
-  // The source loads to r1, or low to r0 and high to r1 for 64bpp color (the address is in r1).
-
-  // Source XY in r1.xy and sample in r1.z, unless unmodified in r0.xy / v#. r0.w = 64bpp half.
 
   dxbc::Src dest_sample(dxbc::Src::V1D(kInputRegisterSampleIndex, dxbc::Src::kXXXX));
   dxbc::Src source_sample(dest_sample);
@@ -2342,7 +2284,6 @@ ID3D12PipelineState* const* D3D12RenderTargetCache::GetOrCreateTransferPipelines
                 dxbc::Src::V1D(kInputRegisterSampleIndex, dxbc::Src::kXXXX));
         source_tile_pixel_x_reg = 1;
       } else if (key.dest_msaa_samples == xenos::MSAASamples::k2X) {
-        // Sample 1 (native 2x) or 0 (2x as 4x) becomes samples 01, sample 0 or 3 becomes 23.
         source_sample = dxbc::Src::R(1, dxbc::Src::kZZZZ);
         if (msaa_2x_supported_) {
           a.OpXOr(dxbc::Dest::R(1, 0b0100), dest_sample, dxbc::Src::LU(1));
@@ -2351,7 +2292,6 @@ ID3D12PipelineState* const* D3D12RenderTargetCache::GetOrCreateTransferPipelines
           a.OpAnd(dxbc::Dest::R(1, 0b0100), dest_sample, dxbc::Src::LU(0b10));
         }
       } else {
-        // Horizontal pixel index is reused, and vertical pixel 1 becomes sample 2.
         a.OpBFI(dxbc::Dest::R(1, 0b0100), dxbc::Src::LU(1), dxbc::Src::LU(1),
                 dxbc::Src::R(0, dxbc::Src::kYYYY), dxbc::Src::LU(0));
         source_sample = dxbc::Src::R(1, dxbc::Src::kZZZZ);
@@ -2365,36 +2305,28 @@ ID3D12PipelineState* const* D3D12RenderTargetCache::GetOrCreateTransferPipelines
                 dxbc::Src::V1D(kInputRegisterSampleIndex, dxbc::Src::kXXXX),
                 dxbc::Src::R(1, dxbc::Src::kXXXX));
         source_tile_pixel_x_reg = 1;
-        // Y is handled by common code.
       } else {
         a.OpIShL(dxbc::Dest::R(1, 0b0001), dxbc::Src::R(0, dxbc::Src::kXXXX), dxbc::Src::LU(1));
         source_tile_pixel_x_reg = 1;
-        // Y is handled by common code.
       }
     }
   } else if (source_is_64bpp && !dest_is_64bpp) {
     if (key.dest_msaa_samples >= xenos::MSAASamples::k4X) {
-      // The needed half is in the destination horizontal sample index.
       if (key.source_msaa_samples >= xenos::MSAASamples::k4X) {
         a.OpBFI(dxbc::Dest::R(1, 0b0100), dxbc::Src::LU(1), dxbc::Src::LU(0),
                 dxbc::Src::R(0, dxbc::Src::kXXXX), dest_sample);
         source_sample = dxbc::Src::R(1, dxbc::Src::kZZZZ);
-        // 2 destination horizontal pixels = 1 source horizontal pixel.
         a.OpUShR(dxbc::Dest::R(1, 0b0001), dxbc::Src::R(0, dxbc::Src::kXXXX), dxbc::Src::LU(1));
         source_tile_pixel_x_reg = 1;
       } else {
-        // The horizontal pixel index is reused and Y is handled by common code.
       }
       a.OpAnd(dxbc::Dest::R(0, 0b1000), dest_sample, dxbc::Src::LU(1));
     } else {
-      // The needed half is in the destination horizontal pixel index.
       if (key.source_msaa_samples >= xenos::MSAASamples::k4X) {
-        // (Destination horizontal pixel >> 1) & 1 = source horizontal sample (first bit).
         a.OpUBFE(dxbc::Dest::R(1, 0b0100), dxbc::Src::LU(1), dxbc::Src::LU(1),
                  dxbc::Src::R(0, dxbc::Src::kXXXX));
         source_sample = dxbc::Src::R(1, dxbc::Src::kZZZZ);
         if (key.dest_msaa_samples == xenos::MSAASamples::k2X) {
-          // Vertical samples (native 2x bit 0 1/0, 2x as 4x bit 1 0/1) = source bit 1 samples.
           if (msaa_2x_supported_) {
             a.OpBFI(dxbc::Dest::R(1, 0b0100), dxbc::Src::LU(1), dxbc::Src::LU(1), dest_sample,
                     source_sample);
@@ -2404,20 +2336,16 @@ ID3D12PipelineState* const* D3D12RenderTargetCache::GetOrCreateTransferPipelines
                     dest_sample);
           }
         } else {
-          // 1 destination vertical pixel = 1 source vertical sample.
           a.OpBFI(dxbc::Dest::R(1, 0b0100), dxbc::Src::LU(1), dxbc::Src::LU(1),
                   dxbc::Src::R(0, dxbc::Src::kYYYY), source_sample);
           a.OpUShR(dxbc::Dest::R(1, 0b0010), dxbc::Src::R(0, dxbc::Src::kYYYY), dxbc::Src::LU(1));
           source_tile_pixel_y_reg = 1;
         }
-        // 4 destination horizontal pixels = 1 source horizontal pixel.
         a.OpUShR(dxbc::Dest::R(1, 0b0001), dxbc::Src::R(0, dxbc::Src::kXXXX), dxbc::Src::LU(2));
         source_tile_pixel_x_reg = 1;
       } else {
-        // 2 destination horizontal pixels = 1 source pixel.
         a.OpUShR(dxbc::Dest::R(1, 0b0001), dxbc::Src::R(0, dxbc::Src::kXXXX), dxbc::Src::LU(1));
         source_tile_pixel_x_reg = 1;
-        // Y is handled by common code.
       }
       a.OpAnd(dxbc::Dest::R(0, 0b1000), dxbc::Src::R(0, dxbc::Src::kXXXX), dxbc::Src::LU(1));
     }
@@ -2425,7 +2353,6 @@ ID3D12PipelineState* const* D3D12RenderTargetCache::GetOrCreateTransferPipelines
     if (key.source_msaa_samples != key.dest_msaa_samples) {
       if (key.source_msaa_samples >= xenos::MSAASamples::k4X) {
         if (key.dest_msaa_samples == xenos::MSAASamples::k2X) {
-          // Horizontal pixels to samples, vertical sample (1/0 native, 0/1 as 4x) to second bit.
           source_sample = dxbc::Src::R(1, dxbc::Src::kZZZZ);
           if (msaa_2x_supported_) {
             a.OpBFI(dxbc::Dest::R(1, 0b0100), dxbc::Src::LU(31), dxbc::Src::LU(1), dest_sample,
@@ -2447,7 +2374,6 @@ ID3D12PipelineState* const* D3D12RenderTargetCache::GetOrCreateTransferPipelines
           source_tile_pixel_y_reg = 1;
         }
       } else {
-        // Only X is handled here, and Y by common code.
         if (key.dest_msaa_samples >= xenos::MSAASamples::k4X) {
           a.OpBFI(dxbc::Dest::R(1, 0b0001), dxbc::Src::LU(31), dxbc::Src::LU(1),
                   dxbc::Src::R(0, dxbc::Src::kXXXX), dest_sample);
@@ -2456,12 +2382,10 @@ ID3D12PipelineState* const* D3D12RenderTargetCache::GetOrCreateTransferPipelines
       }
     }
   }
-  // Common source Y and sample index for 1x and 2x sources, independent of bits per sample.
   if (key.source_msaa_samples < xenos::MSAASamples::k4X &&
       key.source_msaa_samples != key.dest_msaa_samples) {
     if (key.dest_msaa_samples >= xenos::MSAASamples::k4X) {
       if (key.source_msaa_samples == xenos::MSAASamples::k2X) {
-        // Destination vertical samples (second bit) to source samples (1, 0 native, 0, 3 as 4x).
         a.OpUShR(dxbc::Dest::R(1, 0b0100), dest_sample, dxbc::Src::LU(1));
         source_sample = dxbc::Src::R(1, dxbc::Src::kZZZZ);
         if (msaa_2x_supported_) {
@@ -2471,7 +2395,6 @@ ID3D12PipelineState* const* D3D12RenderTargetCache::GetOrCreateTransferPipelines
                   source_sample);
         }
       } else {
-        // Vertical samples (second bit) to Y pixels.
         a.OpUShR(dxbc::Dest::R(1, 0b0010), dest_sample, dxbc::Src::LU(1));
         a.OpBFI(dxbc::Dest::R(1, 0b0010), dxbc::Src::LU(31), dxbc::Src::LU(1),
                 dxbc::Src::R(0, dxbc::Src::kYYYY), dxbc::Src::R(1, dxbc::Src::kYYYY));
@@ -2479,7 +2402,6 @@ ID3D12PipelineState* const* D3D12RenderTargetCache::GetOrCreateTransferPipelines
       }
     } else {
       if (key.source_msaa_samples == xenos::MSAASamples::k2X) {
-        // Vertical pixels to vertical samples (1, 0 native 2x, 0, 3 2x as 4x).
         a.OpAnd(dxbc::Dest::R(1, 0b0100), dxbc::Src::R(0, dxbc::Src::kYYYY), dxbc::Src::LU(1));
         source_sample = dxbc::Src::R(1, dxbc::Src::kZZZZ);
         if (msaa_2x_supported_) {
@@ -2491,7 +2413,6 @@ ID3D12PipelineState* const* D3D12RenderTargetCache::GetOrCreateTransferPipelines
         a.OpUShR(dxbc::Dest::R(1, 0b0010), dxbc::Src::R(0, dxbc::Src::kYYYY), dxbc::Src::LU(1));
         source_tile_pixel_y_reg = 1;
       } else {
-        // Vertical samples (native 2x first bit 1/0, 2x as 4x second bit 0/1) to vertical pixels.
         if (msaa_2x_supported_) {
           a.OpBFI(dxbc::Dest::R(1, 0b0010), dxbc::Src::LU(31), dxbc::Src::LU(1),
                   dxbc::Src::R(0, dxbc::Src::kYYYY), dest_sample);
@@ -2511,7 +2432,6 @@ ID3D12PipelineState* const* D3D12RenderTargetCache::GetOrCreateTransferPipelines
       static_cast<u32>(source_is_64bpp);
 
   if (source_is_color != dest_is_color) {
-    // Color and depth / stencil swap 40 sample columns in the source tile, with r1.w as a temp.
     u32 source_32bpp_tile_half_pixels = tile_width_samples >> (1 + source_pixel_width_dwords_log2);
     a.OpULT(dxbc::Dest::R(1, 0b1000), dxbc::Src::R(source_tile_pixel_x_reg, dxbc::Src::kXXXX),
             dxbc::Src::LU(source_32bpp_tile_half_pixels));
@@ -2526,7 +2446,6 @@ ID3D12PipelineState* const* D3D12RenderTargetCache::GetOrCreateTransferPipelines
   a.OpIBFE(dxbc::Dest::R(1, 0b1000), dxbc::Src::LU(xenos::kEDRAMBaseTilesBits + 1),
            dxbc::Src::LU(xenos::kEDRAMPitchTilesBits * 2),
            dxbc::Src::CB(cbuffer_index_address, kTransferCBVRegisterAddress, 0, dxbc::Src::kXXXX));
-  // A negative sum is a transfer across EDRAM addressing wrapping, fixed by the mask below.
   a.OpIAdd(dxbc::Dest::R(1, 0b1000), dxbc::Src::R(0, dxbc::Src::kZZZZ),
            dxbc::Src::R(1, dxbc::Src::kWWWW));
   a.OpAnd(dxbc::Dest::R(1, 0b1000), dxbc::Src::R(1, dxbc::Src::kWWWW),
@@ -2614,7 +2533,6 @@ ID3D12PipelineState* const* D3D12RenderTargetCache::GetOrCreateTransferPipelines
   }
 
   if (osgn_parameter_index_sv_stencil_ref != UINT32_MAX && srv_index_stencil != UINT32_MAX) {
-    // Depth to depth writes the stencil loaded to r1.x to the output.
     REX_ASSERT(mode.output == TransferOutput::kDepth);
     a.OpMov(dxbc::Dest::OStencilRef(), dxbc::Src::R(1, dxbc::Src::kXXXX));
   }
@@ -2624,7 +2542,6 @@ ID3D12PipelineState* const* D3D12RenderTargetCache::GetOrCreateTransferPipelines
     if (source_is_color) {
       switch (source_color_format) {
         case xenos::ColorRenderTargetFormat::k_8_8_8_8_GAMMA: {
-          // 8_8_8_8_GAMMA is stored as linear in R16G16B16A16_UNORM.
           for (u32 i = 0; i < 2; ++i) {
             for (u32 j = 0; j < 3; ++j) {
               DXBCShaderTranslator::PreSaturatedLinearToPWLGamma(a, i, j, i, j, 2, 0, 2, 1);
@@ -2661,7 +2578,6 @@ ID3D12PipelineState* const* D3D12RenderTargetCache::GetOrCreateTransferPipelines
         case xenos::ColorRenderTargetFormat::k_2_10_10_10_FLOAT_AS_16_16_16_16: {
           color_packed_in_r0x_and_r1x = true;
           for (u32 i = 0; i < 2; ++i) {
-            // Float16 has a wider range for color and alpha, and NaNs, so clamp and convert.
             for (u32 j = 0; j < 3; ++j) {
               DXBCShaderTranslator::UnclampedFloat32To7e3(a, i, j, i, j, 2, 0);
               if (j) {
@@ -2716,14 +2632,12 @@ ID3D12PipelineState* const* D3D12RenderTargetCache::GetOrCreateTransferPipelines
       for (u32 i = 0; i < 2; ++i) {
         switch (source_depth_format) {
           case xenos::DepthRenderTargetFormat::kD24S8: {
-            // Round to nearest even, as adding +0.5 and truncating turns black into red.
             a.OpMul(dxbc::Dest::R(i, 0b1000), dxbc::Src::R(i, dxbc::Src::kWWWW),
                     dxbc::Src::LF(static_cast<f32>(0xFFFFFF)));
             a.OpRoundNE(dxbc::Dest::R(i, 0b1000), dxbc::Src::R(i, dxbc::Src::kWWWW));
             a.OpFToU(dxbc::Dest::R(i, 0b1000), dxbc::Src::R(i, dxbc::Src::kWWWW));
           } break;
           case xenos::DepthRenderTargetFormat::kD24FS8: {
-            // Uses r1.y as a temp. Conversion in pixel shaders is exact, so it truncates.
             DXBCShaderTranslator::PreClampedDepthTo20e4(
                 a, i, 3, i, 3, 1, 1,
                 !IsDepthFloat24ConvertedInPixelShader() && IsDepthFloat24Rounded(), true);
@@ -2745,7 +2659,6 @@ ID3D12PipelineState* const* D3D12RenderTargetCache::GetOrCreateTransferPipelines
       }
     }
   } else {
-    // Set when a raw 32bpp color value is in r1.x for common handling.
     bool color_packed_in_r1x = false;
     bool depth_loaded_in_guest_format = false;
     if (source_is_color) {
@@ -2783,7 +2696,6 @@ ID3D12PipelineState* const* D3D12RenderTargetCache::GetOrCreateTransferPipelines
                 DXBCShaderTranslator::PreSaturatedLinearToPWLGamma(a, 1, i, 1, i, 2, 0, 2, 1);
               }
             }
-            // Skips the red component when only depth is needed, not stencil.
             a.OpMAd(dxbc::Dest::R(
                         1, osgn_parameter_index_sv_stencil_ref != UINT32_MAX ? 0b1111 : 0b1110),
                     dxbc::Src::R(1), dxbc::Src::LF(255.0f), dxbc::Src::LF(0.5f));
@@ -2791,10 +2703,8 @@ ID3D12PipelineState* const* D3D12RenderTargetCache::GetOrCreateTransferPipelines
             if (osgn_parameter_index_sv_stencil_ref != UINT32_MAX) {
               a.OpFToU(dxbc::Dest::OStencilRef(), dxbc::Src::R(1, dxbc::Src::kXXXX));
             }
-            // r1.y = 0xGGBB0000.
             a.OpBFI(dxbc::Dest::R(1, 0b0010), dxbc::Src::LU(8), dxbc::Src::LU(8),
                     dxbc::Src::R(1, dxbc::Src::kZZZZ), dxbc::Src::R(1, dxbc::Src::kYYYY));
-            // r1.w = 0xGGBBAA00.
             a.OpBFI(dxbc::Dest::R(1, 0b1000), dxbc::Src::LU(8), dxbc::Src::LU(16),
                     dxbc::Src::R(1, dxbc::Src::kWWWW), dxbc::Src::R(1, dxbc::Src::kYYYY));
           } else {
@@ -2846,7 +2756,6 @@ ID3D12PipelineState* const* D3D12RenderTargetCache::GetOrCreateTransferPipelines
             a.OpMov(dxbc::Dest::O(0), dxbc::Src::R(1));
           } else {
             color_packed_in_r1x = true;
-            // Float16 has a wider range for color and alpha, and NaNs, so clamp and convert.
             for (u32 i = 0; i < 3; ++i) {
               DXBCShaderTranslator::UnclampedFloat32To7e3(a, 1, i, 1, i, 2, 0);
               if (i) {
@@ -2867,7 +2776,6 @@ ID3D12PipelineState* const* D3D12RenderTargetCache::GetOrCreateTransferPipelines
         case xenos::ColorRenderTargetFormat::k_16_16_FLOAT:
         case xenos::ColorRenderTargetFormat::k_16_16_16_16_FLOAT: {
           if (dest_is_stencil_bit) {
-            // High bits are unneeded as only the bit loaded to red is checked.
           } else if (dest_is_color &&
                      (dest_color_format == xenos::ColorRenderTargetFormat::k_16_16 ||
                       dest_color_format == xenos::ColorRenderTargetFormat::k_16_16_FLOAT)) {
@@ -2885,18 +2793,15 @@ ID3D12PipelineState* const* D3D12RenderTargetCache::GetOrCreateTransferPipelines
       }
     } else if (root_parameter_mask & kTransferUsedRootParameterDepthSRVBit) {
       if (dest_is_color || dest_depth_format != source_depth_format) {
-        // Reinterprets the depth as color or another depth format, converting it within r1.w.
         depth_loaded_in_guest_format = true;
         switch (source_depth_format) {
           case xenos::DepthRenderTargetFormat::kD24S8: {
-            // Round to nearest even, as adding +0.5 and truncating turns black into red.
             a.OpMul(dxbc::Dest::R(1, 0b1000), dxbc::Src::R(1, dxbc::Src::kWWWW),
                     dxbc::Src::LF(static_cast<f32>(0xFFFFFF)));
             a.OpRoundNE(dxbc::Dest::R(1, 0b1000), dxbc::Src::R(1, dxbc::Src::kWWWW));
             a.OpFToU(dxbc::Dest::R(1, 0b1000), dxbc::Src::R(1, dxbc::Src::kWWWW));
           } break;
           case xenos::DepthRenderTargetFormat::kD24FS8: {
-            // Uses r1.y as a temp. Conversion in pixel shaders is exact, so it truncates.
             DXBCShaderTranslator::PreClampedDepthTo20e4(
                 a, 1, 3, 1, 3, 1, 1,
                 !IsDepthFloat24ConvertedInPixelShader() && IsDepthFloat24Rounded(), true);
@@ -2911,7 +2816,6 @@ ID3D12PipelineState* const* D3D12RenderTargetCache::GetOrCreateTransferPipelines
     }
     switch (mode.output) {
       case TransferOutput::kColor:
-        // Unless a special path ran, unpack the raw 32bpp value. Any register is free as a temp.
         if (color_packed_in_r1x) {
           switch (dest_color_format) {
             case xenos::ColorRenderTargetFormat::k_8_8_8_8: {
@@ -2921,7 +2825,6 @@ ID3D12PipelineState* const* D3D12RenderTargetCache::GetOrCreateTransferPipelines
               a.OpMul(dxbc::Dest::O(0), dxbc::Src::R(1), dxbc::Src::LF(1.0f / 255.0f));
             } break;
             case xenos::ColorRenderTargetFormat::k_8_8_8_8_GAMMA: {
-              // 8_8_8_8_GAMMA is stored as linear in R16G16B16A16_UNORM.
               a.OpUBFE(dxbc::Dest::R(1), dxbc::Src::LU(8), dxbc::Src::LU(0, 8, 16, 24),
                        dxbc::Src::R(1, dxbc::Src::kXXXX));
               a.OpUToF(dxbc::Dest::R(1, 0b1000), dxbc::Src::R(1));
@@ -2941,7 +2844,6 @@ ID3D12PipelineState* const* D3D12RenderTargetCache::GetOrCreateTransferPipelines
             } break;
             case xenos::ColorRenderTargetFormat::k_2_10_10_10_FLOAT:
             case xenos::ColorRenderTargetFormat::k_2_10_10_10_FLOAT_AS_16_16_16_16: {
-              // Color uses r1.yz as temps.
               for (u32 i = 0; i < 3; ++i) {
                 DXBCShaderTranslator::Float7e3To32(a, dxbc::Dest::O(0, 1 << i), 1, 0, i * 10, 1, 1,
                                                    1, 2);
@@ -2961,7 +2863,6 @@ ID3D12PipelineState* const* D3D12RenderTargetCache::GetOrCreateTransferPipelines
               a.OpMov(dxbc::Dest::O(0, 0b0001), dxbc::Src::R(1, dxbc::Src::kXXXX));
             } break;
             default:
-              // A 64bpp format (handled separately) or an invalid one.
               REX_UNHANDLED_CASE(dest_color_format);
           }
         }
@@ -2972,17 +2873,11 @@ ID3D12PipelineState* const* D3D12RenderTargetCache::GetOrCreateTransferPipelines
             a.OpUBFE(dxbc::Dest::R(1, 0b1000), dxbc::Src::LU(24), dxbc::Src::LU(8),
                      dxbc::Src::R(1, dxbc::Src::kXXXX));
             if (osgn_parameter_index_sv_stencil_ref != UINT32_MAX) {
-              // Depth to depth is handled earlier, near the stencil load.
               a.OpUBFE(dxbc::Dest::OStencilRef(), dxbc::Src::LU(8), dxbc::Src::LU(0),
                        dxbc::Src::R(1, dxbc::Src::kXXXX));
             }
           }
-          // r1.w = guest depth. `if` suits values uniform across whole waves.
           if (root_parameter_mask & kTransferUsedRootParameterHostDepthSRVBit) {
-            // Loads host depth to r0.x and writes it to r1.w when it matches the guest depth.
-
-            // r0.xy = destination tile pixel, r0.z = destination tile index, r1.w = guest depth.
-
             if (key.host_depth_source_is_copy) {
               REX_ASSERT(key.host_depth_source_msaa_samples == xenos::MSAASamples::k1X);
               if (key.dest_msaa_samples >= xenos::MSAASamples::k2X) {
@@ -2990,20 +2885,17 @@ ID3D12PipelineState* const* D3D12RenderTargetCache::GetOrCreateTransferPipelines
                   a.OpBFI(dxbc::Dest::R(0, 0b0001), dxbc::Src::LU(31), dxbc::Src::LU(1),
                           dxbc::Src::R(0, dxbc::Src::kXXXX), dest_sample);
                 }
-                // Native 2x vertical sample is 1/0 in bit 0, 4x and 2x as 4x is 0/1 in bit 1.
                 if (key.dest_msaa_samples == xenos::MSAASamples::k2X && msaa_2x_supported_) {
                   a.OpBFI(dxbc::Dest::R(0, 0b0010), dxbc::Src::LU(31), dxbc::Src::LU(1),
                           dxbc::Src::R(0, dxbc::Src::kYYYY), dest_sample);
                   a.OpXOr(dxbc::Dest::R(0, 0b0010), dxbc::Src::R(0, dxbc::Src::kYYYY),
                           dxbc::Src::LU(1));
                 } else {
-                  // r0.w is a temp.
                   a.OpUShR(dxbc::Dest::R(0, 0b1000), dest_sample, dxbc::Src::LU(1));
                   a.OpBFI(dxbc::Dest::R(0, 0b0010), dxbc::Src::LU(31), dxbc::Src::LU(1),
                           dxbc::Src::R(0, dxbc::Src::kYYYY), dxbc::Src::R(0, dxbc::Src::kWWWW));
                 }
               }
-              // The tile index is unwrapped as host depth is written from the buffer start.
               a.OpUMAd(dxbc::Dest::R(0, 0b0001), dxbc::Src::LU(tile_width_samples),
                        dxbc::Src::R(0, dxbc::Src::kYYYY), dxbc::Src::R(0, dxbc::Src::kXXXX));
               a.OpUMAd(dxbc::Dest::R(0, 0b0001),
@@ -3017,17 +2909,14 @@ ID3D12PipelineState* const* D3D12RenderTargetCache::GetOrCreateTransferPipelines
                        dxbc::Src::LU(xenos::kEDRAMPitchTilesBits * 2),
                        dxbc::Src::CB(cbuffer_index_host_depth_address,
                                      kTransferCBVRegisterHostDepthAddress, 0, dxbc::Src::kXXXX));
-              // A negative sum is a transfer across addressing wrapping, fixed by the mask below.
               a.OpIAdd(dxbc::Dest::R(0, 0b0100), dxbc::Src::R(0, dxbc::Src::kZZZZ),
                        dxbc::Src::R(0, dxbc::Src::kWWWW));
               a.OpAnd(dxbc::Dest::R(0, 0b0100), dxbc::Src::R(0, dxbc::Src::kZZZZ),
                       dxbc::Src::LU(xenos::kEDRAMTileCount - 1));
-              // Same conversion as for the guest source, for 32bpp to 32bpp only.
               dxbc::Src host_depth_source_sample(dest_sample);
               if (key.host_depth_source_msaa_samples != key.dest_msaa_samples) {
                 if (key.host_depth_source_msaa_samples >= xenos::MSAASamples::k4X) {
                   if (key.dest_msaa_samples == xenos::MSAASamples::k2X) {
-                    // Horizontal pixels to samples, vertical sample to the second bit.
                     host_depth_source_sample = dxbc::Src::R(0, dxbc::Src::kWWWW);
                     if (msaa_2x_supported_) {
                       a.OpBFI(dxbc::Dest::R(0, 0b1000), dxbc::Src::LU(31), dxbc::Src::LU(1),
@@ -3049,17 +2938,14 @@ ID3D12PipelineState* const* D3D12RenderTargetCache::GetOrCreateTransferPipelines
                     a.OpUShR(dxbc::Dest::R(0, 0b0011), dxbc::Src::R(0), dxbc::Src::LU(1));
                   }
                 } else {
-                  // Only X is handled here, and Y by common code.
                   if (key.dest_msaa_samples >= xenos::MSAASamples::k4X) {
                     a.OpBFI(dxbc::Dest::R(0, 0b0001), dxbc::Src::LU(31), dxbc::Src::LU(1),
                             dxbc::Src::R(0, dxbc::Src::kXXXX), dest_sample);
                   }
                 }
-                // Host depth source Y and sample index for 1x and 2x sources.
                 if (key.host_depth_source_msaa_samples < xenos::MSAASamples::k4X) {
                   if (key.dest_msaa_samples >= xenos::MSAASamples::k4X) {
                     if (key.host_depth_source_msaa_samples == xenos::MSAASamples::k2X) {
-                      // Vertical samples (second bit) to source samples (1, 0 native, 0, 3 as 4x).
                       a.OpUShR(dxbc::Dest::R(0, 0b1000), dest_sample, dxbc::Src::LU(1));
                       host_depth_source_sample = dxbc::Src::R(0, dxbc::Src::kWWWW);
                       if (msaa_2x_supported_) {
@@ -3070,14 +2956,12 @@ ID3D12PipelineState* const* D3D12RenderTargetCache::GetOrCreateTransferPipelines
                                 host_depth_source_sample, host_depth_source_sample);
                       }
                     } else {
-                      // Vertical samples (second bit) to Y pixels, with r0.w as a temp.
                       a.OpUShR(dxbc::Dest::R(0, 0b1000), dest_sample, dxbc::Src::LU(1));
                       a.OpBFI(dxbc::Dest::R(0, 0b0010), dxbc::Src::LU(31), dxbc::Src::LU(1),
                               dxbc::Src::R(0, dxbc::Src::kYYYY), dxbc::Src::R(0, dxbc::Src::kWWWW));
                     }
                   } else {
                     if (key.host_depth_source_msaa_samples == xenos::MSAASamples::k2X) {
-                      // Vertical pixels to vertical samples (1, 0 native 2x, 0, 3 2x as 4x).
                       a.OpAnd(dxbc::Dest::R(0, 0b1000), dxbc::Src::R(0, dxbc::Src::kYYYY),
                               dxbc::Src::LU(1));
                       host_depth_source_sample = dxbc::Src::R(0, dxbc::Src::kWWWW);
@@ -3091,7 +2975,6 @@ ID3D12PipelineState* const* D3D12RenderTargetCache::GetOrCreateTransferPipelines
                       a.OpUShR(dxbc::Dest::R(0, 0b0010), dxbc::Src::R(0, dxbc::Src::kYYYY),
                                dxbc::Src::LU(1));
                     } else {
-                      // Vertical samples to vertical pixels, with r0.w as a temp.
                       if (msaa_2x_supported_) {
                         a.OpBFI(dxbc::Dest::R(0, 0b0010), dxbc::Src::LU(31), dxbc::Src::LU(1),
                                 dxbc::Src::R(0, dxbc::Src::kYYYY), dest_sample);
@@ -3135,17 +3018,14 @@ ID3D12PipelineState* const* D3D12RenderTargetCache::GetOrCreateTransferPipelines
                                     dxbc::Src::kXXXX));
               }
             }
-            // Host depth in r0.x converts to the guest format in r0.y, with r0.z as a temp.
             switch (dest_depth_format) {
               case xenos::DepthRenderTargetFormat::kD24S8: {
-                // Round to nearest even, as adding +0.5 and truncating turns black into red.
                 a.OpMul(dxbc::Dest::R(0, 0b0010), dxbc::Src::R(0, dxbc::Src::kXXXX),
                         dxbc::Src::LF(static_cast<f32>(0xFFFFFF)));
                 a.OpRoundNE(dxbc::Dest::R(0, 0b0010), dxbc::Src::R(0, dxbc::Src::kYYYY));
                 a.OpFToU(dxbc::Dest::R(0, 0b0010), dxbc::Src::R(0, dxbc::Src::kYYYY));
               } break;
               case xenos::DepthRenderTargetFormat::kD24FS8: {
-                // Conversion in pixel shaders is exact, so it truncates.
                 DXBCShaderTranslator::PreClampedDepthTo20e4(
                     a, 0, 1, 0, 0, 0, 2,
                     !IsDepthFloat24ConvertedInPixelShader() && IsDepthFloat24Rounded(), true);
@@ -3154,11 +3034,9 @@ ID3D12PipelineState* const* D3D12RenderTargetCache::GetOrCreateTransferPipelines
             a.OpIEq(dxbc::Dest::R(0, 0b0010), dxbc::Src::R(0, dxbc::Src::kYYYY),
                     dxbc::Src::R(1, dxbc::Src::kWWWW));
             a.OpIf(true, dxbc::Src::R(0, dxbc::Src::kYYYY));
-            // Up to date host depth is written to oDepth at host precision.
             a.OpMov(dxbc::Dest::R(1, 0b1000), dxbc::Src::R(0, dxbc::Src::kXXXX));
             a.OpElse();
           }
-          // Converts with r0.x as a temp.
           switch (dest_depth_format) {
             case xenos::DepthRenderTargetFormat::kD24S8: {
               a.OpUShR(dxbc::Dest::R(0, 0b0001), dxbc::Src::R(1, dxbc::Src::kWWWW),
@@ -3275,7 +3153,6 @@ ID3D12PipelineState* const* D3D12RenderTargetCache::GetOrCreateTransferPipelines
   pipeline_desc.PS.pShaderBytecode = built_shader_.data();
   pipeline_desc.PS.BytecodeLength = built_shader_size_bytes;
   if (key.dest_msaa_samples == xenos::MSAASamples::k2X && !msaa_2x_supported_) {
-    // Emulated 2x uses samples 0 and 3 of 4x as its samples 0 and 1.
     pipeline_desc.SampleMask = 0b1001;
     pipeline_desc.SampleDesc.Count = 4;
   } else {
@@ -3297,7 +3174,6 @@ ID3D12PipelineState* const* D3D12RenderTargetCache::GetOrCreateTransferPipelines
     pipeline_desc.DepthStencilState.FrontFace.StencilFunc = D3D12_COMPARISON_FUNC_ALWAYS;
     pipeline_desc.DepthStencilState.BackFace = pipeline_desc.DepthStencilState.FrontFace;
     pipeline_desc.DSVFormat = GetDepthDSVDXGIFormat(dest_depth_format);
-    // Null pointers are stored on failure too, so creation is not retried.
     std::array<ID3D12PipelineState*, 8>& stencil_bit_pipelines =
         transfer_stencil_bit_pipelines_
             .emplace(std::piecewise_construct, std::make_tuple(key), std::make_tuple())
@@ -3338,7 +3214,6 @@ ID3D12PipelineState* const* D3D12RenderTargetCache::GetOrCreateTransferPipelines
                 ? D3D12_STENCIL_OP_REPLACE
                 : D3D12_STENCIL_OP_KEEP;
         pipeline_desc.DepthStencilState.FrontFace.StencilPassOp = D3D12_STENCIL_OP_REPLACE;
-        // ALWAYS, not NOT_EQUAL, so a different stencil does not affect depth writing.
         pipeline_desc.DepthStencilState.FrontFace.StencilFunc = D3D12_COMPARISON_FUNC_ALWAYS;
         pipeline_desc.DepthStencilState.BackFace = pipeline_desc.DepthStencilState.FrontFace;
       }
@@ -3348,14 +3223,12 @@ ID3D12PipelineState* const* D3D12RenderTargetCache::GetOrCreateTransferPipelines
     if (FAILED(device->CreateGraphicsPipelineState(&pipeline_desc, IID_PPV_ARGS(&pipeline)))) {
       pipeline = nullptr;
     }
-    // The null pointer is stored on failure too, and the result points to the persistent entry.
     ID3D12PipelineState*& inserted_pipeline =
         transfer_pipelines_.emplace(key, pipeline).first->second;
     pipelines = inserted_pipeline ? &inserted_pipeline : nullptr;
   }
 
   if (!pipelines) {
-    // Stencil bit copying uses only the stencil SRV, so srv_index_depth can't identify the source.
     const char* source_format_name =
         (root_parameter_mask & kTransferUsedRootParameterColorSRVBit)
             ? xenos::GetColorRenderTargetFormatName(source_color_format)
@@ -3416,7 +3289,6 @@ void D3D12RenderTargetCache::PerformTransfersAndResolveClears(
   REX_PROFILE_GPU_SCOPE(command_list.GetProfileZones(), "Render target transfers");
   D3D12_RECT clear_rect;
   if (resolve_clear_needed) {
-    // The rectangle is clamped by the common render target cache setup.
     clear_rect.left = static_cast<LONG>(resolve_clear_rectangle->x_pixels) *
                       static_cast<LONG>(GetDrawResolutionScaleX());
     clear_rect.top = static_cast<LONG>(resolve_clear_rectangle->y_pixels) *
@@ -3441,7 +3313,6 @@ void D3D12RenderTargetCache::PerformTransfersAndResolveClears(
         continue;
       }
       if (!host_depth_store_set_up) {
-        // Descriptor 0 is the source, and 1 is EDRAM when bindful.
         gpu::d3d12::objects::DescriptorCPUGPUHandlePair host_depth_store_descriptors[2];
         if (!command_processor_.RequestOneUseSingleViewDescriptors(
                 1 + static_cast<u32>(!bindless_resources_used_), host_depth_store_descriptors)) {
@@ -3474,7 +3345,6 @@ void D3D12RenderTargetCache::PerformTransfersAndResolveClears(
             sizeof(host_depth_store_render_target_constant) / sizeof(u32),
             &host_depth_store_render_target_constant,
             offsetof(HostDepthStoreConstants, render_target) / sizeof(u32));
-        // Not combined with transfer barriers, as the transition to DEPTH_WRITE follows anyway.
         TransitionEDRAMBuffer(D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
         command_processor_.PushTransitionBarrier(
             dest_d3d12_rt.GetResource(),
@@ -3580,7 +3450,6 @@ void D3D12RenderTargetCache::PerformTransfersAndResolveClears(
       }
       auto* host_depth_source_d3d12_rt =
           static_cast<D3D12RenderTarget*>(transfer.host_depth_source);
-      // host_depth_source == dest_rt uses the EDRAM buffer instead.
       if (host_depth_source_d3d12_rt && host_depth_source_d3d12_rt != dest_rt &&
           host_depth_source_d3d12_rt->GetTemporarySRVDescriptorIndex() == UINT32_MAX) {
         host_depth_source_d3d12_rt->SetTemporarySRVDescriptorIndex(
@@ -3632,7 +3501,6 @@ void D3D12RenderTargetCache::PerformTransfersAndResolveClears(
     auto& dest_d3d12_rt = *static_cast<D3D12RenderTarget*>(dest_rt);
     RenderTargetKey dest_rt_key = dest_d3d12_rt.GetKey();
 
-    // Late barrier for cross copying that prevented merging barriers.
     D3D12_RESOURCE_STATES dest_state = dest_rt_key.is_depth ? D3D12_RESOURCE_STATE_DEPTH_WRITE
                                                             : D3D12_RESOURCE_STATE_RENDER_TARGET;
     command_processor_.PushTransitionBarrier(
@@ -3662,7 +3530,6 @@ void D3D12RenderTargetCache::PerformTransfersAndResolveClears(
           BuildTransferInvocations(dest_rt_key, &dest_d3d12_rt, current_transfers,
                                    need_stencil_bit_draws, current_transfer_invocations_);
 
-      // Clears the stencil to 0, as bits that need to be 1 are set by discarding samples.
       if (stencil_clear_rectangle_count) {
         command_processor_.SubmitBarriers();
         D3D12_RECT* stencil_clear_rect_write_ptr = command_list.ClearDepthStencilViewAllocatedRects(
@@ -3701,7 +3568,6 @@ void D3D12RenderTargetCache::PerformTransfersAndResolveClears(
 
       if (!transfer_viewport_set) {
         transfer_viewport_set = true;
-        // NDC is passed as is, so the viewport is the maximum size, with a power of two scale.
         D3D12_VIEWPORT transfer_viewport;
         transfer_viewport.TopLeftX = 0.0f;
         transfer_viewport.TopLeftY = 0.0f;
@@ -3747,7 +3613,6 @@ void D3D12RenderTargetCache::PerformTransfersAndResolveClears(
         bool is_stencil_bit =
             (transfer_root_parameters_used & kTransferUsedRootParameterStencilMaskConstantBit) != 0;
 
-        // Late barriers for cross copying that prevented merging barriers.
         command_processor_.PushTransitionBarrier(
             source_d3d12_rt.GetResource(),
             source_d3d12_rt.SetResourceState(D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE),
@@ -3964,8 +3829,6 @@ void D3D12RenderTargetCache::PerformTransfersAndResolveClears(
             D3D12_CLEAR_FLAG_DEPTH | D3D12_CLEAR_FLAG_STENCIL, depth_clear.depth,
             static_cast<UINT8>(depth_clear.stencil), 1, &clear_rect);
       } else {
-        // Uint loads the 16 and 32 bit formats, ignoring the -32...32 vs. -1...1 setting like color
-        // clear via depth, and keeps denormals and NaNs.
         draw_state::ResolveColorClearValue color_clear = draw_state::GetResolveColorClearValue(
             dest_rt_key.GetColorFormat(), clear_value, draw_state::ClearComponentType::kUint);
         f32 color_clear_value[4];
@@ -3973,7 +3836,6 @@ void D3D12RenderTargetCache::PerformTransfersAndResolveClears(
         for (u32 j = 0; j < 4; ++j) {
           if (color_clear.is_uint) {
             color_clear_value[j] = static_cast<f32>(color_clear.bits[j]);
-            // Numbers above 2^24 lack a step of 1 as floats, so clear by drawing a uint rectangle.
             if (static_cast<u64>(color_clear_value[j]) != color_clear.bits[j]) {
               clear_via_drawing = true;
             }
@@ -4086,7 +3948,6 @@ ID3D12PipelineState* D3D12RenderTargetCache::GetOrCreateDumpPipeline(EDRAMDumpSh
   if (pipeline_it != dump_pipelines_.end()) {
     return pipeline_it->second;
   }
-  // The direct resolve shaders only write the unscaled destination layout.
   if (key.direct_resolve &&
       (GetDrawResolutionScaleX() != 1 || GetDrawResolutionScaleY() != 1 ||
        !direct_resolve_root_signature_color_ || !direct_resolve_root_signature_depth_)) {
@@ -4128,7 +3989,6 @@ ID3D12PipelineState* D3D12RenderTargetCache::GetOrCreateDumpPipeline(EDRAMDumpSh
         key.direct_resolve ? "direct resolve" : "dumping",
         static_cast<u32>(1) << static_cast<u32>(key.msaa_samples), format_name);
   }
-  // A failed creation stores null to avoid retrying.
   dump_pipelines_.emplace(key, pipeline);
   return pipeline;
 }
@@ -4146,8 +4006,6 @@ bool D3D12RenderTargetCache::DirectResolveRenderTargets(
   REX_PROFILE_GPU_SCOPE(command_processor_.GetDeferredCommandList().GetProfileZones(),
                         "Direct resolve");
 
-  // Every pipeline must exist before anything is recorded, as falling back after the first
-  // dispatch would resolve part of the range twice.
   dump_invocations_.clear();
   dump_invocations_.reserve(dump_rectangles_.size());
   for (const ResolveCopyDumpRectangle& rectangle : dump_rectangles_) {
@@ -4195,7 +4053,6 @@ bool D3D12RenderTargetCache::DirectResolveRenderTargets(
       current_temporary_descriptors_cpu_.push_back(d3d12_rt.GetDescriptorSRVStencil().GetHandle());
     }
   }
-  // Without bindless, the shared memory view goes after the source views.
   u32 source_descriptor_count = static_cast<u32>(current_temporary_descriptors_cpu_.size());
   u32 descriptor_count = source_descriptor_count + static_cast<u32>(!bindless_resources_used_);
   current_temporary_descriptors_gpu_.resize(descriptor_count);
@@ -4230,8 +4087,6 @@ bool D3D12RenderTargetCache::DirectResolveRenderTargets(
 
   std::sort(dump_invocations_.begin(), dump_invocations_.end());
 
-  // One destination and one rectangle for every invocation of the resolve. The dispatch tile is
-  // the last of the resolve constants.
   u32 resolve_constants[kEDRAMDumpShaderPushConstantCount -
                         kEDRAMDumpShaderPushConstantResolveEDRAMInfo] = {};
   resolve_constants[kEDRAMDumpShaderPushConstantResolveEDRAMInfo -
@@ -4565,7 +4420,6 @@ bool D3D12RenderTargetCache::DumpRenderTargets(u32 dump_base, u32 dump_row_lengt
         root_parameters_set |= kDumpRootParameterOffsetsBit;
       }
       command_processor_.SubmitBarriers();
-      // Each group covers 40x16 samples times scale, so a 32bpp tile takes two groups at 1x1 scale.
       command_list.D3DDispatch((dispatch.width_tiles * GetDrawResolutionScaleX())
                                    << static_cast<u32>(!format_is_64bpp),
                                dispatch.height_tiles * GetDrawResolutionScaleY(), 1);
