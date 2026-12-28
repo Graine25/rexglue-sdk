@@ -74,7 +74,6 @@ OutputPartition OutputPartition::Load(const std::filesystem::path& path) {
 }
 
 std::string OutputPartition::Serialize() const {
-  // Ordered so the sidecar bytes are stable across runs.
   std::map<std::string, size_t> ordered;
   for (const auto& [address, file] : address_to_file_) {
     ordered.emplace(std::format("{:08X}", address), file);
@@ -128,7 +127,6 @@ std::vector<std::vector<size_t>> OutputPartition::Assign(std::span<const Functio
               [&](size_t lhs, size_t rhs) { return entries[lhs].address < entries[rhs].address; });
   }
 
-  // Rebuilt, not updated, so functions that disappeared leave the sidecar.
   address_to_file_.clear();
   for (size_t b = 0; b < buckets.size(); ++b) {
     for (size_t entry : buckets[b]) {
