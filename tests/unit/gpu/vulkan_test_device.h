@@ -40,15 +40,6 @@
 
 namespace rex::test {
 
-/**
- * Lists the Vulkan functions of the instance that the test device calls.
- *
- * @param X A macro that takes the name of a function.
- *
- * @code
- * REX_TEST_VULKAN_INSTANCE_FUNCTIONS(LOAD)
- * @endcode
- */
 #define REX_TEST_VULKAN_INSTANCE_FUNCTIONS(X) \
   X(vkCreateDebugUtilsMessengerEXT)           \
   X(vkDestroyDebugUtilsMessengerEXT)          \
@@ -63,15 +54,6 @@ namespace rex::test {
   X(vkCreateDevice)                           \
   X(vkGetDeviceProcAddr)
 
-/**
- * Lists the Vulkan functions of the device that the test device calls.
- *
- * @param X A macro that takes the name of a function.
- *
- * @code
- * REX_TEST_VULKAN_DEVICE_FUNCTIONS(LOAD)
- * @endcode
- */
 #define REX_TEST_VULKAN_DEVICE_FUNCTIONS(X) \
   X(vkAllocateCommandBuffers)               \
   X(vkAllocateDescriptorSets)               \
@@ -129,26 +111,15 @@ namespace rex::test {
   X(vkUpdateDescriptorSets)                 \
   X(vkWaitForFences)
 
-/**
- * A Vulkan device for shader tests. It prefers a software device. A machine without a Vulkan
- * device, or with one that lacks a feature the shaders or the captures need, skips the test. An
- * error of the validation layer fails the test when the layer is present.
- */
 class VulkanTestDevice {
  public:
   VulkanTestDevice(const VulkanTestDevice&) = delete;
   VulkanTestDevice& operator=(const VulkanTestDevice&) = delete;
 
-  /**
-   * @return The name, the versions, the float properties, the filter precision and the validation
-   *     state in one line.
-   */
   const std::string& GetDescription() const { return description_; }
 
-  /** @return The fraction bits of a texel coordinate that the device reports. */
   rex::u32 GetSubtexelPrecisionBits() const { return subtexel_precision_bits_; }
 
-  /** @return The fraction bits of a LOD that the device reports. */
   rex::u32 GetMipPrecisionBits() const { return mip_precision_bits_; }
 
  protected:
@@ -163,13 +134,11 @@ class VulkanTestDevice {
 #undef REX_TEST_VULKAN_FUNCTION
   };
 
-  /** The errors of the validation layer, which can come from any thread. */
   struct ValidationErrors {
     std::mutex mutex;
     std::vector<std::string> messages;
   };
 
-  /** Destroys what it holds in reverse order of the additions. */
   class Cleanup {
    public:
     Cleanup() = default;
@@ -189,14 +158,12 @@ class VulkanTestDevice {
     std::vector<std::function<void()>> steps_;
   };
 
-  /** A buffer in memory that the host writes and reads. */
   struct Buffer {
     VkBuffer buffer = VK_NULL_HANDLE;
     rex::u8* mapped = nullptr;
     VkDeviceAddress address = 0;
   };
 
-  /** What one run keeps alive until its command buffer has run. */
   struct Bound {
     VkPipelineLayout pipeline_layout = VK_NULL_HANDLE;
     VkPipeline pipeline = VK_NULL_HANDLE;
@@ -212,8 +179,7 @@ class VulkanTestDevice {
   }
 
   static VKAPI_ATTR VkBool32 VKAPI_CALL
-  OnValidationMessage(VkDebugUtilsMessageSeverityFlagBitsEXT /*severity*/,
-                      VkDebugUtilsMessageTypeFlagsEXT /*types*/,
+  OnValidationMessage(VkDebugUtilsMessageSeverityFlagBitsEXT, VkDebugUtilsMessageTypeFlagsEXT,
                       const VkDebugUtilsMessengerCallbackDataEXT* data, void* user_data) {
     ValidationErrors& errors = *static_cast<ValidationErrors*>(user_data);
     const std::scoped_lock lock(errors.mutex);
@@ -228,7 +194,6 @@ class VulkanTestDevice {
     }
   }
 
-  /** Fails the test with the errors the validation layer reported. */
   void CheckValidation() {
     std::string text;
     {
@@ -417,7 +382,6 @@ class VulkanTestDevice {
     has_custom_border_ = border.customBorderColors;
     has_formatless_border_ = border.customBorderColorWithoutFormat;
 
-    // The first six are for the shaders, the others for the captures of the tests.
     const std::pair<const char*, VkBool32> needed[] = {
         {"shaderInt64", features.features.shaderInt64},
         {"shaderSampledImageArrayDynamicIndexing",
@@ -521,7 +485,6 @@ class VulkanTestDevice {
     return memory;
   }
 
-  /** Creates a buffer filled with zeros. */
   Buffer CreateBuffer(VkDeviceSize size, VkBufferUsageFlags usage, Bound& bound) {
     VkBufferCreateInfo info = {};
     info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
@@ -590,7 +553,6 @@ class VulkanTestDevice {
     info.viewType = type;
     info.format = format;
     info.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, mip_count, 0, layer_count};
-    // By the 3 bits of a component of a host swizzle.
     static constexpr VkComponentSwizzle kSwizzles[] = {
         VK_COMPONENT_SWIZZLE_R, VK_COMPONENT_SWIZZLE_G,    VK_COMPONENT_SWIZZLE_B,
         VK_COMPONENT_SWIZZLE_A, VK_COMPONENT_SWIZZLE_ZERO, VK_COMPONENT_SWIZZLE_ONE};
@@ -607,7 +569,6 @@ class VulkanTestDevice {
     return view;
   }
 
-  /** Changes the layout of every subresource between two uses, with a full barrier. */
   void Transition(VkCommandBuffer list, VkImage image, VkImageLayout from, VkImageLayout to) const {
     VkImageMemoryBarrier barrier = {};
     barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
@@ -656,7 +617,6 @@ class VulkanTestDevice {
     Check(vk_.vkBeginCommandBuffer(bound.list, &begin_info), "vkBeginCommandBuffer");
   }
 
-  /** Submits the command buffer, waits for it and fails the test for a validation error. */
   void Execute(Bound& bound) {
     VkMemoryBarrier barrier = {};
     barrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
