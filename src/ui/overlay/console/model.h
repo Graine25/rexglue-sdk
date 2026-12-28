@@ -33,85 +33,47 @@ class ISettingsRegistry;
 namespace rex::ui {
 
 struct ConsoleLine {
-  log::Level level = log::Level::kInfo; /**< Level, for color and filtering. */
-  std::string category;                 /**< Category name, console for command output. */
+  log::Level level = log::Level::kInfo;
+  std::string category;
   std::string text;
-  u64 sequence = 0; /**< Order among log messages and command output. */
-  u64 id = 0;       /**< Unique among the model's lines, for selection. */
+  u64 sequence = 0;
+  u64 id = 0;
 };
 
 struct Completion {
-  std::string name;        /**< Dotted cvar name, command name or built in. */
-  std::string scope;       /**< Setting scope, empty for a built in. */
-  std::string description; /**< Description column. */
-  bool command = false;    /**< True when the candidate runs instead of setting a value. */
+  std::string name;
+  std::string scope;
+  std::string description;
+  bool command = false;
 };
 
-/** Where the console is drawn. */
 enum class ConsoleDock : u8 {
-  kDocked,    /**< In the title window, anchored top left. */
-  kMinimized, /**< In the title window, title bar only. */
-  kUndocked,  /**< In its own OS window. */
+  kDocked,
+  kMinimized,
+  kUndocked,
 };
 
-/** Console state that outlives every view. */
 class ConsoleModel : public NonCopyable {
  public:
-  /** Lines kept. */
   static constexpr size_t kMaxLines = 4096;
-  /** History entries kept and saved. */
   static constexpr size_t kMaxHistory = 256;
-  /** Candidates Complete returns at most. */
   static constexpr size_t kMaxCompletions = 64;
 
-  /**
-   * Builds the model and loads the history.
-   *
-   * @param settings The registry the console reads and sets.
-   * @param capture The sink the console shows.
-   * @param history_path File the history is loaded from and saved to. Empty keeps it in memory.
-   */
   ConsoleModel(ISettingsRegistry& settings, log::LogCaptureSink& capture,
                std::filesystem::path history_path);
 
-  /** Pulls new entries from the capture sink. */
   void Poll();
 
-  /**
-   * Runs an input line. clear empties the output and help lists every cvar. A cvar name alone
-   * prints its value, a name and a value sets it, and a command name runs it with the rest of the
-   * line. Adds the line to the history and saves it.
-   */
   void Execute(std::string_view line);
 
-  /**
-   * Returns candidates for the input, sorted by scope then name, with built ins first. Empty once
-   * the input has a space. It holds at most kMaxCompletions candidates.
-   */
   std::vector<Completion> Complete(std::string_view input) const;
 
-  /**
-   * Returns the help line for the name the input starts with. For a cvar, it gives the type, value,
-   * default, allowed values or range and description. For a command or built in, it gives the
-   * description. It is empty for an unknown name.
-   */
   std::string HelpLine(std::string_view input) const;
 
-  /**
-   * Returns an older history entry. The walk stops at the oldest entry. The result is empty with no
-   * history.
-   */
   std::string_view StepHistoryBack();
 
-  /**
-   * @return The entry, or empty past the newest.
-   */
   std::string_view StepHistoryForward();
 
-  /**
-   * Returns the output lines that pass the filters, oldest first. The pointers point into
-   * GetLines() and stay valid until the next Poll, Execute or Clear.
-   */
   std::vector<const ConsoleLine*> GetVisibleLines() const;
 
   void Clear();
@@ -125,18 +87,10 @@ class ConsoleModel : public NonCopyable {
   void SetShown(std::string_view category, bool shown);
   const std::set<std::string, std::less<>>& GetCategories() const { return categories_; }
 
-  /** Returns the docked width. It is a fraction of the title window width. */
   f32 GetWidthFraction() const { return width_fraction_; }
 
-  /** Returns the docked height. It is a fraction of the title window height. */
   f32 GetHeightFraction() const { return height_fraction_; }
 
-  /**
-   * Sets the docked size.
-   *
-   * @param width Fraction of the window width.
-   * @param height Fraction of the window height.
-   */
   void SetSize(f32 width, f32 height);
 
   ConsoleDock GetDock() const { return dock_; }
