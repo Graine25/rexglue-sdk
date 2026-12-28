@@ -28,15 +28,6 @@
 
 namespace rex::test {
 
-/**
- * Runs a program as a pixel shader of the run-time DXBC translator, one draw for each entry. The
- * draws hold at most eight float constants and the same loop constants.
- *
- * @param device The device, which is the one of an HLSLStageRunner.
- * @param program The microcode.
- * @param draws The guest state of each pixel.
- * @return The bits of color 0 of each pixel.
- */
 inline std::vector<Bits4> RunDXBCPixel(HLSLWARPDevice& device, const shader_test::Program& program,
                                        std::span<const HLSLStageDraw> draws) {
   REQUIRE(!draws.empty());
