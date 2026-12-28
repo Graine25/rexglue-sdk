@@ -150,9 +150,9 @@ REX_TEST_CASE("a label reached by a back edge in another mode is not assumed to 
 
 REX_TEST_CASE("bitwise FP double and word loads and stores do not emit flush mode transitions",
               "[codegen][flush]") {
-  constexpr u32 kLfd = 0xC8230000;     // lfd f1, 0(r3)
-  constexpr u32 kStfd = 0xD8230008;    // stfd f1, 8(r3)
-  constexpr u32 kStfiwx = 0x7C2327AE;  // stfiwx f1, r3, r4
+  constexpr u32 kLfd = 0xC8230000;
+  constexpr u32 kStfd = 0xD8230008;
+  constexpr u32 kStfiwx = 0x7C2327AE;
   const std::string code =
       EmitFunction("lfd_stfd_between_vmx", {kVaddfp, kLfd, kStfd, kStfiwx, kVsubfp, kBlr});
   CHECK(Count(code, "DisableFlushMode") == 0);
@@ -160,8 +160,8 @@ REX_TEST_CASE("bitwise FP double and word loads and stores do not emit flush mod
 }
 
 REX_TEST_CASE("single-precision FP loads and stores still disable flush mode", "[codegen][flush]") {
-  constexpr u32 kLfs = 0xC0230000;   // lfs f1, 0(r3)
-  constexpr u32 kStfs = 0xD0230004;  // stfs f1, 4(r3)
+  constexpr u32 kLfs = 0xC0230000;
+  constexpr u32 kStfs = 0xD0230004;
   const std::string code =
       EmitFunction("lfs_stfs_between_vmx", {kVaddfp, kLfs, kStfs, kVsubfp, kBlr});
   CHECK(Count(code, "DisableFlushModeUnconditional") == 1);
