@@ -63,7 +63,6 @@ namespace rex::kernel {
 
 namespace detail {
 
-/** True when P is a pointer type or nullptr_t that converts to const T*. */
 template <typename P, typename T>
 inline constexpr bool kIsHostPointerFor =
     (std::is_pointer_v<P> || std::is_null_pointer_v<P>) && std::is_convertible_v<P, const T*>;
@@ -179,17 +178,17 @@ namespace detail {
 
 template <typename T, GuestStdVectorLayout L>
 struct GuestStdVectorFields {
-  be_ptr<T> first; /**< Guest address of the first element. */
-  be_ptr<T> last;  /**< Guest address one past the last element. */
-  be_ptr<T> limit; /**< Guest address one past the allocated storage. */
+  be_ptr<T> first;
+  be_ptr<T> last;
+  be_ptr<T> limit;
 };
 
 template <typename T>
 struct GuestStdVectorFields<T, GuestStdVectorLayout::kWithAllocator> {
-  be_u32 allocator; /**< The allocator word of the title. The view never reads it. */
-  be_ptr<T> first;  /**< Guest address of the first element. */
-  be_ptr<T> last;   /**< Guest address one past the last element. */
-  be_ptr<T> limit;  /**< Guest address one past the allocated storage. */
+  be_u32 allocator;
+  be_ptr<T> first;
+  be_ptr<T> last;
+  be_ptr<T> limit;
 };
 
 }  // namespace detail
