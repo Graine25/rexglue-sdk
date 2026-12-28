@@ -28,10 +28,8 @@ namespace {
 constexpr int kPairsPerThread = 5000;
 constexpr int kThreads = 4;
 
-/** An export that does nothing, for the baseline of the call path. */
 REX_FUNC(NoOp) {}
 
-/** Raises and lowers the IRQL pairs times with the exports found once by the caller. */
 void RaiseAndLower(Caller& c, const Caller::ResolvedExport& raise,
                    const Caller::ResolvedExport& lower, int pairs) {
   for (int i = 0; i < pairs; ++i) {
