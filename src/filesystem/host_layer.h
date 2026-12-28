@@ -24,15 +24,8 @@
 
 namespace rex::filesystem {
 
-/** Serves a host folder. A path is looked up on the host at each call. */
 class HostLayer final : public Layer {
  public:
-  /**
-   * @param root The host folder.
-   * @param writable True to create, write, move and remove files.
-   * @param hides_bookkeeping True to hide the whiteout file and the copies in progress of a write
-   *        folder from List and Stat.
-   */
   HostLayer(std::filesystem::path root, bool writable, bool hides_bookkeeping);
 
   [[nodiscard]] bool IsWritable() const override { return writable_; }
