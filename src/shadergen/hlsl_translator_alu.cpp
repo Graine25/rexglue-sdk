@@ -71,12 +71,10 @@ const char* GetCompareOperator(AluScalarOpcode opcode) {
   }
 }
 
-/** Writes a compare. DXC compiles != of floats to a SPIR-V compare that is false for a NaN. */
 std::string Compare(std::string_view a, std::string_view op, std::string_view b) {
   return op == "!=" ? std::format("!({} == {})", a, b) : std::format("{} {} {}", a, op, b);
 }
 
-/** The float bits of an operand with its absolute value and negation applied to the bits. */
 std::string WithBitModifiers(std::string bits, const InstructionOperand& operand) {
   if (operand.is_absolute_value) {
     bits = std::format("({} & 0x7FFFFFFFu)", bits);
@@ -93,7 +91,6 @@ InstructionOperand WithoutModifiers(InstructionOperand operand) {
   return operand;
 }
 
-/** The forms of a product of the fast mode. Each gives the bits of rexMul for its operands. */
 enum class ProductForm : u8 { kSquare, kLiteralSecond, kLiteralFirst, kRule };
 
 ProductForm SelectProductForm(bool is_square, bool is_literal_first, bool is_literal_second) {
@@ -119,7 +116,6 @@ std::string MakeProduct(ProductForm form, const std::string& a, const std::strin
   }
 }
 
-/** The operand expression with a swizzle after it. */
 std::string Swizzle(const std::string& operand, const std::string& components) {
   const bool is_one_name = operand.find_first_of(" -()") == std::string::npos;
   return (is_one_name ? operand : "(" + operand + ")") + "." + components;
@@ -166,7 +162,6 @@ void HLSLShaderTranslator::EmitFastProduct(std::string_view target, std::string_
     forms[i] = SelectProductForm((identical & (1u << i)) != 0, IsNormalLiteral(a, i),
                                  IsNormalLiteral(b, i));
   }
-  // A component nothing reads takes the form of one that is read.
   for (u32 i = 0; i < count; ++i) {
     if (!(used & (1u << i)) && used) {
       forms[i] = forms[std::countr_zero(used)];
@@ -227,7 +222,6 @@ std::string HLSLShaderTranslator::AddressFrom(const std::string& value, bool add
   if (is_exact_) {
     return std::format("rexAddress(floor(asfloat(rexAddBits(asuint({}), 0x3F000000u))))", value);
   }
-  // Precise on a declaration does not reach the arguments of a call. The sum takes a local.
   if (declares_precise_floats_) {
     Line(std::format("float {} = {} + 0.5;", sum_local, value));
     return std::format("rexAddress(floor({}))", sum_local);
@@ -237,7 +231,6 @@ std::string HLSLShaderTranslator::AddressFrom(const std::string& value, bool add
 
 namespace {
 
-/** True when a component of the result in the mask takes its value from the operation. */
 bool HasSourceComponent(const InstructionResult& result, u32 mask) {
   for (u32 i = 0; i < 4; ++i) {
     if ((mask & (1u << i)) && result.components[i] >= SwizzleSource::kX &&
@@ -248,7 +241,6 @@ bool HasSourceComponent(const InstructionResult& result, u32 mask) {
   return false;
 }
 
-/** True for a scalar operation that changes the predicate, the address register or the pixel. */
 bool HasScalarSideEffect(AluScalarOpcode opcode) {
   switch (opcode) {
     case AluScalarOpcode::kMaxAs:
@@ -272,10 +264,6 @@ bool HasScalarSideEffect(AluScalarOpcode opcode) {
   }
 }
 
-/**
- * True for a vector operation that the host adds or multiplies in the shader text of a stage that
- * declares its floats precise.
- */
 bool HasHostArithmetic(AluVectorOpcode opcode, bool declares_precise) {
   switch (opcode) {
     case AluVectorOpcode::kAdd:
@@ -295,10 +283,6 @@ bool HasHostArithmetic(AluVectorOpcode opcode, bool declares_precise) {
   }
 }
 
-/**
- * True for a scalar operation that the host adds, multiplies or divides in the shader text of a
- * stage that declares its floats precise.
- */
 bool HasHostArithmetic(AluScalarOpcode opcode, bool declares_precise) {
   switch (opcode) {
     case AluScalarOpcode::kAdds:
@@ -331,8 +315,6 @@ bool HasHostArithmetic(AluScalarOpcode opcode, bool declares_precise) {
   }
 }
 
-/** Removes the predicate writes from the statements of the scalar operation, which start at first.
- */
 void RemovePredicateWrites(std::vector<std::string>& commit, std::ptrdiff_t first) {
   const auto removed =
       std::remove_if(commit.begin() + first, commit.end(),
@@ -340,7 +322,6 @@ void RemovePredicateWrites(std::vector<std::string>& commit, std::ptrdiff_t firs
   commit.erase(removed, commit.end());
 }
 
-/** The expression of a line that reads `<name> = <expression>;`, or empty. */
 std::string GetAssignedExpression(const std::string& text, std::string_view name) {
   const std::string prefix = std::string(name) + " = ";
   if (text.size() <= prefix.size() + 1 || text.compare(0, prefix.size(), prefix) != 0 ||
@@ -352,8 +333,7 @@ std::string GetAssignedExpression(const std::string& text, std::string_view name
 
 }  // namespace
 
-void HLSLShaderTranslator::ProcessALUInstruction(const ParsedALUInstruction& instr,
-                                                 u8 /*memexport_em_potentially_written_before*/) {
+void HLSLShaderTranslator::ProcessALUInstruction(const ParsedALUInstruction& instr, u8) {
   ++instruction_address_;
   TrackVertexIndexWrite(instr.vector_and_constant_result);
   TrackVertexIndexWrite(instr.scalar_result);
@@ -366,16 +346,12 @@ void HLSLShaderTranslator::ProcessALUInstruction(const ParsedALUInstruction& ins
 void HLSLShaderTranslator::EmitALUInstruction(const ParsedALUInstruction& instr) {
   const bool keeps_previous_scalar =
       !layout_.trim_output || !hints_ || hints_->reads_previous_scalar;
-  // A saturated retain_prev saturates the previous scalar, with an empty write mask too.
   const bool saturates_previous_scalar = instr.scalar_opcode == AluScalarOpcode::kRetainPrev &&
                                          instr.scalar_result.is_clamped && keeps_previous_scalar;
   if (instr.IsNop() && !saturates_previous_scalar) {
     return;
   }
 
-  // A half that writes nothing and changes no state is skipped. The compiler leaves such halves
-  // reading register 0 or constant 0 as filler. When trimming, a half whose results nothing reads
-  // is skipped as well.
   const bool trim = layout_.trim_output;
   const InstructionResult& vector_result = instr.vector_and_constant_result;
   const InstructionResult& scalar_result = instr.scalar_result;
@@ -410,15 +386,12 @@ void HLSLShaderTranslator::EmitALUInstruction(const ParsedALUInstruction& instr)
     RemovePredicateWrites(commit, vector_commit_count);
   }
 
-  // One half that writes one value through a temporary the result takes straight from the
-  // expression. Host arithmetic keeps its precise temporary to prevent a fused multiply and add.
   std::vector<OutputLine>& lines = nodes_.back().lines;
   std::string direct_vector;
   std::string direct_scalar;
   const bool is_precise = vector_active
                               ? HasHostArithmetic(instr.vector_opcode, declares_precise_floats_)
                               : HasHostArithmetic(instr.scalar_opcode, declares_precise_floats_);
-  // A literal has no one overload of rexSaturate, so a clamped exact scalar keeps its temporary.
   const bool clamps_scalar = is_exact_ && scalar_result.is_clamped;
   const bool direct = trim && !is_precise && commit.empty() && vector_active != scalar_active &&
                       !clamps_scalar && lines.size() == first_line + 2;
@@ -449,7 +422,6 @@ void HLSLShaderTranslator::EmitALUInstruction(const ParsedALUInstruction& instr)
   } else {
     const bool block = vector_active || scalar_active;
     if (block) {
-      // The operations were emitted at the indent of the instruction. They move into a block.
       for (size_t i = first_line; i < lines.size(); ++i) {
         ++lines[i].indent;
       }
@@ -482,8 +454,6 @@ void HLSLShaderTranslator::EmitALUInstruction(const ParsedALUInstruction& instr)
 
 void HLSLShaderTranslator::EmitWithPreviousScalar(const ParsedALUInstruction& instr,
                                                   bool vector_active) {
-  // The previous scalar takes the saturated result, under a predicate that fails too. The scalar
-  // operation runs outside the predicate, and the stores and the state changes inside.
   uses_previous_scalar_ = true;
   Line("{");
   ++indent_;
@@ -536,13 +506,9 @@ void HLSLShaderTranslator::ForgetWrittenCompareTaps(const ParsedALUInstruction& 
 void HLSLShaderTranslator::EmitEstimate(AluScalarOpcode opcode, const std::string& operand) {
   struct Estimate {
     AluScalarOpcode opcode;
-    /** The host operation on sf, the flushed operand. */
     std::string_view host;
-    /** The function that replaces the results the console gives exactly. */
     std::string_view table;
-    /** The infinity rule of the c and f forms. */
     std::string_view limit;
-    /** The form of the fast mode. */
     std::string_view fast;
   };
   static constexpr std::string_view kRsqHost = "1.0 / sq";
@@ -589,7 +555,6 @@ void HLSLShaderTranslator::EmitVectorOperation(const ParsedALUInstruction& instr
   const auto& operands = instr.vector_operands;
   const char* op = GetCompareOperator(instr.vector_opcode);
 
-  // The components of v that the result takes.
   u32 used = 0;
   const InstructionResult& result = instr.vector_and_constant_result;
   const u32 live = layout_.trim_output ? GetLiveMask(result) : result.GetUsedWriteMask();
@@ -708,7 +673,6 @@ void HLSLShaderTranslator::EmitVectorOperation(const ParsedALUInstruction& instr
     }
     case AluVectorOpcode::kCube:
       if (is_exact_) {
-        // The compares read the flushed components and the results the components as they are.
         Line(std::format("float4 va = float4(({}).zwx, 0.0);", GetOperand(operands[0], 4)));
         Line(
             "v = cube(va, asfloat(asuint(va) ^ 0x80000000u), rexFlush(va), "
@@ -720,8 +684,6 @@ void HLSLShaderTranslator::EmitVectorOperation(const ParsedALUInstruction& instr
     case AluVectorOpcode::kMax4: {
       Line(std::format("float4 va = {};", GetOperand(operands[0], 4)));
       if (is_exact_) {
-        // From w to x, a component that compares greater or equal replaces the result. The compare
-        // reads the flushed bits in y, and the result is the operand bits in x.
         Line("float4 vb = rexFlush(va);");
         Line("float2 vm = float2(va.w, vb.w);");
         for (u32 i = 3; i-- > 0;) {
@@ -734,7 +696,6 @@ void HLSLShaderTranslator::EmitVectorOperation(const ParsedALUInstruction& instr
         Line("v = vm.xxxx;");
         break;
       }
-      // Each source component once, in component order.
       std::string largest;
       for (u32 source = 0; source < 4; ++source) {
         for (u32 i = 0; i < 4; ++i) {
@@ -798,8 +759,6 @@ void HLSLShaderTranslator::EmitScalarOperation(const ParsedALUInstruction& instr
       HasHostArithmetic(instr.scalar_opcode, declares_precise_floats_) ? "precise float" : "float";
   const auto& operands = instr.scalar_operands;
   const char* op = GetCompareOperator(instr.scalar_opcode);
-  // The first operand of most scalar operations carries the a and b components. The constant
-  // variants carry a in the first operand and b in the second.
   const auto first = [&]() { return GetOperandComponent(operands[0], 0); };
   const auto second = [&]() { return GetOperandComponent(operands[0], 1); };
   const auto first_bits = [&]() { return GetOperandComponentBits(operands[0], 0); };
