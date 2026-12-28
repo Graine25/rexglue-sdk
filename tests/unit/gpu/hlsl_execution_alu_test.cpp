@@ -68,10 +68,8 @@ using shader_test::kY;
 using shader_test::kZ;
 using shader_test::Program;
 
-/** Where a program runs. */
 enum class Stage : rex::u8 { kVertex, kPixel };
 
-/** Runs a program in a stage and returns export register 0 of each draw. */
 std::vector<Bits4> RunStage(HLSLStageRunner& runner, Stage stage, const Program& program,
                             std::span<const HLSLStageDraw> draws) {
   switch (stage) {
@@ -88,7 +86,6 @@ std::vector<Bits4> RunStage(HLSLStageRunner& runner, Stage stage, const Program&
   return {};
 }
 
-/** Runs one operation over records and returns the result of each. */
 std::vector<u32> RunOp(HLSLStageRunner& runner, Stage stage, const Op& op,
                        std::span<const OpInputs> records, bool is_saturated = false) {
   const std::vector<HLSLStageDraw> draws = MakeOpDraws(op.form, records);
@@ -102,7 +99,6 @@ std::vector<u32> RunOp(HLSLStageRunner& runner, Stage stage, const Op& op,
   return results;
 }
 
-/** Counts the records whose result has the bits of the console, and keeps the first misses. */
 struct Score {
   u32 matched = 0;
   u32 total = 0;
@@ -122,10 +118,6 @@ constexpr const char* GetStageName(Stage stage) {
   return stage == Stage::kVertex ? "vertex" : "pixel";
 }
 
-/**
- * Scores the records of an issue whose columns are an operation, a, b, c and the result, or the
- * vectors of a dot product and the result. A file without an operation column holds one operation.
- */
 Score ScoreOpRecords(HLSLStageRunner& runner, Stage stage, const ConsoleRecords& records,
                      std::string_view single_op = {}, bool is_saturated = false) {
   Score score;
@@ -160,7 +152,6 @@ Score ScoreOpRecords(HLSLStageRunner& runner, Stage stage, const ConsoleRecords&
   return score;
 }
 
-/** Checks that every record of an issue ran in both stages with the bits of the console. */
 void CheckEveryRecord(std::string_view file, std::string_view single_op = {},
                       bool is_saturated = false) {
   HLSLStageRunner runner(true);
@@ -211,7 +202,6 @@ REX_TEST_CASE("A-SAT: the saturate modifier of an emitted operation gives the co
 
 namespace {
 
-/** The program of a case of A-PS on the components of c0, which exports the previous scalar. */
 Program MakePreviousScalarProgram(std::string_view name) {
   const auto scalar = [](AluScalarOpcode opcode, u32 a, u32 b) {
     return ToRegister(MakeConstantScalar(opcode, 0, a, b), 3);
@@ -313,7 +303,6 @@ REX_TEST_CASE("A-PS: the previous scalar of an emitted shader has the console bi
 
 namespace {
 
-/** Every record of A-CFORM matches in a stage. */
 void CheckConstantForms(Stage stage) {
   constexpr AluScalarOpcode kOpcodes[] = {AluScalarOpcode::kMulsc1, AluScalarOpcode::kAddsc1,
                                           AluScalarOpcode::kSubsc1};
@@ -321,7 +310,6 @@ void CheckConstantForms(Stage stage) {
   HLSLStageRunner runner(true);
   const ConsoleRecords records = rex::test::ReadConsoleRecords("A-CFORM.txt");
   REQUIRE(std::ranges::equal(records.ops, kOpNames));
-  // The operation, the constant component and the register component select the program.
   std::map<std::array<u32, 3>, std::vector<std::span<const u32>>> programs;
   for (size_t i = 0; i < records.count; ++i) {
     const std::span<const u32> record = records.GetRecord(i);
@@ -375,7 +363,6 @@ REX_TEST_CASE("A-SECOND: an emitted scalar operation beside mad reads the operan
               "[gpu][hlsl][console]") {
   HLSLStageRunner runner(true);
   const ConsoleRecords records = rex::test::ReadConsoleRecords("A-SECOND.txt");
-  // The operation, the swizzle and the vector operation select the program.
   std::map<std::array<u32, 3>, std::vector<std::span<const u32>>> programs;
   for (size_t i = 0; i < records.count; ++i) {
     const std::span<const u32> record = records.GetRecord(i);
@@ -395,7 +382,6 @@ REX_TEST_CASE("A-SECOND: an emitted scalar operation beside mad reads the operan
     for (const std::span<const u32> record : scored) {
       draws.emplace_back().constants = {FromBits({record[3], record[4], record[5], record[6]})};
     }
-    // The records come from vertex shaders.
     const std::vector<Bits4> outputs =
         RunStage(runner, Stage::kVertex, MakeProgram(instructions), draws);
     for (size_t i = 0; i < draws.size(); ++i) {
@@ -412,7 +398,6 @@ REX_TEST_CASE("A-SECOND: an emitted scalar operation beside mad reads the operan
 
 namespace {
 
-/** The true result of an estimate for an operand in the domain of its operation. */
 f64 GetTrueEstimate(std::string_view op, f32 a) {
   const f64 value = a;
   if (op.starts_with("rcp")) {
@@ -427,7 +412,6 @@ f64 GetTrueEstimate(std::string_view op, f32 a) {
   return op == "exp" ? std::exp2(value) : std::log2(value);
 }
 
-/** True when a result is within the distance from the true result that the console keeps. */
 bool IsInEstimateBound(std::string_view op, u32 bits, f64 true_result) {
   const auto order = [](u32 word) {
     const i64 magnitude = word & UINT32_C(0x7FFFFFFF);
@@ -677,7 +661,6 @@ REX_TEST_CASE("A-SETP: emitted set predicate operations give the console bits an
       } else {
         operation = ToRegister(operation, 1);
       }
-      // Component x is the result, and component y is 1.0 when the predicate is set.
       Alu predicated = MakeMove(1, false, kPredicateConstant, false, 0b0010);
       predicated.predicated = true;
       predicated.predicate_condition = true;
@@ -730,8 +713,6 @@ REX_TEST_CASE("A-DENORM: emitted sums and products flush denormals as the consol
 }
 
 REX_TEST_CASE("A-COMPARE: emitted compares against the console records", "[gpu][hlsl][console]") {
-  // The compares read their operands through rexFlush, so a denormal is a zero on every host. The
-  // records with a denormal compare operand count how many of them test that.
   constexpr u32 kMatched = 2155;
   constexpr u32 kDifferent = 0;
   constexpr u32 kWithDenormalOperand = 823;
@@ -740,7 +721,6 @@ REX_TEST_CASE("A-COMPARE: emitted compares against the console records", "[gpu][
   u32 with_denormal_operand = 0;
   for (size_t i = 0; i < records.count; ++i) {
     const std::span<const u32> record = records.GetRecord(i);
-    // The vector compares read a and b, the conditional moves and the scalar compares read a.
     const bool reads_b = record[0] <= records.GetOp("sne");
     with_denormal_operand += IsDenormal(record[1]) || (reads_b && IsDenormal(record[2]));
   }
@@ -756,8 +736,6 @@ REX_TEST_CASE("A-COMPARE: emitted compares against the console records", "[gpu][
 }
 
 REX_TEST_CASE("A-MAXMIN: emitted max and min against the console records", "[gpu][hlsl][console]") {
-  // As A-COMPARE. The compare reads the flushed operands and the result is a select of the
-  // unflushed operand bits.
   constexpr u32 kMatched = 1733;
   constexpr u32 kDifferent = 0;
   constexpr u32 kWithDenormalOperand = 298;
@@ -785,7 +763,6 @@ REX_TEST_CASE("An emitted max and min return the unflushed operand bits of a den
     u32 b;
     u32 expected;
   };
-  // The compare reads a denormal as a zero of its sign and the result is the operand itself.
   const Case cases[] = {
       {"max", 0x00000001, 0x80000000, 0x00000001},  {"max", 0x80000000, 0x00000001, 0x80000000},
       {"max", 0x80000001, 0x00000000, 0x80000001},  {"min", 0x80000001, 0x00000000, 0x00000000},
@@ -806,7 +783,6 @@ REX_TEST_CASE("An emitted max and min return the unflushed operand bits of a den
 }
 
 REX_TEST_CASE("A fast product with a zero factor is zero in both stages", "[gpu][hlsl][dxc]") {
-  // Zeros of both signs against infinities and NaNs, in both operand orders.
   const Float4 zeros = FromBits({0x00000000, 0x00000000, 0x80000000, 0x80000000});
   const Float4 others = FromBits({0x7F800000, 0x7FC00000, 0x7F800000, 0xFFC00000});
   std::vector<HLSLStageDraw> draws(2);
@@ -844,8 +820,6 @@ REX_TEST_CASE("A fast max and min of a NaN give the result of the host form in b
               "[gpu][hlsl][dxc]") {
   constexpr Bits4 kFirst = {0x7FC00000, 0x3F800000, 0x7FC00000, 0x40000000};
   constexpr Bits4 kSecond = {0x3F800000, 0x7FC00000, 0xFFC00000, 0x7FC00000};
-  // The max and min of DXIL give the operand that is not a NaN. The compare of SPIR-V gives the
-  // second operand.
   constexpr bool kIsCompare = rex::test::kHLSLRunTarget == rexglue::cli::ShaderTarget::kSPIRV;
   std::vector<HLSLStageDraw> draws(1);
   draws[0].constants = {FromBits(kFirst), FromBits(kSecond)};
@@ -904,8 +878,6 @@ REX_TEST_CASE("A fast estimate is limited in the c and f forms only", "[gpu][hls
       AluScalarOpcode::kExp, AluScalarOpcode::kLog,  AluScalarOpcode::kLogc,
       AluScalarOpcode::kRcp, AluScalarOpcode::kRcpc, AluScalarOpcode::kRcpf,
       AluScalarOpcode::kRsq, AluScalarOpcode::kRsqc, AluScalarOpcode::kRsqf};
-  // Zero, negative zero, infinity, an exponent past the largest float, negative infinity, the two
-  // smallest denormals and a NaN.
   constexpr u32 kInputs[] = {0x00000000, 0x80000000, 0x7F800000, 0x43480000,
                              0xFF800000, 0x00000001, 0x80000001, 0x7FC00000};
   std::vector<HLSLStageDraw> draws;
@@ -929,7 +901,6 @@ REX_TEST_CASE("A fast estimate is limited in the c and f forms only", "[gpu][hls
           CHECK(outputs[i][0] != 0xFF800000);
         }
       }
-      // The plain forms keep the infinity of the host, at +0 and for exp at +infinity.
       if (opcode == AluScalarOpcode::kRcp || opcode == AluScalarOpcode::kRsq) {
         CHECK(outputs[0][0] == 0x7F800000);
       }
@@ -1051,11 +1022,9 @@ REX_TEST_CASE("A-MOV: an emitted move keeps the console bits in both stages",
 
 namespace {
 
-/** The first constant that holds its own number in component x, and one past the last. */
 constexpr u32 kFirstNumberedConstant = 8;
 constexpr u32 kConstantFileSize = 256;
 
-/** A constant file in which c[n] is `make(n)` from kFirstNumberedConstant up, and zero below. */
 template <typename Make>
 std::vector<Float4> MakeNumberedConstants(Make make) {
   std::vector<Float4> constants(kConstantFileSize);
@@ -1069,7 +1038,6 @@ std::vector<Float4> MakeNumberedConstants(Make make) {
 
 REX_TEST_CASE("A-A0: an emitted address register reads the constant the console reads",
               "[gpu][hlsl][console]") {
-  // maxasf takes the floor of the flushed operand.
   constexpr u32 kMatched = 2434;
   constexpr u32 kDifferent = 0;
   constexpr u32 kFloorOfDenormal = 3;
@@ -1088,7 +1056,6 @@ REX_TEST_CASE("A-A0: an emitted address register reads the constant the console 
     Score score;
     for (u32 kind = 0; kind < kKindCount; ++kind) {
       for (const u32 offset : kOffsets) {
-        // Kind 0 is maxas, 1 is maxasf and 2 is maxa, which takes the address from component w.
         Alu set_address;
         if (kind == 2) {
           set_address = MakeConstantVector(AluVectorOpcode::kMaxA);
@@ -1134,7 +1101,6 @@ REX_TEST_CASE("A-A0: an emitted address register reads the constant the console 
 
 namespace {
 
-/** The four words of a header field, 8 hex digits each with one space between them. */
 Bits4 GetHeaderWords(const ConsoleRecords& records, std::string_view key) {
   const std::string_view field = rex::test::GetHeaderField(records, key);
   Bits4 words = {};
@@ -1156,7 +1122,6 @@ REX_TEST_CASE(
   const ConsoleRecords records = rex::test::ReadConsoleRecords("A-CONSTEND.txt");
   REQUIRE(records.columns == "offset,a0,x,y,z,w");
   const Float4 vertex_constant = FromBits(GetHeaderWords(records, "vertex_constant_0"));
-  // The offset and the register of the input constant with a0 select the program.
   std::map<std::pair<u32, u32>, std::vector<size_t>> programs;
   std::set<rex::i32> indexes;
   std::vector<HLSLStageDraw> all_draws(records.count);
@@ -1215,8 +1180,6 @@ REX_TEST_CASE("A-LATE: the scalar half beside an emitted maxa reads with the ear
   HLSLStageRunner runner(true);
   const ConsoleRecords records = rex::test::ReadConsoleRecords("A-LATE.txt");
   constexpr u32 kOffset = 128;
-  // maxas sets the address from z. A maxa of w then runs beside a maxs that reads c[a0 + 128].x,
-  // and the next instruction reads c[a0 + 128].x again.
   Alu pair = MakeMove(1, false, 3, true);
   pair.vector_opcode = AluVectorOpcode::kMaxA;
   pair.scalar_opcode = AluScalarOpcode::kMaxs;
@@ -1319,7 +1282,6 @@ REX_TEST_CASE("F-REPEAT: an emitted loop counts and addresses its constants as t
   constexpr u32 kOffset = 128;
   constexpr u32 kRegisterCount = 3;
   constexpr u32 kFirstRegister = 4;
-  // The body adds 1 to r4.x and c[aL + 128] to r6, and copies c[aL + 128] to r5.
   Alu count = MakeMove(4, false, 4, true);
   count.vector_opcode = AluVectorOpcode::kAdd;
   count.src2_register = 1;
@@ -1346,7 +1308,6 @@ REX_TEST_CASE("F-REPEAT: an emitted loop counts and addresses its constants as t
     }
     return program;
   };
-  // What each record wrote to r4, r5 and r6 in each stage.
   std::vector<std::array<Bits4, kRegisterCount>> vertex_outputs(records.count);
   std::vector<std::array<Bits4, kRegisterCount>> pixel_outputs(records.count);
   for (const u32 repeat : {0u, 1u}) {
