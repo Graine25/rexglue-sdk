@@ -25,33 +25,15 @@
 
 namespace rex::filesystem {
 
-/**
- * Finds an optional header entry in a raw XEX header.
- *
- * @param header The header bytes, at least `header_size` long.
- * @return The entry, or nothing when the key is absent or the table is out of range.
- */
 std::optional<XEXOptHeaderEntry> FindOptHeaderEntry(std::span<const u8> header,
                                                     kernel::XEXHeaderKey key);
 
-/**
- * Parses the PE headers of a decoded image.
- *
- * @return The PE info, or a Format error when the image is not a big endian PowerPC PE image.
- */
 [[nodiscard]] Result<PEInfo> ParsePE(std::span<const u8> image);
 
-/** The XEX header, security info and import libraries of one file. */
 class XEXImage final : public IXEXImage, public MoveOnly {
  public:
   XEXImage() = default;
 
-  /**
-   * Parses the header of an XEX1 or XEX2 file.
-   *
-   * @return The image, or a Format error for a bad magic, a truncated file or a header table out
-   *         of range.
-   */
   [[nodiscard]] static Result<XEXImage> Parse(std::span<const u8> file);
 
   const kernel::XEXHeader& GetHeader() const override;
