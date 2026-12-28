@@ -45,7 +45,6 @@ struct DistanceParameter {
   bool operator==(const DistanceParameter&) const = default;
 };
 
-/** The SV_ClipDistance and SV_CullDistance parameters of the output signature, in order. */
 std::vector<DistanceParameter> OutputDistances(const std::vector<u8>& container) {
   namespace dxbc = rex::gpu::dxbc;
   const auto read = [&container](size_t offset) {
