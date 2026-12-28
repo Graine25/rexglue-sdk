@@ -32,7 +32,6 @@ namespace {
 using Emitter = HLSLShaderTranslator::ALUCodeEmitter;
 using Value = Emitter::Value;
 
-/** The values of a row of rexTextureFormatRows, in the order RenderFormatRows writes them. */
 enum RowValue : u8 {
   kRowDecodeClass,
   kRowUnitShiftX,
@@ -45,10 +44,6 @@ enum RowValue : u8 {
   kRowValueCount,
 };
 
-/**
- * A decode class and the suffix of its functions. A block class takes the texel in its block as
- * position.
- */
 struct DecodeFunction {
   fetch::TextureDecodeClass decode_class;
   std::string_view name;
@@ -76,15 +71,9 @@ constexpr std::array<DecodeFunction, 18> kDecodeFunctions = {{
     {fetch::TextureDecodeClass::kCTX1, "CTX1", true},
 }};
 
-/** The bit of the sources of a row that marks a component whose scale follows the sign of z. */
 constexpr u32 kFirstScaleBit = 8;
-/** The bit of the sources of a row that marks a format of one channel. */
 constexpr u32 kSingleBit = 12;
 
-/**
- * The result of GetSource for the four components of a format. Bits 2 i and 2 i + 1 hold the source
- * of component i, bit kFirstScaleBit + i its scale mark, and bit kSingleBit the single mark.
- */
 u32 GetRowSources(const fetch::TextureFormatRow& row) {
   using Blender = fetch::TapBlendCodeEmitter<fetch::HostCodeEmitter>;
   std::array<Blender::ChannelField, 4> fields;
@@ -92,7 +81,6 @@ u32 GetRowSources(const fetch::TextureFormatRow& row) {
     const fetch::TextureFormatChannel& channel = row.components[i];
     fields[i] = {channel.word, channel.offset, channel.width, channel.grid};
   }
-  // Each sign is the number of its component, so the scale sign names the component it comes from.
   constexpr std::array<u32, 4> kComponents = {0, 1, 2, 3};
   fetch::HostCodeEmitter e;
   Blender blender(e);
@@ -126,8 +114,6 @@ std::string RenderFormatRows() {
   return out;
 }
 
-/** The gamma curves of TextureGammaCodeEmitter as calls of the functions RenderGammaFunctions
- * writes. */
 class GammaCalls {
  public:
   explicit GammaCalls(Emitter& emitter) : e_(emitter) {}
@@ -146,7 +132,6 @@ class GammaCalls {
   Emitter& e_;
 };
 
-/** The function of one gamma curve of TextureGammaCodeEmitter. */
 template <typename Emit>
 std::string RenderGammaFunction(std::string_view signature, const Emit& emit) {
   std::string lines;
@@ -156,7 +141,6 @@ std::string RenderGammaFunction(std::string_view signature, const Emit& emit) {
   return std::format("\n{}\n{{\n{}\treturn {};\n}}\n", signature, lines, result);
 }
 
-/** The functions of the gamma curves that the component functions call. */
 std::string RenderGammaFunctions() {
   using Gamma = fetch::TextureGammaCodeEmitter<Emitter>;
   std::string out;
@@ -171,7 +155,6 @@ std::string RenderGammaFunctions() {
   return out;
 }
 
-/** The blends of TapBlendCodeEmitter as calls of the functions RenderBlendFunctions writes. */
 class BlendCalls {
  public:
   explicit BlendCalls(Emitter& emitter) : e_(emitter) {}
@@ -203,7 +186,6 @@ class BlendCalls {
   Emitter& e_;
 };
 
-/** The conversion of a blend as a call of the function RenderBlendFunctions writes. */
 class ConversionCalls {
  public:
   explicit ConversionCalls(Emitter& emitter) : e_(emitter) {}
@@ -217,7 +199,6 @@ class ConversionCalls {
   Emitter& e_;
 };
 
-/** The function of one blend of TapBlendCodeEmitter. */
 template <typename Emit>
 std::string RenderBlendFunction(std::string_view signature, const Emit& emit) {
   std::string lines;
@@ -226,7 +207,6 @@ std::string RenderBlendFunction(std::string_view signature, const Emit& emit) {
   return std::format("\n{}\n{{\n{}\treturn {};\n}}\n", signature, lines, result);
 }
 
-/** The functions of the blends that the functions of the decode classes call. */
 std::string RenderBlendFunctions() {
   using Lanes = fetch::LaneBlendCodeEmitter<Emitter, GammaCalls, ConversionCalls>;
   std::string out;
@@ -271,17 +251,14 @@ std::string RenderBlendFunctions() {
   return out;
 }
 
-/** The name of a function of a decode class, a prefix and the class. */
 std::string GetClassFunctionName(std::string_view prefix, const DecodeFunction& function) {
   return std::format("{}{}", prefix, function.name);
 }
 
-/** The constructor of a vector of four values. */
 std::string GetVector4(std::string_view type, std::span<const Value, 4> values) {
   return std::format("{}({}, {}, {}, {})", type, values[0], values[1], values[2], values[3]);
 }
 
-/** The components of the parameters `texel0` to `texel3` of a function. */
 constexpr std::array<std::array<Value, 4>, 4> kTexels = {{
     {"texel0.x", "texel0.y", "texel0.z", "texel0.w"},
     {"texel1.x", "texel1.y", "texel1.z", "texel1.w"},
@@ -289,10 +266,8 @@ constexpr std::array<std::array<Value, 4>, 4> kTexels = {{
     {"texel3.x", "texel3.y", "texel3.z", "texel3.w"},
 }};
 
-/** The emitter of the functions of a mip level. */
 using LevelBlender = fetch::TapBlendCodeEmitter<Emitter, GammaCalls, BlendCalls>;
 
-/** A conversion of the byte blends, and the suffix of its functions. */
 struct LevelRule {
   fetch::LevelBlendRule rule;
   std::string_view name;
@@ -305,12 +280,10 @@ constexpr std::array<LevelRule, 4> kLevelRules = {{
     {fetch::LevelBlendRule::kPacked, "Packed"},
 }};
 
-/** True for a decode class that has operand functions of a mip level. */
 constexpr bool HasLevelFunction(const DecodeFunction& function) {
   return LevelBlender::GetLevelClass(function.decode_class) == function.decode_class;
 }
 
-/** The case labels of the decode classes that a condition selects. */
 template <typename Condition>
 std::string GetCaseLabels(const Condition& condition) {
   std::string labels;
@@ -322,7 +295,6 @@ std::string GetCaseLabels(const Condition& condition) {
   return labels;
 }
 
-/** The function that gives the channels of the taps of a block class for one component. */
 std::string RenderLevelChannels(const DecodeFunction& function) {
   static constexpr std::array<Value, 4> kOffsets = {"positionOffset.x", "positionOffset.y",
                                                     "positionOffset.z", "positionOffset.w"};
@@ -343,10 +315,6 @@ std::string RenderLevelChannels(const DecodeFunction& function) {
       GetClassFunctionName("rexGetLevelChannels", function), lines, GetVector4("uint4", channels));
 }
 
-/**
- * The function that gives the operands of one component of a mip level for a decode class. A block
- * class takes the result of its channel function, and the other classes take the texels.
- */
 std::string RenderLevelComponent(const DecodeFunction& function) {
   static constexpr std::array<Value, 4> kChannels = {"channel.x", "channel.y", "channel.z",
                                                      "channel.w"};
@@ -391,7 +359,6 @@ std::string RenderLevelComponent(const DecodeFunction& function) {
       GetVector4("uint4", operands.words));
 }
 
-/** The function that adds a mip level or a layer of a tap to a component. */
 std::string RenderLevelSum() {
   static constexpr std::array<Value, 4> kOperands = {"operand.x", "operand.y", "operand.z",
                                                      "operand.w"};
@@ -416,7 +383,6 @@ std::string RenderLevelSum() {
       lines, GetVector4("uint4", sums));
 }
 
-/** The function that converts the byte blends of the decode classes of one rule. */
 std::string RenderLevelResult(const LevelRule& level_rule) {
   static constexpr std::array<Value, 4> kSums = {"sum.x", "sum.y", "sum.z", "sum.w"};
   std::string lines;
@@ -441,7 +407,6 @@ std::string RenderLevelResult(const LevelRule& level_rule) {
       level_rule.name, lines, result);
 }
 
-/** The function of the line of the anisotropic taps along one axis. */
 std::string RenderTapLine() {
   std::string lines;
   Emitter e(lines);
@@ -459,7 +424,6 @@ std::string RenderTapLine() {
       lines, line.first.whole, line.first.fraction, line.half_step.whole, line.half_step.fraction);
 }
 
-/** The function of the coordinate of one anisotropic tap along one axis. */
 std::string RenderTapCoordinate() {
   std::string lines;
   Emitter e(lines);
@@ -476,7 +440,6 @@ std::string RenderTapCoordinate() {
       lines, coordinate.whole, coordinate.fraction);
 }
 
-/** The function of the texels that a point or a linear fetch reads along one axis of a level. */
 std::string RenderLevelTaps() {
   using Coordinates = fetch::TexelCoordinateCodeEmitter<Emitter>;
   const Coordinates::TexelCoordinate coordinate = {Value("coordinate"), Value("isNegative")};
@@ -529,7 +492,6 @@ std::string RenderLevelTaps() {
       point.is_border, point.is_border);
 }
 
-/** The function of the layers that a fetch of a stacked or a 3D texture reads. */
 std::string RenderLayerTaps() {
   using Coordinates = fetch::TexelCoordinateCodeEmitter<Emitter>;
   using TapIndex = fetch::TapIndexCodeEmitter<Emitter>;
@@ -557,7 +519,6 @@ std::string RenderLayerTaps() {
   const TapIndex::TapTexel second =
       indices.InBorder(any_second, Value("size"), Value("borderSize"));
   const Value is_other_index = e.Compare(alu::IntCompare::kNotEqual, first.index, second.index);
-  // Two neighbor taps outside the texture are on the same side of it.
   const Value one = e.Constant(1);
   const Value zero = e.Constant(0);
   const Value first_border = e.Select(first.is_border, one, zero);
@@ -609,15 +570,12 @@ std::string RenderLayerTaps() {
       second.is_border, is_blended, lines, point.index, point.is_border);
 }
 
-/** A table of views and the form of its texel address. */
 struct ViewTable {
   std::string_view heap;
-  /** Variables that GetDimensions gives beside the level count. */
   std::string_view size_arguments;
   bool has_layers = true;
 };
 
-/** The table of each value of the parameter `view`, which is the data dimension of the fetch. */
 constexpr std::array<ViewTable, 4> kViewTables = {{
     {"g_ExactTexture2DDescriptorHeap", "width, height", false},
     {"g_ExactTexture2DArrayDescriptorHeap", "width, height, depth"},
@@ -625,7 +583,6 @@ constexpr std::array<ViewTable, 4> kViewTables = {{
     {"g_ExactTextureCubeDescriptorHeap", "width, height, depth"},
 }};
 
-/** The functions that read a view of any table. */
 std::string RenderViewReads() {
   std::string counts;
   std::string loads;
@@ -670,19 +627,16 @@ std::string RenderViewReads() {
       counts, loads);
 }
 
-/** The variables that hold the two columns and the two rows of a level of a fetch. */
 constexpr fetch::AxisTaps<Value> kColumnTaps = {{"column.x", "column.y"},
                                                 {"isColumnBorder.x", "isColumnBorder.y"},
                                                 {"columnWeight.x", "columnWeight.y"}};
 constexpr fetch::AxisTaps<Value> kRowTaps = {
     {"row.x", "row.y"}, {"isRowBorder.x", "isRowBorder.y"}, {"rowWeight.x", "rowWeight.y"}};
 
-/** A loop over the four components, to its opening brace. */
 constexpr std::string_view kComponentLoop =
     "\t[loop] for (uint component = 0u; component < 4u; ++component)\n"
     "\t{\n";
 
-/** The variables of a component of kComponentLoop. */
 constexpr std::string_view kComponentVariables =
     "\tuint word = componentFields[component].x;\n"
     "\tuint fieldOffset = componentFields[component].y;\n"
@@ -692,12 +646,10 @@ constexpr std::string_view kComponentVariables =
     "\tuint sign = componentSources[component].y;\n"
     "\tuint scaleSign = componentSources[component].z;\n";
 
-/** Four vectors of zeros for an array. */
 constexpr std::string_view kZeroVectors =
     "{ uint4(0u, 0u, 0u, 0u), uint4(0u, 0u, 0u, 0u), uint4(0u, 0u, 0u, 0u), uint4(0u, 0u, 0u, 0u) "
     "}";
 
-/** The arrays that kComponentVariables reads, from the row of the format. */
 std::string RenderComponentArrays(Emitter& e, std::string& lines,
                                   const fetch::TexelFields<Value>& fields,
                                   std::span<const LevelBlender::ChannelField, 4> channel_fields,
@@ -732,11 +684,6 @@ std::string RenderComponentArrays(Emitter& e, std::string& lines,
   return out;
 }
 
-/**
- * The functions that fetch a texture with every step from the gradients to the result.
- * rexGetFetchBits holds the steps. rexFetchBits is the one copy of them that rexFetch2D and
- * rexFetch3D call with the scalars of their parameters.
- */
 std::string RenderFetch() {
   static constexpr std::array<std::string_view, 3> kNames = {"column", "row", "layer"};
   static constexpr std::array<std::string_view, 3> kAxes = {"X", "Y", "Z"};
@@ -804,7 +751,6 @@ std::string RenderFetch() {
     const Value class_value = e.Constant(static_cast<u32>(expected));
     return e.Compare(alu::IntCompare::kEqual, decode_class, class_value);
   };
-  // The classes with blocks of 16 bytes.
   const Value is_dxt3 = is_class(fetch::TextureDecodeClass::kDXT3);
   const Value is_dxt5 = is_class(fetch::TextureDecodeClass::kDXT5);
   const Value is_dxn = is_class(fetch::TextureDecodeClass::kDXN);
@@ -813,7 +759,6 @@ std::string RenderFetch() {
   const Value is_quotient = is_class(fetch::TextureDecodeClass::kFixedQuotient);
   setup += lines;
   lines.clear();
-  // Only the quotient class reads these two lanes.
   const LevelBlender::Lanes packed_lanes =
       blender.GetLanes(fetch::TextureDecodeClass::kFixedQuotient, channel_fields, fields.signs,
                        fields.border_color, fields.force_alpha);
@@ -889,10 +834,8 @@ std::string RenderFetch() {
   const std::string tap_lines = lines;
   lines.clear();
 
-  // The body of the loop over the mip levels.
   const fetch::WeightedLevel<Value> weighted_level =
       fetch::EmitWeightedLevel(e, level, blend.first_weight, Value("i"), tap_weight);
-  // The row of a 1D texture and the layers of a stacked texture have no border.
   const Value row_border = e.Select(is_1d, zero, fields.border_size);
   const std::array<Value, 2> border_sizes = {fields.border_size, row_border};
   std::string level_lines;
@@ -951,7 +894,6 @@ std::string RenderFetch() {
                              lines, first_block, second_block);
   lines.clear();
 
-  // The body of the loop over the layers.
   const Value is_first_layer = e.Compare(alu::IntCompare::kEqual, Value("j"), zero);
   const Value slice = e.Select(is_first_layer, Value("layer.x"), Value("layer.y"));
   const Value is_slice_border =
@@ -997,7 +939,6 @@ std::string RenderFetch() {
     lines.clear();
     std::string tap_arguments = "channel";
     if (function.is_block) {
-      // The classes of a case differ in the function of the channels.
       std::string channel_cases;
       for (const DecodeFunction& block : kDecodeFunctions) {
         if (block.is_block && is_in_case(block.decode_class)) {
