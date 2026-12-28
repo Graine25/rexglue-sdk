@@ -15,7 +15,6 @@
 
 namespace rex {
 
-/** Reaches the private members of the process settings. */
 class ProcessSettingsControl final : public ISettingsRegistryControl {
  public:
   void Freeze(SettingMode mode) override;
@@ -26,7 +25,6 @@ class ProcessSettingsControl final : public ISettingsRegistryControl {
   void EndSession() override;
 };
 
-/** Reaches the private members of the process logger. */
 class ProcessLoggerControl final : public ILoggerControl {
  public:
   void ApplySettled() override;
