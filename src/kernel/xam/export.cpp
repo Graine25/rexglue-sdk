@@ -22,7 +22,6 @@ void
   ExportEntry {                                         \
     (ordinal), ExportType::kFunction, (text), &(symbol) \
   }
-/** Builds the entry of a variable export, which has no function pointer. */
 #define REX_EXPORT_ROW_kVariable(ordinal, text, symbol) \
   ExportEntry {                                         \
     ordinal, ExportType::kVariable, text, nullptr       \
