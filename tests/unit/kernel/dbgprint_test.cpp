@@ -35,7 +35,6 @@ extern "C" REX_FUNC(__imp__XamDbgPrint);
 
 namespace {
 
-/** An export that does nothing, for the baseline of the call path. */
 REX_FUNC(NoOp) {}
 
 u8* BaseOf(Caller& c) {
