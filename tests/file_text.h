@@ -21,31 +21,16 @@
 
 namespace rex::test {
 
-/**
- * Reads a host file.
- *
- * @return The bytes, empty when the file cannot be read.
- */
 inline std::vector<u8> ReadBytes(const std::filesystem::path& path) {
   auto bytes = platform::ReadHostFile(path);
   return bytes ? std::move(*bytes) : std::vector<u8>{};
 }
 
-/**
- * Reads a host file as text.
- *
- * @return The text, empty when the file cannot be read.
- */
 inline std::string ReadText(const std::filesystem::path& path) {
   const std::vector<u8> bytes = ReadBytes(path);
   return std::string(bytes.begin(), bytes.end());
 }
 
-/**
- * Writes a host file, creating the parent folders.
- *
- * @param text The contents.
- */
 inline void WriteText(const std::filesystem::path& path, std::string_view text) {
   std::filesystem::create_directories(path.parent_path());
   if (auto written = platform::WriteHostFile(path, text); !written) {
