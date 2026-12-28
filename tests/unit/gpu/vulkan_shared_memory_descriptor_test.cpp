@@ -23,7 +23,6 @@ REX_TEST_CASE("The whole shared memory is bound only within maxStorageBufferRang
               "[gpu][vulkan]") {
   constexpr u64 kBufferSize = SharedMemory::kBufferSize;
   STATIC_REQUIRE(kBufferSize == u64{512} * 1024 * 1024);
-  // The device default and the spec minimum.
   CHECK_FALSE(CanBindWholeSharedMemory(u64{1} << 27, kBufferSize));
   CHECK_FALSE(CanBindWholeSharedMemory(u64{256} * 1024 * 1024, kBufferSize));
   CHECK(CanBindWholeSharedMemory(u64{512} * 1024 * 1024, kBufferSize));
