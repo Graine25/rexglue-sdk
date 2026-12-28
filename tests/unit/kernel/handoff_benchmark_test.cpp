@@ -37,7 +37,6 @@ constexpr u32 kRoundTrips = 2000;
 constexpr u32 kLockCount = 16;
 constexpr u32 kSynchronizationEvent = 1;
 
-/** Returns the counter when counters are built and live, or empty. */
 std::optional<rex::platform::CounterID> LiveCounter(std::string_view name) {
   const auto active = rex::platform::FindCounter("active_threads");
   if (!active || rex::platform::GetCounter(*active) == 0) {
@@ -46,7 +45,6 @@ std::optional<rex::platform::CounterID> LiveCounter(std::string_view name) {
   return rex::platform::FindCounter(name);
 }
 
-/** One critical section entered and left from several guest threads, with the counts it saw. */
 struct SectionRow {
   int threads = 0;
   u32 section = 0;
