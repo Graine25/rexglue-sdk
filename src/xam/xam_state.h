@@ -42,39 +42,25 @@ class IUISystem;
 
 namespace rex::xam {
 
-/** The launch request state that the XAM loader exports keep. */
 struct XAMLoaderState {
-  bool launch_data_present = false; /**< True once the title stored launch data. */
+  bool launch_data_present = false;
   std::vector<u8> launch_data;
   u32 launch_flags = 0;
-  std::string launch_path; /**< `game:\default.xex` when the title passed no path. */
+  std::string launch_path;
 };
 
 class XAMState;
 
-/** Returns the state of the attached title, null while no title is attached. */
 XAMState* FindCurrentXAM();
 
-/** Returns the state of the attached title, which must exist. */
 XAMState& CurrentXAM();
 
-/** Returns the kernel interfaces of the attached title, which must exist. */
 const XAMTitle& CurrentTitle();
 
-/**
- * The content, profile, achievement and app managers, the XAM heap and the input connection of
- * one running title.
- */
 class XAMState : public rex::NonCopyable {
  public:
-  /**
-   * Creates the managers and registers the apps.
-   *
-   * @param title The kernel interfaces of the title. Each outlives this object.
-   */
   explicit XAMState(const XAMKernelInterfaces& title);
 
-  /** Frees every live XAM heap block. */
   ~XAMState();
 
   ContentManager& GetContentManager() { return *content_manager_; }
@@ -85,40 +71,18 @@ class XAMState : public rex::NonCopyable {
 
   rex::xam::AppManager& GetAppManager() { return *app_manager_; }
 
-  /** Returns the title ID of the executable, 0 when the executable has no execution info. */
   u32 GetTitleID() const;
 
-  /**
-   * Returns the XDBF data of the executable, which reports invalid when the executable has no XDBF
-   * section.
-   */
   std::unique_ptr<rex::filesystem::IXDBFTitleData> OpenTitleXDBF() const;
 
-  /** Destroys the app manager, which stops the registered apps. */
   void ReleaseApps();
 
-  /**
-   * Allocates a block from the XAM heap, which XamAlloc hands out for the system heap flag.
-   *
-   * @param size The size in bytes.
-   * @return The guest address, 0 when the heap has no room.
-   */
   u32 AllocHeap(u32 size);
 
-  /**
-   * Frees a block from AllocHeap.
-   *
-   * @return False when the address is not a live XAM heap block.
-   */
   bool FreeHeap(u32 address);
 
-  /**
-   * Connects the input system the XamInput exports read and watches its pads. Null leaves the
-   * title with no pads.
-   */
   void AttachInput(rex::hid::IInputSystem* input);
 
-  /** Stops watching the pads and forgets the input system. */
   void DetachInput();
 
   rex::hid::IInputSystem* GetInput() const { return input_; }
@@ -127,7 +91,6 @@ class XAMState : public rex::NonCopyable {
 
   void SetOnlineSchemaAddress(u32 address) { online_schema_address_ = address; }
 
-  /** Returns the XNetStartup parameter bytes, all 0 until the title sets them. */
   std::array<u8, 13>& GetNetStartupParams() { return net_startup_params_; }
 
   void IncrementShownPrompts() { ++shown_prompts_; }
@@ -152,25 +115,13 @@ class XAMState : public rex::NonCopyable {
 
   XAMLoaderState& GetLoaderState() { return loader_state_; }
 
-  /**
-   * Counts XamInputGetState calls so the log can stop after the first few.
-   *
-   * @return The number of calls counted, this one included.
-   */
   int CountInputStateCall() { return ++input_state_calls_; }
 
-  /** Returns true while a disc swap that XamSwapDisc started has not ended. */
   bool IsDiscSwapInProgress() const {
     std::lock_guard lock(disc_swap_mutex_);
     return disc_swap_in_progress_;
   }
 
-  /**
-   * Marks a disc swap as in progress.
-   *
-   * @param completion_event Guest address of the event the swap sets when it ends.
-   * @return False when a swap was already in progress.
-   */
   bool BeginDiscSwap(u32 completion_event) {
     std::lock_guard lock(disc_swap_mutex_);
     if (disc_swap_in_progress_) {
@@ -181,11 +132,6 @@ class XAMState : public rex::NonCopyable {
     return true;
   }
 
-  /**
-   * Ends the disc swap in progress.
-   *
-   * @return The completion event of the swap, empty when no swap was in progress.
-   */
   std::optional<u32> EndDiscSwap() {
     std::lock_guard lock(disc_swap_mutex_);
     if (!disc_swap_in_progress_) {
