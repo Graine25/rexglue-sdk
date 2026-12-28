@@ -29,31 +29,22 @@
 
 namespace rex::test {
 
-/** The width and the height of the textures of the T-BLEND fixtures in texels. */
 inline constexpr u32 kBlendTextureSize = 8;
 
-/** One fetch of a T-BLEND fixture, at unnormalized coordinates. */
 struct BlendFetch {
   u32 format = 0;
-  /** The sign modes of components x to w. */
   std::array<u32, 4> signs = {};
   u32 number_mode = 0;
   u32 border_color = 0;
   u32 force_alpha = 0;
-  /** The clamp mode of both axes. */
   u32 clamp_mode = 0;
-  /** False for a point fetch. */
   bool is_linear = false;
-  /** The index of the texture in ReadBlendTextures. */
   u32 texture = 0;
-  /** The float32 bits of the coordinates. */
   u32 x = 0;
   u32 y = 0;
-  /** The float32 bits of components x to w that the console returned. */
   std::array<u32, 4> result = {};
 };
 
-/** Reads the columns of a record of a T-BLEND fixture. */
 inline BlendFetch GetBlendFetch(std::span<const u32> record) {
   const u32 setup = record[0];
   BlendFetch fetch;
@@ -73,11 +64,6 @@ inline BlendFetch GetBlendFetch(std::span<const u32> record) {
   return fetch;
 }
 
-/**
- * Reads a T-BLEND fixture.
- *
- * @param issue The issue, which is the file name without its extension.
- */
 inline ConsoleRecords ReadBlendRecords(std::string_view issue) {
   const ConsoleRecords records = ReadConsoleRecords(std::string(issue) + ".txt");
   REQUIRE(records.issue == issue);
@@ -85,12 +71,6 @@ inline ConsoleRecords ReadBlendRecords(std::string_view issue) {
   return records;
 }
 
-/**
- * Reads the `texture` header fields of a T-BLEND fixture.
- *
- * @return The stored 32 bit words of each texture, unit after unit in row order. A unit is a texel
- *     or a block of 4 by 4 texels.
- */
 inline std::vector<std::vector<u32>> ReadBlendTextures(const ConsoleRecords& records) {
   std::vector<std::vector<u32>> textures;
   for (const auto& [key, value] : records.header) {
