@@ -25,20 +25,6 @@
 
 namespace rex::gpu::fetch {
 
-/**
- * Emits the fetch constant swizzle of one result component.
- *
- * The emitter provides `Value Constant(u32)`, `Value Compare(alu::IntCompare, Value, Value)` and
- * `Value Select(Value condition, Value if_true, Value if_false)`. The steps use alu::IntCompare
- * kEqual.
- *
- * @tparam Emitter The emitter of a shader translator, or one that calculates on the CPU.
- * @param e The emitter.
- * @param components The float32 bits of components x to w before the swizzle.
- * @param selector The swizzle field of the result component. 0 to 3 pick a component, 5 is the
- *     constant 1, and every other value is the constant 0.
- * @return The float32 bits of the result component.
- */
 template <typename Emitter>
 Emitter::Value EmitTextureSwizzle(Emitter& e,
                                   std::span<const typename Emitter::Value, 4> components,
@@ -58,37 +44,11 @@ Emitter::Value EmitTextureSwizzle(Emitter& e,
   return result;
 }
 
-/**
- * Emits the steps that the fetches of every filter share, in integers, so the result doesn't depend
- * on a host view format or a host conversion. They read the channels of a stored texel, convert
- * values to float32 bits, and apply the exponent bias and the swizzle. TapBlendCodeEmitter gives
- * the components of a fetch from these steps.
- *
- * The sign mode of a component is 0 for unsigned, 1 for signed, 2 for biased and 3 for gamma.
- * With u the bits of a channel of n bits, its value s is u, the two's complement value or
- * u - 2^(n-1). The number mode is 0 for a fraction and 1 for an integer.
- *
- * The emitter provides, for 32-bit unsigned values and bools:
- * - Value Constant(u32);
- * - Value Int(alu::IntOp, Value, Value);
- * - Value MultiplyLow(Value, Value), the low 32 bits of the unsigned product;
- * - Value Compare(alu::IntCompare, Value, Value), a bool;
- * - Value Select(Value condition, Value if_true, Value if_false);
- * - Value Logical(alu::BoolOp, Value, Value) for bools;
- * - Value HighestBit(Value), the index of the highest set bit, with any result for 0.
- *
- * The steps use alu::IntOp kAnd, kOr, kXor, kShiftLeft, kShiftRight, kAdd, kSubtract, kMin and
- * kMax, and alu::IntCompare kEqual, kNotEqual, kLess and kGreater. Every shift is below 32, and no
- * step is a float operation.
- *
- * @tparam Emitter The emitter of a shader translator, or one that calculates on the CPU.
- */
 template <typename Emitter>
 class TexelDecodeCodeEmitter {
  public:
   using Value = Emitter::Value;
 
-  /** The values of a TextureFormatChannel. */
   struct ChannelField {
     Value word;
     Value offset;
@@ -96,12 +56,6 @@ class TexelDecodeCodeEmitter {
     Value grid;
   };
 
-  /**
-   * True when the texels of a decode class are in blocks of 4 by 4.
-   *
-   * @param decode_class The decode class of a format.
-   * @return True for a block class.
-   */
   static constexpr bool IsBlockClass(TextureDecodeClass decode_class) {
     switch (decode_class) {
       case TextureDecodeClass::kDXT1:
@@ -117,33 +71,13 @@ class TexelDecodeCodeEmitter {
     }
   }
 
-  /**
-   * Creates the decode steps for an emitter.
-   *
-   * @param emitter Receives the steps. It outlives this object.
-   */
   explicit TexelDecodeCodeEmitter(Emitter& emitter) : e_(emitter) {}
 
-  /**
-   * Emits the bit offset of a texel in a unit that is a row of texels.
-   *
-   * @param position The texel in the unit, counted from 0.
-   * @param position_shift TextureFormatRow::position_shift of the format.
-   * @param position_flip TextureFormatRow::position_flip of the format.
-   * @return The bits to add to the offset of every field.
-   */
   Value PositionOffset(Value position, Value position_shift, Value position_flip) {
     const Value flipped = e_.Int(alu::IntOp::kXor, position, position_flip);
     return e_.Int(alu::IntOp::kShiftLeft, flipped, position_shift);
   }
 
-  /**
-   * Emits the select of one of the stored words of a texel.
-   *
-   * @param words The four 32 bit words that the host view gives for the texel or its unit.
-   * @param index The word, 0 to 3.
-   * @return The word.
-   */
   Value Word(std::span<const Value, 4> words, Value index) {
     Value word = words[3];
     for (u32 i = 3; i-- > 0;) {
@@ -153,14 +87,6 @@ class TexelDecodeCodeEmitter {
     return word;
   }
 
-  /**
-   * Emits the read of a channel.
-   *
-   * @param words The four 32 bit words that the host view gives for the texel or its unit.
-   * @param field The bits of the channel, below 32 bits wide.
-   * @param position_offset The result of PositionOffset.
-   * @return The bits of the channel.
-   */
   Value Channel(std::span<const Value, 4> words, const ChannelField& field, Value position_offset) {
     const Value word = Word(words, field.word);
     const Value shift = e_.Int(alu::IntOp::kAdd, field.offset, position_offset);
@@ -171,17 +97,7 @@ class TexelDecodeCodeEmitter {
     return e_.Int(alu::IntOp::kAnd, at_0, mask);
   }
 
-  /**
-   * Emits the conversion of an unsigned integer times a power of two to float32 bits, cut toward
-   * zero to 24 significant bits.
-   *
-   * @param number The integer.
-   * @param exponent_base The float32 exponent field of the integer 1 times the power of two, less
-   *     1.
-   * @return The float32 bits, 0 for 0.
-   */
   Value Truncate(Value number, Value exponent_base) {
-    // The OR gives a zero a set bit for emitters with no HighestBit of 0.
     const Value nonzero = With(alu::IntOp::kOr, number, 1);
     const Value highest_bit = e_.HighestBit(nonzero);
     const Value top_bit = e_.Constant(23);
@@ -192,7 +108,6 @@ class TexelDecodeCodeEmitter {
     const Value left_count = With(alu::IntOp::kMin, left_distance, 31);
     const Value left = e_.Int(alu::IntOp::kShiftLeft, number, left_count);
     const Value is_right = e_.Compare(alu::IntCompare::kGreater, highest_bit, top_bit);
-    // The highest set bit is at bit 23, where it adds 1 to the exponent field below it.
     const Value mantissa = e_.Select(is_right, right, left);
     const Value exponent = e_.Int(alu::IntOp::kAdd, highest_bit, exponent_base);
     const Value exponent_field = With(alu::IntOp::kShiftLeft, exponent, 23);
@@ -202,20 +117,6 @@ class TexelDecodeCodeEmitter {
     return e_.Select(is_zero, zero, bits);
   }
 
-  /**
-   * Emits the decode of a fixed point channel of 2, 10 or 11 bits with no rounding grid
-   * (TextureDecodeClass::kFixedQuotient).
-   *
-   * In fraction number mode the result is u / (2^n - 1), or s / (2^(n-1) - 1) clamped to -1 for a
-   * signed or biased channel, cut toward zero to float32. The quotient of a value below 2^p - 1
-   * by 2^p - 1 is the value repeated every p bits below the binary point, so no step divides.
-   *
-   * @param channel The bits of the channel.
-   * @param width The bit count n of the channel.
-   * @param sign The sign mode of the component.
-   * @param number_mode The number mode of the fetch constant.
-   * @return The float32 bits of the component.
-   */
   Value FixedQuotient(Value channel, Value width, Value sign, Value number_mode) {
     const Value one = e_.Constant(1);
     const Value width_less_one = With(alu::IntOp::kSubtract, width, 1);
@@ -223,7 +124,6 @@ class TexelDecodeCodeEmitter {
     const SignValue value = GetSignValue(channel, top, sign);
     const Value integer = Integer(value);
 
-    // An unsigned channel of 2 bits reads as u / 3, the quotient of 341 u by 1023.
     const Value is_two_bits = IsWith(alu::IntCompare::kEqual, width, 2);
     const Value ten_bit_scale = e_.Constant(341);
     const Value ten_bit_channel = e_.MultiplyLow(channel, ten_bit_scale);
@@ -242,14 +142,6 @@ class TexelDecodeCodeEmitter {
     return e_.Select(is_integer, integer, signed_fraction);
   }
 
-  /**
-   * Emits the fixed point value of a float16 channel of an EXPAND format. The value of the
-   * float16, with exponent 31 as a normal exponent, times 65536 is cut toward zero and limited to
-   * the signed 32 bit range.
-   *
-   * @param channel The 16 bits of the channel.
-   * @return The 32 bits of the fixed point value, in two's complement.
-   */
   Value ExpandToFixed(Value channel) {
     const Value stored_mantissa = With(alu::IntOp::kAnd, channel, 0x3FF);
     const Value exponent_at_0 = With(alu::IntOp::kShiftRight, channel, 10);
@@ -260,7 +152,6 @@ class TexelDecodeCodeEmitter {
     const Value leading_bit = e_.Select(has_leading_bit, leading_bit_value, zero);
     const Value mantissa = e_.Int(alu::IntOp::kOr, stored_mantissa, leading_bit);
     const Value exponent = With(alu::IntOp::kMax, stored_exponent, 1);
-    // The mantissa counts 65536ths of 2^(exponent - 9).
     const Value whole_exponent = e_.Constant(9);
     const Value down_distance = e_.Int(alu::IntOp::kSubtract, whole_exponent, exponent);
     const Value down_count = With(alu::IntOp::kMin, down_distance, 31);
@@ -270,7 +161,6 @@ class TexelDecodeCodeEmitter {
     const Value shifted_up = e_.Int(alu::IntOp::kShiftLeft, mantissa, up_count);
     const Value is_up = IsWith(alu::IntCompare::kGreater, exponent, 8);
     const Value in_range = e_.Select(is_up, shifted_up, shifted_down);
-    // From exponent 30 on the magnitude is 2^31 or more.
     const Value is_past = IsWith(alu::IntCompare::kGreater, exponent, 29);
     const Value lowest = e_.Constant(UINT32_C(0x80000000));
     const Value any_magnitude = e_.Select(is_past, lowest, in_range);
@@ -280,17 +170,9 @@ class TexelDecodeCodeEmitter {
     return e_.Select(is_half_negative, negative, positive);
   }
 
-  /**
-   * Emits the decode of a 24 bit float channel with 20 mantissa bits and 4 exponent bits
-   * (TextureDecodeClass::kDepthFloat). The sign mode and the number mode don't change the result.
-   *
-   * @param channel The 24 bits of the channel.
-   * @return The float32 bits of the component.
-   */
   Value DepthFloat(Value channel) {
     const Value stored_mantissa = With(alu::IntOp::kAnd, channel, 0xFFFFF);
     const Value stored_exponent = With(alu::IntOp::kShiftRight, channel, 20);
-    // Exponent 0. The highest set bit of the mantissa moves to bit 20 and leaves the mantissa.
     const Value nonzero = With(alu::IntOp::kOr, stored_mantissa, 1);
     const Value highest_bit = e_.HighestBit(nonzero);
     const Value leading_bit = e_.Constant(20);
@@ -311,16 +193,6 @@ class TexelDecodeCodeEmitter {
     return e_.Select(is_zero, zero, bits);
   }
 
-  /**
-   * Emits the position offset of the field of one component.
-   *
-   * @param decode_class The decode class of the format.
-   * @param component The component, 0 to 3.
-   * @param position_offset The result of PositionOffset.
-   * @return The position offset, or 0 for a field of a video format that the texel in the pair
-   *     doesn't move. For a block class, the texel in the block, which is the position of the
-   *     fetch, with the component in bits 4 and 5.
-   */
   Value GetComponentOffset(TextureDecodeClass decode_class, Value component,
                            Value position_offset) {
     if (IsBlockClass(decode_class)) {
@@ -328,7 +200,6 @@ class TexelDecodeCodeEmitter {
       const Value component_bits = e_.Int(alu::IntOp::kShiftLeft, component, shift);
       return e_.Int(alu::IntOp::kOr, position_offset, component_bits);
     }
-    // Only the luma field of component y moves with the texel in the pair.
     if (decode_class == TextureDecodeClass::kVideo) {
       const Value zero = e_.Constant(0);
       const Value one = e_.Constant(1);
@@ -338,15 +209,6 @@ class TexelDecodeCodeEmitter {
     return position_offset;
   }
 
-  /**
-   * Emits the last steps of a fetch. The exponent bias applies, then the swizzle of the fetch
-   * constant. The exponent bias leaves the constants of the swizzle alone.
-   *
-   * @param components The float32 bits of components x to w after the blend of the taps.
-   * @param exponent_bias The exponent bias field of the fetch constant, signed.
-   * @param swizzle The swizzle fields of result components x to w.
-   * @return The float32 bits of the fetch result, before the swizzle of the instruction.
-   */
   std::array<Value, 4> Finish(std::span<const Value, 4> components, Value exponent_bias,
                               std::span<const Value, 4> swizzle) {
     std::array<Value, 4> biased = {};
@@ -360,14 +222,6 @@ class TexelDecodeCodeEmitter {
     return result;
   }
 
-  /**
-   * Emits the 8 bit code that repeats the bits of a channel, 0 or 255 for a channel of 1 bit.
-   *
-   * @param channel The bits of the channel.
-   * @param width The bit count of the channel. 1 or 4 to 8 give the code, and other widths an
-   *     unused value with every shift below 32.
-   * @return The 8 bit code.
-   */
   Value RepeatToByte(Value channel, Value width) {
     const Value eight = e_.Constant(8);
     const Value left_distance = e_.Int(alu::IntOp::kSubtract, eight, width);
@@ -384,15 +238,6 @@ class TexelDecodeCodeEmitter {
     return e_.Select(is_one_bit, expanded, repeated);
   }
 
-  /**
-   * Emits the 16 bit unit that the unit curve reads for a channel of 2, 8 or 10 bits. The highest
-   * 10 bits of the unit hold the channel in 1020ths, 340 u for 2 bits, 4 u for 8 bits and
-   * u - (u >> 8) for 10 bits.
-   *
-   * @param channel The bits u of the channel.
-   * @param width The bit count of the channel. Widths other than 2, 8 and 10 give an unused value.
-   * @return The 16 bit unit.
-   */
   Value GetGammaUnit(Value channel, Value width) {
     const Value quadrupled = With(alu::IntOp::kShiftLeft, channel, 2);
     const Value carry = With(alu::IntOp::kShiftRight, channel, 8);
@@ -406,16 +251,6 @@ class TexelDecodeCodeEmitter {
     return With(alu::IntOp::kShiftLeft, input, 6);
   }
 
-  /**
-   * Emits the channel value of one component of a texel of a block.
-   *
-   * @param decode_class The decode class of the format, a block class.
-   * @param words The four 32 bit words that the host view gives for the block.
-   * @param field The field of the component in the row of the format.
-   * @param position_offset The result of GetComponentOffset for the component.
-   * @return The 8 bit channel value, the bit of a component of 1 bit, or the value in 32nds of an
-   *     interpolated channel.
-   */
   Value BlockChannel(TextureDecodeClass decode_class, std::span<const Value, 4> words,
                      const ChannelField& field, Value position_offset) {
     const Value texel = With(alu::IntOp::kAnd, position_offset, 15);
@@ -425,10 +260,6 @@ class TexelDecodeCodeEmitter {
   }
 
  private:
-  /**
-   * Emits the float32 bits of dividend / divisor cut toward zero, for a divisor of 2^period - 1 and
-   * a dividend up to the divisor, with a period of 1 or of 9 or more.
-   */
   Value Quotient(Value dividend, Value divisor, Value period) {
     const Value nonzero = With(alu::IntOp::kOr, dividend, 1);
     const Value highest_bit = e_.HighestBit(nonzero);
@@ -446,7 +277,6 @@ class TexelDecodeCodeEmitter {
       repeated = e_.Int(alu::IntOp::kOr, repeated, repeat);
       distance = e_.Int(alu::IntOp::kAdd, distance, period);
     }
-    // The quotient is the repeated word times 2^(highest_bit - period - 31).
     const Value mantissa = With(alu::IntOp::kShiftRight, repeated, 8);
     const Value raised_exponent = With(alu::IntOp::kAdd, highest_bit, kUnitExponentBase);
     const Value exponent = e_.Int(alu::IntOp::kSubtract, raised_exponent, period);
@@ -459,19 +289,14 @@ class TexelDecodeCodeEmitter {
     return e_.Select(is_one, unit, below_one);
   }
 
-  /** The value that a sign mode makes of a channel. */
   struct SignValue {
     Value magnitude;
-    /** A bool, true for a value below 0. */
     Value is_negative;
-    /** A bool, true for the signed and the biased sign mode. */
     Value has_sign;
   };
 
-  /** The float32 bits of 1. */
   static constexpr u32 kOne = UINT32_C(0x3F800000);
 
-  /** The exponent base that Truncate takes for a whole number. */
   static constexpr u32 kUnitExponentBase = 127 - 1;
 
   Value With(alu::IntOp op, Value a, u32 b) {
@@ -484,11 +309,6 @@ class TexelDecodeCodeEmitter {
     return e_.Compare(op, a, constant);
   }
 
-  /**
-   * The value of a channel under a sign mode.
-   *
-   * @param top The value of the highest bit of the channel.
-   */
   SignValue GetSignValue(Value channel, Value top, Value sign) {
     const Value flipped = e_.Int(alu::IntOp::kXor, channel, top);
     const Value signed_value = e_.Int(alu::IntOp::kSubtract, flipped, top);
@@ -506,7 +326,6 @@ class TexelDecodeCodeEmitter {
     return {magnitude, is_negative, has_sign};
   }
 
-  /** Sets the sign bit of float32 bits that are not 0. */
   Value Negate(Value bits, Value is_negative) {
     const Value zero = e_.Constant(0);
     const Value is_nonzero = e_.Compare(alu::IntCompare::kNotEqual, bits, zero);
@@ -516,7 +335,6 @@ class TexelDecodeCodeEmitter {
     return e_.Int(alu::IntOp::kOr, bits, sign_bit);
   }
 
-  /** The float32 bits of a sign mode value as a whole number, cut toward zero. */
   Value Integer(const SignValue& value) {
     const Value base = e_.Constant(kUnitExponentBase);
     const Value magnitude = Truncate(value.magnitude, base);
