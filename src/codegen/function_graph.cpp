@@ -150,7 +150,6 @@ bool FunctionNode::ContainsAddress(u32 addr) const {
     }
   }
 
-  // CONFIG and PDATA trust the declared size, as out of line switch cases sit after the epilogue.
   if (authority_ == FunctionAuthority::kConfig || authority_ == FunctionAuthority::kPData) {
     return true;
   }
@@ -308,11 +307,6 @@ void EmitPrint(std::string& out, std::format_string<Args...> fmt, Args&&... args
   std::vformat_to(std::back_inserter(out), fmt.get(), std::make_format_args(args...));
 }
 
-/**
- * Builds one assignment per localized nonvolatile, from the locals into ctx or back. The localized
- * r0, r11 and r12 go into ctx only, since a register-sharing callee reads them and they are
- * volatile.
- */
 std::string RegisterSyncLines(const RecompilerLocalVariables& locals, bool to_ctx) {
   std::string lines;
   auto copy = [&](const std::string& name) {
@@ -346,7 +340,6 @@ std::string RegisterSyncLines(const RecompilerLocalVariables& locals, bool to_ct
   return lines;
 }
 
-/** Replaces each sync placeholder line with the copies, known only once the body is emitted. */
 void ExpandRegisterSync(std::string& body, const RecompilerLocalVariables& locals) {
   for (const bool to_ctx : {true, false}) {
     const std::string marker = std::format("\t{}\n", to_ctx ? kSyncToCtx : kSyncFromCtx);
@@ -395,7 +388,6 @@ MMIOClassification ClassifyFunctionMMIO(const FunctionNode& node, const EmitCont
 
 namespace {
 
-/** Reports whether control can continue past an instruction to the next address. */
 bool FallsThrough(const FunctionGraph& graph, const rex::codegen::detail::Instruction& insn) {
   using rex::codegen::detail::Opcode;
   switch (insn.opcode) {
@@ -903,12 +895,10 @@ namespace {
 using rex::codegen::detail::Instruction;
 using rex::codegen::detail::Opcode;
 
-/** Finds the fixed point of the functions that never return. */
 class NoReturnSolver {
  public:
   explicit NoReturnSolver(const FunctionGraph& graph) : graph_(graph) {}
 
-  /** Computes the entry points of the functions that never return. */
   std::unordered_set<u32> Solve() {
     std::vector<Flow> flows;
     for (const auto& [base, node] : graph_.GetFunctions()) {
@@ -940,10 +930,6 @@ class NoReturnSolver {
     return !graph_.IsDeclaredNoReturn(target) && !no_return_.contains(target);
   }
 
-  /**
-   * Reports whether any path from the entry leaves the function by a return, by a jump to a
-   * function that returns or by a jump to an address no instruction of the function covers.
-   */
   bool MayReturn(const Flow& flow) const {
     const auto& insns = flow.insns;
     const u32 base = flow.node->GetBase();
@@ -1247,7 +1233,6 @@ size_t FunctionGraph::TryResolveFunction(u32 entry) {
 
   size_t resolved = 0;
 
-  // Copy, since resolution modifies the list.
   auto jumps = node->GetUnresolvedJumps();
 
   REXCG_TRACE("FunctionGraph::TryResolveFunction 0x{:08X}: {} unresolved jumps", entry,
@@ -1411,14 +1396,6 @@ bool FunctionGraph::IsVacant(u32 from_addr, u32 target_addr) const {
   return true;
 }
 
-/**
- * Marks funclets as sharing the registers of their owner. MSVC compiles __finally and __except
- * bodies as funclets that run on the owner's frame with its non volatiles live, so a localized
- * copy would be zero. The scope table names each funclet, the only reliable test since every
- * prologue reads non volatiles to spill them. C++ EH cleanup and catch funclets run the same way.
- * A funclet with both an unwind entry and an inline bl entry is two nodes sharing one tail, so the
- * whole extent [base, end) is swept.
- */
 size_t FunctionGraph::MarkFuncletRegisterSharing() {
   std::vector<std::pair<u32, u32>> ranges;
 
@@ -1496,12 +1473,6 @@ bool FunctionGraph::IsMergeableEntryPoint(u32 addr) const {
   return node->GetAuthority() == FunctionAuthority::kGapFill;
 }
 
-/**
- * An import is always a call or tail call. A bl to the caller's own base is a recursive call and a
- * b to it loops to the start. An entry point of another function is a call or tail call even
- * inside a thunk's range. A target inside the caller is an internal label, which for a bl is a
- * rare PIC pattern.
- */
 TargetType FunctionGraph::ClassifyTarget(u32 target, u32 caller_addr,
                                          bool is_call_instruction) const {
   const FunctionNode* caller_fn = GetFunctionContaining(caller_addr);
