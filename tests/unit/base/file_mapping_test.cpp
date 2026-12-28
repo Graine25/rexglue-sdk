@@ -35,7 +35,6 @@ using rex::memory::PageAccess;
 
 REX_TEST_CASE("A file mapping on macOS gives up its name at once and keeps its memory",
               "[base][file_mapping]") {
-  // Short enough that macOS does not hash it, so shm_open below looks up the same name.
   const std::filesystem::path name =
       std::format("rex_fm_{:08x}", static_cast<rex::u32>(std::random_device{}()));
   const auto handle = CreateFileMappingHandle(name, 0x10000, PageAccess::kReadWrite, false);
@@ -53,7 +52,6 @@ REX_TEST_CASE("A file mapping on macOS gives up its name at once and keeps its m
   CloseFileMappingHandle(handle, name);
 }
 
-// Android shared memory regions have no global name. A second creation never collides.
 #elif !REX_PLATFORM_ANDROID
 
 REX_TEST_CASE("Creating a file mapping under a name that exists fails", "[base][file_mapping]") {
