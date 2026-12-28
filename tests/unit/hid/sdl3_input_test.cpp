@@ -66,7 +66,6 @@ struct Fixture {
 
   rex::hid::IInputDriver* Get() { return group.FindAll<rex::hid::IInputDriver>().front(); }
 
-  /** Inits the module. */
   void Start() { REQUIRE(group.Init().has_value()); }
 
   void Stop() {
@@ -78,10 +77,6 @@ struct Fixture {
   rex::ModuleGroup group;
 };
 
-/**
- * Returns the id of a pad that is not in the connected list, or kInvalidPadDeviceID when none
- * comes. A pad of the host may be connected next to the virtual pad of a test.
- */
 rex::hid::PadDeviceID FindAddedPad(rex::hid::IInputDriver& driver, TrackingContext& context,
                                    const std::vector<rex::hid::PadDevice>& connected) {
   std::vector<rex::hid::PadDevice> devices;
@@ -112,7 +107,6 @@ REX_TEST_CASE_METHOD(Fixture, "sdl3 devices are live after Initialize", "[hid][s
 
 REX_TEST_CASE("mappings file setting is hid.sdl.mappings_file with alias from hid.mappings_file",
               "[hid][sdl3]") {
-  // The harness app logs the notice of the alias in its Init.
   rex::test::HarnessApp app;
   app.configure = [](rex::SettingsRegistry& settings) -> rex::Result<void> {
     Fixture fixture;
