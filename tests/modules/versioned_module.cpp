@@ -70,5 +70,4 @@ REX_DETAIL_EXPORT rex::u32 ReXEnumerateInterfaces(rex::InterfaceType* out, rex::
 #endif
   return count;
 }
-
-}  // extern "C"
+}
