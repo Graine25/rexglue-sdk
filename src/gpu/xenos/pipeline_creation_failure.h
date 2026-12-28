@@ -16,21 +16,12 @@
 
 namespace rex::gpu {
 
-/** What a draw does with a cached pipeline that has no pipeline object. */
 enum class FailedPipelineAction : u8 {
-  /** Not failed: still pending, created, or never attempted. */
   kNone,
-  /** A stored pipeline that failed: create it once more from the draw's state. */
   kRebuild,
-  /** Failed for the rest of the session: drop the draw without creating anything. */
   kFail,
 };
 
-/**
- * Whether creation of a cached pipeline failed. Any thread that creates the pipeline marks it,
- * before the pipeline stops being pending; the command processor thread resolves it. A pipeline
- * from the storage gets one rebuild, a pipeline a draw asked for fails once and for all.
- */
 class PipelineCreationFailure {
  public:
   PipelineCreationFailure() = default;
@@ -43,18 +34,12 @@ class PipelineCreationFailure {
     return *this;
   }
 
-  /** Command processor thread, before the stored pipeline is created or queued. */
   void MarkFromStorage() { from_storage_ = true; }
-  /** Any thread, before it clears the pending flag, so a draw seeing it clear sees this. */
   void MarkFailed() { failed_.store(true, std::memory_order_release); }
 
   bool IsFailed() const { return failed_.load(std::memory_order_acquire); }
   bool IsFromStorage() const { return from_storage_; }
 
-  /**
-   * Command processor thread. pending and created are what the draw read of the pipeline, pending
-   * first. A rebuild clears the failure and the storage mark, so a second failure is final.
-   */
   FailedPipelineAction Resolve(bool pending, bool created) {
     if (pending || created || !failed_.load(std::memory_order_acquire)) {
       return FailedPipelineAction::kNone;
@@ -69,7 +54,6 @@ class PipelineCreationFailure {
 
  private:
   std::atomic<bool> failed_{false};
-  /** Only the command processor thread reads and writes it. */
   bool from_storage_ = false;
 };
 
