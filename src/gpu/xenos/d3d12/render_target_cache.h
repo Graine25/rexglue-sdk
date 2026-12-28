@@ -53,7 +53,6 @@ class D3D12RenderTargetCache final : public RenderTargetCache {
         bindless_resources_used_(bindless_resources_used) {}
   ~D3D12RenderTargetCache() override;
 
-  /** Creates the EDRAM buffer, descriptors, root signatures and pipelines. */
   bool Initialize();
   void Shutdown(bool from_destructor = false);
 
@@ -79,26 +78,11 @@ class D3D12RenderTargetCache final : public RenderTargetCache {
   void WriteEDRAMUintPow2UAVDescriptor(D3D12_CPU_DESCRIPTOR_HANDLE handle,
                                        u32 element_size_bytes_pow2);
 
-  /**
-   * Resolves to a shared memory area according to the current registers and clears the render
-   * targets if needed. Requires a frame in progress. Descriptors cover the full shared memory
-   * without resolution scaling, or the range of the scaled resolve buffer with scaling, as only
-   * 128 * 2^20 R32 elements must be addressable (D3D12_REQ_BUFFER_RESOURCE_TEXEL_COUNT_2_TO_EXP).
-   *
-   * @param shared_memory Shared memory receiving the resolve.
-   * @param texture_cache Texture cache to invalidate over the written range.
-   * @param written_address_out Receives the start of the written range.
-   * @param written_length_out Receives the length of the written range.
-   */
   bool Resolve(IPhysicalMemory& memory, D3D12SharedMemory& shared_memory,
                D3D12TextureCache& texture_cache, u32& written_address_out, u32& written_length_out);
 
   bool IsGammaRenderTargetAsUnorm16() const { return gamma_render_target_as_unorm16_; }
 
-  /**
-   * Reports whether fixed16 values are truncated to the -1 to 1 range of R16G16[B16A16]_SNORM
-   * instead of the needed -32 to 32. Per project configuration can override it.
-   */
   bool IsFixed16TruncatedToMinus1To1() const;
 
   bool IsDepthFloat24Rounded() const { return depth_float24_round_; }
@@ -132,12 +116,9 @@ class D3D12RenderTargetCache final : public RenderTargetCache {
   void RequestPixelShaderInterlockBarrier() override;
 
  private:
-  /** Ordered by barrier strength. */
   enum class EDRAMBufferModificationStatus : u8 {
     kUnmodified,
-    /** Needs a commit before the next overlapping ROV usage. */
     kAsROV,
-    /** Needs a commit before any next ROV usage. */
     kAsUAV,
   };
   void TransitionEDRAMBuffer(D3D12_RESOURCE_STATES new_state);
@@ -151,17 +132,11 @@ class D3D12RenderTargetCache final : public RenderTargetCache {
 
   Path path_ = Path::kHostRenderTargets;
 
-  /**
-   * With host render targets, an EDRAM sized scratch buffer for guest data copied from host render
-   * targets during resolves, and for host float32 depth in ownership transfers when the host depth
-   * texture and the destination are the same. With ROV, the buffer holding the EDRAM data.
-   */
   ID3D12Resource* edram_buffer_ = nullptr;
   D3D12_RESOURCE_STATES edram_buffer_state_;
   EDRAMBufferModificationStatus edram_buffer_modification_status_ =
       EDRAMBufferModificationStatus::kUnmodified;
 
-  /** SRV and UAV descriptors of the EDRAM buffer in a non shader visible heap. */
   enum class EDRAMBufferDescriptorIndex : u8 {
     kRawSRV,
     kR32UintSRV,
@@ -177,10 +152,6 @@ class D3D12RenderTargetCache final : public RenderTargetCache {
   ID3D12DescriptorHeap* edram_buffer_descriptor_heap_ = nullptr;
   D3D12_CPU_DESCRIPTOR_HANDLE edram_buffer_descriptor_heap_start_;
 
-  /**
-   * Parameter 0 is draw_state::ResolveCopyShaderConstants or its DestRelative, parameter 1 the
-   * destination (shared memory or a part of it), parameter 2 the source (EDRAM).
-   */
   ID3D12RootSignature* resolve_copy_root_signature_ = nullptr;
   struct ResolveCopyShaderCode {
     const void* unscaled;
@@ -195,15 +166,6 @@ class D3D12RenderTargetCache final : public RenderTargetCache {
 
   class D3D12RenderTarget final : public RenderTarget {
    public:
-    /**
-     * Creates a host render target. descriptor_load_separate is present when the DXGI formats
-     * differ for drawing and bit exact loading, which preserves NaN patterns across EDRAM tile
-     * ownership transfers in floating point formats and keeps the 2 representations of -1 apart
-     * in snorm formats.
-     *
-     * @param key Selects the EDRAM base, pitch, MSAA sample count, depth or color and format.
-     * @param descriptor_load_separate Descriptor for bit exact loading, if the format differs.
-     */
     D3D12RenderTarget(RenderTargetKey key, ID3D12Resource* resource,
                       gpu::d3d12::D3D12CPUDescriptorPool::Descriptor&& descriptor_draw,
                       gpu::d3d12::D3D12CPUDescriptorPool::Descriptor&& descriptor_load_separate,
@@ -251,11 +213,9 @@ class D3D12RenderTargetCache final : public RenderTargetCache {
     Microsoft::WRL::ComPtr<ID3D12Resource> resource_;
     gpu::d3d12::D3D12CPUDescriptorPool::Descriptor descriptor_draw_;
     gpu::d3d12::D3D12CPUDescriptorPool::Descriptor descriptor_load_separate_;
-    /** Non shader visible, copied to make shader visible descriptors. */
     gpu::d3d12::D3D12CPUDescriptorPool::Descriptor descriptor_srv_;
     gpu::d3d12::D3D12CPUDescriptorPool::Descriptor descriptor_srv_stencil_;
     D3D12_RESOURCE_STATES resource_state_;
-    /** Temporary storage for indices in transfers and dumps. */
     u32 temporary_srv_descriptor_index_ = UINT32_MAX;
     u32 temporary_srv_descriptor_index_stencil_ = UINT32_MAX;
   };
@@ -273,14 +233,10 @@ class D3D12RenderTargetCache final : public RenderTargetCache {
     kTransferSRVRegisterCount,
   };
   enum TransferUsedRootParameter : u8 {
-    /** Changed 8 times per transfer. */
     kTransferUsedRootParameterStencilMaskConstant,
     kTransferUsedRootParameterColorSRV,
-    /** Mutually exclusive with ColorSRV. */
     kTransferUsedRootParameterDepthSRV,
-    /** Mutually exclusive with ColorSRV. */
     kTransferUsedRootParameterStencilSRV,
-    /** May be the same for different sources. */
     kTransferUsedRootParameterAddressConstant,
     kTransferUsedRootParameterHostDepthSRV,
     kTransferUsedRootParameterHostDepthAddressConstant,
@@ -336,37 +292,24 @@ class D3D12RenderTargetCache final : public RenderTargetCache {
     kDumpCbufferOffsets = kEDRAMDumpShaderDXBCCbufferOffsets,
     kDumpCbufferPitches = kEDRAMDumpShaderDXBCCbufferPitches,
     kDumpCbufferCount = kEDRAMDumpShaderDXBCCbufferCount,
-    /** The resolve constants, only in the direct resolve shaders. */
     kDumpCbufferDirectResolve = kEDRAMDumpShaderDXBCCbufferDirectResolve,
   };
 
   enum DumpRootParameter : u8 {
-    /** May be changed multiple times for the same source. */
     kDumpRootParameterOffsets,
-    /** One resolve may need multiple sources. */
     kDumpRootParameterSource,
 
-    /** May be different for different sources. */
     kDumpRootParameterColorPitches = kDumpRootParameterSource + 1,
-    /** Only changed between 32bpp and 64bpp. */
     kDumpRootParameterColorEDRAM,
 
     kDumpRootParameterColorCount,
 
-    /**
-     * Changes as often as the source. The command processor cannot contiguously allocate
-     * multiple descriptors with bindless.
-     */
     kDumpRootParameterDepthStencil = kDumpRootParameterSource + 1,
     kDumpRootParameterDepthPitches,
     kDumpRootParameterDepthEDRAM,
 
     kDumpRootParameterDepthCount,
 
-    /**
-     * The direct resolve root signatures add the resolve constants after the dump parameters, and
-     * bind shared memory where the dumps bind the EDRAM buffer.
-     */
     kDumpRootParameterColorDirectResolve = kDumpRootParameterColorCount,
     kDumpRootParameterColorDirectCount,
     kDumpRootParameterDepthDirectResolve = kDumpRootParameterDepthCount,
@@ -379,7 +322,6 @@ class D3D12RenderTargetCache final : public RenderTargetCache {
     DumpInvocation(const ResolveCopyDumpRectangle& rectangle,
                    const EDRAMDumpShaderKey& pipeline_key)
         : rectangle(rectangle), pipeline_key(pipeline_key) {}
-    /** Sorts by pipeline key first to reduce state switches, then by render target and rows. */
     bool operator<(const DumpInvocation& other_invocation) const {
       if (pipeline_key != other_invocation.pipeline_key) {
         return pipeline_key < other_invocation.pipeline_key;
@@ -398,62 +340,25 @@ class D3D12RenderTargetCache final : public RenderTargetCache {
     }
   };
 
-  /**
-   * Returns the transfer pipelines for a shader key, creating them on first use, or null if
-   * creation failed. Returns one pipeline writing color or depth (or stencil via SV_StencilRef),
-   * or eight pipelines writing stencil by discarding samples depending on whether they have the
-   * bit from 1 << 0 to 1 << 7 set.
-   */
   ID3D12PipelineState* const* GetOrCreateTransferPipelines(TransferShaderKey key);
 
-  /** Performs the stencil restores the cache collected, before anything reads their targets. */
   void PerformStencilRestores();
 
-  /**
-   * Performs ownership transfers for render targets. Each render target or vector may be null or
-   * empty when there is nothing to do for it. Barriers are inserted in one place where possible,
-   * so without cross copying none are needed between transfers. With cross copying, the
-   * destination state is chosen if its use precedes the source use, otherwise the source state,
-   * matching the transfer order and avoiding a switch back and forth.
-   *
-   * @param resolve_clear_rectangle The rectangle from PrepareHostRenderTargetsResolveClear, the
-   * area of the clear, may be null.
-   */
   void PerformTransfersAndResolveClears(
       u32 render_target_count, RenderTarget* const* render_targets,
       const std::vector<Transfer>* render_target_transfers,
       const u64* render_target_resolve_clear_values = nullptr,
       const Transfer::Rectangle* resolve_clear_rectangle = nullptr);
 
-  /** Takes 1 + xenos::kMaxColorRenderTargets render targets, depth first, then color. */
   void SetCommandListRenderTargets(RenderTarget* const* depth_and_color_render_targets);
 
-  /**
-   * Returns the compute pipeline dumping a host render target to the EDRAM buffer, or with
-   * direct_resolve in the key, resolving it straight into shared memory, creating it on first use,
-   * or null if creation failed.
-   */
   ID3D12PipelineState* GetOrCreateDumpPipeline(EDRAMDumpShaderKey key);
 
-  /**
-   * Writes the host render targets of dump_rectangles_ straight into shared memory in the
-   * destination's guest texture layout, skipping edram_buffer_ and the copy back out of it.
-   * Records nothing and returns false if it cannot, leaving the caller to dump and copy.
-   *
-   * @param copy_shader_constants Constants of the fast copy the resolve would have used.
-   * @param dump_base Span of the source, from ResolveRequest::GetCopyEDRAMTileSpan.
-   */
   bool DirectResolveRenderTargets(
       const draw_state::ResolveRequest& resolve_info,
       const draw_state::ResolveCopyShaderConstants& copy_shader_constants, u32 dump_base,
       u32 dump_row_length_used, u32 dump_pitch, D3D12SharedMemory& shared_memory);
 
-  /**
-   * Writes host render target contents within the rectangles from
-   * ResolveRequest::GetCopyEDRAMTileSpan to edram_buffer_. The dump_* arguments are in tiles.
-   *
-   * @param dump_base The first tile.
-   */
   bool DumpRenderTargets(u32 dump_base, u32 dump_row_length_used, u32 dump_rows, u32 dump_pitch);
 
   bool use_stencil_reference_output_ = false;
@@ -474,7 +379,6 @@ class D3D12RenderTargetCache final : public RenderTargetCache {
   const RenderTarget* current_command_list_render_targets_[1 + xenos::kMaxColorRenderTargets] = {};
   bool are_current_command_list_render_targets_valid_ = false;
 
-  /** Temporary storage for PerformTransfersAndResolveClears and DumpRenderTargets descriptors. */
   std::vector<D3D12_CPU_DESCRIPTOR_HANDLE> current_temporary_descriptors_cpu_;
   std::vector<gpu::d3d12::objects::DescriptorCPUGPUHandlePair> current_temporary_descriptors_gpu_;
 
@@ -492,24 +396,19 @@ class D3D12RenderTargetCache final : public RenderTargetCache {
                      TransferShaderKey::Hasher>
       transfer_stencil_bit_pipelines_;
 
-  /** Temporary storage for PerformTransfersAndResolveClears. */
   std::vector<TransferInvocation> current_transfer_invocations_;
 
-  /** Temporary storage for DumpRenderTargets. */
   std::vector<ResolveCopyDumpRectangle> dump_rectangles_;
   std::vector<DumpInvocation> dump_invocations_;
 
   ID3D12RootSignature* dump_root_signature_color_ = nullptr;
   ID3D12RootSignature* dump_root_signature_depth_ = nullptr;
-  /** Null if creation failed. */
   std::unordered_map<EDRAMDumpShaderKey, ID3D12PipelineState*, EDRAMDumpShaderKey::Hasher>
       dump_pipelines_;
   ID3D12RootSignature* direct_resolve_root_signature_color_ = nullptr;
   ID3D12RootSignature* direct_resolve_root_signature_depth_ = nullptr;
 
-  /** Parameter 0 is 2 root constants (red, green). */
   ID3D12RootSignature* uint32_rtv_clear_root_signature_ = nullptr;
-  /** Indexed by [32 or 32_32][MSAA samples]. */
   ID3D12PipelineState*
       uint32_rtv_clear_pipelines_[2][static_cast<size_t>(xenos::MSAASamples::k4X) + 1] = {};
 
@@ -518,9 +417,7 @@ class D3D12RenderTargetCache final : public RenderTargetCache {
   std::vector<u32> built_shader_;
 
   ID3D12RootSignature* resolve_rov_clear_root_signature_ = nullptr;
-  /** Clears 32bpp color or depth. */
   ID3D12PipelineState* resolve_rov_clear_32bpp_pipeline_ = nullptr;
-  /** Clears 64bpp color. */
   ID3D12PipelineState* resolve_rov_clear_64bpp_pipeline_ = nullptr;
 };
 
