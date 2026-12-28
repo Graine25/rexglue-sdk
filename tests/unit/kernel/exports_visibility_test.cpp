@@ -124,7 +124,6 @@ std::set<std::string> ListExportedNames(const std::vector<rex::u8>& bytes) {
     }
     offset += command.cmdsize;
   }
-  // Hidden symbols are local after the link, so the defined external symbols are the exports.
   for (rex::u32 i = 0; i < dynamic_symbols.nextdefsym; ++i) {
     const size_t index = size_t{dynamic_symbols.iextdefsym} + i;
     const nlist_64 symbol = ReadAt<nlist_64>(bytes, symbols.symoff + index * sizeof(nlist_64));
