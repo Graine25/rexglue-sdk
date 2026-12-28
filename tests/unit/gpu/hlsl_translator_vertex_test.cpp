@@ -35,7 +35,6 @@ REX_TEST_CASE("A usage outside the usage table has no names and refuses the shad
 REX_TEST_CASE("A vertex fetch reads the host input the layout names for its usage",
               "[gpu][shader][hlsl]") {
   Fixture fixture;
-  // The vertex fetch is the first instruction after one control flow pair.
   fixture.elements = {{ShaderUsage::kTexCoord, 1, 1}};
   VtxFetchFields fetch;
   fetch.destination = 3;
@@ -85,7 +84,6 @@ REX_TEST_CASE("A shader override replaces the vertex input for one hash only",
   CHECK_HAS(overridden.text, "[[vk::location(21)]] in uint4 iPosition0 : POSITION0");
   CHECK_HAS(overridden.text, "r1.xyzw = decodePosition(((float4)iPosition0), 0);");
 
-  // Another shader keeps the table entry.
   Program other = program;
   other.AddBody(VectorOp(AluVectorOpcode::kAdd));
   const Emitted table = Emit(other, fixture, layout);
@@ -96,7 +94,6 @@ REX_TEST_CASE("A shader override replaces the vertex input for one hash only",
 
 namespace {
 
-/** Emits a vertex shader with one fetch of the normal and the layout entry for it. */
 Emitted EmitVertexElement(const rex::xenos::VertexInputBinding& element, VtxFetchFields fetch) {
   Fixture fixture;
   fixture.elements = {{ShaderUsage::kNormal, 0, 1}};
@@ -160,14 +157,12 @@ std::string FloatBits(rex::f32 value) {
   return std::format("asfloat(0x{:08X}u)", std::bit_cast<u32>(value));
 }
 
-/** The 32 bits written as eight hexadecimal digits after a marker of the text. */
 u32 HexAfter(const std::string& text, std::string_view marker) {
   const size_t at = text.find(marker);
   REQUIRE(at != std::string::npos);
   return static_cast<u32>(std::stoul(text.substr(at + marker.size(), 8), nullptr, 16));
 }
 
-/** The text from the conversion function of the fetch at address 1 to the entry point. */
 std::string ElementFunction(const std::string& text) {
   const size_t begin = text.find(" rexVertexElement1(");
   const size_t end = text.find("void main(");
@@ -399,15 +394,6 @@ REX_TEST_CASE("The destination swizzle of the fetch applies after the element sw
 
 namespace {
 
-/**
- * Counts the inputs of one fixed point component whose value by the constants of the emitted
- * conversion differs from fetch::FixedToFloat.
- *
- * @param text The emitted file.
- * @param component The letter of the component.
- * @param width The bits of the component with its sign.
- * @param is_signed The component is signed.
- */
 u32 CountNormalizedDifferences(const std::string& text, char component, u32 width, bool is_signed) {
   const size_t begin = text.find(std::format("\tfloat {};\n\t{{\n", component));
   REQUIRE(begin != std::string::npos);
@@ -597,7 +583,6 @@ REX_TEST_CASE("A pixel shader reads its interpolators into their registers",
 
 namespace {
 
-/** The semantics of the parameters of main that go the given way, in declaration order. */
 std::vector<std::string> Semantics(const std::string& text, std::string_view direction) {
   const size_t begin = text.find("void main(");
   REQUIRE(begin != std::string::npos);
@@ -648,7 +633,6 @@ REX_TEST_CASE("The front face input is the last input of a pixel shader", "[gpu]
   const Emitted pixel = Emit(One(colour), Pixel());
   REQUIRE(pixel.ok);
   std::vector<std::string> inputs = Semantics(pixel.text, "in");
-  // The SPIR-V and the Direct3D form of the input are two lines of one parameter.
   inputs.erase(std::unique(inputs.begin(), inputs.end()), inputs.end());
   REQUIRE(inputs.size() > 2);
   CHECK(inputs.front() == "SV_Position");
@@ -778,7 +762,6 @@ REX_TEST_CASE("A vertex shader limits the point size it writes", "[gpu][shader][
 }
 
 REX_TEST_CASE("A vertex shader limits a constant point size", "[gpu][shader][hlsl]") {
-  // Both write masks of an export component write the constant 1.
   Alu size = VectorOp(AluVectorOpcode::kAdd, kExportPointSize, 0b0001);
   size.scalar_mask = 0b0001;
   size.export_data = true;
@@ -796,7 +779,6 @@ REX_TEST_CASE("A vertex shader that writes no point size exports the default",
   CHECK_STATEMENT(emitted.text, "oPointSize.size = (float)g_PointSize * 0.125;");
   CHECK_LACKS(emitted.text, "rexPointSizeEighths");
   CHECK_STATEMENT(emitted.text, "[[vk::builtin(\"PointSize\")]] float size : PSIZE;");
-  // The output follows the interpolators, which keeps their registers.
   const size_t output = emitted.text.find("out rexPointSizeOutput oPointSize");
   REQUIRE(output != std::string::npos);
   CHECK(output > emitted.text.find(": COLOR1,"));
@@ -821,7 +803,6 @@ REX_TEST_CASE("A layout without a point size constant refuses a vertex shader",
     const Emitted writes = Emit(One(size), Fixture{}, layout);
     CHECK_FALSE(writes.ok);
     CHECK(writes.error == std::format("the layout has no shared constant {}", name));
-    // A shader that writes no size reads no limit.
     CHECK(Emit(One(VectorOp(AluVectorOpcode::kAdd)), Fixture{}, layout).ok ==
           (name != HLSLShaderTranslator::kPointSize));
     CHECK(Emit(One(VectorOp(AluVectorOpcode::kAdd)), Pixel(), layout).ok);
@@ -876,7 +857,6 @@ REX_TEST_CASE("Memory export is refused", "[gpu][shader][hlsl]") {
   CHECK_FALSE(emitted.ok);
   CHECK(emitted.error == "memory export");
 
-  // eM0 follows the export address register.
   Alu data = VectorOp(AluVectorOpcode::kAdd, kExportAddress + 1);
   data.export_data = true;
   const Emitted written = Emit(One(data));
@@ -937,10 +917,8 @@ REX_TEST_CASE("A layout without a vertex index constant refuses a vertex shader"
 
 namespace {
 
-/** Position0 is at location 0 of the reference layout. */
 constexpr u32 kPositionBit = 1;
 
-/** A program with one exec that ends the shader and holds one vertex fetch of Position0. */
 Program OneFetch(const VtxFetchFields& fetch) {
   Program program;
   program.Add(Exec(0, 1, Sequence({true}), true));
@@ -1334,7 +1312,6 @@ REX_TEST_CASE("A vertex fetch that names its format takes no selector from its l
               "[gpu][shader][hlsl]") {
   VtxFetchFields fetch;
   fetch.format = static_cast<u32>(rex::xenos::VertexFormat::k_16_16);
-  // The format has no z and no w, so the fetch leaves them in the register.
   const Emitted constants = EmitVertexElement(
       MakeElement(rex::xenos::VertexFormat::k_16_16, false, false, "xy01"), fetch);
   REQUIRE(constants.ok);
@@ -1347,7 +1324,6 @@ REX_TEST_CASE("A vertex fetch that names its format takes no selector from its l
   REQUIRE(exchanged.ok);
   CHECK_HAS(exchanged.text, "r1.xy = float4(element1.y, element1.x, 0.0, 0.0)");
 
-  // W of a packed format with three components reads x, whatever the layout selects for it.
   VtxFetchFields packed;
   packed.format = static_cast<u32>(rex::xenos::VertexFormat::k_10_11_11);
   const Emitted repeated = EmitVertexElement(
@@ -1355,7 +1331,6 @@ REX_TEST_CASE("A vertex fetch that names its format takes no selector from its l
   REQUIRE(repeated.ok);
   CHECK_HAS(repeated.text, "float4(element1.x, element1.y, element1.z, 0.0).xyzx;");
 
-  // A fetch that holds format 0 takes its selectors from the layout entry.
   const Emitted bound =
       EmitVertexElement(MakeElement(rex::xenos::VertexFormat::k_16_16, false, false, "yx01"), {});
   REQUIRE(bound.ok);
@@ -1388,7 +1363,6 @@ REX_TEST_CASE("A mini fetch reads inside the dwords its full fetch reads", "[gpu
     const char* name;
     VertexFormat full_format;
     u32 prefetch_count;
-    /** The offset of the mini fetch. The full fetch is at offset 4. */
     i32 offset;
     bool is_inside;
   };
@@ -1454,7 +1428,6 @@ REX_TEST_CASE("A mini fetch bound to no declaration has no span to check", "[gpu
 REX_TEST_CASE("A mini fetch reads the host input of its own vertex element",
               "[gpu][shader][hlsl]") {
   Fixture fixture;
-  // The full fetch and the mini fetch after it each have a vertex element.
   fixture.elements = {{ShaderUsage::kPosition, 0, 1}, {ShaderUsage::kTexCoord, 1, 2}};
   VtxFetchFields full;
   full.destination = 1;
@@ -1469,7 +1442,6 @@ REX_TEST_CASE("A mini fetch reads the host input of its own vertex element",
   REQUIRE(emitted.ok);
   CHECK_HAS(emitted.text, "r2.xyzw = iTexCoord1;");
 
-  // Without an element of its own the mini fetch is refused like a full fetch.
   fixture.elements = {{ShaderUsage::kPosition, 0, 1}};
   const Emitted missing = Emit(program, fixture);
   CHECK_FALSE(missing.ok);
