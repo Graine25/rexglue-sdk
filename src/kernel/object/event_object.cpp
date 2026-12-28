@@ -57,7 +57,6 @@ void EventObject::Query(u32* out_type, u32* out_state) {
   }
 }
 
-// The console reports the state from before the call, as NT does.
 i32 EventObject::Set() {
   return event->Set() ? 1 : 0;
 }
