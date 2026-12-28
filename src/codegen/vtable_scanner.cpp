@@ -42,7 +42,6 @@ std::vector<VTable> VTableScanner::Scan() {
   return vtables;
 }
 
-/** Finds the Complete Object Locators in .rdata. */
 std::vector<u32> VTableScanner::FindCompleteObjectLocators() {
   std::vector<u32> cols;
 
@@ -89,12 +88,6 @@ std::vector<u32> VTableScanner::FindCompleteObjectLocators() {
   return cols;
 }
 
-/**
- * Finds the vtable of a locator. The locator pointer sits at vtable[-1], so the vtable starts 1
- * dword after the .rdata word that holds the locator address.
- *
- * @return The vtable address, or nullopt when nothing references the locator.
- */
 std::optional<u32> VTableScanner::FindVTableForCOL(u32 col_addr) {
   const auto* rdata = binary_.FindSectionByName(".rdata");
   if (!rdata || !rdata->data) {
@@ -117,12 +110,6 @@ std::optional<u32> VTableScanner::FindVTableForCOL(u32 col_addr) {
   return std::nullopt;
 }
 
-/**
- * Reads vtable slots until a null, non executable or non 4 byte aligned pointer.
- *
- * @param vtable_start Address of slot 0.
- * @return The slot function addresses.
- */
 std::vector<u32> VTableScanner::ReadVTableSlots(u32 vtable_start) {
   std::vector<u32> slots;
 
@@ -155,12 +142,6 @@ std::vector<u32> VTableScanner::ReadVTableSlots(u32 vtable_start) {
   return slots;
 }
 
-/**
- * Reads the class name from the type descriptor at locator offset 12, name at +8, and strips the
- * ".?AV" or ".?AU" prefix and the "@@" suffix.
- *
- * @return The class name, or the mangled text when it has no known prefix.
- */
 std::string VTableScanner::ExtractClassName(u32 col_addr) {
   auto type_desc_ptr = ReadWord(col_addr + 12);
   if (!type_desc_ptr) {
