@@ -2,8 +2,6 @@
 
 set(REXGLUE_VERSION_STRING "@REXGLUE_FULL_VERSION@")
 
-# What the package was built with.
-# REXGLUE_STDLIB and REXGLUE_LIBSTDCXX_RELEASE are set on Linux only.
 set(REXGLUE_CXX_COMPILER_ID "@CMAKE_CXX_COMPILER_ID@")
 set(REXGLUE_CXX_COMPILER_VERSION "@CMAKE_CXX_COMPILER_VERSION@")
 set(REXGLUE_STDLIB "@REXGLUE_STDLIB@")
@@ -13,8 +11,6 @@ set(REXGLUE_MOLTENVK_ICD
     "${PACKAGE_PREFIX_DIR}/@CMAKE_INSTALL_DATADIR@/vulkan/icd.d/MoltenVK_icd.json"
 )
 
-# An Android package holds the rexglue tool of the build machine that built it, in host/bin, and
-# only an install of the Release configuration writes it.
 set(_rexglue_android OFF)
 if ("@REX_PLATFORM@" MATCHES "^android-")
   set(_rexglue_android ON)
@@ -37,7 +33,6 @@ include("${CMAKE_CURRENT_LIST_DIR}/rexglue_stdlib.cmake")
 rexglue_check_stdlib(APPLY_GCC_INSTALL_DIR)
 
 list(PREPEND CMAKE_PREFIX_PATH "${PACKAGE_PREFIX_DIR}")
-# The NDK toolchain file limits package lookups to the folders in CMAKE_FIND_ROOT_PATH.
 if (_rexglue_android)
   list(APPEND CMAKE_FIND_ROOT_PATH "${PACKAGE_PREFIX_DIR}")
 endif ()
@@ -89,7 +84,6 @@ if (_rexglue_android)
   include("${CMAKE_CURRENT_LIST_DIR}/rexglue_android.cmake")
 endif ()
 
-# Only Release rexglue is installed, so every consumer config has to reach it.
 if (TARGET rex::rexglue)
   set_target_properties(
     rex::rexglue
