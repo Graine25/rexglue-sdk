@@ -211,8 +211,6 @@ void CloseFileMappingHandle(FileMappingHandle handle,
 namespace {
 
 #ifdef REX_BASE_MEMORY_WIN_USE_DESKTOP_FUNCTIONS
-// VirtualAlloc2 and MapViewOfFile3 need Windows 10 1803. The import libraries of the desktop
-// Windows SDK do not provide them, so they are resolved from kernelbase.dll.
 using VirtualAlloc2Function = PVOID(WINAPI*)(HANDLE process, PVOID base_address, SIZE_T size,
                                              ULONG allocation_type, ULONG protect,
                                              void* extended_parameters, ULONG parameter_count);
@@ -254,7 +252,6 @@ void* ReservePlaceholder(void* base_address, size_t length) {
   return functions.alloc(GetCurrentProcess(), base_address, length,
                          MEM_RESERVE | MEM_RESERVE_PLACEHOLDER, PAGE_NOACCESS, nullptr, 0);
 #else
-  // VirtualAlloc2FromApp and MapViewOfFile3FromApp require 10.0.17134.0.
   return VirtualAlloc2FromApp(GetCurrentProcess(), base_address, length,
                               MEM_RESERVE | MEM_RESERVE_PLACEHOLDER, PAGE_NOACCESS, nullptr, 0);
 #endif
@@ -280,8 +277,6 @@ void* MapFileView(FileMappingHandle handle, void* base_address, size_t length, P
   if (access == PageAccess::kNoAccess || file_offset % GetPageSize() != 0) {
     return nullptr;
   }
-  // A view that replaces a placeholder needs a page aligned file offset, not a multiple of the
-  // allocation granularity, so the mapping can start at a 4 KiB offset.
   void* placeholder = ReservePlaceholder(base_address, length);
   if (!placeholder) {
     return nullptr;
