@@ -24,32 +24,17 @@ struct ImTextureData;
 
 namespace rex::gpu {
 
-/**
- * Serves the texture requests of ImGui and draws its lists. Every method runs on the thread that
- * paints.
- */
 class REX_GPU_XENOS_API ImGuiOverlay {
  public:
-  /**
-   * @param drawer The drawer that creates the textures and draws the lists. It must outlive the
-   *        overlay.
-   */
   explicit ImGuiOverlay(IOverlayDrawer& drawer);
   ~ImGuiOverlay();
   ImGuiOverlay(const ImGuiOverlay&) = delete;
   ImGuiOverlay& operator=(const ImGuiOverlay&) = delete;
 
-  /**
-   * Creates, updates and destroys the textures ImGui asked for. A texture that cannot be created
-   * keeps its request and is created again by the next call.
-   *
-   * @param draw_data The frame whose texture list is served.
-   */
   void UpdateTextures(ImDrawData& draw_data);
 
   void Render(OverlayDrawContext& context, ImDrawData& draw_data);
 
-  /** Destroys every texture, including the ones awaiting destruction. */
   void ReleaseTextures();
 
   size_t GetTextureCount() const { return textures_.size(); }
