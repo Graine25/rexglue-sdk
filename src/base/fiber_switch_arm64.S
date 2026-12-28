@@ -1,10 +1,5 @@
-// Fiber switch for Android arm64. The frame layout matches the slots in fiber_android.cpp.
-
     .text
 
-// void rex_fiber_switch(void** save_stack_pointer, void* load_stack_pointer)
-// Saves the AAPCS64 callee saved registers and FPCR on the current stack, stores the stack
-// pointer to *save_stack_pointer, then restores the same set from load_stack_pointer.
     .globl rex_fiber_switch
     .hidden rex_fiber_switch
     .type rex_fiber_switch, %function
@@ -43,8 +38,6 @@ rex_fiber_switch:
     ret
     .size rex_fiber_switch, . - rex_fiber_switch
 
-// First return target of a new fiber. Fiber::Create puts the entry in x19 and its argument in
-// x20. rex_fiber_entry_returned stops the process when an entry returns.
     .globl rex_fiber_start
     .hidden rex_fiber_start
     .type rex_fiber_start, %function
