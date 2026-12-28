@@ -17,7 +17,6 @@
 
 namespace rex::gpu::d3d12 {
 
-/** Pool of shader visible descriptor heap pages. */
 class D3D12DescriptorHeapPool {
  public:
   static constexpr u64 kHeapIndexInvalid = UINT64_MAX;
@@ -29,26 +28,9 @@ class D3D12DescriptorHeapPool {
   void ChangeSubmissionTimeline();
   void ClearCache();
 
-  /**
-   * Allocates descriptor space in the current heap.
-   *
-   * All descriptors of a draw call must share a heap. A result equal to previous_heap_index
-   * means a partial update, any other result means a full update. A partial update of 0
-   * descriptors still reports whether a full update is required.
-   *
-   * @param submission_index Fence value or a value derived from it.
-   * @param previous_heap_index Value returned by the previous call for this descriptor set.
-   * @param count_for_partial_update Descriptors to allocate for a partial update.
-   * @param count_for_full_update Descriptors to allocate for a full update.
-   * @param index_out Receives the first allocated descriptor index within the heap.
-   * @return The heap index, or kHeapIndexInvalid on error.
-   */
   u64 Request(u64 submission_index, u64 previous_heap_index, u32 count_for_partial_update,
               u32 count_for_full_update, u32& index_out);
 
-  /**
-   * @return The current heap. Valid only after a successful Request.
-   */
   ID3D12DescriptorHeap* GetLastRequestHeap() const { return writable_first_->heap.Get(); }
   D3D12_CPU_DESCRIPTOR_HANDLE GetLastRequestHeapCPUStart() const {
     return writable_first_->cpu_start;
