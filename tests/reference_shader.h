@@ -19,7 +19,6 @@
 
 namespace rex::test {
 
-/** @return The text of every file of the reference shader header, one after the other. */
 inline const std::string& GetReferenceShaderText() {
   static const std::string kText = [] {
     std::string text;
@@ -31,7 +30,6 @@ inline const std::string& GetReferenceShaderText() {
   return kText;
 }
 
-/** Writes the files of the reference shader header to a folder. */
 inline void WriteReferenceShaderFiles(const std::filesystem::path& folder) {
   for (const xenos::ReferenceShaderFile& file : xenos::GetReferenceShaderFiles()) {
     WriteText(folder / file.name, file.text);
