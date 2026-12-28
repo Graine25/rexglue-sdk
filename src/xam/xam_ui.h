@@ -18,7 +18,6 @@
 namespace rex {
 namespace xam {
 
-/** Reports whether an XAM dialog is on screen. */
 bool XAMIsUIActive();
 
 }  // namespace xam
