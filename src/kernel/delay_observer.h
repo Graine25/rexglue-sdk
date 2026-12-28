@@ -16,18 +16,8 @@
 
 namespace rex::kernel {
 
-/**
- * Called with the interval a delay hands to a sleep.
- *
- * @param alertable True when the sleep can be alerted.
- */
 using DelayObserver = void (*)(std::chrono::microseconds duration, bool alertable);
 
-/**
- * Replaces the observer that sees each interval KernelThread::Delay hands to a sleep.
- *
- * @param observer The observer, or nullptr for none.
- */
 void SetDelayObserverForTest(DelayObserver observer);
 
 }  // namespace rex::kernel
