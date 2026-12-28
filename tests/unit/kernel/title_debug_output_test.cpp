@@ -43,12 +43,10 @@ using namespace std::string_view_literals;
 
 namespace {
 
-/** Captures the kernel messages at info level logged while it lives. */
 class KernelLines {
  public:
   KernelLines() : guard_(REX_LOGGER().AddSink(sink_)), mark_(sink_.GetLatestSequence()) {}
 
-  /** Returns the texts of the kernel info messages logged since construction. */
   std::vector<std::string> GetTexts() const {
     std::vector<rex::log::CapturedMessage> captured;
     sink_.CopySince(mark_, captured);
@@ -98,7 +96,6 @@ u32 AllocWideString(Caller& c, std::u16string_view text) {
   return address;
 }
 
-/** Copies the register file of the thread, with the stack slots in a fresh guest block. */
 std::unique_ptr<PPCContext> MakeCallContext(Caller& c) {
   auto ctx = std::make_unique<PPCContext>(c.GetContext());
   ctx->r1.u64 = c.Alloc(0x200);
@@ -109,7 +106,6 @@ void SetArgument(Caller& c, PPCContext& ctx, size_t index, u64 value) {
   ArgTranslator::SetIntegerArgumentValue(ctx, c.GetBase(), index, value);
 }
 
-/** Reserves 2 blocks of 64 KiB and makes the second unreadable. Returns the first byte past it. */
 u32 AllocReadableEdge(Caller& c) {
   const u32 base_ptr = c.Alloc(4);
   const u32 size_ptr = c.Alloc(4);
@@ -130,7 +126,6 @@ PrintfError CodeOf(const rex::Result<std::string>& result) {
   return static_cast<PrintfError>(result.error().code);
 }
 
-/** Runs body when step reaches turn, then moves step on. */
 void TakeTurn(std::atomic<int>& step, int turn, const std::function<void()>& body) {
   for (int current = step.load(); current != turn; current = step.load()) {
     step.wait(current);
