@@ -35,7 +35,6 @@ namespace vulkan {
 #ifdef REXGLUE_ENABLE_PERF_COUNTERS
 namespace {
 
-// api_version is the device's own version, so runs compare across changes of the used version.
 void PublishDeviceRunInfo(const VulkanDevice::Properties& properties, u32 api_version,
                           bool driver_properties) {
   rex::platform::SetRunInfo("backend", "vulkan");
@@ -429,7 +428,6 @@ std::unique_ptr<VulkanDevice> VulkanDevice::CreateIfSupported(
   device_create_info.queueCreateInfoCount = static_cast<u32>(queue_create_infos.size());
   device_create_info.pQueueCreateInfos = queue_create_infos.data();
 
-  // Only used features are enabled, as drivers may take faster paths with others disabled.
   device->properties_.apiVersion = properties.apiVersion;
   device->properties_.driverVersion = properties.driverVersion;
   device->properties_.vendorID = properties.vendorID;
@@ -651,7 +649,6 @@ std::unique_ptr<VulkanDevice> VulkanDevice::CreateIfSupported(
   }
 
   if (device->extensions_.ext_EXT_border_color_swizzle) {
-    // Samplers are shared by views with different swizzles, so only the image view swizzle works.
     if (with_gpu_emulation && features_ext_border_color_swizzle.supported.borderColorSwizzle &&
         features_ext_border_color_swizzle.supported.borderColorSwizzleFromImage) {
       REX_VK_FEATURE_2(features_ext_border_color_swizzle, borderColorSwizzle)
@@ -682,7 +679,6 @@ std::unique_ptr<VulkanDevice> VulkanDevice::CreateIfSupported(
   }
 
   if (device->extensions_.ext_EXT_device_fault) {
-    // The driver records fault information only with deviceFault enabled at creation.
     REX_VK_FEATURE_2(features_ext_device_fault, deviceFault)
   }
 
@@ -713,7 +709,6 @@ std::unique_ptr<VulkanDevice> VulkanDevice::CreateIfSupported(
 
 #include "gpu/xenos/host/vulkan/functions/device_1_0.inc"
 
-  // Promoted functions load by their core names when the device supports that core version.
 #define REX_VK_FUNCTION_PROMOTED(extension_name, core_name)               \
   functions_loaded &= (dfn.core_name = reinterpret_cast<PFN_##core_name>( \
                            ifn.vkGetDeviceProcAddr(device->device_, #core_name))) != nullptr;
@@ -727,7 +722,6 @@ std::unique_ptr<VulkanDevice> VulkanDevice::CreateIfSupported(
   }
 #undef REX_VK_FUNCTION_PROMOTED
 
-  // Below that core version they load by their extension names.
 #define REX_VK_FUNCTION_PROMOTED(extension_name, core_name)               \
   functions_loaded &= (dfn.core_name = reinterpret_cast<PFN_##core_name>( \
                            ifn.vkGetDeviceProcAddr(device->device_, #extension_name))) != nullptr;
@@ -762,7 +756,6 @@ std::unique_ptr<VulkanDevice> VulkanDevice::CreateIfSupported(
                std::string_view{properties.deviceName});
   }
 
-  // Diagnostics only, so a missing function does not fail device creation.
   if (device->properties_.deviceFault) {
     dfn.vkGetDeviceFaultInfoEXT = reinterpret_cast<PFN_vkGetDeviceFaultInfoEXT>(
         ifn.vkGetDeviceProcAddr(device->device_, "vkGetDeviceFaultInfoEXT"));
@@ -772,7 +765,6 @@ std::unique_ptr<VulkanDevice> VulkanDevice::CreateIfSupported(
     }
   }
 
-  // Used by the profiler only, which takes GPU time without calibration when it is missing.
   if (device->extensions_.calibrated_timestamps) {
     dfn.vkGetCalibratedTimestampsEXT = reinterpret_cast<PFN_vkGetCalibratedTimestampsEXT>(
         ifn.vkGetDeviceProcAddr(device->device_, "vkGetCalibratedTimestampsEXT"));
@@ -827,7 +819,6 @@ void VulkanDevice::LogFaultInfo() const {
   if (!properties_.deviceFault || !functions_.vkGetDeviceFaultInfoEXT) {
     return;
   }
-  // Several device loss observers may call this.
   if (fault_info_logged_.exchange(true, std::memory_order_acq_rel)) {
     return;
   }
