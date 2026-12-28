@@ -38,11 +38,6 @@ class VulkanSharedMemory : public SharedMemory {
   void EndSubmission();
 
   using Usage = SharedMemoryUsage;
-  /**
-   * Inserts the barrier for a usage change.
-   *
-   * @param written_range Byte offset and length the usage writes.
-   */
   void Use(Usage usage, std::pair<u32, u32> written_range = {});
 
   VkBuffer GetBuffer() const { return buffer_; }
@@ -58,7 +53,6 @@ class VulkanSharedMemory : public SharedMemory {
 
   VkBuffer buffer_ = VK_NULL_HANDLE;
   u32 buffer_memory_type_;
-  /** One allocation, or every allocation so far when sparse. */
   std::vector<VkDeviceMemory> buffer_memory_;
 
   Usage last_usage_;
