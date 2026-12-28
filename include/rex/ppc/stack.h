@@ -33,39 +33,26 @@ class StackFrame;
 
 namespace detail {
 
-/** Rounds a size up to a multiple of 16. */
 constexpr u32 stack_align(u32 size) {
   return (size + 15u) & ~15u;
 }
 
-/** Reports whether a type holds a host pointer, which a push would copy into guest memory. */
 template <typename T>
 struct HoldsHostPointer
     : std::bool_constant<std::is_pointer_v<T> || std::is_member_pointer_v<T> ||
                          std::is_null_pointer_v<T> || memory::is_mapped_ptr_v<T>> {};
 
-/** Reports whether the elements of a C array hold a host pointer. */
 template <typename T, size_t N>
 struct HoldsHostPointer<T[N]> : HoldsHostPointer<T> {};
 
-/** Reports whether the elements of a std::array hold a host pointer. */
 template <typename T, size_t N>
 struct HoldsHostPointer<std::array<T, N>> : HoldsHostPointer<T> {};
 
-/** Reports whether a type, or the elements of an array of it, hold a host pointer. */
 template <typename T>
 inline constexpr bool kHoldsHostPointer = HoldsHostPointer<std::remove_cv_t<T>>::value;
 
-/**
- * Returns the innermost open StackFrame of the calling thread, shared by every module, null when
- * none is open.
- */
 REX_PPC_API StackFrame*& GetInnermostStackFrame();
 
-/**
- * Returns the register file and memory base of the calling thread, whose register file must be
- * bound.
- */
 inline BoundThread GetBoundThreadChecked() {
   const BoundThread bound = GetBoundThread();
   REX_ASSERT(bound.ctx != nullptr, "StackFrame needs a thread state bound to the calling thread");
