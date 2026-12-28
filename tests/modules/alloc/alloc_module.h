@@ -21,13 +21,13 @@ struct alignas(64) OverAligned {
 };
 
 struct AllocEntries {
-  std::vector<int>* (*make_vector)(size_t count);     /**< Returns a vector made in the module. */
-  void (*fill_string)(std::string& out, size_t size); /**< Grows a string in the module. */
-  void (*delete_int)(int* value);                     /**< Deletes an int made by the caller. */
-  void (*delete_array)(int* values); /**< Deletes an int array made by the caller. */
+  std::vector<int>* (*make_vector)(size_t count);
+  void (*fill_string)(std::string& out, size_t size);
+  void (*delete_int)(int* value);
+  void (*delete_array)(int* values);
   OverAligned* (*make_over_aligned)();
   void (*delete_over_aligned)(OverAligned* value);
-  int* (*make_array)(size_t count); /**< Returns an int array made in the module. */
+  int* (*make_array)(size_t count);
 };
 
 }  // namespace rex::test
