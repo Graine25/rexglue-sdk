@@ -508,8 +508,6 @@ ObjectPin ObjectTable::ResolveObject(u32 address, i32 as_type) {
   }
   if (hit) {
     if (hit->owns_guest_block) {
-      // reinit_done is stored after the rebuild, so a lookup that skips the identity lock cannot
-      // use the object while its host state is replaced.
       const u32 requested = hit->reinit_requests.load(std::memory_order_acquire);
       if (requested != hit->reinit_done.load(std::memory_order_acquire)) {
         RebuildHostState(*hit, address, as_type, header, native_ptr);
