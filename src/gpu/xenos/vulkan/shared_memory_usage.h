@@ -16,7 +16,6 @@
 #include <rex/assert.h>
 #include <rex/types.h>
 
-// The same core header configuration as gpu/xenos/host/vulkan/api.h, without the platform headers.
 #ifndef VK_NO_PROTOTYPES
 #define VK_NO_PROTOTYPES
 #endif
@@ -28,9 +27,7 @@
 namespace rex::gpu::vulkan {
 
 enum class SharedMemoryUsage : u8 {
-  /** Index buffer, vfetch, compute read, transfer source. */
   kRead,
-  /** Index buffer, vfetch, memexport. */
   kGuestDrawReadWrite,
   kComputeWrite,
   kTransferDestination,
@@ -41,7 +38,6 @@ struct SharedMemoryUsageMasks {
   VkAccessFlags access_mask;
 };
 
-/** The barrier scope of a shared memory usage. */
 inline SharedMemoryUsageMasks GetSharedMemoryUsageMasks(SharedMemoryUsage usage,
                                                         VkPipelineStageFlags guest_shader_stages) {
   switch (usage) {
@@ -69,14 +65,10 @@ inline SharedMemoryUsageMasks GetSharedMemoryUsageMasks(SharedMemoryUsage usage,
   return masks;
 }
 
-/** Which range a shared memory usage change has to put a barrier on. */
 enum class SharedMemoryUsageBarrier : u8 {
   kNone,
-  /** A usage change covers all earlier accesses. */
   kWholeBuffer,
-  /** The writes of the last usage, which is the same as the new one. */
   kLastWrittenRange,
-  /** Only an execution dependency is needed, ordering earlier reads before the new writes. */
   kWrittenRange,
 };
 
@@ -90,7 +82,6 @@ inline SharedMemoryUsageBarrier GetSharedMemoryUsageBarrier(SharedMemoryUsage la
   if (last_written_size) {
     return SharedMemoryUsageBarrier::kLastWrittenRange;
   }
-  // Guest draws also read indices and vertices that a later draw may export over.
   if (usage == SharedMemoryUsage::kGuestDrawReadWrite && written_size) {
     return SharedMemoryUsageBarrier::kWrittenRange;
   }
