@@ -83,7 +83,6 @@ REX_PPC_API void DetachMMIO(MMIOBlock block, const void* context);
 
 namespace detail {
 
-/** Recipient of each block, indexed by MMIOBlock. */
 REX_PPC_API extern MMIORecipient mmio_slots[2];
 
 }  // namespace detail
