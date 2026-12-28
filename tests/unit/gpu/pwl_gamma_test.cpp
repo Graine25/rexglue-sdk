@@ -20,13 +20,11 @@ using rex::f32;
 using rex::u32;
 namespace xenos = rex::xenos;
 
-/** The transfer and dump shaders: encode to gamma, then pack with round to nearest. */
 u32 EncodeGammaByte(f32 linear) {
   // NOLINTNEXTLINE(bugprone-incorrect-roundings): as the shader converts
   return static_cast<u32>(xenos::LinearToPWLGamma(linear) * 255.0f + 0.5f);
 }
 
-/** A UNORM16 store and load, the code optionally off from the nearest. */
 f32 ThroughUnorm16(f32 value, int code_delta = 0) {
   // NOLINTNEXTLINE(bugprone-incorrect-roundings): as the shader converts
   int code = static_cast<int>(value * 65535.0f + 0.5f) + code_delta;
@@ -50,7 +48,6 @@ TEST_CASE("Every gamma byte encodes back from its round trip linear value", "[gp
 TEST_CASE("Every gamma byte survives a linear UNORM16 render target", "[gpu]") {
   for (u32 byte = 0; byte <= 0xFF; ++byte) {
     f32 linear = xenos::PWLGammaByteToRoundTripLinear(byte);
-    // A few codes off the nearest, for hosts that convert less exactly.
     for (int code_delta = -4; code_delta <= 4; ++code_delta) {
       INFO("byte " << byte << " code delta " << code_delta);
       CHECK(EncodeGammaByte(ThroughUnorm16(linear, code_delta)) == byte);
@@ -59,8 +56,6 @@ TEST_CASE("Every gamma byte survives a linear UNORM16 render target", "[gpu]") {
 }
 
 TEST_CASE("The exact gamma decode does not survive UNORM16 for every byte", "[gpu]") {
-  // The decode the transfers and clears used before. Bytes whose decode is exactly on the lower
-  // edge of their encode range and rounds down in UNORM16.
   u32 lost = 0;
   for (u32 byte = 0; byte <= 0xFF; ++byte) {
     lost += EncodeGammaByte(ThroughUnorm16(ExactDecode(byte))) != byte;
