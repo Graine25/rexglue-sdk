@@ -9,7 +9,6 @@
  *              See LICENSE file in the project root for full license text.
  */
 
-// For spv::HasResultAndType.
 #define SPV_ENABLE_UTILITY_CODE
 
 #include "rex_test.h"
@@ -46,7 +45,6 @@ namespace {
 
 using Color = std::array<f32, 4>;
 
-/** The 8 bit values 128 and 16 of video black as the console returns them. */
 constexpr f32 kVideo128 = std::bit_cast<f32>(u32{0x3F008100});
 constexpr f32 kVideo16 = std::bit_cast<f32>(u32{0x3D808000});
 
@@ -57,19 +55,13 @@ constexpr BorderColor kBorderColors[] = {
     BorderColor::k_ACBCRY_Black,
 };
 
-/** Translates a pixel shader of one tfetch3D from tf0, which takes the stacked texture path. */
 std::vector<u32> TranslateTextureFetch3D() {
   std::vector<u32> ucode = rex::test::BuildPixelUcode(1, 0);
-  // One control flow pair, then the tfetch: set its dimension.
   ucode[3 + 2] = (ucode[3 + 2] & ~(u32{0b11} << 14)) |
                  (std::to_underlying(rex::xenos::FetchOpDimension::k3DOrStacked) << 14);
   return rex::test::TranslateSPIRV(ucode);
 }
 
-/**
- * Counts the vector OpCompositeConstructs with a constituent whose type is neither the vector's
- * component type nor a vector of it.
- */
 size_t CountMistypedVectorConstructs(const std::vector<u32>& words) {
   std::map<u32, u32> vector_component_types;
   std::map<u32, u32> value_types;
@@ -118,7 +110,6 @@ using rex::xenos::TextureFetch;
 using rex::xenos::TextureFormat;
 using rex::xenos::TextureSign;
 
-/** A point sampled 2D fetch constant with the sign modes of x to w and no component swizzle. */
 TextureFetch MakeBorderFetch(TextureFormat format, std::array<TextureSign, 4> signs,
                              BorderColor border_color, bool force_w_to_max, bool integer) {
   TextureFetch fetch{};
@@ -135,24 +126,20 @@ TextureFetch MakeBorderFetch(TextureFormat format, std::array<TextureSign, 4> si
   return fetch;
 }
 
-/** The host border color and the shader state of a fetch, as the texture cache builds them. */
 struct BorderSample {
   Color host;
   u8 host_signs;
   u32 conversion_bits;
 };
 
-/** @param linear_gamma Whether the gamma components are loaded as linear. */
 BorderSample MakeBorderSample(const TextureFetch& fetch, bool linear_gamma = false) {
   const u8 signs = rex::xenos::SwizzleSigns(fetch);
   u8 host_signs = signs;
-  // The border values take the signs from before the two's complement replacement.
   u8 border_signs = signs;
   u32 unsigned_mask = 0;
   u32 twos_complement_components = 0;
   for (u32 i = 0; i < 4; ++i) {
     const auto sign = static_cast<TextureSign>((signs >> (i * 2)) & 0b11);
-    // A point sampled integer fetch reads signed components through the unsigned texture.
     const bool twos_complement = sign == TextureSign::kSigned && fetch.num_format &&
                                  rex::gpu::IsTextureFetchPointSampled(fetch);
     if (twos_complement || (sign == TextureSign::kGamma && linear_gamma)) {
@@ -170,7 +157,6 @@ BorderSample MakeBorderSample(const TextureFetch& fetch, bool linear_gamma = fal
           host_signs, rex::gpu::GetTextureConversionBits(fetch, signs, unsigned_mask)};
 }
 
-/** A result component of a border texel, from the steps of the shader on the CPU. */
 f32 ShadeBorderComponent(const TextureFetch& fetch, const BorderSample& sample, u32 component) {
   const bool point_sampled = rex::gpu::IsTextureFetchPointSampled(fetch);
   const u32 bits = sample.conversion_bits;
@@ -205,7 +191,6 @@ f32 ShadeBorderComponent(const TextureFetch& fetch, const BorderSample& sample, 
                                          flagged && !loaded_gamma);
 }
 
-/** The unsigned fraction of a border byte. */
 f32 GetByteFraction(u32 byte) {
   return byte == 0 ? 0.0f : byte == 16 ? kVideo16 : byte == 128 ? kVideo128 : 1.0f;
 }
@@ -213,7 +198,6 @@ f32 GetByteFraction(u32 byte) {
 }  // namespace
 
 REX_TEST_CASE("Signed and biased border components read 1 or 0 of their channel", "[gpu]") {
-  /** The formats and the channel widths of their stored components. */
   constexpr std::pair<TextureFormat, std::array<u32, 4>> kFormats[] = {
       {TextureFormat::k_1_5_5_5, {5, 5, 5, 1}},
       {TextureFormat::k_4_4_4_4, {4, 4, 4, 4}},
@@ -269,13 +253,10 @@ REX_TEST_CASE("Unsigned and gamma border components of 8 bits read their byte", 
           const u32 byte = rex::gpu::GetTextureBorderByte(border_color, force_w_to_max, component);
           CAPTURE(std::to_underlying(sign), std::to_underlying(border_color), options, component);
           const f32 result = ShadeBorderComponent(fetch, sample, component);
-          // A filtered integer fetch of an unsigned component scales the fraction, which is not on
-          // the grid of the byte.
           const bool loaded_unsigned = sign == TextureSign::kUnsigned || linear_gamma;
           const f32 expected = !integer                           ? GetByteFraction(byte)
                                : linear_filter && loaded_unsigned ? GetByteFraction(byte) * 255.0f
                                                                   : static_cast<f32>(byte);
-          // The curve has no stored value that a filtered fetch turns into 128.
           if (sign == TextureSign::kGamma && byte == 128 && !linear_gamma && linear_filter) {
             CHECK(std::abs(result - expected) <= (integer ? 1.0f / 128.0f : 1.0f / 32768.0f));
           } else {
@@ -335,7 +316,6 @@ REX_TEST_CASE(
         MakeBorderFetch(format, signs, border_color, record[4] != 0, record[2] != 0);
     const BorderSample sample = MakeBorderSample(fetch);
     for (u32 component = 0; component < 4; ++component) {
-      // The host has one channel for the one component of the format.
       if (format == TextureFormat::k_16_FLOAT && (component & 1) &&
           record[8 + component] != record[7 + component]) {
         continue;
@@ -453,7 +433,6 @@ REX_TEST_CASE("The stacked texture layer border is built from float components",
 }
 
 REX_TEST_CASE("Layer border colors take the fetch swizzle and its constants", "[gpu]") {
-  // Results y, z, 0 and 1 of an ACBYCR black, whose bytes are 128, 16, 128 and 0.
   TextureFetch fetch = MakeBorderFetch(TextureFormat::k_8_8_8_8,
                                        {TextureSign::kUnsigned, TextureSign::kUnsigned,
                                         TextureSign::kUnsigned, TextureSign::kUnsigned},
@@ -461,13 +440,11 @@ REX_TEST_CASE("Layer border colors take the fetch swizzle and its constants", "[
   fetch.swizzle = 0b101'100'010'001;
   CHECK(rex::gpu::GetTextureLayerBorderColor(fetch, 0) ==
         std::array<f32, 4>{kVideo16, kVideo128, 0.0f, 1.0f});
-  // ForceBCWToMax makes the byte of w 255.
   fetch.force_bc_w_to_max = 1;
   fetch.swizzle = 0b011'010'001'000;
   CHECK(rex::gpu::GetTextureLayerBorderColor(fetch, 0) ==
         std::array<f32, 4>{kVideo128, kVideo16, kVideo128, 1.0f});
   fetch.force_bc_w_to_max = 0;
-  // z and w of 16_16 read x and y.
   fetch.format = TextureFormat::k_16_16;
   fetch.swizzle = 0b000'001'010'011;
   CHECK(rex::gpu::GetTextureLayerBorderColor(fetch, 0) ==
@@ -475,7 +452,6 @@ REX_TEST_CASE("Layer border colors take the fetch swizzle and its constants", "[
 }
 
 REX_TEST_CASE("Layer border colors follow the host channels of a shader swizzle", "[gpu]") {
-  // Results x and y read host channels z and x, z and w the constants 0 and 1.
   constexpr u32 kHostSwizzle = 0b101'100'000'010;
   CHECK(rex::gpu::GetTextureLayerBorderHostChannels({0.25f, 0.5f, 0.0f, 1.0f}, kHostSwizzle) ==
         std::array<f32, 4>{0.5f, 0.0f, 0.25f, 0.0f});
