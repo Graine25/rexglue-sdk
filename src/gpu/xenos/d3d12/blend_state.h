@@ -19,7 +19,6 @@
 
 namespace rex::gpu::d3d12 {
 
-/** Blend reading the pixel shader's o1 in place of one reading the source color or alpha. */
 constexpr D3D12_BLEND GetDualSourceBlend(D3D12_BLEND blend) {
   switch (blend) {
     case D3D12_BLEND_SRC_COLOR:
@@ -35,13 +34,6 @@ constexpr D3D12_BLEND GetDualSourceBlend(D3D12_BLEND blend) {
   }
 }
 
-/**
- * Changes the guest factors of a render target to the ones for the outputs of the pixel shader.
- *
- * @param blend_desc The blend with the guest factors.
- * @param rt0_dual_source draw_state::RT0DualSource::kNone for the other render targets.
- * @param is_alpha_2bit Whether the target is in draw_state::Alpha2BitOutputs::targets.
- */
 constexpr void SetPixelShaderOutputFactors(D3D12_RENDER_TARGET_BLEND_DESC& blend_desc,
                                            draw_state::RT0DualSource rt0_dual_source,
                                            bool is_alpha_2bit,
