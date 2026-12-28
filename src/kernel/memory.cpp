@@ -117,7 +117,6 @@ struct DeferredLine {
 thread_local u32 t_deferred_depth = 0;
 thread_local std::vector<DeferredLine> t_deferred_lines;
 
-/** Writes the lines of DeferLog when the outermost scope on the thread ends. */
 class DeferredLogScope : public NonCopyable {
  public:
   DeferredLogScope() { ++t_deferred_depth; }
@@ -133,8 +132,6 @@ class DeferredLogScope : public NonCopyable {
   }
 };
 
-/** Keeps a line for the end of the enclosing DeferredLogScope, or writes it immediately outside
- * one. */
 void DeferText(rex::log::Level level, std::string text) {
   if (t_deferred_depth == 0) {
     rex::log::detail::WriteFormatted(rex::log::system, level, "{}", text);
@@ -312,8 +309,6 @@ bool GuestAddressSpace::Initialize() {
   for (size_t n = 32; n < 64; n++) {
     auto mapping_base = std::bit_cast<u8*>(uintptr_t{1} << n);
 #if REX_PLATFORM_LINUX
-    // A view maps with MAP_FIXED and replaces any host mapping under it. The reservation takes the
-    // span only where it is free.
     constexpr size_t kViewSpan = 0x120000000ull;
     if (!rex::memory::AllocFixed(mapping_base, kViewSpan, rex::memory::AllocationType::kReserve,
                                  rex::memory::PageAccess::kNoAccess)) {
@@ -371,7 +366,6 @@ bool GuestAddressSpace::Initialize() {
                               kernel::kMemoryAllocationReserve | kernel::kMemoryAllocationCommit,
                               kernel::kMemoryProtectRead | kernel::kMemoryProtectWrite);
 
-  // Precommit the physical range so the GPU never page faults on it.
   rex::memory::AllocFixed(heaps_.physical.TranslateRelative(0), heaps_.physical.GetHeapSize(),
                           rex::memory::AllocationType::kCommit,
                           rex::memory::PageAccess::kReadWrite);
@@ -387,7 +381,6 @@ bool GuestAddressSpace::Initialize() {
   heaps_.va0000000.Alloc(0x340000, kPageSize64KiB, kernel::kMemoryAllocationReserve,
                          kernel::kMemoryProtectNoAccess, true, &reserved_physical_address);
 
-  // A title reads a constant at 0x8000001C in the XEX range.
   u32 xex_constant_address;
   heaps_.v80000000.Alloc(0x40000, kPageSize4KiB, kernel::kMemoryAllocationCommit,
                          kernel::kMemoryProtectRead | kernel::kMemoryProtectWrite, false,
@@ -398,21 +391,6 @@ bool GuestAddressSpace::Initialize() {
   return true;
 }
 
-/**
- * Maps each guest address range to a view of the backing mapping.
- *
- * - 0x00000000..0x3FFFFFFF virtual 4KB pages
- * - 0x40000000..0x7EFFFFFF virtual 64KB pages
- * - 0x7F000000..0x7FFFFFFF GPU writeback
- * - 0x80000000..0x8FFFFFFF XEX 64KB pages, the top 64MB from 0x8C000000 is encrypted
- * - 0x90000000..0x9FFFFFFF XEX 4KB pages
- * - 0xA0000000..0xBFFFFFFF physical 64KB pages
- * - 0xC0000000..0xDFFFFFFF physical 16MB pages
- * - 0xE0000000..0xFFFFFFFF physical 4KB pages
- * - 0x100000000..0x11FFFFFFF physical raw
- *
- * The physical ranges map onto the lower 512MB, so 0xA0000000 is physical 0x00000000.
- */
 static const struct {
   u64 virtual_address_start;
   u64 virtual_address_end;
@@ -468,7 +446,6 @@ static const struct {
 int GuestAddressSpace::MapViewsMac() {
   REX_ASSERT(rex::CountOf(kViewRanges) == rex::CountOf(views_.all_views));
 
-  // mmap without MAP_FIXED can ignore the requested address, so reserve one range first.
   const size_t total_size =
       static_cast<size_t>(kViewRanges[rex::CountOf(kViewRanges) - 1].virtual_address_end -
                           kViewRanges[0].virtual_address_start + 1);
@@ -505,7 +482,7 @@ int GuestAddressSpace::MapViewsMac() {
 
   return 0;
 }
-#endif  // REX_PLATFORM_MAC
+#endif
 
 int GuestAddressSpace::MapViews(u8* mapping_base) {
   REX_ASSERT(rex::CountOf(kViewRanges) == rex::CountOf(views_.all_views));
@@ -636,7 +613,6 @@ AccessViolationResult GuestAddressSpace::HandleAccessViolation(void* host_addres
 }
 
 bool GuestAddressSpace::AccessViolationCallback(void* host_address, bool is_write) {
-  // Accesses through physical_membase_ bypass callbacks, which fire only on virtual regions.
   if (reinterpret_cast<size_t>(host_address) < reinterpret_cast<size_t>(virtual_membase_) ||
       reinterpret_cast<size_t>(host_address) >= reinterpret_cast<size_t>(physical_membase_)) {
     return false;
@@ -650,7 +626,6 @@ bool GuestAddressSpace::AccessViolationCallback(void* host_address, bool is_writ
     return false;
   }
 
-  // The heap decides the host access. A page it allows has stale host protection.
   if (heap->ReapplyHostPageAccess(host_address, is_write)) {
     g_recovered_protect_count.fetch_add(1, std::memory_order_relaxed);
     g_recovered_protect_address.store(virtual_address, std::memory_order_relaxed);
@@ -663,7 +638,6 @@ bool GuestAddressSpace::AccessViolationCallback(void* host_address, bool is_writ
     return false;
   }
 
-  // A length of 1 never crosses a page boundary.
   auto physical_heap = static_cast<PhysicalHeap*>(heap);
   if (physical_heap->TriggerCallbacksLocked(virtual_address, 1, is_write, false)) {
     return true;
@@ -748,7 +722,6 @@ u32 GuestAddressSpace::AllocPhysical(u32 size, u32 page_size, u32 protect, u32 m
   const u32 allocation_type = kernel::kMemoryAllocationReserve | kernel::kMemoryAllocationCommit |
                               kernel::kMemoryAllocationTitle;
   auto* heap = static_cast<kernel::PhysicalHeap*>(LookupHeapByType(true, page_size));
-  // The address range bounds physical memory, not virtual.
   const u32 heap_base = heap->GetHeapBase();
   const u32 physical_offset = heap->GetPhysicalAddress(heap_base);
   const u32 heap_size = heap->GetHeapSize();
@@ -775,7 +748,6 @@ void GuestAddressSpace::SystemHeapFree(u32 address, u32* out_region_size) {
 void GuestAddressSpace::GetHeapsPageStats(const BaseHeap* const* provided_heaps, size_t heaps_count,
                                           u32& unreserved_pages, u32& reserved_pages,
                                           u32& used_pages, u32& reserved_bytes) {
-  // The heap array is fixed after init and page counts are approximate.
   for (size_t i = 0; i < heaps_count; i++) {
     const BaseHeap* heap = provided_heaps[i];
     u32 heap_unreserved = heap->GetUnreservedPageCount();
@@ -976,7 +948,6 @@ std::unique_lock<rex::platform::RankedMutex> BaseHeap::AcquireHostPageReconcileL
 
 rex::memory::PageAccess BaseHeap::GetHostPageGuestAccess(u32 host_page_number) const {
   const u32 host_page_size = memory_->system_page_size_;
-  // A host page spans several guest pages, so it gets the union of their committed access.
   const u64 host_page_start = static_cast<u64>(host_page_number) * host_page_size;
   const u64 host_page_end = host_page_start + host_page_size;
   const u64 heap_host_start = host_address_offset_;
@@ -1013,7 +984,6 @@ rex::memory::PageAccess BaseHeap::GetHostPageGuestAccess(u32 host_page_number) c
   }
 
   rex::memory::PageAccess access;
-  // A released physical alias stays accessible unless protect_on_release is set, for the GPU.
   if (!has_committed && heap_type_ == kernel::HeapType::kGuestPhysical &&
       !GetRuntimeSettings().protect_on_release.Get()) {
     access = rex::memory::PageAccess::kReadWrite;
@@ -1027,7 +997,6 @@ rex::memory::PageAccess BaseHeap::GetHostPageGuestAccess(u32 host_page_number) c
 
 rex::memory::PageAccess BaseHeap::GetHostPageAccess(u32 host_page_number) const {
   rex::memory::PageAccess access = GetHostPageGuestAccess(host_page_number);
-  // A write watched page stays read only so the watch can fire.
   if (access == rex::memory::PageAccess::kReadWrite && IsHostPageWriteWatched(host_page_number)) {
     access = rex::memory::PageAccess::kReadOnly;
   }
@@ -1060,7 +1029,6 @@ bool BaseHeap::SyncHostPageAccess(u32 start_page_number, u32 end_page_number) {
   const u32 host_page_last =
       static_cast<u32>((guest_byte_end + host_address_offset_) / host_page_size);
 
-  // Coalesce host pages with equal access into one Protect call.
   u8* const heap_host_base = membase_ + heap_base_;
   u32 run_first_page = host_page_first;
   rex::memory::PageAccess run_access = GetHostPageAccess(host_page_first);
@@ -1219,7 +1187,6 @@ bool BaseHeap::AllocFixedLocked(u32 base_address, u32 size, u32 alignment, u32 a
                base_address, page_size_, alignment, heap_base_, heap_base_ + (heap_size_ - 1));
       return false;
     }
-    // A fixed address guarantees page alignment only, so a stricter alignment falls back.
     DeferLog(rex::log::Level::kWarn,
              "BaseHeap::AllocFixed clamping alignment from {:08X} to page size {:08X} for "
              "base={:08X}",
@@ -1237,7 +1204,6 @@ bool BaseHeap::AllocFixedLocked(u32 base_address, u32 size, u32 alignment, u32 a
 
   std::lock_guard<std::recursive_mutex> heap_lock(heap_mutex_);
 
-  // A reserve needs the whole range unreserved, a commit may overlap committed pages.
   for (u32 page_number = start_page_number; page_number <= end_page_number; ++page_number) {
     u32 state = page_table_[page_number].state;
     if ((allocation_type == kernel::kMemoryAllocationReserve) && state) {
@@ -1280,8 +1246,6 @@ bool BaseHeap::AllocFixedLocked(u32 base_address, u32 size, u32 alignment, u32 a
         static_cast<u32>((guest_byte_start + host_address_offset_) / host_page_size);
     const u32 host_page_end =
         static_cast<u32>((guest_byte_end + host_address_offset_) / host_page_size);
-    // A host commit sets the access of committed pages too, so their watched host pages stay read
-    // only, as in ProtectLocked. The caller holds the watch lock when it commits over them.
     const auto host_access = [&](u32 host_page) {
       const u64 guest_byte = std::max(static_cast<u64>(host_page) * host_page_size,
                                       guest_byte_start + host_address_offset_) -
@@ -1523,8 +1487,6 @@ bool BaseHeap::DecommitLocked(u32 address, u32 size) {
 
   std::lock_guard<std::recursive_mutex> heap_lock(heap_mutex_);
 
-  // Mapped memory cannot be decommitted.
-
   u32 released = 0;
   for (u32 page_number = start_page_number; page_number <= end_page_number; ++page_number) {
     PageEntry page_entry = page_table_[page_number];
@@ -1571,7 +1533,6 @@ bool BaseHeap::ReleaseLocked(u32 base_address, u32* out_region_size) {
     *out_region_size = (base_page_entry.region_page_count << page_size_shift_);
   }
 
-  // Releasing from the host is not needed because the mapping reserves the range.
   if (page_size_ == rex::memory::GetPageSize() ||
       ((base_page_entry.region_page_count << page_size_shift_) % rex::memory::GetPageSize() == 0 &&
        ((base_page_number << page_size_shift_) % rex::memory::GetPageSize() == 0))) {
@@ -1707,9 +1668,6 @@ bool BaseHeap::CheckProtectRangeLocked(u32 address, u32 size, u32* out_start_pag
     return false;
   }
 
-  // Protect covers every page from the one holding the first byte to the one holding the last, and
-  // needs all of them committed.
-
   u32 start_page_number = (address - heap_base_) >> page_size_shift_;
   if (start_page_number >= page_table_.size()) {
     DeferLog(rex::log::Level::kError,
@@ -1755,7 +1713,6 @@ bool BaseHeap::ProtectLocked(u32 address, u32 size, u32 protect, u32* old_protec
     return false;
   }
 
-  // Guest pages smaller than host pages are reconciled after the page table update.
   if (page_size_ >= memory_->system_page_size_ && !IsRawPhysicalView(*this)) {
     const u32 host_page_size = memory_->system_page_size_;
     const rex::memory::PageAccess access = ToPageAccess(protect);
@@ -1765,13 +1722,11 @@ bool BaseHeap::ProtectLocked(u32 address, u32 size, u32 protect, u32* old_protec
         static_cast<u32>((guest_byte_start + host_address_offset_) / host_page_size);
     const u32 host_page_end =
         static_cast<u32>((guest_byte_end + host_address_offset_) / host_page_size);
-    // A write watched host page stays read only so the watch can fire.
     const auto host_access = [&](u32 host_page) {
       return access == rex::memory::PageAccess::kReadWrite && IsHostPageWriteWatched(host_page)
                  ? rex::memory::PageAccess::kReadOnly
                  : access;
     };
-    // Coalesce host pages with equal access into one Protect call.
     u8* const heap_host_base = membase_ + heap_base_;
     memory::PageAccess old_protect_access;
     u32 run_first = host_page_first;
@@ -1982,7 +1937,6 @@ bool PhysicalHeap::AllocPages(u32 size, u32 alignment, u32 allocation_type, u32 
                               u32* out_address) {
   *out_address = 0;
 
-  // Always top down. The parent heap is bottom up, so this avoids collisions.
   const bool top_down = true;
 
   size = rex::RoundUpNonZero(size, page_size_);
@@ -1993,7 +1947,6 @@ bool PhysicalHeap::AllocPages(u32 size, u32 alignment, u32 allocation_type, u32 
   auto reconcile_lock = AcquireHostPageReconcileLock();
   std::lock_guard<std::recursive_mutex> heap_lock(heap_mutex_);
 
-  // The parent heap allocation gives a physical address in the first 512MB.
   u32 parent_heap_start = GetPhysicalAddress(heap_base_);
   u32 parent_heap_end = GetPhysicalAddress(heap_base_ + (heap_size_ - 1));
   u32 parent_address;
@@ -2044,13 +1997,11 @@ bool PhysicalHeap::AllocFixedPages(u32 base_address, u32 size, u32 alignment, u3
   PendingScribble scribble(allocation_type, protect);
   const DeferredLogScope deferred_logs;
   auto reconcile_lock = AcquireHostPageReconcileLock();
-  // A commit over committed pages reads and arms their watches.
   if ((allocation_type & kernel::kMemoryAllocationCommit) && !reconcile_lock.owns_lock()) {
     reconcile_lock = std::unique_lock(memory_->watch_mutex_);
   }
   std::lock_guard<std::recursive_mutex> heap_lock(heap_mutex_);
 
-  // The parent heap allocation gives a physical address in the first 512MB.
   u32 parent_base_address = GetPhysicalAddress(base_address);
   std::lock_guard<std::recursive_mutex> parent_lock(parent_heap_->heap_mutex_);
   const u32 parent_size =
@@ -2066,8 +2017,6 @@ bool PhysicalHeap::AllocFixedPages(u32 base_address, u32 size, u32 alignment, u3
       parent_in_range && std::ranges::all_of(parent_pages, [](const PageEntry& page_entry) {
         return page_entry.state == 0;
       });
-  // Runs of parent pages not yet committed, in view addresses. Only these can hold data the GPU
-  // took as valid while no title owned them.
   const u32 address = heap_base_ + parent_base_address - GetPhysicalAddress(heap_base_);
   std::vector<std::pair<u32, u32>> new_runs;
   if (!parent_in_range) {
@@ -2105,8 +2054,6 @@ bool PhysicalHeap::AllocFixedPages(u32 base_address, u32 size, u32 alignment, u3
     return false;
   }
 
-  // A writable commit arms the pending watches of committed pages, as Protect does, so the host
-  // commit keeps them read only. Pages new here are unwatched by the write listener call.
   if ((allocation_type & kernel::kMemoryAllocationCommit) &&
       ToPageAccess(protect) == rex::memory::PageAccess::kReadWrite) {
     const u32 start_page_number = (address - heap_base_) >> page_size_shift_;
@@ -2152,7 +2099,6 @@ bool PhysicalHeap::AllocRangePages(u32 low_address, u32 high_address, u32 size, 
   auto reconcile_lock = AcquireHostPageReconcileLock();
   std::lock_guard<std::recursive_mutex> heap_lock(heap_mutex_);
 
-  // The parent heap allocation gives a physical address in the first 512MB.
   low_address = std::max(heap_base_, low_address);
   high_address = std::min(heap_base_ + (heap_size_ - 1), high_address);
   u32 parent_low_address = GetPhysicalAddress(low_address);
@@ -2200,8 +2146,6 @@ bool PhysicalHeap::Decommit(u32 address, u32 size) {
   const DeferredLogScope deferred_logs;
   std::lock_guard lock(memory_->watch_mutex_);
 
-  // The callbacks run outside the heap locks, before either heap changes. A page that was read
-  // only when it became valid has no armed watch, so call the listeners for the whole range.
   TriggerCallbacksLocked(address, size, true, true, true, true);
 
   std::lock_guard<std::recursive_mutex> heap_lock(heap_mutex_);
@@ -2218,16 +2162,12 @@ bool PhysicalHeap::Release(u32 base_address, u32* out_region_size) {
   const DeferredLogScope deferred_logs;
   std::lock_guard lock(memory_->watch_mutex_);
 
-  // Invalidate here because Alloc cannot see callbacks enabled in other heaps mapping the memory.
-  // The callbacks run outside the heap locks, before either heap changes.
   const u32 parent_base_address = GetPhysicalAddress(base_address);
   HeapAllocation parent_info{};
   u32 region_size;
   if (parent_heap_->QueryRegionInfo(parent_base_address, &parent_info) && parent_info.state &&
       parent_info.allocation_base == (parent_base_address & ~(parent_heap_->GetPageSize() - 1)) &&
       QuerySize(base_address, &region_size)) {
-    // A page that was read only when it became valid has no armed watch, so call the listeners
-    // for the whole range.
     TriggerCallbacksLocked(base_address, region_size, true, true, true, true);
   }
 
@@ -2245,10 +2185,6 @@ bool PhysicalHeap::Protect(u32 address, u32 size, u32 protect, u32* old_protect)
   const DeferredLogScope deferred_logs;
   std::lock_guard lock(memory_->watch_mutex_);
 
-  // Only invalidate when making writable again, not when marking a range immutable or no access.
-  // Write-combine with read is writable, as in ToPageAccess. The callbacks run outside the heap
-  // locks, before either heap changes. A page watched while the title could not write it is armed
-  // instead, so GPU written data in it stays valid until a CPU write.
   const bool writable = ToPageAccess(protect) == rex::memory::PageAccess::kReadWrite;
   if (writable) {
     TriggerCallbacksLocked(address, size, true, true, false);
@@ -2274,7 +2210,6 @@ bool PhysicalHeap::Protect(u32 address, u32 size, u32 protect, u32* old_protect)
   }
   ObservePhysicalHeap();
 
-  // Armed first, ProtectLocked keeps these host pages read only, with no writable window.
   if (writable) {
     ArmPendingWatchesLocked(start_page_number, end_page_number);
   }
@@ -2301,7 +2236,6 @@ bool PhysicalHeap::HasCommittedGuestPage(u32 host_page_number) const {
 }
 
 void PhysicalHeap::ArmPendingWatchesLocked(u32 start_page_number, u32 end_page_number) {
-  // Every host page over the guest pages becomes writable with them.
   const u64 host_byte_start =
       (static_cast<u64>(start_page_number) << page_size_shift_) + GetHostAddressOffset();
   const u64 host_byte_last =
@@ -2319,17 +2253,6 @@ void PhysicalHeap::ArmPendingWatchesLocked(u32 start_page_number, u32 end_page_n
   }
 }
 
-/**
- * Enables write invalidation notifications for system pages.
- *
- * A page the title cannot write keeps its host access because access violations must reach the
- * title there. A committed one is marked, so a Protect that makes it writable arms its watch.
- *
- * @param physical_address Start of the physical range.
- * @param length Size of the range in bytes.
- * @param enable_invalidation_notifications True to notify when the title writes the range.
- * @param enable_data_providers True to enable data providers, unsupported.
- */
 void PhysicalHeap::EnableAccessCallbacks(u32 physical_address, u32 length,
                                          bool enable_invalidation_notifications,
                                          bool enable_data_providers) {
@@ -2380,7 +2303,6 @@ void PhysicalHeap::EnableAccessCallbacks(u32 physical_address, u32 length,
       DeferText(rex::log::Level::kError, std::move(text));
       continue;
     }
-    // A host page larger than a guest page takes the access of every guest page in it.
     rex::memory::PageAccess current_page_access =
         page_size_ < system_page_size_
             ? GetHostPageGuestAccess(i)
@@ -2474,7 +2396,6 @@ bool PhysicalHeap::TriggerCallbacksLocked(u32 virtual_address, u32 length, bool 
   if (!unwatch_exact_range) {
     unwatch_first = std::min(unwatch_first, physical_address_start);
     unwatch_last = std::max(unwatch_last, physical_address_start + physical_length - 1);
-    // Unprotect at most 4MB, which caps the page loop at 1024 iterations.
     constexpr u32 kMaxUnwatchExcess = 4 * 1024 * 1024;
     unwatch_first = std::max(unwatch_first, physical_address_start & ~(kMaxUnwatchExcess - 1));
     unwatch_last = std::min(
@@ -2630,7 +2551,6 @@ std::unique_lock<rex::platform::RankedMutex> PhysicalHeap::AcquireHostPageReconc
 }
 
 bool PhysicalHeap::IsHostPageWriteWatched(u32 host_page_number) const {
-  // Indices count host pages from membase_ + heap_base_, including GetHostAddressOffset().
   if (host_page_number >= system_page_count_) {
     return false;
   }
