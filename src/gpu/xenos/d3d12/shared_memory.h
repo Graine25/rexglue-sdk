@@ -41,25 +41,15 @@ class D3D12SharedMemory : public SharedMemory {
   void CompletedSubmissionUpdated();
   void BeginSubmission();
 
-  // RequestRange can leave the buffer in copy destination state, so it precedes UseFor*.
-
-  /** Makes the buffer usable for vertices, indices and texture untiling. */
   void UseForReading() {
-    // Vertex fetch is also allowed in pixel shaders.
     CommitUAVWritesAndTransitionBuffer(D3D12_RESOURCE_STATE_INDEX_BUFFER |
                                        D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE |
                                        D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
   }
-  /** Makes the buffer usable for texture tiling after a resolve. */
   void UseForWriting() {
     CommitUAVWritesAndTransitionBuffer(D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
   }
-  /** Makes the buffer usable as a source for copy commands. */
   void UseAsCopySource() { CommitUAVWritesAndTransitionBuffer(D3D12_RESOURCE_STATE_COPY_SOURCE); }
-  /**
-   * Marks UAV writes to the buffer by draws or dispatches, so the next UseForWriting issues a
-   * UAV barrier ordering overlapping UAV writes and reads.
-   */
   void MarkUAVWritesCommitNeeded() {
     if (buffer_state_ == D3D12_RESOURCE_STATE_UNORDERED_ACCESS) {
       buffer_uav_writes_commit_needed_ = true;
@@ -68,13 +58,6 @@ class D3D12SharedMemory : public SharedMemory {
 
   void WriteRawSRVDescriptor(D3D12_CPU_DESCRIPTOR_HANDLE handle);
   void WriteRawUAVDescriptor(D3D12_CPU_DESCRIPTOR_HANDLE handle);
-  /**
-   * Writes a typed SRV descriptor. The smallest supported format is 32 bit, from
-   * D3D12_REQ_BUFFER_RESOURCE_TEXEL_COUNT_2_TO_EXP.
-   *
-   * @param handle Destination CPU descriptor.
-   * @param element_size_bytes_pow2 Log2 of the element size in bytes, 2 to 4.
-   */
   void WriteUintPow2SRVDescriptor(D3D12_CPU_DESCRIPTOR_HANDLE handle, u32 element_size_bytes_pow2);
   void WriteUintPow2UAVDescriptor(D3D12_CPU_DESCRIPTOR_HANDLE handle, u32 element_size_bytes_pow2);
 
@@ -86,7 +69,6 @@ class D3D12SharedMemory : public SharedMemory {
  private:
   D3D12CommandProcessor& command_processor_;
 
-  /** The 512 MB tiled buffer. */
   ID3D12Resource* buffer_ = nullptr;
   D3D12_GPU_VIRTUAL_ADDRESS buffer_gpu_address_ = 0;
   std::vector<ID3D12Heap*> buffer_tiled_heaps_;
@@ -94,7 +76,6 @@ class D3D12SharedMemory : public SharedMemory {
   bool buffer_uav_writes_commit_needed_ = false;
   void CommitUAVWritesAndTransitionBuffer(D3D12_RESOURCE_STATES new_state);
 
-  /** Views in the non shader visible descriptor heap, copied for binding. */
   enum class BufferDescriptorIndex : u8 {
     kRawSRV,
     kR32UintSRV,
