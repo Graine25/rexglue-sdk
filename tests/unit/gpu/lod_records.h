@@ -30,58 +30,37 @@
 
 namespace rex::test {
 
-/** One 2D texture of the T-LOD fixtures. */
 struct LODTexture {
   u32 format = 0;
   u32 width = 0;
   u32 height = 0;
-  /** The 32 bit words of a texel, 1, 2 or 4. */
   u32 texel_words = 0;
-  /** The stored words of each mip level, row by row. */
   std::vector<std::vector<u32>> levels;
 
   u32 GetWidth(u32 level) const { return std::max(width >> level, u32{1}); }
   u32 GetHeight(u32 level) const { return std::max(height >> level, u32{1}); }
 };
 
-/** One getWeights, tfetch or getCompTexLOD. */
 struct LODFetch {
-  /** The index of the texture in ReadLODTextures. */
   u32 texture = 0;
   std::array<u32, 6> constant = {};
-  /** True for getWeights. */
   bool is_weights = false;
-  /** True for getCompTexLOD, with the level in component x of the result. */
   bool is_computed_level = false;
-  /** True for the instructions that read three coordinates. */
   bool is_3d = false;
   bool is_unnormalized = false;
   bool has_computed_lod = false;
   bool has_register_lod = false;
-  /** The magnification, the minification, the mip and the anisotropy filter. */
   std::array<u32, 4> filters = {};
-  /** The magnification and the minification filter across layers. */
   std::array<u32, 2> volume_filters = {};
-  /** The offsets of x to z in halves of a texel, in two's complement. */
   std::array<u32, 3> offset = {};
-  /** The LOD bias in 16ths, in two's complement. */
   u32 lod_bias = 0;
-  /** The float32 bits of the coordinates. */
   std::array<u32, 3> coordinate = {};
-  /** The float32 bits of the value of setTexLOD. */
   u32 register_lod = 0;
-  /** The float32 bits of the register gradients. */
   std::array<u32, 3> horizontal = {};
   std::array<u32, 3> vertical = {};
-  /** The float32 bits of components x to w that the console returned. */
   std::array<u32, 4> result = {};
 };
 
-/**
- * Reads the textures of the fixtures of an issue.
- *
- * @param issue T-LOD or T-LODCHAIN.
- */
 inline std::vector<LODTexture> ReadLODTextures(std::string_view issue) {
   const ConsoleRecords records = ReadConsoleRecords(std::string(issue) + ".textures.txt");
   REQUIRE(records.columns == "texture,format,width,height,level,kind,word");
@@ -122,7 +101,6 @@ inline std::vector<LODTexture> ReadLODTextures(std::string_view issue) {
   return textures;
 }
 
-/** Reads the fetches of a fixture of T-LOD or of T-LODCHAIN. */
 inline std::vector<LODFetch> ReadLODFetches(std::string_view name) {
   const ConsoleRecords records = ReadConsoleRecords(name);
   REQUIRE(records.columns ==
@@ -140,7 +118,6 @@ inline std::vector<LODFetch> ReadLODFetches(std::string_view name) {
     };
     LODFetch& fetch = fetches.emplace_back();
     fetch.texture = record[0];
-    // Any base address, which makes mip level 0 readable.
     fetch.constant = {record[1],
                       texture.format | 1 << 12,
                       (texture.width - 1) | (texture.height - 1) << 13,
@@ -164,10 +141,6 @@ inline std::vector<LODFetch> ReadLODFetches(std::string_view name) {
   return fetches;
 }
 
-/**
- * Reads the textures of T-BASEMAP, a 16 x 16 one of 8_8_8_8 and a 256 x 256 one of 16_16 whose
- * level l holds 4096 l in x and 16 l in y in every texel.
- */
 inline std::vector<LODTexture> ReadBaseMapTextures() {
   const ConsoleRecords texels = ReadConsoleRecords("T-BASEMAP.texels.txt");
   REQUIRE(texels.columns == "word");
@@ -190,7 +163,6 @@ inline std::vector<LODTexture> ReadBaseMapTextures() {
   return textures;
 }
 
-/** Reads the fetches of T-BASEMAP, whose textures are those of ReadBaseMapTextures. */
 inline std::vector<LODFetch> ReadBaseMapFetches() {
   const ConsoleRecords records = ReadConsoleRecords("T-BASEMAP.txt");
   REQUIRE(records.columns == "texture,mag,min,mip,lowest,highest,u,v,lod,x,y,z,w");
@@ -202,7 +174,6 @@ inline std::vector<LODFetch> ReadBaseMapFetches() {
     const LODTexture& texture = textures[record[0]];
     LODFetch& fetch = fetches.emplace_back();
     fetch.texture = record[0];
-    // Clamp to the edge, the identity swizzle and any base and mip address.
     fetch.constant = {2 << 10 | 2 << 13,
                       texture.format | 1 << 12,
                       (texture.width - 1) | (texture.height - 1) << 13,
@@ -218,56 +189,34 @@ inline std::vector<LODFetch> ReadBaseMapFetches() {
   return fetches;
 }
 
-/** The faces of a cube map. */
 inline constexpr u32 kCubeFaceCount = 6;
-/** The face size of the cube map of T-CUBEOFFSETZ in texels, and the offset of its values. */
 inline constexpr u32 kCubeZOffsetSize = 8;
 inline constexpr u32 kCubeZOffsetValue = 16;
-/** The face size and the level count of the cube map of T-CUBEREGGRAD. */
 inline constexpr u32 kCubeGradientSize = 64;
 inline constexpr u32 kCubeGradientLevelCount = 7;
 
-/**
- * The 8_8_8_8 word of a texel of the cube maps of T-CUBEEDGE, x in the lowest byte.
- *
- * @param size The face size in texels.
- * @param offset The value of column and row 0.
- */
 inline u32 GetCubeEdgeTexel(u32 face, u32 column, u32 row, u32 size, u32 offset) {
   return (40 * face + 20) | (256 / size * column + offset) << 8 |
          (256 / size * row + offset) << 16 | u32{255} << 24;
 }
 
-/** One point fetch of T-CUBEOFFSETZ. */
 struct CubeZOffsetRecord {
-  /** The z offset field of the instruction, a signed number. */
   u32 offset_z = 0;
-  /** The float32 bits of the face coordinates s, t and face. */
   std::array<u32, 3> coordinate = {};
-  /** The float32 bits of components x to w that the console returned. */
   std::array<u32, 4> result = {};
 };
 
-/** One record of T-CUBEREGGRAD, a fetch or a getCompTexLOD with register gradients. */
 struct CubeGradientRecord {
-  /** True for getCompTexLOD, whose level the console returns in every component. */
   bool is_computed_level = false;
-  /** True for the linear filter in a level. */
   bool is_linear = false;
-  /** True for the linear filter between levels. */
   bool is_mip_linear = false;
-  /** The clamp mode of x and y. */
   u32 clamp_mode = 0;
-  /** The float32 bits of the face coordinates s, t and face. */
   std::array<u32, 3> coordinate = {};
-  /** The float32 bits of the register gradients. */
   std::array<u32, 3> horizontal = {};
   std::array<u32, 3> vertical = {};
-  /** The float32 bits of components x to w that the console returned. */
   std::array<u32, 4> result = {};
 };
 
-/** Reads T-CUBEOFFSETZ, in file order. */
 inline std::vector<CubeZOffsetRecord> ReadCubeZOffsetRecords() {
   const ConsoleRecords file = ReadConsoleRecords("T-CUBEOFFSETZ.txt");
   REQUIRE(file.columns == "offset_z,s,t,face,x,y,z,w");
@@ -281,7 +230,6 @@ inline std::vector<CubeZOffsetRecord> ReadCubeZOffsetRecords() {
   return records;
 }
 
-/** Reads T-CUBEREGGRAD, in file order. */
 inline std::vector<CubeGradientRecord> ReadCubeGradientRecords() {
   const ConsoleRecords file = ReadConsoleRecords("T-CUBEREGGRAD.txt");
   REQUIRE(file.columns == "op,linear,mip_linear,mode,s,t,face,h_x,h_y,h_z,v_x,v_y,v_z,x,y,z,w");
@@ -302,12 +250,6 @@ inline std::vector<CubeGradientRecord> ReadCubeGradientRecords() {
   return records;
 }
 
-/**
- * Reads the 8_8_8_8 texels of the cube map of T-CUBEREGGRAD.
- *
- * @return The words of each level, face by face and row by row. The file holds no texel of levels 0
- *     and 1, which no record reads, so they are 0.
- */
 inline std::vector<std::vector<u32>> ReadCubeGradientLevels() {
   constexpr u32 kFirstLevel = 2;
   const ConsoleRecords file = ReadConsoleRecords("T-CUBEREGGRAD.texels.txt");
