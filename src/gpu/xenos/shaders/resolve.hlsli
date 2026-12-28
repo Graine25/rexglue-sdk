@@ -4,9 +4,6 @@
 
 #include "hlsl_glsl.hlsli"
 
-// XE_RESOLVE_SCALED is 1 with resolution scaling, XE_RESOLVE_CLEAR is 1 in the clears.
-
-// ResolveCopyShaderConstants and ResolveClearShaderConstants in draw_state.h.
 #ifdef XESL_LANGUAGE_GLSL
 layout(push_constant) uniform ResolveConstants {
 #else
@@ -35,11 +32,9 @@ layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 #define XE_RESOLVE_THREAD xe_thread_id
 #endif
 
-// xenos::MSAASamples.
 #define kXenosMSAASamples_1X 0u
 #define kXenosMSAASamples_4X 2u
 
-// xenos::ColorRenderTargetFormat.
 #define kXenosColorRenderTargetFormat_8_8_8_8 0u
 #define kXenosColorRenderTargetFormat_8_8_8_8_GAMMA 1u
 #define kXenosColorRenderTargetFormat_2_10_10_10 2u
@@ -51,7 +46,6 @@ layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 #define kXenosColorRenderTargetFormat_2_10_10_10_AS_10_10_10_10 10u
 #define kXenosColorRenderTargetFormat_2_10_10_10_FLOAT_AS_16_16_16_16 12u
 
-// xenos::CopySampleSelect.
 #define kXenosCopySampleSelect_2 2u
 #define kXenosCopySampleSelect_3 3u
 #define kXenosCopySampleSelect_01 4u
@@ -73,7 +67,6 @@ uint2 XeResolveScale() {
 #endif
 }
 
-// The columns and rows at the left and at the top that take the pixel after them.
 uint2 XeResolveHalfPixelFill() {
 #if XE_RESOLVE_SCALED
   if ((xe_resolve_edram_info & (1u << 29u)) != 0u) {
@@ -91,12 +84,10 @@ uint XeResolveWidthDiv8() {
   return ((xe_resolve_coordinate_info >> 5u) & 2047u) * XeResolveScale().x;
 }
 
-// Samples of a pixel along X and Y, 2 along Y with 2x MSAA and along both with 4x.
 uint2 XeSamplesLog2(uint msaa_samples) {
   return uint2(msaa_samples >> 1u, min(msaa_samples, 1u));
 }
 
-// The dword of a sample in the EDRAM. 64bpp targets have 40x16 samples per tile.
 uint XeEDRAMOffset(uint2 pixel, uint msaa_samples, bool is_depth, uint is_64bpp,
                    uint sample_index) {
   uint2 scale = XeResolveScale();
@@ -107,7 +98,6 @@ uint XeEDRAMOffset(uint2 pixel, uint msaa_samples, bool is_depth, uint is_64bpp,
   uint2 tile = position / tile_samples;
   position -= tile * tile_samples;
   if (is_depth) {
-    // The halves of a depth tile are swapped.
     uint half_tile = tile_samples.x >> 1u;
     position.x = position.x >= half_tile ? position.x - half_tile : position.x + half_tile;
   }
@@ -124,7 +114,6 @@ bool XeResolveDestSwap() { return (xe_resolve_dest_info & (1u << 24u)) != 0u; }
 uint XeResolveSampleSelect() { return (xe_resolve_dest_coordinate_info >> 28u) & 7u; }
 bool XeResolveIsConvert() { return (xe_resolve_dest_coordinate_info & (1u << 31u)) != 0u; }
 
-// The first sample of a pixel that is read.
 uint XeResolveFirstSample() {
   uint sample_select = XeResolveSampleSelect();
   if (sample_select <= kXenosCopySampleSelect_3) {
@@ -133,15 +122,12 @@ uint XeResolveFirstSample() {
   return sample_select == kXenosCopySampleSelect_23 ? 2u : 0u;
 }
 
-// The dword of the first sample of a pixel in the EDRAM.
 uint XeResolveSourceDword(uint2 pixel, uint msaa_samples, bool is_depth, uint is_64bpp) {
   return XeEDRAMOffset(
       uint2(pixel.x, max(pixel.y, XeResolveHalfPixelFill().y)) + XeResolveEDRAMOffset(),
       msaa_samples, is_depth, is_64bpp, XeResolveFirstSample());
 }
 
-// The byte of a pixel in the destination. Scaled, each run of pixels next to each other in guest
-// memory becomes scale.x * scale.y host runs that go down first.
 uint XeResolveDestPixelAddress(uint2 pixel, uint bytes_per_pixel_log2) {
   uint2 scale = XeResolveScale();
   uint2 offset = uint2(xe_resolve_dest_coordinate_info >> 20u,
@@ -173,12 +159,10 @@ uint XeResolveDestPixelAddress(uint2 pixel, uint bytes_per_pixel_log2) {
 #endif
 }
 
-// The bytes from an even run of pixels to the odd one after it.
 uint XeResolveDestNextRun(uint pixel_x, uint bytes_per_pixel_log2) {
   return XeTiledNextRun(pixel_x, bytes_per_pixel_log2, XeResolveScale());
 }
 
-// Stretches the pixel after the columns to fill over the first pixels.
 void XeResolveFillHalfPixel(inout uint4 pixels, uint pixel_x) {
 #if XE_RESOLVE_SCALED
   uint fill = XeResolveHalfPixelFill().x;
