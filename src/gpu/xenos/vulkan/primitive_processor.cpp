@@ -92,8 +92,6 @@ void VulkanPrimitiveProcessor::CompletedSubmissionUpdated() {
 void VulkanPrimitiveProcessor::BeginSubmission() {
   if (builtin_index_buffer_upload_ != VK_NULL_HANDLE &&
       builtin_index_buffer_upload_submission_ == UINT64_MAX) {
-    // No deferred barriers needed, the index buffer is unused and the upload is written first.
-
     command_processor_.EndRenderPass();
 
     DeferredCommandBuffer& command_buffer = command_processor_.GetDeferredCommandBuffer();
