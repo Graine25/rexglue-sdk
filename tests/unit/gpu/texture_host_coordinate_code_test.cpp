@@ -41,25 +41,21 @@ namespace fetch = rex::gpu::fetch;
 using HostSteps = fetch::HostCoordinateCodeEmitter<CPUCodeEmitter>;
 using ConsoleSteps = fetch::TexelCoordinateCodeEmitter<CPUCodeEmitter>;
 
-/** The weight of a linear fetch at a cut, the one of the console steps for its 64ths. */
 u32 GetCutWeight(ConsoleSteps& console, f32 cut, u32 size, u32 clamp_mode) {
   const u32 magnitude = static_cast<u32>(std::fabs(cut));
   return console.LinearWeight({magnitude, u32{std::signbit(cut)}}, size, clamp_mode);
 }
 
-/** The weight of getWeights of a hardware slot, the console steps on the second coordinate. */
 u32 GetHostWeight(HostSteps& host, ConsoleSteps& console, f32 cut, u32 size, u32 clamp_mode) {
   const f32 coordinate = host.WeightsCoordinate(cut, static_cast<f32>(size));
   const auto texels = console.Coordinate(std::bit_cast<u32>(coordinate), size, clamp_mode, false);
   return console.LinearWeight(texels, size, clamp_mode);
 }
 
-/** The bits of a weight in 64ths. */
 u32 GetWeightBits(u32 weight) {
   return std::bit_cast<u32>(static_cast<f32>(weight) / 64.0f);
 }
 
-/** Whether two magnitudes read the same texels of an axis. */
 bool IsSameCoordinate(u32 a, u32 b, u32 size, u32 clamp_mode) {
   if (clamp_mode >= 2) {
     return a == b;
@@ -68,7 +64,6 @@ bool IsSameCoordinate(u32 a, u32 b, u32 size, u32 clamp_mode) {
   return a % period == b % period;
 }
 
-/** The cut of a coordinate of a T-UNNORM record, with the step of an unnormalized one. */
 f32 GetRecordCut(HostSteps& host, ConsoleSteps& console, std::span<const u32> record) {
   const u32 size = record[3];
   const f32 size_float = static_cast<f32>(size);
@@ -81,10 +76,6 @@ f32 GetRecordCut(HostSteps& host, ConsoleSteps& console, std::span<const u32> re
   return host.Cut(coordinate, size_float);
 }
 
-/**
- * The texel that a host sampler with 8 bits of subtexel reads at a coordinate with a point filter,
- * -1 for the border.
- */
 i32 GetHostTexel(f32 coordinate, u32 size, u32 clamp_mode) {
   const i64 fixed = static_cast<i64>(
       std::nearbyint(static_cast<double>(coordinate) * static_cast<double>(size) * 256.0));
@@ -109,7 +100,6 @@ i32 GetHostTexel(f32 coordinate, u32 size, u32 clamp_mode) {
   }
 }
 
-/** The face and the face coordinates that a host cube map reads at a direction. */
 std::array<f32, 3> GetHostFace(const std::array<f32, 3>& direction) {
   const auto [x, y, z] = direction;
   f32 face = 0.0f;
@@ -148,7 +138,6 @@ REX_TEST_CASE(
   for (u32 size = 1; size <= 8192; ++size) {
     const f32 size_float = static_cast<f32>(size);
     const i32 length = static_cast<i32>(size * 64);
-    // Limits next to the ends of one and two periods, and far ones, below 2^22 64ths.
     const std::array<i32, 12> limits = {0,          1,           33,
                                         64,         length - 32, length,
                                         length + 1, length * 2,  static_cast<i32>(size * 37 + 5),
@@ -166,7 +155,6 @@ REX_TEST_CASE(
             different += u32{GetHostWeight(host, console, cut, size, mode) !=
                              GetCutWeight(console, cut, size, mode)};
           }
-          // A face coordinate is on the range of 1 to 2.
           if (std::fabs(cut) <= static_cast<f32>(length)) {
             const f32 face_coordinate = 1.0f + host.WeightsCoordinate(cut, size_float);
             const auto normalized = console.Normalized(std::bit_cast<u32>(face_coordinate));
@@ -217,8 +205,6 @@ REX_TEST_CASE("The host steps give the console's getWeights results (T-GETWEIGHT
         CHECK(GetWeightBits(weight) == expected);
         continue;
       }
-      // The float steps of the run-time translators cut to the next 64th, by the error term or
-      // where the float32 product rounds up.
       CHECK(IsSameCoordinate(magnitude, exact.magnitude + 1, size, mode));
       CHECK(weight == console.LinearWeight({exact.magnitude + 1, exact.is_negative}, size, mode));
       const f32 product = std::trunc(coordinate * size_float * 64.0f);
@@ -275,7 +261,6 @@ REX_TEST_CASE("The host steps give the console's texels of point fetches (T-UNNO
     const u32 size = record[3];
     const f32 size_float = static_cast<f32>(size);
     const f32 cut = GetRecordCut(host, console, record);
-    // A NaN and an infinity read as the largest coordinate, the rule of the run-time translators.
     if (!std::isfinite(std::bit_cast<f32>(record[2]))) {
       CHECK(std::fabs(cut) == 1073741824.0f);
       continue;
@@ -293,8 +278,6 @@ REX_TEST_CASE("The host steps give the console's texels of point fetches (T-UNNO
     const auto exact = console.Coordinate(record[2], size, mode, record[0] != 0);
     const u32 magnitude = static_cast<u32>(std::fabs(cut));
     if ((mode & 5) == 5 && std::signbit(cut) && magnitude % 64 == 0) {
-      // Clamp modes 5 and 7 take the absolute value after the rounding offset, which leaves a
-      // coordinate on a texel limit 3/2048 below it, and 8 bits of subtexel round that up.
       ++mirrored_limits;
     } else {
       CHECK(!IsSameCoordinate(magnitude, exact.magnitude, size, mode));
