@@ -16,15 +16,10 @@
 
 namespace rex::gpu::vulkan {
 
-/**
- * Number of render passes of the interlock path: one, or without variableMultisampleRate, one for
- * 1x and one for the 4x that also emulates 2x.
- */
 constexpr u32 GetInterlockRenderPassCount(bool variable_multisample_rate) {
   return variable_multisample_rate ? 1 : 2;
 }
 
-/** Index of the interlock render pass for draws with the guest sample count. */
 constexpr u32 GetInterlockRenderPassIndex(bool variable_multisample_rate,
                                           xenos::MSAASamples msaa_samples) {
   return !variable_multisample_rate && msaa_samples != xenos::MSAASamples::k1X ? 1 : 0;
