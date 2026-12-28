@@ -32,11 +32,6 @@
 namespace rex::gpu {
 using namespace xenos::ucode;
 
-/**
- * The address `base + index * stride` is kept in system_temp_grad_v_vfetch_address_.w and shared
- * by a vfetch_full and its vfetch_mini.
- */
-
 void DXBCShaderTranslator::ProcessVertexFetchInstruction(
     const ParsedVertexFetchInstruction& instr) {
   if (emit_source_map_) {
@@ -48,14 +43,11 @@ void DXBCShaderTranslator::ProcessVertexFetchInstruction(
   u32 used_result_components = instr.result.GetUsedResultComponents();
   u32 needed_words =
       xenos::GetVertexFormatNeededWords(instr.attributes.data_format, used_result_components);
-  // A vfetch_full address may be needed by a vfetch_mini, so it is calculated before exiting.
   if (!needed_words && instr.is_mini_fetch) {
-    // Nothing to load, so the unpacking below can assume at least 1 needed word.
     StoreResult(instr.result, dxbc::Src::LF(0.0f));
     return;
   }
 
-  // vf0 is in [0].xy of the fetch constants array, vf1 in [0].zw and vf2 in [1].xy.
   if (cbuffer_index_fetch_constants_ == kBindingIndexUnallocated) {
     cbuffer_index_fetch_constants_ = cbuffer_count_++;
   }
@@ -64,15 +56,12 @@ void DXBCShaderTranslator::ProcessVertexFetchInstruction(
       instr.operands[1].storage_index >> 1,
       (instr.operands[1].storage_index & 1) ? 0b10101110 : 0b00000100));
 
-  // A vfetch_mini reuses the address part of its vfetch_full, the index GPR may be overwritten.
-  // The base in bytes is masked to physical memory, which the mirrors above 512 MB map to.
   constexpr u32 kFetchBaseMask = kPhysicalAddressMask & ~static_cast<u32>(3);
 
   dxbc::Src address_src(dxbc::Src::R(system_temp_grad_v_vfetch_address_, dxbc::Src::kWWWW));
   if (!instr.is_mini_fetch) {
     dxbc::Dest address_dest(dxbc::Dest::R(system_temp_grad_v_vfetch_address_, 0b1000));
     if (instr.attributes.stride) {
-      // Rounding uses floor(index + 0.5) since round to nearest even makes no sense for addressing.
       {
         bool index_operand_temp_pushed = false;
         dxbc::Src index_operand(LoadOperand(instr.operands[0], 0b0001, index_operand_temp_pushed)
@@ -88,7 +77,6 @@ void DXBCShaderTranslator::ProcessVertexFetchInstruction(
         }
       }
       a_.OpFToI(address_dest, address_src);
-      // A negative index reads the first vertex.
       a_.OpIMax(address_dest, address_src, dxbc::Src::LI(0));
       a_.OpAnd(dxbc::Dest::R(system_temp_result_, 0b1000), fetch_constant_src.SelectFromSwizzled(0),
                dxbc::Src::LU(kFetchBaseMask));
@@ -108,8 +96,6 @@ void DXBCShaderTranslator::ProcessVertexFetchInstruction(
   dxbc::Dest address_temp_dest(dxbc::Dest::R(system_temp_result_, 0b1000));
   dxbc::Src address_temp_src(dxbc::Src::R(system_temp_result_, dxbc::Src::kWWWW));
 
-  // Further offsets go to system_temp_result_.w so a vfetch_full and its minis share the address.
-
   u32 first_word_index;
   rex::bit_scan_forward(needed_words, &first_word_index);
   i32 first_word_buffer_offset = instr.attributes.offset + static_cast<i32>(first_word_index);
@@ -119,9 +105,6 @@ void DXBCShaderTranslator::ProcessVertexFetchInstruction(
     address_src = address_temp_src;
   }
 
-  // Load like FXC, as Load2 plus Load for xyw, which suits both AMD and Nvidia buffers.
-
-  // Shared memory is an SRV or, with memexport, a UAV, so the likelier SRV case goes first.
   a_.OpAnd(dxbc::Dest::R(system_temp_result_, 0b0001), LoadFlagsSystemConstant(),
            dxbc::Src::LU(kSysFlagSharedMemoryIsUAV));
   a_.OpIf(false, dxbc::Src::R(system_temp_result_, dxbc::Src::kXXXX));
@@ -156,7 +139,6 @@ void DXBCShaderTranslator::ProcessVertexFetchInstruction(
         address_src = address_temp_src;
         word_index_previous = word_index;
       }
-      // ld_raw can write the first components of a multi component result or any 1 component.
       dxbc::Dest words_result_dest(
           dxbc::Dest::R(system_temp_result_, ((1 << word_count) - 1) << word_index));
       if (!word_index || word_count == 1) {
@@ -176,8 +158,6 @@ void DXBCShaderTranslator::ProcessVertexFetchInstruction(
   dxbc::Src result_src(dxbc::Src::R(system_temp_result_));
 
   {
-    // Base address in X, and in Y the byte offset of the last dword. An empty buffer has one, and
-    // bit 30 of word 1 turns the limit off.
     u32 buffer_temp = PushSystemTemp();
     dxbc::Src buffer_src(dxbc::Src::R(buffer_temp));
     a_.OpAnd(dxbc::Dest::R(buffer_temp, 0b0111), fetch_constant_src.SwizzleSwizzled(0b00010100),
@@ -201,7 +181,6 @@ void DXBCShaderTranslator::ProcessVertexFetchInstruction(
     a_.OpIAdd(bounds_dest, bounds_src, -dxbc::Src::R(buffer_temp, dxbc::Src::kXXXX));
     a_.OpUGE(bounds_dest, dxbc::Src::R(buffer_temp, dxbc::Src::kYYYY), bounds_src);
     a_.OpAnd(dxbc::Dest::R(system_temp_result_, needed_words), result_src, bounds_src);
-    // Outside of the buffer, the last dword is read if bit 26 of word 1 is 0 and the size isn't.
     a_.OpAnd(dxbc::Dest::R(buffer_temp, 0b0100), fetch_constant_src.SelectFromSwizzled(1),
              dxbc::Src::LU(UINT32_C(0x07FFFFFC)));
     a_.OpIAdd(dxbc::Dest::R(buffer_temp, 0b0100), buffer_src.SelectFromSwizzled(2),
@@ -284,7 +263,6 @@ void DXBCShaderTranslator::ProcessVertexFetchInstruction(
     PopSystemTemp((endian_temp != swap_temp) ? 2 : 1);
   }
 
-  // Components that the format lacks are not in the write mask.
   u32 used_format_components = used_result_components;
   REX_ASSERT(!(used_format_components >>
                xenos::GetVertexFormatComponentCount(instr.attributes.data_format)));
@@ -341,7 +319,6 @@ void DXBCShaderTranslator::ProcessVertexFetchInstruction(
       a_.OpUToF(result_unpacked_dest, result_src);
     }
     if (!instr.attributes.is_integer) {
-      // Rounded toward zero, see fetch::NormConstants.
       f32 maxes[4] = {}, scales[4] = {}, rest_scales[4] = {};
       u32 rest_masks[4] = {};
       bool is_rest_used = false;
@@ -392,7 +369,6 @@ void DXBCShaderTranslator::ProcessVertexFetchInstruction(
       case xenos::VertexFormat::k_32:
       case xenos::VertexFormat::k_32_32:
       case xenos::VertexFormat::k_32_32_32_32: {
-        // Rounded toward zero, see fetch::FixedToFloat.
         u32 magnitude_temp = PushSystemTemp();
         dxbc::Dest magnitude_dest(dxbc::Dest::R(magnitude_temp, used_format_components));
         dxbc::Src magnitude_src(dxbc::Src::R(magnitude_temp));
@@ -451,7 +427,6 @@ void DXBCShaderTranslator::ProcessVertexFetchInstruction(
 u32 DXBCShaderTranslator::FindOrAddTextureBinding(u32 fetch_constant,
                                                   xenos::FetchOpDimension dimension,
                                                   bool is_signed) {
-  // 1D and 2D textures, stacked ones included, are treated as 2D arrays.
   if (dimension == xenos::FetchOpDimension::k1D) {
     dimension = xenos::FetchOpDimension::k2D;
   }
@@ -489,7 +464,6 @@ u32 DXBCShaderTranslator::FindOrAddTextureBinding(u32 fetch_constant,
     new_texture_binding.bindful_srv_index = kBindingIndexUnallocated;
   }
   new_texture_binding.bindful_srv_rdef_name_ptr = 0;
-  // 0 if not bindless so it is consistent for hashing.
   new_texture_binding.bindless_descriptor_index =
       bindless_resources_used_ ? GetBindlessResourceCount() : 0;
   new_texture_binding.fetch_constant = fetch_constant;
@@ -503,7 +477,6 @@ u32 DXBCShaderTranslator::FindOrAddSamplerBinding(u32 fetch_constant,
                                                   xenos::TextureFilter min_filter,
                                                   xenos::TextureFilter mip_filter,
                                                   xenos::AnisoFilter aniso_filter) {
-  // Anisotropic filtering implies linear filtering in Direct3D 12.
   if (aniso_filter != xenos::AnisoFilter::kDisabled &&
       aniso_filter != xenos::AnisoFilter::kUseFetchConst) {
     mag_filter = xenos::TextureFilter::kLinear;
@@ -524,7 +497,6 @@ u32 DXBCShaderTranslator::FindOrAddSamplerBinding(u32 fetch_constant,
     return kMaxSamplerBindings - 1;
   }
   SamplerBinding& new_sampler_binding = sampler_bindings_.emplace_back();
-  // 0 if not bindless so it is consistent for hashing.
   new_sampler_binding.bindless_descriptor_index =
       bindless_resources_used_ ? GetBindlessResourceCount() : 0;
   new_sampler_binding.fetch_constant = fetch_constant;
@@ -553,20 +525,6 @@ u32 DXBCShaderTranslator::FindOrAddSamplerBinding(u32 fetch_constant,
   }
   return static_cast<u32>(sampler_bindings_.size() - 1);
 }
-
-/**
- * The texture size is X width for 1D, X and Y height for 2D and cube, and X, Y, Z depth and W for
- * 3D, where W is 0 for a stacked 2D texture and 1 for 3D.
- *
- * When allocated, srv_selection_temp holds the following.
- * - X is whether all components are signed, with a fallback for a single component. When false the
- *   unsigned SRV is sampled.
- * - Y is whether any component is signed, with a fallback for a single component. When true the
- *   signed SRV is sampled.
- * - Z is the lerp factor between two layers of a stacked texture not forced to point sampling, with
- *   an l(0.0) fallback.
- * - W is scratch for calculations, then the unsigned or signed SRV description index.
- */
 
 void DXBCShaderTranslator::ProcessTextureFetchInstruction(
     const ParsedTextureFetchInstruction& instr) {
@@ -611,7 +569,6 @@ void DXBCShaderTranslator::ProcessTextureFetchInstruction(
 
   u32 used_result_components = instr.result.GetUsedResultComponents();
   u32 used_result_nonzero_components = instr.GetNonZeroResultComponents();
-  // The LOD is not applied in getWeights, which is mostly used for PCF of shadow maps without mips.
   if (instr.opcode == FetchOpcode::kGetTextureWeights) {
     used_result_nonzero_components &= ~static_cast<u32>(0b1000);
     for (u32 axis = 0; axis < 3; ++axis) {
@@ -685,17 +642,12 @@ void DXBCShaderTranslator::ProcessTextureFetchInstruction(
     return;
   }
 
-  // The coordinates are truncated after their gradients are taken.
   const bool coordinate_snap = instr.opcode == FetchOpcode::kTextureFetch &&
                                (options_.texture_fetch == MathAccuracy::kExact ||
                                 IsReadByGetWeights(instr.operands[1].storage_index));
 
-  // Offsets apply at LOD 0 as their 0.5 granularity prevents passing them as AOffImmI to `sample`.
   f32 offsets[3] = {};
-  // getCompTexLOD takes no offsets, and LoadTextureWeights adds those of getWeights.
   if (instr.opcode == FetchOpcode::kTextureFetch) {
-    // Without the truncation, a coordinate that is offset, counts texels or selects a layer takes
-    // the rounding offset. The face of a cube map takes none.
     const auto round_offset = [&](f32 offset, bool selects_layer) {
       const bool is_rounded =
           !coordinate_snap &&
@@ -722,7 +674,6 @@ void DXBCShaderTranslator::ProcessTextureFetchInstruction(
   if (instr.opcode == FetchOpcode::kGetTextureWeights) {
     switch (instr.dimension) {
       case xenos::FetchOpDimension::k1D:
-        // Size is always needed for 1D textures to support wide 1D textures.
         size_needed_components |= 0b0001;
         break;
       case xenos::FetchOpDimension::k2D:
@@ -747,7 +698,6 @@ void DXBCShaderTranslator::ProcessTextureFetchInstruction(
         }
         break;
       case xenos::FetchOpDimension::k3DOrStacked:
-        // Stacked and 3D textures use different SRVs, so the check is always needed.
         size_needed_components |= 0b1000;
         if (instr.attributes.unnormalized_coordinates || coordinate_snap ||
             !instr.IsVolumeFilterAlwaysLinear()) {
@@ -766,7 +716,6 @@ void DXBCShaderTranslator::ProcessTextureFetchInstruction(
     }
   }
   if (instr.dimension == xenos::FetchOpDimension::k3DOrStacked && size_needed_components) {
-    // Stacked and 3D textures pack the size differently, so whether it is 3D is always needed.
     size_needed_components |= 0b1000;
   }
   u32 size_and_is_3d_temp = size_needed_components ? PushSystemTemp() : UINT32_MAX;
@@ -783,8 +732,6 @@ void DXBCShaderTranslator::ProcessTextureFetchInstruction(
     if (size_needed_components & 0b0111) {
       LoadTextureSize(instr.dimension, tfetch_index, size_needed_components & 0b0111,
                       size_and_is_3d_temp, dxbc::Src::R(size_and_is_3d_temp, dxbc::Src::kWWWW));
-      // Unnormalized coordinates address the texels of the mip a fetch constant locks the sampler
-      // to with an equal minimum and maximum level, so its size is the denominator.
       if (instr.opcode == FetchOpcode::kTextureFetch &&
           instr.dimension == xenos::FetchOpDimension::k2D &&
           instr.attributes.unnormalized_coordinates) {
@@ -838,14 +785,11 @@ void DXBCShaderTranslator::ProcessTextureFetchInstruction(
                 signs_uint_src);
     }
 
-    // What coordinates are multiplied by to be in texels.
     const u32 unnormalized_scale_temp =
         instr.attributes.unnormalized_coordinates ? PushSystemTemp() : UINT32_MAX;
 
-    // The bindless sampler index is loaded to W after the coordinates, so W is a coordinate temp.
     u32 coord_and_sampler_temp = PushSystemTemp();
 
-    // The face coordinates limited before the offset, which the gradients aren't taken from.
     const bool has_face_offset = instr.HasFaceOffset();
     const u32 face_coord_temp = has_face_offset ? PushSystemTemp() : UINT32_MAX;
 
@@ -997,8 +941,6 @@ void DXBCShaderTranslator::ProcessTextureFetchInstruction(
         a_.OpMov(dxbc::Dest::R(coord_and_sampler_temp, 0b0100), dxbc::Src::LF(0.0f));
         break;
       case xenos::FetchOpDimension::kCube: {
-        // SC/TC plus 1 is in 1...2. The face is the integer part of the magnitude, and the first
-        // one for what isn't one.
         a_.OpAdd(dxbc::Dest::R(coord_and_sampler_temp, 0b0011),
                  dxbc::Src::R(coord_and_sampler_temp), dxbc::Src::LF(-1.0f));
         dxbc::Dest face_dest(dxbc::Dest::R(coord_and_sampler_temp, 0b0100));
@@ -1025,7 +967,6 @@ void DXBCShaderTranslator::ProcessTextureFetchInstruction(
 
     if (instr.opcode == FetchOpcode::kGetTextureComputedLOD &&
         instr.dimension == xenos::FetchOpDimension::kCube) {
-      // The host would take the derivatives of the layers rather than across the faces.
       REX_ASSERT(used_result_nonzero_components == 0b0001);
       const u32 grad_h_temp = PushSystemTemp();
       const u32 grad_v_temp = PushSystemTemp();
@@ -1109,7 +1050,6 @@ void DXBCShaderTranslator::ProcessTextureFetchInstruction(
                                   std::to_underlying(CbufferRegister::kDescriptorIndices),
                                   texture_bindless_descriptor_index_signed >> 2)
                         .Select(texture_bindless_descriptor_index_signed & 3));
-          // Direct3D 12 ignores the array layer for LOD, and `lod` returns the unclamped LOD in Y.
           REX_ASSERT(used_result_nonzero_components == 0b0001);
           a_.OpLOD(dxbc::Dest::R(system_temp_result_, 0b0001), dxbc::Src::R(coord_and_sampler_temp),
                    3,
@@ -1160,7 +1100,6 @@ void DXBCShaderTranslator::ProcessTextureFetchInstruction(
       u32 grad_component_count = 0;
       u32 grad_h_lod_temp = UINT32_MAX;
       u32 grad_v_temp = UINT32_MAX;
-      // A base map reads level 0, and its LOD still selects the filter and takes anisotropic taps.
       const bool needs_lod =
           instr.attributes.mip_filter != xenos::TextureFilter::kBaseMap ||
           instr.attributes.aniso_filter != xenos::AnisoFilter::kDisabled ||
@@ -1171,7 +1110,6 @@ void DXBCShaderTranslator::ProcessTextureFetchInstruction(
       if (needs_lod) {
         grad_h_lod_temp = PushSystemTemp();
         lod_src = dxbc::Src::R(grad_h_lod_temp, dxbc::Src::kWWWW);
-        // Explicit LOD adds specified LOD, sampler bias and instruction bias, in 11.3 fixed point.
         dxbc::Dest lod_dest(dxbc::Dest::R(grad_h_lod_temp, 0b1000));
         TextureFetchLOD(instr, lod_dest, lod_src);
         if (use_computed_lod) {
@@ -1187,13 +1125,11 @@ void DXBCShaderTranslator::ProcessTextureFetchInstruction(
               grad_component_count = 3;
               break;
             case xenos::FetchOpDimension::kCube:
-              // Register gradients are those of the two face coordinates.
               grad_component_count = instr.attributes.use_register_gradients ? 2 : 3;
               break;
           }
           REX_ASSERT(grad_component_count != 0);
           u32 grad_mask = (1 << grad_component_count) - 1;
-          // The LOD scales the gradients of both axes by a power of 2.
           a_.OpExp(lod_dest, lod_src);
           const bool projects_direction = instr.dimension == xenos::FetchOpDimension::kCube &&
                                           !instr.attributes.use_register_gradients;
@@ -1219,7 +1155,6 @@ void DXBCShaderTranslator::ProcessTextureFetchInstruction(
               }
             }
           } else {
-            // Implicit gradients use coarse derivatives, as Direct3D 11.3 sampling does.
             dxbc::Src grad_coord(
                 dxbc::Src::R(projects_direction ? cube_direction_temp : coord_and_sampler_temp));
             a_.OpDerivRTXCoarse(dxbc::Dest::R(grad_h_lod_temp, grad_mask), grad_coord);
@@ -1241,7 +1176,6 @@ void DXBCShaderTranslator::ProcessTextureFetchInstruction(
         }
       }
 
-      // D3D12 disallows anisotropic with point filtering, so explicit LOD disables anisotropy.
       u32 sampler_binding_index = FindOrAddSamplerBinding(
           tfetch_index, instr.attributes.mag_filter, instr.attributes.min_filter,
           instr.attributes.mip_filter,
@@ -1303,8 +1237,6 @@ void DXBCShaderTranslator::ProcessTextureFetchInstruction(
       ClampTextureCoordinatesToBorder(instr, coord_and_sampler_temp, size_and_is_3d_temp,
                                       size_needed_components & 0b0111);
 
-      // Whether the depth filter of a 3D or stacked fetch is linear in X, the LOD choosing it in Y,
-      // and for a stacked texture, the weight of the second layer in Z and the layer in W.
       const bool volume_filter_always_linear = instr.IsVolumeFilterAlwaysLinear();
       const bool volume_filter_always_point = instr.IsVolumeFilterAlwaysPoint();
       u32 volume_temp = UINT32_MAX;
@@ -1339,14 +1271,6 @@ void DXBCShaderTranslator::ProcessTextureFetchInstruction(
           dxbc::Src layer_src(dxbc::Src::R(volume_temp, dxbc::Src::kWWWW));
           dxbc::Src layer_coord_src(dxbc::Src::R(coord_and_sampler_temp, dxbc::Src::kZZZZ));
           {
-            // Repeat and mirrored repeat wrap the coordinate before the half layer of linear
-            // filtering and the clamp below, which would lose the layer of a large one. NaN and
-            // infinities wrap to 0. For linear filtering, mirrored repeat folds the coordinate into
-            // the first half of the period, and repeat adds a period to make it positive before the
-            // weight cut. The halfway modes clamp a linear coordinate between 0 and the layer
-            // count, kMirrorClampToHalfway its magnitude. A point filter chosen by the fetch
-            // constant takes the coordinate plus a period in both repeat modes and reads the same
-            // layer.
             const u32 wrap_temp = PushSystemTemp();
             dxbc::Src mode_src(dxbc::Src::R(wrap_temp, dxbc::Src::kXXXX));
             dxbc::Dest period_dest(dxbc::Dest::R(wrap_temp, 0b0010));
@@ -1358,7 +1282,6 @@ void DXBCShaderTranslator::ProcessTextureFetchInstruction(
             dxbc::Dest layer_coord_dest(dxbc::Dest::R(coord_and_sampler_temp, 0b0100));
             dxbc::Src layer_filter_is_linear_src(dxbc::Src::R(volume_temp, dxbc::Src::kXXXX));
             dxbc::Src layer_count_src(dxbc::Src::R(size_and_is_3d_temp, dxbc::Src::kZZZZ));
-            // The clamp mode of Z in bits 16:18 of word 0.
             a_.OpUBFE(dxbc::Dest::R(wrap_temp, 0b0001),
                       dxbc::Src::LU(fetch::kTextureClampModeFields[2].width),
                       dxbc::Src::LU(fetch::kTextureClampModeFields[2].offset),
@@ -1404,8 +1327,6 @@ void DXBCShaderTranslator::ProcessTextureFetchInstruction(
           }
           a_.OpMov(layer_dest, layer_coord_src);
           if (layer_lerp_needed) {
-            // Linear filtering blends the layers with their centers around the coordinate, without
-            // its rounding offset, with the weight cut toward zero to 1/32 of a layer.
             a_.OpAdd(
                 layer_dest, layer_src,
                 dxbc::Src::LF(coordinate_snap ? -0.5f : -0.5f - kTextureCoordinateRoundingOffset));
@@ -1417,7 +1338,6 @@ void DXBCShaderTranslator::ProcessTextureFetchInstruction(
                         layer_coord_src);
             }
           }
-          // With the fraction exact, and without infinities and NaN.
           a_.OpMax(layer_dest, layer_src, dxbc::Src::LF(-static_cast<f32>(1 << 16)));
           a_.OpMin(layer_dest, layer_src, dxbc::Src::LF(static_cast<f32>(1 << 16)));
           if (layer_lerp_needed) {
@@ -1455,7 +1375,6 @@ void DXBCShaderTranslator::ProcessTextureFetchInstruction(
         u32 layer_border_flags_temp = UINT32_MAX;
         if (is_stacked) {
           layer_border_flags_temp = PushSystemTemp();
-          // Modes 6 and 7 take the border, and modes 4 and 5 too with linear filtering.
           a_.OpUBFE(dxbc::Dest::R(layer_border_flags_temp, 0b0001),
                     dxbc::Src::LU(fetch::kTextureClampModeFields[2].width - 1),
                     dxbc::Src::LU(fetch::kTextureClampModeFields[2].offset + 1),
@@ -1606,7 +1525,6 @@ void DXBCShaderTranslator::ProcessTextureFetchInstruction(
       PopSystemTemp();
     }
 
-    // Gamma is applied after filtering as host sampler filtering is outside translator control.
     if (instr.opcode == FetchOpcode::kTextureFetch) {
       REX_ASSERT(signs_temp != UINT32_MAX);
       for (u32 i = 0; i < 4; ++i) {
@@ -1647,9 +1565,7 @@ void DXBCShaderTranslator::ProcessTextureFetchInstruction(
     a_.OpIBFE(exp_adjust_dest, dxbc::Src::LU(fetch::kTextureExponentBiasField.width),
               dxbc::Src::LU(fetch::kTextureExponentBiasField.offset),
               RequestTextureFetchConstantWord(tfetch_index, 3));
-    // A multiplication by 1 would flush denormals and quiet signaling NaNs.
     a_.OpIf(true, exp_adjust_src);
-    // The swizzle's constant 1 isn't biased.
     const u32 is_constant_temp = PushSystemTemp();
     dxbc::Src is_constant_src(dxbc::Src::R(is_constant_temp));
     a_.OpAnd(dxbc::Dest::R(is_constant_temp, used_result_nonzero_components),
@@ -1724,16 +1640,12 @@ void DXBCShaderTranslator::DecodeTextureUnsignedBiasedComponent(u32 tfetch_index
     a_.OpMAd(dxbc::Dest::R(biased_temp, 0b0100), half_src, dxbc::Src::LF(2.0f),
              dxbc::Src::LF(-1.0f));
     a_.OpMul(value_dest, value_src, scale_src);
-    // A point sampled fetch reads one texel, rounded to the stored value. A filtered sample keeps
-    // the value between texels.
     if (point_sampled) {
       a_.OpRoundNE(value_dest, value_src);
     }
     a_.OpAdd(value_dest, value_src, -half_src);
     a_.OpAdd(dxbc::Dest::R(biased_temp, 0b0100), half_src, dxbc::Src::LF(-1.0f));
     a_.OpDiv(value_dest, value_src, scale_src);
-    // A normalized num_format clamps to -1 and rounds 8 bit components half up to a multiple of
-    // 2^-14.
     a_.OpAnd(dxbc::Dest::R(biased_temp, 0b1000), LoadTextureConversionBits(tfetch_index),
              dxbc::Src::LU(kTextureConversionFractionBit));
     a_.OpIf(true, condition_src);
@@ -1752,7 +1664,6 @@ void DXBCShaderTranslator::DecodeTextureUnsignedBiasedComponent(u32 tfetch_index
     a_.OpEndIf();
   }
   a_.OpElse();
-  // 1 bit.
   a_.OpMAd(value_dest, value_src, dxbc::Src::LF(2.0f), dxbc::Src::LF(-1.0f));
   a_.OpEndIf();
   PopSystemTemp();
@@ -1804,7 +1715,6 @@ void DXBCShaderTranslator::ConvertTextureFixedPoint(u32 tfetch_index, bool point
   const u32 scale_temp = PushSystemTemp();
   dxbc::Dest scale_dest(dxbc::Dest::R(scale_temp, result_components));
   dxbc::Src scale_src(dxbc::Src::R(scale_temp));
-  // The bits of 1, for powers of 2 by adding to the exponent.
   const dxbc::Src bits_1(dxbc::Src::LU(0x3F800000));
   const auto if_any_bits = [&](u32 mask) {
     a_.OpAnd(dxbc::Dest::R(scale_temp, 0b0001), packed, dxbc::Src::LU(mask));
@@ -1819,7 +1729,6 @@ void DXBCShaderTranslator::ConvertTextureFixedPoint(u32 tfetch_index, bool point
   };
   const auto clamp_fraction = [&]() { a_.OpMax(result_dest, result_src, dxbc::Src::LF(-1.0f)); };
   const auto convert_integer = [&]() {
-    // As ConvertTextureInteger.
     const u32 wide_temp = PushSystemTemp();
     dxbc::Dest wide_dest(dxbc::Dest::R(wide_temp, result_components));
     dxbc::Src wide_src(dxbc::Src::R(wide_temp));
@@ -1837,7 +1746,6 @@ void DXBCShaderTranslator::ConvertTextureFixedPoint(u32 tfetch_index, bool point
     a_.OpMul(result_dest, result_src, scale_src);
     a_.OpAdd(result_dest, result_src, offset_src);
     if (point_sampling_possible) {
-      // A single texel is an integer, which hosts may not decode exactly.
       a_.OpAnd(dxbc::Dest::R(offset_temp, 0b0001), packed,
                dxbc::Src::LU(kTextureConversionPointSampledBit));
       a_.OpIf(true, dxbc::Src::R(offset_temp, dxbc::Src::kXXXX));
@@ -1846,12 +1754,10 @@ void DXBCShaderTranslator::ConvertTextureFixedPoint(u32 tfetch_index, bool point
       a_.OpMovC(result_dest, wide_src, offset_src, result_src);
       a_.OpEndIf();
     }
-    // The float below, for the highest integer.
     a_.OpIAdd(offset_dest, scale_src, dxbc::Src::LI(-1));
     a_.OpRoundZ(offset_dest, offset_src);
     a_.OpMovC(scale_dest, wide_src, offset_src, scale_src);
     a_.OpMin(result_dest, result_src, scale_src);
-    // Components that the cache read as unsigned. Uniform, so branching.
     if_any_bits(kTextureConversionComponentFlagMask);
     if_any_bits(kTextureConversionLoadedGammaBit);
     {
@@ -1865,7 +1771,6 @@ void DXBCShaderTranslator::ConvertTextureFixedPoint(u32 tfetch_index, bool point
               (UINT32_C(1) << (kTextureConversionComponentFlagShift + 3))));
       a_.OpAnd(scale_dest, packed, flags_src);
       a_.OpIEq(offset_dest, scale_src, flags_src);
-      // 2^(8 - field).
       a_.OpIAdd(scale_dest, dxbc::Src::LU(8), -field_src);
       a_.OpIShL(scale_dest, scale_src, dxbc::Src::LU(23));
       a_.OpIAdd(scale_dest, scale_src, bits_1);
@@ -1874,7 +1779,6 @@ void DXBCShaderTranslator::ConvertTextureFixedPoint(u32 tfetch_index, bool point
     }
     a_.OpElse();
     {
-      // 2^field is subtracted from the flagged components of at least 2^(field - 1).
       a_.OpAnd(offset_dest, packed,
                dxbc::Src::LU(UINT32_C(1) << kTextureConversionComponentFlagShift,
                              UINT32_C(1) << (kTextureConversionComponentFlagShift + 1),
@@ -1893,20 +1797,16 @@ void DXBCShaderTranslator::ConvertTextureFixedPoint(u32 tfetch_index, bool point
     PopSystemTemp(2);
   };
 
-  // Uniform, so branching.
   if (options_.texture_fetch == MathAccuracy::kExact) {
     if_any_bits(kTextureConversionPointSampledBit - 1);
     load_fields();
     if_any_bits(kTextureConversionFractionBit);
-    // As ConvertTextureFraction.
     const auto load_min_field = [&]() {
       a_.OpUShR(dxbc::Dest::R(scale_temp, 0b0001), packed,
                 dxbc::Src::LU(kTextureConversionMinFieldShift));
     };
     const dxbc::Src min_field_src(dxbc::Src::R(scale_temp, dxbc::Src::kXXXX));
     if (point_sampling_possible) {
-      // A snap with a least field of up to kTextureConversionFilteredMinField rounds the stored
-      // value s of the field k as s / (2^k - 1) on the grid of 2^-2k, with no divide.
       a_.OpAnd(dxbc::Dest::R(scale_temp, 0b0001), packed,
                dxbc::Src::LU(kTextureConversionSnapBit | kTextureConversionHighMinFieldMask));
       a_.OpIEq(dxbc::Dest::R(scale_temp, 0b0001), min_field_src,
@@ -1914,20 +1814,16 @@ void DXBCShaderTranslator::ConvertTextureFixedPoint(u32 tfetch_index, bool point
       a_.OpIf(true, min_field_src);
       load_min_field();
       a_.OpUMax(dxbc::Dest::R(scale_temp, 0b0001), min_field_src, dxbc::Src::LU(1));
-      // k.
       a_.OpUMax(field_dest, field_src, min_field_src);
       a_.OpIShL(field_dest, field_src, dxbc::Src::LU(23));
-      // 2^k - 1, then the stored value s.
       a_.OpIAdd(scale_dest, field_src, bits_1);
       a_.OpAdd(scale_dest, scale_src, dxbc::Src::LF(-1.0f));
       a_.OpMul(result_dest, result_src, scale_src);
       a_.OpRoundNE(result_dest, result_src);
-      // s + c, with c = trunc(s * 2^(1-k)).
       a_.OpIAdd(scale_dest, dxbc::Src::LU(0x40000000), -field_src);
       a_.OpMul(scale_dest, result_src, scale_src);
       a_.OpRoundZ(scale_dest, scale_src);
       a_.OpAdd(scale_dest, scale_src, result_src);
-      // ((s + c) * 2^-k + s) * 2^-k.
       a_.OpIAdd(field_dest, bits_1, -field_src);
       a_.OpMAd(scale_dest, scale_src, field_src, result_src);
       a_.OpMul(result_dest, scale_src, field_src);
@@ -1981,13 +1877,10 @@ void DXBCShaderTranslator::ConvertTextureFixedPoint(u32 tfetch_index, bool point
 
 void DXBCShaderTranslator::TextureFetchLOD(const ParsedTextureFetchInstruction& instr,
                                            const dxbc::Dest& lod_dest, const dxbc::Src& lod_src) {
-  // The LOD bias of the fetch constant, in bits 12:21 of word 4, is stored multiplied by 32.
   a_.OpIBFE(lod_dest, dxbc::Src::LU(fetch::kTextureLODBiasField.width),
             dxbc::Src::LU(fetch::kTextureLODBiasField.offset),
             RequestTextureFetchConstantWord(instr.operands[1].storage_index, 4));
   a_.OpIToF(lod_dest, lod_src);
-  // A vertex shader's computed LOD without register gradients is that of zero gradients, which the
-  // register LOD doesn't bias.
   if (instr.attributes.use_register_lod &&
       !(instr.attributes.use_computed_lod && !TextureFetchUsesComputedLOD(instr))) {
     a_.OpMAd(lod_dest, lod_src, dxbc::Src::LF(1.0f / 32.0f),
@@ -2027,14 +1920,12 @@ void DXBCShaderTranslator::LoadOffsetFaceCoordinate(const ParsedTextureFetchInst
   }
   a_.OpAdd(face_dest, face_src, dxbc::Src::LF(-1.0f));
   if (coordinate_snap) {
-    // NaN takes the limit of its sign, as in SnapTextureCoordinates.
     a_.OpAnd(dxbc::Dest::R(face_temp, 0b1100), dxbc::Src::R(face_temp, 0b01000000),
              dxbc::Src::LU(UINT32_C(0x80000000)));
     a_.OpMin(face_dest, face_src.Abs(), dxbc::Src::LF(kTextureCoordinateMax));
     a_.OpOr(face_dest, face_src, dxbc::Src::R(face_temp, 0b11101110));
   }
   a_.OpMov(face_dest, face_src, true);
-  // The offset over the size, in ZW. An axis without a size has no offset.
   dxbc::Dest offset_dest(dxbc::Dest::R(face_temp, size_axes << 2));
   dxbc::Src size_src(dxbc::Src::R(size_temp, 0b01000000));
   const dxbc::Src offset_src(dxbc::Src::LF(0.0f, 0.0f, offset_x, offset_y));
@@ -2101,7 +1992,6 @@ void DXBCShaderTranslator::LoadTextureSize(xenos::FetchOpDimension dimension, u3
       a_.OpEndIf();
       break;
   }
-  // Fetch constants store the size minus 1.
   a_.OpIAdd(size_dest, dxbc::Src::R(size_temp), dxbc::Src::LU(1));
 }
 
@@ -2113,7 +2003,6 @@ void DXBCShaderTranslator::ApplyOffsetFaceCoordinate(const ParsedTextureFetchIns
     a_.OpMov(coord_dest, dxbc::Src::R(face_temp));
     return;
   }
-  // An axis that counts texels is limited to the face after the offset.
   dxbc::Dest counts_dest(dxbc::Dest::R(face_temp, 0b1100));
   dxbc::Src counts_src(dxbc::Src::R(face_temp));
   a_.OpUBFE(counts_dest,
@@ -2132,7 +2021,6 @@ void DXBCShaderTranslator::LoadUnnormalizedCoordinateScale(u32 tfetch_index, u32
                                                            u32 size_temp, u32 scale_temp) {
   dxbc::Dest scale_dest(dxbc::Dest::R(scale_temp, axes));
   dxbc::Src scale_src(dxbc::Src::R(scale_temp));
-  // The clamp modes of the axes in bits 10:12, 13:15 and 16:18 of word 0.
   a_.OpUBFE(scale_dest, dxbc::Src::LU(fetch::kTextureClampModeFields[0].width),
             dxbc::Src::LU(fetch::kTextureClampModeFields[0].offset,
                           fetch::kTextureClampModeFields[1].offset,
@@ -2173,7 +2061,6 @@ void DXBCShaderTranslator::LoadTextureWeights(const ParsedTextureFetchInstructio
         dxbc::Src::LU(UINT32_C(1) << tfetch_index));
     a_.OpIf(true, is_scaled_src);
     if (is_unnormalized) {
-      // Coordinates in texels take the scale. The others take it from the size.
       const u32 scale_temp = PushSystemTemp();
       dxbc::Dest scale_dest(dxbc::Dest::R(scale_temp, scaled_axes));
       dxbc::Src scale_src(dxbc::Src::R(scale_temp));
@@ -2206,7 +2093,6 @@ void DXBCShaderTranslator::LoadTextureWeights(const ParsedTextureFetchInstructio
       coordinate =
           coordinates.AddOffset(coordinate, dxbc::Src::LU(offsets[0], offsets[1], offsets[2], 0));
     }
-    // The coordinates of every cube map clamp to the face.
     const dxbc::Src weight_clamp_mode =
         is_cube ? dxbc::Src::LU(std::to_underlying(xenos::ClampMode::kClampToHalfway)) : field_src;
     const dxbc::Src weight = coordinates.LinearWeight(coordinate, size_src, weight_clamp_mode);
@@ -2214,7 +2100,6 @@ void DXBCShaderTranslator::LoadTextureWeights(const ParsedTextureFetchInstructio
   }
   a_.OpMul(result_dest, result_src, dxbc::Src::LF(1.0f / 64.0f));
 
-  // An axis with a point filter returns 0.
   u32 fetch_constant_filter_axes = 0;
   for (u32 axis = 0; axis < 3; ++axis) {
     if (instr.GetWeightFilter(axis) == xenos::TextureFilter::kUseFetchConst) {
@@ -2257,7 +2142,6 @@ void DXBCShaderTranslator::LoadCubeFace(u32 coord_temp, u32 face_temp, u32 face_
   a_.OpMAd(dxbc::Dest::R(face_temp, 0b0011), dxbc::Src::R(coord_temp), dxbc::Src::LF(2.0f),
            dxbc::Src::LF(-1.0f));
   a_.OpMov(dxbc::Dest::R(face_temp, 0b0100), dxbc::Src::LF(1.0f));
-  // +X, -X, +Y, -Y, +Z, -Z.
   a_.OpFToU(axis_dest, dxbc::Src::R(coord_temp, dxbc::Src::kZZZZ));
   a_.OpAnd(sign_dest, axis_src, dxbc::Src::LU(1));
   a_.OpMovC(sign_dest, sign_src, dxbc::Src::LF(-1.0f), dxbc::Src::LF(1.0f));
@@ -2295,7 +2179,6 @@ void DXBCShaderTranslator::LoadCubeFace(u32 coord_temp, u32 face_temp, u32 face_
 void DXBCShaderTranslator::ProjectCubeGradients(u32 face_temp, u32 face_axes_temp, u32 grad_h_temp,
                                                 u32 grad_v_temp) {
   const u32 grad_temps[] = {grad_h_temp, grad_v_temp};
-  // S, T and the major axis.
   const u32 face_grad_temps[] = {PushSystemTemp(), PushSystemTemp()};
   a_.OpSwitch(dxbc::Src::R(face_temp, dxbc::Src::kWWWW));
   for (u32 axis = 0; axis < 3; ++axis) {
@@ -2312,7 +2195,6 @@ void DXBCShaderTranslator::ProjectCubeGradients(u32 face_temp, u32 face_axes_tem
     a_.OpBreak();
   }
   a_.OpEndSwitch();
-  // The derivative of the direction over its major axis, of coordinates spanning 2.
   for (u32 i = 0; i < 2; ++i) {
     dxbc::Dest grad_dest(dxbc::Dest::R(grad_temps[i], 0b0011));
     a_.OpMAd(grad_dest, -dxbc::Src::R(face_temp),
@@ -2331,7 +2213,6 @@ void DXBCShaderTranslator::LoadVolumeFilter(const ParsedTextureFetchInstruction&
   if (grad_v_temp != UINT32_MAX) {
     const u32 scale_temp = PushSystemTemp();
     const u32 texels_temp = PushSystemTemp();
-    // Stacked texture layers have no mips.
     a_.OpMov(dxbc::Dest::R(scale_temp, 0b0011), dxbc::Src::R(size_and_is_3d_temp));
     a_.OpMovC(dxbc::Dest::R(scale_temp, 0b0100),
               dxbc::Src::R(size_and_is_3d_temp, dxbc::Src::kWWWW),
@@ -2352,7 +2233,6 @@ void DXBCShaderTranslator::LoadVolumeFilter(const ParsedTextureFetchInstruction&
   if (instr.IsVolumeFilterAlwaysPoint()) {
     return;
   }
-  // VolMagFilter and VolMinFilter in bits 0 and 1 of word 4.
   dxbc::Dest is_linear_dest(dxbc::Dest::R(volume_temp, 0b0001));
   dxbc::Src is_minified_src(dxbc::Src::R(volume_temp, dxbc::Src::kXXXX));
   const auto filter_is_linear = [&](xenos::TextureFilter filter,
@@ -2383,7 +2263,6 @@ void DXBCShaderTranslator::SelectBaseMapLevel(const ParsedTextureFetchInstructio
   }
   const u32 tfetch_index = instr.operands[1].storage_index;
   const u32 temp = PushSystemTemp();
-  // The level that the sampler of the texture caches reads, in Y.
   a_.OpUBFE(dxbc::Dest::R(temp, 0b0001), dxbc::Src::LU(fetch::kTextureBasePageField.width),
             dxbc::Src::LU(fetch::kTextureBasePageField.offset),
             RequestTextureFetchConstantWord(tfetch_index, fetch::kTextureBasePageField.word));
@@ -2420,7 +2299,6 @@ void DXBCShaderTranslator::SnapVolumeSlice(const ParsedTextureFetchInstruction& 
   dxbc::Dest depth_dest(dxbc::Dest::R(level_temp, 0b1000));
   dxbc::Src depth_src(dxbc::Src::R(level_temp, dxbc::Src::kWWWW));
   if (instr.attributes.mip_filter != xenos::TextureFilter::kBaseMap) {
-    // The nearest of the levels in bits 2:5 to 6:9 of word 4.
     a_.OpUBFE(dxbc::Dest::R(level_temp, 0b0011),
               dxbc::Src::LU(fetch::kTextureMipLimitFields[0].width),
               dxbc::Src::LU(fetch::kTextureMipLimitFields[0].offset,
@@ -2443,7 +2321,6 @@ void DXBCShaderTranslator::SnapVolumeSlice(const ParsedTextureFetchInstruction& 
   a_.OpMul(depth_dest, depth_src, dxbc::Src::R(size_and_is_3d_temp, dxbc::Src::kZZZZ));
   a_.OpRoundNI(depth_dest, depth_src);
   a_.OpMax(depth_dest, depth_src, dxbc::Src::LF(1.0f));
-  // The host filters the depth like the other axes, so the center of the slice.
   dxbc::Dest coord_dest(dxbc::Dest::R(coord_temp, 0b0100));
   dxbc::Src coord_src(dxbc::Src::R(coord_temp, dxbc::Src::kZZZZ));
   a_.OpMul(level_dest, coord_src, depth_src);
@@ -2474,7 +2351,6 @@ void DXBCShaderTranslator::AddressTextureLayer(u32 tfetch_index, u32 volume_temp
     a_.OpRoundNI(scratch_dest, scratch_src);
     a_.OpMAd(coord_dest, -scratch_src, divisor, layer_src);
   };
-  // The clamp mode of Z in bits 16:18 of word 0. The host clamps to the edge.
   a_.OpUBFE(scratch_dest, dxbc::Src::LU(fetch::kTextureClampModeFields[2].width),
             dxbc::Src::LU(fetch::kTextureClampModeFields[2].offset),
             RequestTextureFetchConstantWord(tfetch_index, 0));
@@ -2506,7 +2382,6 @@ void DXBCShaderTranslator::SnapTextureCoordinates(const ParsedTextureFetchInstru
                                                   u32 coord_temp, u32 size_and_is_3d_temp) {
   const u32 tfetch_index = instr.operands[1].storage_index;
   const bool may_be_stacked = instr.dimension == xenos::FetchOpDimension::k3DOrStacked;
-  // The third coordinate of a cube map is the face.
   const u32 axes = instr.dimension == xenos::FetchOpDimension::k1D ? 0b0001
                    : may_be_stacked                                ? 0b0111
                                                                    : 0b0011;
@@ -2520,7 +2395,6 @@ void DXBCShaderTranslator::SnapTextureCoordinates(const ParsedTextureFetchInstru
   dxbc::Src texels_src(dxbc::Src::R(texels_temp));
   dxbc::Dest scratch_dest(dxbc::Dest::R(scratch_temp, axes));
   dxbc::Src scratch_src(dxbc::Src::R(scratch_temp));
-  // The host texels of the axes.
   a_.OpMov(size_host_dest, dxbc::Src::R(size_and_is_3d_temp));
   if (instr.dimension != xenos::FetchOpDimension::k1D &&
       (draw_resolution_scale_x_ > 1 || draw_resolution_scale_y_ > 1)) {
@@ -2537,10 +2411,8 @@ void DXBCShaderTranslator::SnapTextureCoordinates(const ParsedTextureFetchInstru
   }
   a_.OpMul(texels_dest, dxbc::Src::R(coord_temp), size_host_src);
   if (may_be_stacked) {
-    // The layers of a stacked texture aren't normalized.
     a_.OpMovC(dxbc::Dest::R(texels_temp, 0b0100), is_3d_src, texels_src, dxbc::Src::R(coord_temp));
   }
-  // NaN takes the limit of its sign.
   a_.OpAnd(scratch_dest, texels_src, dxbc::Src::LU(UINT32_C(0x80000000)));
   a_.OpMin(texels_dest, texels_src.Abs(), dxbc::Src::LF(kTextureCoordinateMax));
   a_.OpOr(texels_dest, texels_src, scratch_src);
@@ -2572,7 +2444,6 @@ void DXBCShaderTranslator::ClampTextureCoordinatesToBorder(
   dxbc::Dest coord_dest(dxbc::Dest::R(coord_temp, axes));
   dxbc::Src coord_src(dxbc::Src::R(coord_temp));
   if (is_cube && !instr.HasFaceOffset()) {
-    // The clamp modes apply to what the filter takes past an edge of the face.
     a_.OpMov(coord_dest, coord_src, true);
   }
   const u32 mode_temp = PushSystemTemp();
@@ -2587,7 +2458,6 @@ void DXBCShaderTranslator::ClampTextureCoordinatesToBorder(
   dxbc::Src clamped_src(dxbc::Src::R(clamped_temp));
   dxbc::Dest texel_dest(dxbc::Dest::R(texel_temp, axes));
   dxbc::Src texel_src(dxbc::Src::R(texel_temp));
-  // Uniform, so branching.
   a_.OpAnd(dxbc::Dest::R(mode_temp, 0b0001),
            RequestTextureFetchConstantWord(instr.operands[1].storage_index, 0),
            dxbc::Src::LU(fetch::GetTextureCoordinateClampBits(std::popcount(axes))));
@@ -2604,25 +2474,20 @@ void DXBCShaderTranslator::ClampTextureCoordinatesToBorder(
     }
     size_src = dxbc::Src::R(size_temp);
   }
-  // The clamp modes of the axes in bits 10:12, 13:15 and 16:18 of word 0.
   a_.OpUBFE(mode_dest, dxbc::Src::LU(fetch::kTextureClampModeFields[0].width),
             dxbc::Src::LU(fetch::kTextureClampModeFields[0].offset,
                           fetch::kTextureClampModeFields[1].offset,
                           fetch::kTextureClampModeFields[2].offset, 0),
             RequestTextureFetchConstantWord(instr.operands[1].storage_index, 0));
   if (instr.dimension == xenos::FetchOpDimension::k3DOrStacked) {
-    // The clamp mode of the layers of a stacked texture is applied to their indices.
     a_.OpAnd(dxbc::Dest::R(mode_temp, 0b0100), mode_src,
              dxbc::Src::R(size_and_is_3d_temp, dxbc::Src::kWWWW));
   }
-  // kMirrorClampToHalfway and kMirrorClampToBorder. Nothing before the center of the first texel,
-  // where the filter would take the border.
   a_.OpAnd(condition_dest, mode_src, dxbc::Src::LU(0b101));
   a_.OpIEq(condition_dest, condition_src, dxbc::Src::LU(0b101));
   a_.OpDiv(texel_dest, dxbc::Src::LF(0.5f), size_src);
   a_.OpMax(clamped_dest, coord_src.Abs(), texel_src);
   a_.OpMovC(coord_dest, condition_src, clamped_src, coord_src);
-  // kClampToHalfway and kMirrorClampToHalfway. Point sampling takes the last texel.
   a_.OpAnd(condition_dest, mode_src, dxbc::Src::LU(0b110));
   a_.OpIEq(condition_dest, condition_src, dxbc::Src::LU(0b100));
   a_.OpDiv(texel_dest, dxbc::Src::LF(kTextureCoordinateRoundingOffset), size_src);
