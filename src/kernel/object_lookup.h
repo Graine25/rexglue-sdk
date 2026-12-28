@@ -18,17 +18,6 @@
 
 #include "kernel/title_state.h"
 
-/**
- * Looks a handle up in the object table and returns X_STATUS_INVALID_HANDLE when it is absent.
- *
- * @param VAR The name of the pin to declare.
- * @param TYPE The object struct the handle must hold.
- * @param HANDLE The handle expression.
- *
- * @code
- * REX_KERNEL_LOOKUP(file, FileObject, file_handle);
- * @endcode
- */
 // NOLINTBEGIN(bugprone-macro-parentheses): VAR is a declared name
 #define REX_KERNEL_LOOKUP(VAR, TYPE, HANDLE)                                 \
   auto VAR = ::rex::kernel::GetCurrent().GetObjectTable().Get<TYPE>(HANDLE); \
@@ -37,23 +26,6 @@
   }
 // NOLINTEND(bugprone-macro-parentheses)
 
-/**
- * Returns early from a named create export when an object with that name exists.
- *
- * Without OBJ_OPENIF an existing name returns X_STATUS_OBJECT_NAME_COLLISION for any type.
- * With OBJ_OPENIF an object of the same type stores a new handle to it and returns
- * X_STATUS_OBJECT_NAME_EXISTS, and an object of another type returns
- * X_STATUS_OBJECT_TYPE_MISMATCH. Both failures store handle 0. Falls through only when the name is
- * absent.
- *
- * @param KIND The ObjectType enumerator of the object.
- * @param HANDLE_OUT The handle out parameter.
- * @param ATTRS The object attributes pointer.
- *
- * @code
- * REX_KERNEL_NAMED_CREATE(Event, handle_ptr, obj_attributes_ptr);
- * @endcode
- */
 #define REX_KERNEL_NAMED_CREATE(KIND, HANDLE_OUT, ATTRS)                                         \
   if (ATTRS) {                                                                                   \
     auto& rex_runtime_ = ::rex::kernel::GetCurrent();                                            \
