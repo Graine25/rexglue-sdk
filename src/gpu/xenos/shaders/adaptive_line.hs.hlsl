@@ -3,7 +3,6 @@
 #include "line_tessellation.hlsli"
 
 XeLineFactors XePatchConstant(InputPatch<XeAdaptiveControlPoint, 1> xe_input_patch) {
-  // Already clamped in the vertex shader.
   return XeGetLineFactors(xe_input_patch[0].tessellation_factor);
 }
 
