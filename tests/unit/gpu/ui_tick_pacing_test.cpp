@@ -25,7 +25,6 @@ struct Totals {
   int sleeps = 0;
 };
 
-/** Runs the tick loop on a simulated clock. wait(now) returns how long one blank wait takes. */
 template <typename Wait>
 Totals RunLoop(UITickPacer& pacer, Duration length, const Wait& wait,
                Duration start = Duration::zero()) {
@@ -42,7 +41,6 @@ Totals RunLoop(UITickPacer& pacer, Duration length, const Wait& wait,
   return totals;
 }
 
-/** Returns the time to the next multiple of the period. */
 Duration UntilBlank(Duration now, Duration period) {
   return period - now % period;
 }
