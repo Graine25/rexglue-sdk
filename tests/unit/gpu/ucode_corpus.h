@@ -32,13 +32,11 @@ namespace ucode_corpus_detail {
 using rex::u32;
 namespace ucode = rex::xenos::ucode;
 
-/** One 3-dword fetch or ALU instruction. */
 struct Instruction {
   std::array<u32, 3> words;
   bool is_fetch;
 };
 
-/** Writes a 48-bit control flow instruction, low 32 bits then high 16, into its pair slot. */
 inline void WriteControlFlow(std::vector<u32>& ucode, u32 index, u32 low, u32 high) {
   u32* pair = ucode.data() + size_t{index >> 1} * 3;
   if (!(index & 1)) {
@@ -53,12 +51,10 @@ inline void WriteControlFlow(std::vector<u32>& ucode, u32 index, u32 low, u32 hi
 inline void WriteExec(std::vector<u32>& ucode, u32 index, bool end, u32 address, u32 count,
                       u32 sequence) {
   const auto opcode = end ? ucode::ControlFlowOpcode::kExecEnd : ucode::ControlFlowOpcode::kExec;
-  // Predicate clean, as the compiler sets it for an exec that does not change the predicate.
   WriteControlFlow(ucode, index, address | (count << 12) | (sequence << 16),
                    (u32{1} << 9) | (std::to_underlying(opcode) << 12));
 }
 
-/** Lays out the instructions after the control flow in execs of up to 6, the last an exec_end. */
 inline std::vector<u32> AssembleExecs(const std::vector<Instruction>& instructions) {
   constexpr u32 kPerExec = 6;
   const u32 count = static_cast<u32>(instructions.size());
@@ -81,16 +77,11 @@ inline std::vector<u32> AssembleExecs(const std::vector<Instruction>& instructio
   return ucode;
 }
 
-/** An ALU source, a temporary register or a float constant. */
 struct Source {
   u32 index;
   bool is_temp;
 };
 
-/**
- * Encodes an ALU instruction with standard swizzles. With no scalar operation the scalar opcode is
- * retain_prev with an empty mask, as the compiler emits it.
- */
 inline Instruction Alu(ucode::AluVectorOpcode vector_opcode, u32 dest, bool is_export,
                        u32 vector_mask, Source src1, Source src2, Source src3,
                        ucode::AluScalarOpcode scalar_opcode = ucode::AluScalarOpcode::kRetainPrev,
@@ -104,17 +95,11 @@ inline Instruction Alu(ucode::AluVectorOpcode vector_opcode, u32 dest, bool is_e
   return instruction;
 }
 
-/** Exports a temporary register through max with itself. */
 inline Instruction Export(u32 export_register, u32 temp) {
   return Alu(ucode::AluVectorOpcode::kMax, export_register, true, 0b1111, {temp, true},
              {temp, true}, {0, true});
 }
 
-/**
- * Appends a chain of ALU operations over 8 working registers from first_temp. Each reads the
- * previous result, an input register and a float constant, and every third co-issues a scalar
- * operation into W.
- */
 inline void AppendAluChain(std::vector<Instruction>& instructions, u32 count, u32 first_input,
                            u32 input_count, u32 first_temp) {
   using Vector = ucode::AluVectorOpcode;
@@ -140,7 +125,6 @@ inline void AppendAluChain(std::vector<Instruction>& instructions, u32 count, u3
   }
 }
 
-/** tfetch2D dest.xyzw, src.xy, tf<fetch_constant> with the fetch constant's filters. */
 inline Instruction TextureFetch2D(u32 dest, u32 src, u32 fetch_constant) {
   constexpr u32 kUseFetchConst = std::to_underlying(rex::xenos::TextureFilter::kUseFetchConst);
   constexpr u32 kAnisoUseFetchConst = std::to_underlying(rex::xenos::AnisoFilter::kUseFetchConst);
@@ -148,25 +132,18 @@ inline Instruction TextureFetch2D(u32 dest, u32 src, u32 fetch_constant) {
       std::to_underlying(rex::xenos::ArbitraryFilter::kUseFetchConst);
   Instruction instruction{};
   instruction.is_fetch = true;
-  // Opcode, source, destination, fetch valid only, fetch constant and an XYZ source swizzle.
   instruction.words[0] = std::to_underlying(ucode::FetchOpcode::kTextureFetch) | (src << 5) |
                          (dest << 12) | (u32{1} << 19) | (fetch_constant << 20) |
                          (u32{0b10'01'00} << 26);
-  // XYZW destination, filters from the fetch constant and the computed LOD.
   instruction.words[1] = 0b011'010'001'000 | (kUseFetchConst << 12) | (kUseFetchConst << 14) |
                          (kUseFetchConst << 16) | (kAnisoUseFetchConst << 18) |
                          (kArbitraryUseFetchConst << 21) | (kUseFetchConst << 24) |
                          (kUseFetchConst << 26) | (u32{1} << 28);
-  // Pixel center sampling and the 2D dimension.
   instruction.words[2] = (std::to_underlying(rex::xenos::SampleLocation::kCenter) << 1) |
                          (std::to_underlying(rex::xenos::FetchOpDimension::k2D) << 14);
   return instruction;
 }
 
-/**
- * vfetch_full dest.xyzw, src.x, vf0 of 4 floats with a stride of 4 dwords. vf0 is fetch constant
- * 95, group 31 and constant 2, as the compiler numbers them.
- */
 inline Instruction VertexFetchPosition(u32 dest, u32 src) {
   constexpr u32 k32x4Float = std::to_underlying(rex::xenos::VertexFormat::k_32_32_32_32_FLOAT);
   Instruction instruction{};
@@ -180,10 +157,6 @@ inline Instruction VertexFetchPosition(u32 dest, u32 src) {
 
 }  // namespace ucode_corpus_detail
 
-/**
- * Builds a vertex shader with a vfetch of the position, alu_count ALU operations, a position export
- * and interpolator_count interpolator exports (1 to 16).
- */
 inline std::vector<rex::u32> BuildVertexUcode(rex::u32 alu_count, rex::u32 interpolator_count) {
   namespace detail = ucode_corpus_detail;
   constexpr rex::u32 kPosition = 1;
@@ -202,10 +175,6 @@ inline std::vector<rex::u32> BuildVertexUcode(rex::u32 alu_count, rex::u32 inter
   return detail::AssembleExecs(instructions);
 }
 
-/**
- * Builds a pixel shader with tfetch_count 2D texture fetches (1 to 4) from fetch constants 0 up, at
- * the coordinates in r0, then alu_count ALU operations and an oC0 export.
- */
 inline std::vector<rex::u32> BuildPixelUcode(rex::u32 tfetch_count, rex::u32 alu_count) {
   namespace detail = ucode_corpus_detail;
   constexpr rex::u32 kFirstTemp = 5;
@@ -221,16 +190,8 @@ inline std::vector<rex::u32> BuildPixelUcode(rex::u32 tfetch_count, rex::u32 alu
   return detail::AssembleExecs(instructions);
 }
 
-/** The fetch constants of BuildForcedFilteringPixelUcode whose fetch filters a point constant. */
 constexpr rex::u32 kForcedFilteringFetchMask = 0b1000'1110;
 
-/**
- * A pixel shader that fetches tf0 to tf7 and exports r1 to oC0. The fetches of tf1 (mag filter),
- * tf2 (mip filter), tf3 (volume mag filter of a 3D or stacked fetch) and tf7 (anisotropy) filter
- * where the fetch constant has point filters. The fetches of the other constants do not: tf0 has
- * the filters of the fetch constant, tf4 a point volume filter, tf5 the volume filters of the
- * fetch constant, tf6 a linear volume filter of a 2D fetch.
- */
 inline std::vector<rex::u32> BuildForcedFilteringPixelUcode() {
   namespace detail = ucode_corpus_detail;
   using rex::xenos::AnisoFilter;
@@ -269,25 +230,18 @@ inline std::vector<rex::u32> BuildForcedFilteringPixelUcode() {
        detail::Export(std::to_underlying(rex::xenos::ucode::ExportRegister::kPSColor0), 1)});
 }
 
-/** A pixel shader of one exec_end that exports r0 to oC0. */
 inline std::vector<rex::u32> BuildTrivialPixelUcode() {
   namespace detail = ucode_corpus_detail;
   return detail::AssembleExecs(
       {detail::Export(std::to_underlying(rex::xenos::ucode::ExportRegister::kPSColor0), 0)});
 }
 
-/**
- * Builds a pixel shader of one loop that fetches tf0 and adds it to r2: loop_start, exec,
- * loop_end, then an exec_end exporting r2 to oC0.
- */
 inline std::vector<rex::u32> BuildLoopPixelUcode() {
   namespace detail = ucode_corpus_detail;
   using rex::u32;
   constexpr u32 kLoopStart = std::to_underlying(rex::xenos::ucode::ControlFlowOpcode::kLoopStart);
   constexpr u32 kLoopEnd = std::to_underlying(rex::xenos::ucode::ControlFlowOpcode::kLoopEnd);
-  // 4 control flow instructions in 2 pairs, then the instructions from address 2.
   std::vector<u32> ucode(size_t{2 + 3} * 3);
-  // loop_start i0, L3 and loop_end i0, L1.
   detail::WriteControlFlow(ucode, 0, 3, kLoopStart << 12);
   detail::WriteExec(ucode, 1, false, 2, 2, 0b01);
   detail::WriteControlFlow(ucode, 2, 1, kLoopEnd << 12);
@@ -305,19 +259,13 @@ inline std::vector<rex::u32> BuildLoopPixelUcode() {
   return ucode;
 }
 
-/**
- * Builds a pixel shader that calls a subroutine: add r1, r0, r0, then call L3, then an exec_end
- * exporting r1 to oC0, and at L3 add r1, r1, r1 followed by ret.
- */
 inline std::vector<rex::u32> BuildCallPixelUcode() {
   namespace detail = ucode_corpus_detail;
   using rex::u32;
   constexpr u32 kCondCall = std::to_underlying(rex::xenos::ucode::ControlFlowOpcode::kCondCall);
   constexpr u32 kReturn = std::to_underlying(rex::xenos::ucode::ControlFlowOpcode::kReturn);
-  // 6 control flow instructions in 3 pairs, then the instructions from address 3.
   std::vector<u32> ucode(size_t{3 + 3} * 3);
   detail::WriteExec(ucode, 0, false, 3, 1, 0b00);
-  // Unconditional call to control flow instruction 3.
   detail::WriteControlFlow(ucode, 1, 3 | (u32{1} << 13), kCondCall << 12);
   detail::WriteExec(ucode, 2, true, 4, 1, 0b00);
   detail::WriteExec(ucode, 3, false, 5, 1, 0b00);
@@ -336,21 +284,15 @@ inline std::vector<rex::u32> BuildCallPixelUcode() {
   return ucode;
 }
 
-/** How the second eA write of BuildMemExportVertexUcode gets its stream. */
 enum class SecondMemExportStream : rex::u8 {
-  kConstant,        /**< mad eA, r0, c0, c6. */
-  kAddressRelative, /**< mad eA, r0, c0, c[6+a0]. */
-  kTemp,            /**< mad eA, r0, c0, r2. */
-  kTempMultiplier,  /**< mad eA, r0, r3, c6. */
-  kVectorXYZ,       /**< mad eA.xyz, r0, c0, c6, leaving W. */
-  kScalarW,         /**< mad eA.xyz, r0, c0, c6 with retain_prev eA.w. */
+  kConstant,
+  kAddressRelative,
+  kTemp,
+  kTempMultiplier,
+  kVectorXYZ,
+  kScalarW,
 };
 
-/**
- * Builds a vertex shader of two memory exports of r1 to eM0, the first through
- * mad eA, r0, c0, c5 and the second as second says, then a position export of r0, or with pixel
- * a pixel shader ending with an oC0 export of r0.
- */
 inline std::vector<rex::u32> BuildMemExportVertexUcode(SecondMemExportStream second,
                                                        bool pixel = false) {
   namespace detail = ucode_corpus_detail;
@@ -365,7 +307,6 @@ inline std::vector<rex::u32> BuildMemExportVertexUcode(SecondMemExportStream sec
   constexpr u32 kFirst = 3;
   constexpr u32 kEA = std::to_underlying(Export::kExportAddress);
   constexpr u32 kEM0 = std::to_underlying(Export::kExportData0);
-  // 6 control flow instructions in 3 pairs, then the instructions from address 3.
   std::vector<u32> ucode(size_t{kFirst + 5} * 3);
   detail::WriteControlFlow(ucode, 0, 0, kAllocMemory | kAlloc);
   detail::WriteExec(ucode, 1, false, kFirst, 2, 0);
@@ -393,7 +334,6 @@ inline std::vector<rex::u32> BuildMemExportVertexUcode(SecondMemExportStream sec
       break;
   }
   if (second == SecondMemExportStream::kAddressRelative) {
-    // const_1_rel_abs and const_address_register_relative: the second constant is c[6+a0].
     second_ea.words[1] |= (u32{1} << 30) | (u32{1} << 29);
   }
   const detail::Instruction instructions[] = {
@@ -410,10 +350,6 @@ inline std::vector<rex::u32> BuildMemExportVertexUcode(SecondMemExportStream sec
   return ucode;
 }
 
-/**
- * Builds a vertex shader of one memory export of r1 to eM0 and r2 to eM1 through
- * mad eA, r0, c0, c5, then a position export of r0.
- */
 inline std::vector<rex::u32> BuildMemExportTwoElementVertexUcode() {
   namespace detail = ucode_corpus_detail;
   using rex::u32;
@@ -424,7 +360,6 @@ inline std::vector<rex::u32> BuildMemExportTwoElementVertexUcode() {
   constexpr u32 kAllocPosition = 1 << 9;
   constexpr u32 kAllocMemory = 3 << 9;
   constexpr u32 kFirst = 2;
-  // 4 control flow instructions in 2 pairs, then the instructions from address 2.
   std::vector<u32> ucode(size_t{kFirst + 4} * 3);
   detail::WriteControlFlow(ucode, 0, 0, kAllocMemory | kAlloc);
   detail::WriteExec(ucode, 1, false, kFirst, 3, 0);
@@ -449,11 +384,6 @@ struct CorpusShader {
   std::vector<rex::u32> ucode;
 };
 
-/**
- * Makes count shaders from a fixed LCG, alternating vertex and pixel shaders, with 8 to 48 ALU
- * operations, 1 to 8 interpolators and 1 to 4 texture fetches. A repeated shape is drawn again, so
- * the shaders are distinct while the shapes last.
- */
 inline std::vector<CorpusShader> MakeCorpus(rex::u32 count, rex::u32 seed) {
   rex::u32 state = seed;
   const auto next = [&state](rex::u32 range) {
