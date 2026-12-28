@@ -36,13 +36,10 @@ constexpr u32 kBaseMapFilter = static_cast<u32>(xenos::TextureFilter::kBaseMap);
 constexpr std::array<std::string_view, 6> kWordNames = {"word0", "word1", "word2",
                                                         "word3", "word4", "word5"};
 
-/** The names of the parameters with the offset of the instruction. */
 constexpr std::array<std::string_view, 2> kOffsetNames = {"offsetX", "offsetY"};
 
-/** The names of the parameters that take the result. */
 constexpr std::array<std::string_view, 4> kResultNames = {"x", "y", "z", "w"};
 
-/** The names of the four words of a texel that a tap loads. */
 constexpr std::array<std::array<std::string_view, 4>, 4> kTexelNames = {{
     {"texel0.x", "texel0.y", "texel0.z", "texel0.w"},
     {"texel1.x", "texel1.y", "texel1.z", "texel1.w"},
@@ -50,7 +47,6 @@ constexpr std::array<std::array<std::string_view, 4>, 4> kTexelNames = {{
     {"texel3.x", "texel3.y", "texel3.z", "texel3.w"},
 }};
 
-/** The names of the sums of the four bytes of each component over the mip levels. */
 constexpr std::array<std::array<std::string_view, 4>, 4> kSumNames = {{
     {"sumX0", "sumX1", "sumX2", "sumX3"},
     {"sumY0", "sumY1", "sumY2", "sumY3"},
@@ -58,7 +54,6 @@ constexpr std::array<std::array<std::string_view, 4>, 4> kSumNames = {{
     {"sumW0", "sumW1", "sumW2", "sumW3"},
 }};
 
-/** The filters of a fetch between the instruction and the fetch constant. */
 fetch::LevelFields<u32> GetLevelFields(const std::array<u32, 6>& words,
                                        const std::array<u32, 4>& filters,
                                        const std::array<u32, 2>& volume_filters) {
@@ -76,7 +71,6 @@ fetch::LevelFields<u32> GetLevelFields(const std::array<u32, 6>& words,
   return fields;
 }
 
-/** The body of the function of one class and one instruction. */
 class ClassFunction {
  public:
   ClassFunction(const std::array<u32, 6>& words, const TextureFetchForm& form)
@@ -134,7 +128,6 @@ class ClassFunction {
     return e_.GetText();
   }
 
-  /** Returns the format number of a fetch constant. */
   static u32 GetFormat(const std::array<u32, 6>& words) {
     fetch::HostCodeEmitter e;
     return fetch::EmitTextureFetchField(e, words[fetch::kTextureFormatField.word],
@@ -142,7 +135,6 @@ class ClassFunction {
   }
 
  private:
-  /** The sums of the four bytes of each component, as LevelBlendCodeEmitter gives them. */
   using Sums = std::array<std::array<Value, 4>, 4>;
 
   Blender::Source GetSource(u32 component) {
@@ -155,7 +147,6 @@ class ClassFunction {
     for (size_t i = 0; i < filters.size(); ++i) {
       filters[i] = e_.Constant(form_.filters[i]);
     }
-    // A fetch of a 2D texture reads no layers.
     const Value zero = e_.Constant(0);
     const std::array<Value, 2> volume_filters = {zero, zero};
     const fetch::LevelFields<Value> fields = fetch::EmitLevelFields(
@@ -173,10 +164,6 @@ class ClassFunction {
                                     level_count);
   }
 
-  /**
-   * Emits the level of the gradients, or 0 for a texture whose mip level fields leave one level.
-   * That level is the highest one under every LOD.
-   */
   Value EmitComputedLevel(const fetch::LevelFields<Value>& fields) {
     const Value zero = e_.Constant(0);
     const Value lowest = fetch::EmitField(e_, words_, fetch::kTextureMipLimitFields[0]);
@@ -201,7 +188,6 @@ class ClassFunction {
     return level;
   }
 
-  /** Emits the loop over one or two mip levels and returns the variables of the sums. */
   Sums EmitLevelLoop(const Sums& start) {
     Sums sums;
     for (size_t component = 0; component < 4; ++component) {
@@ -222,7 +208,6 @@ class ClassFunction {
     return sums;
   }
 
-  /** Emits the sums with one more mip level. */
   Sums AddLevel(const Sums& sums, const Value& index) {
     const Value zero = e_.Constant(0);
     const Value one = e_.Constant(1);
@@ -298,7 +283,6 @@ class ClassFunction {
   std::array<fetch::AxisCoordinate<Emitter>, 2> coordinates_;
 };
 
-/** A parameter of the function of a class. */
 struct Parameter {
   std::string_view type;
   std::string_view name;
@@ -347,7 +331,6 @@ bool IsLODForMipLevels(const std::array<u32, 6>& words, const std::array<u32, 4>
       e, words[fetch::kTextureDimensionField.word], fetch::kTextureDimensionField));
   const bool has_layers = dimension == xenos::DataDimension::k3D ||
                           (dimension == xenos::DataDimension::k2DOrStacked && stacked != 0);
-  // The anisotropy filters 0 and 1 are off.
   return fields.filters[0] == fields.filters[1] && fields.filters[3] <= 1 &&
          (!has_layers || fields.volume_filters[0] == fields.volume_filters[1]);
 }
@@ -391,8 +374,6 @@ std::string RenderTextureClassSwitch(std::span<const TextureClassFunction> funct
     cases +=
         std::format("\tcase {}u:\n\t\trexFetchClass{}({});\n\t\tbreak;\n", i + 1, i, arguments);
   }
-  // The first line creates the texture handle in the entry block. The software Direct3D 12 renderer
-  // removes the device when it is created inside a condition and the call is under a predicate.
   return std::format(
       "\n[noinline]\n"
       "void rexFetchByClass(uint classNumber, uint textureIndex, uint word0, uint word1, uint "
