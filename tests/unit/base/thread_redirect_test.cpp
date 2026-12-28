@@ -256,7 +256,6 @@ REX_TEST_CASE("A thread suspended while it suspends another thread holds no lock
   CHECK(rex::platform::Wait(target.get(), false, 1s) == rex::platform::WaitResult::kSuccess);
 }
 
-/** Covers a Resume that runs before the delayed suspend handler parks and one that runs after. */
 REX_TEST_CASE("A thread suspended as it exits finishes once resumed", "[base][thread]") {
   using rex::platform::WaitResult;
   bool finished_every_time = true;
