@@ -17,10 +17,8 @@
 
 namespace rex::kernel {
 
-/** Returns the XAM export table, sorted by unique ordinal. */
 std::span<const ExportEntry> GetXAMExports();
 
-/** Reports whether the XAM export of an ordinal never returns to its caller. */
 bool IsNoReturnXAMExport(u16 ordinal);
 
 }  // namespace rex::kernel
