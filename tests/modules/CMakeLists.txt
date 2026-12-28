@@ -1,6 +1,5 @@
 set(CMAKE_FOLDER "tests/modules")
 
-# Shared library prefix is none on Windows and lib elsewhere.
 if (WIN32)
   set(REX_TEST_MODULE_PREFIX "")
 else ()
@@ -73,10 +72,6 @@ rex_add_test_module(rexmodule-test-good SOURCES good_module.cpp LIBS rexbase)
 rex_add_test_module(rexmodule-test-dyninit SOURCES dyninit_module.cpp LIBS rexbase)
 rex_add_test_module(rexmodule-test-reload SOURCES reload_module.cpp LIBS rexbase)
 
-# One source in six variants that differ in what they report. otherbuild reports another SDK build,
-# unknownbuild reports none, needsnewer requires a version nobody serves, othermodule serves another
-# version of IModule, othername has a name other than its library and aftermissing starts after a
-# module that is not there.
 set(_rex_variant_sources versioned_module.cpp)
 rex_add_test_module(
   rexmodule-test-otherbuild
