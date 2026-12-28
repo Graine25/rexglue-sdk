@@ -20,7 +20,6 @@ BinaryView BinaryView::FromModule(const kernel::GuestModule& module) {
   view.export_table_addr_ = module.GetExportTableAddress();
   view.section_digest_ = module.GetSectionDigest();
 
-  // Import thunk table and the export table after it extend to the end of .text
   u32 min_import_addr = std::numeric_limits<u32>::max();
   for (const auto& sym : module.GetBinarySymbols()) {
     if (sym.type == kernel::BinarySymbolType::kImport) {
