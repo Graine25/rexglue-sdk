@@ -15,13 +15,10 @@
 
 namespace rex::kernel {
 
-/** Sets the kernel calls of the PPC runtime. Calls nest, and the last unregister clears them. */
 void RegisterPPCHooks();
 
-/** Releases one registration of the kernel calls of the PPC runtime. */
 void UnregisterPPCHooks();
 
-/** Holds the kernel calls of the PPC runtime registered for its lifetime. */
 class ScopedPPCHookRegistration {
  public:
   ScopedPPCHookRegistration() { RegisterPPCHooks(); }
