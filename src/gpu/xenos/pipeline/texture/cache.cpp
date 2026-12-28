@@ -35,7 +35,6 @@ namespace rex::gpu {
 
 namespace {
 
-/** Returns the dimension of the fetch instructions that match a fetch constant. */
 xenos::FetchOpDimension GetFetchOpDimension(const xenos::TextureFetch& fetch) {
   switch (fetch.dimension) {
     case xenos::DataDimension::k1D:
@@ -51,23 +50,14 @@ xenos::FetchOpDimension GetFetchOpDimension(const xenos::TextureFetch& fetch) {
   return xenos::FetchOpDimension::k2D;
 }
 
-/**
- * The conversion of texture_load_packed.
- *
- * @param x, y, z, w Bits of the fields from the lowest one, 0 for none.
- * @param bytes_per_texel 2 or 4.
- * @param swap_yz Writes the fields 1 and 2 to the host components 2 and 1.
- */
 constexpr u32 GetLoadPackedConversion(u32 x, u32 y, u32 z, u32 w, u32 bytes_per_texel,
                                       bool is_signed, bool swap_yz = false) {
   return x | (y << 4) | (z << 8) | (w << 12) | (static_cast<u32>(bytes_per_texel == 4) << 16) |
          (static_cast<u32>(is_signed) << 17) | (static_cast<u32>(swap_yz) << 19);
 }
 
-/** Keeps 16 bits of the linear components in texture_load_packed. */
 constexpr u32 kLoadPackedLinear16 = UINT32_C(1) << 24;
 
-/** What texture_load_convert does, in the order it has them. */
 enum class LoadConvertKind : u8 {
   k8,
   k_2_10_10_10,
@@ -90,13 +80,11 @@ enum class LoadConvertKind : u8 {
 constexpr u32 kLoadConvertSigned = UINT32_C(1) << 17;
 constexpr u32 kLoadConvertToFloat16 = UINT32_C(1) << 18;
 
-/** The conversion of texture_load_convert. */
 constexpr u32 GetLoadConvertConversion(LoadConvertKind kind, u32 bytes_per_texel_log2,
                                        u32 flags = 0) {
   return static_cast<u32>(kind) | (bytes_per_texel_log2 << 5) | flags;
 }
 
-/** What texture_load_blocks decompresses, in the order it has them. */
 enum class LoadBlockKind : u8 {
   kDXT1,
   k_DXT2_3,
@@ -111,7 +99,6 @@ enum class LoadBlockKind : u8 {
 constexpr u32 kLoadBlockTo16 = UINT32_C(1) << 3;
 constexpr u32 kLoadBlockSigned = UINT32_C(1) << 17;
 
-/** The conversion of texture_load_32_float. */
 constexpr u32 GetLoadInteger32Conversion(u32 components_log2, bool is_signed) {
   return components_log2 | (static_cast<u32>(is_signed) << 2);
 }
@@ -119,12 +106,10 @@ constexpr u32 kLoad32FloatComponents = UINT32_C(1) << 4;
 constexpr u32 kLoad32Depth = UINT32_C(1) << 5;
 constexpr u32 kLoadFloat3Conversion = 2 | (UINT32_C(1) << 3) | kLoad32FloatComponents;
 
-/** The conversion of texture_load_1bpp. */
 constexpr u32 GetLoadBitConversion(bool is_reversed) {
   return static_cast<u32>(is_reversed);
 }
 
-/** Whether the texture of the format holds the code of each channel, in the unsigned view. */
 constexpr bool IsTwosComplementFormat(xenos::TextureFormat base_format) {
   switch (base_format) {
     case xenos::TextureFormat::k_8:
@@ -152,13 +137,6 @@ constexpr bool IsTwosComplementFormat(xenos::TextureFormat base_format) {
   }
 }
 
-/**
- * The result components of an integer fetch that read the two's complement code of a signed
- * component of 1 to 16 bits through the unsigned texture, 1 bit each, 0 where the fetch constant
- * may filter. The caller excludes the fetch constants that an instruction filters.
- *
- * @param base_format The format of the key of the fetch constant, which has no linear components.
- */
 u32 GetTwosComplementComponents(const xenos::TextureFetch& fetch,
                                 xenos::TextureFormat base_format) {
   if (fetch.num_format != 1 || !IsTextureFetchPointSampled(fetch) ||
@@ -190,7 +168,6 @@ u32 GetTwosComplementComponents(const xenos::TextureFetch& fetch,
 
 }  // namespace
 
-// Order matches LoadShaderIndex.
 // NOLINTNEXTLINE(bugprone-throwing-static-initialization): constant expressions
 const TextureCache::LoadShaderInfo TextureCache::kLoadShaderInfo[kLoadShaderCount] = {
     {4, 4, 4, 3},
@@ -207,7 +184,6 @@ const TextureCache::LoadShaderInfo TextureCache::kLoadShaderInfo[kLoadShaderCoun
     {4, 4, 1, 0, GetLoadBitConversion(true), true},
     {3, 3, 1, 4},
     {4, 4, 2, 4},
-    // texture_load_convert.
     {4, 4, 1, 3, GetLoadConvertConversion(LoadConvertKind::k8, 0), true},
     {4, 4, 2, 3, GetLoadConvertConversion(LoadConvertKind::k8, 1), true},
     {4, 4, 2, 3, GetLoadConvertConversion(LoadConvertKind::k_1_5_5_5ToZYXW, 1), true},
@@ -246,7 +222,6 @@ const TextureCache::LoadShaderInfo TextureCache::kLoadShaderInfo[kLoadShaderCoun
      GetLoadConvertConversion(LoadConvertKind::k_16_16_16_16, 3,
                               kLoadConvertToFloat16 | kLoadConvertSigned),
      true},
-    // texture_load_packed, 11_11_10 and 10_11_11 being named from the highest bit.
     {4, 4, 8, 2, GetLoadPackedConversion(10, 11, 11, 0, 4, false), true},
     {4, 4, 8, 2, GetLoadPackedConversion(11, 11, 10, 0, 4, false), true},
     {4, 4, 8, 2, GetLoadPackedConversion(8, 8, 8, 8, 4, false) | kLoadPackedLinear16, true},
@@ -260,7 +235,6 @@ const TextureCache::LoadShaderInfo TextureCache::kLoadShaderInfo[kLoadShaderCoun
     {4, 4, 8, 2, GetLoadPackedConversion(5, 5, 6, 0, 2, true, true), true},
     {4, 4, 8, 2, GetLoadPackedConversion(4, 4, 4, 4, 2, true), true},
     {4, 4, 8, 2, GetLoadPackedConversion(10, 10, 10, 2, 4, true), true},
-    // texture_load_32_float.
     {4, 4, 4, 2, GetLoadInteger32Conversion(0, true) | kLoad32Depth, true},
     {4, 4, 4, 2, GetLoadInteger32Conversion(0, false) | kLoad32Depth, true},
     {4, 4, 4, 2, GetLoadInteger32Conversion(0, false), true},
@@ -273,7 +247,6 @@ const TextureCache::LoadShaderInfo TextureCache::kLoadShaderInfo[kLoadShaderCoun
     {4, 4, 4, 2, GetLoadInteger32Conversion(0, false) | kLoad32FloatComponents, true},
     {4, 4, 8, 1, GetLoadInteger32Conversion(1, false) | kLoad32FloatComponents, true},
     {4, 4, 16, 0, GetLoadInteger32Conversion(2, false) | kLoad32FloatComponents, true},
-    // texture_load_blocks.
     {4, 4, 4, 0, static_cast<u32>(LoadBlockKind::kDXT1), true},
     {4, 4, 4, 0, static_cast<u32>(LoadBlockKind::k_DXT2_3), true},
     {4, 4, 4, 0, static_cast<u32>(LoadBlockKind::k_DXT4_5), true},
@@ -342,7 +315,6 @@ void TextureCache::ClearCache() {
 
 void TextureCache::CompletedSubmissionUpdated(u64 completed_submission_index) {
   u64 current_time = rex::Clock::QueryHostUptimeMillis();
-  // The render to texture limit is included in the soft and hard limits at 1x.
   u32 limit_scaled_resolve_add_mb = settings_.texture_cache_memory_limit_render_to_texture.Get() *
                                     (GetDrawResolutionScaleX() * GetDrawResolutionScaleY() - 1);
   u32 limit_soft_mb = settings_.texture_cache_memory_limit_soft.Get() + limit_scaled_resolve_add_mb;
@@ -366,7 +338,6 @@ void TextureCache::CompletedSubmissionUpdated(u64 completed_submission_index) {
     }
     if (!destroyed_any) {
       destroyed_any = true;
-      // Bindings may reference the destroyed texture, so reset them.
       ResetTextureBindings();
     }
     auto found_texture_it = textures_.find(texture->GetKey());
@@ -437,7 +408,6 @@ void TextureCache::MarkRangeAsResolved(u32 start_unscaled, u32 length_unscaled) 
     }
   }
 
-  // Toggling a texture between scaled and unscaled relies on this invalidation.
   GetSharedMemory().RangeWrittenByGPU(start_unscaled, length_unscaled);
 }
 
@@ -447,7 +417,6 @@ u32 TextureCache::GuestToHostSwizzle(u32 guest_swizzle, u32 host_format_swizzle)
     u32 guest_swizzle_component = (guest_swizzle >> (3 * i)) & 0b111;
     u32 host_swizzle_component;
     if (guest_swizzle_component >= xenos::REXGPU_SWIZZLE_0) {
-      // Swizzle values 6 and 7 are invalid on the host, so map them to 4 (0) and 5 (1).
       host_swizzle_component = guest_swizzle_component & 0b101;
     } else {
       host_swizzle_component = (host_format_swizzle >> (3 * guest_swizzle_component)) & 0b111;
@@ -512,7 +481,6 @@ bool TextureCache::CommitPreparedTextureLoad(const PendingTextureLoad& pending_l
   Texture& texture = *pending_load.texture;
   TextureKey texture_key = texture.GetKey();
   if (texture_key.scaled_resolve) {
-    // Padding not yet touched by a resolve counts in the texture size, so it must be resident.
     if (pending_load.load_base &&
         !CommitScaledResolveMemory(texture_key.base_page << 12, texture.GetGuestBaseSize(), 4)) {
       return false;
@@ -532,7 +500,6 @@ bool TextureCache::CommitPreparedTextureLoad(const PendingTextureLoad& pending_l
                i64{pending_load.load_base ? texture.GetGuestBaseSize() : 0u} +
                    i64{pending_load.load_mips ? texture.GetGuestMipsSize() : 0u});
 
-  // Scaled resolves are watched too, to detect CPU reuse of the memory.
   texture.UpdateAndWatch(GetSharedMemory().AcquireLock());
   texture.LogAction("Loaded");
 
@@ -549,7 +516,6 @@ void TextureCache::RequestTextures(u32 used_texture_mask, u32 forced_filtering_t
   }
   u32 outdated_check = used_texture_mask & texture_bindings_outdated_check_;
   texture_bindings_outdated_check_ &= ~used_texture_mask;
-  // A binding reads the two's complement codes only without forced filtering.
   texture_bindings_in_sync_ &=
       ~((forced_filtering_texture_mask ^ texture_bindings_forced_filtering_) & used_texture_mask &
         texture_bindings_twos_complement_);
@@ -557,7 +523,6 @@ void TextureCache::RequestTextures(u32 used_texture_mask, u32 forced_filtering_t
       ~((base_map_fetch_texture_mask ^ texture_bindings_base_map_fetch_) & used_texture_mask);
 
   u32 bindings_changed = 0;
-  // Up to two textures per binding and two ranges per texture.
   PendingTextureLoad pending_texture_loads[2 * xenos::kTextureFetchConstantCount];
   size_t pending_texture_load_count = 0;
   PendingSharedMemoryRange pending_shared_memory_ranges[4 * xenos::kTextureFetchConstantCount];
@@ -662,7 +627,6 @@ void TextureCache::RequestTextures(u32 used_texture_mask, u32 forced_filtering_t
       bool find_textures = key_changed || outdated;
       bool load_unsigned_data = false, load_signed_data = false;
       if (IsSignedVersionSeparateForFormat(binding.key)) {
-        // Previous signedness, not binding.texture, is checked so failed loads are not retried.
         if (any_sign_is_not_signed) {
           if (find_textures || !any_sign_was_not_signed) {
             binding.texture = FindOrCreateTexture(binding.key);
@@ -819,7 +783,6 @@ TextureCache::Texture::Texture(TextureCache& texture_cache, const TextureKey& ke
 
 TextureCache::Texture::~Texture() {
   {
-    // The handles are read and unlinked under the watch lock.
     SharedMemory& shared_memory = GetTextureCache().GetSharedMemory();
     auto lock = shared_memory.AcquireLock();
     if (mips_watch_handle_) {
@@ -1176,7 +1139,6 @@ bool TextureCache::IsGammaConvertedOnLoad(xenos::TextureFormat format, bool poin
   if (IsBlockLoadShader(GetLinearLoadShader(format))) {
     return true;
   }
-  // The shader converts a single texel of up to 8 bits per component like the console.
   switch (format) {
     case xenos::TextureFormat::k_8:
     case xenos::TextureFormat::k_8_INTERLACED:
@@ -1265,7 +1227,6 @@ void TextureCache::GetTextureKeyFromFetchConstant(const xenos::TextureFetch& fet
   const xenos::FormatInfo& format_info = *xenos::FormatInfo::Get(format);
   const u32 bytes_per_block = format_info.GetBytesPerBlock();
 
-  // In 64 bits, as the 32 bit strides of the layout overflow for corrupt sizes.
   const u64 min_x_blocks =
       (static_cast<u64>(width_minus_1) + format_info.block_width) / format_info.block_width;
   const u64 min_y_blocks = fetch.dimension == xenos::DataDimension::k1D
@@ -1334,7 +1295,6 @@ void TextureCache::GetTextureKeyFromFetchConstant(const xenos::TextureFetch& fet
           key_out.linear_components |= UINT32_C(1) << GetStoredTextureComponent(fetch.format, i);
         }
       }
-      // What is also read as not gamma stays as it is. Signed components have their own texture.
       for (u32 i = 0; i < 4; ++i) {
         const u32 component = (fetch.swizzle >> (i * 3)) & 0b111;
         if (component < 4 && signs[component] != xenos::TextureSign::kGamma &&
@@ -1344,7 +1304,6 @@ void TextureCache::GetTextureKeyFromFetchConstant(const xenos::TextureFetch& fet
         }
       }
       for (u32 i = 0; i < 4; ++i) {
-        // The shader takes the linear components as unsigned.
         const u32 component = (fetch.swizzle >> (i * 3)) & 0b111;
         if (component < 4 && signs[component] == xenos::TextureSign::kGamma &&
             (key_out.linear_components >> GetStoredTextureComponent(fetch.format, component)) & 1) {
@@ -1352,7 +1311,6 @@ void TextureCache::GetTextureKeyFromFetchConstant(const xenos::TextureFetch& fet
         }
       }
       if (key_out.linear_components && xenos::IsExpandedTo16Format(fetch.format)) {
-        // These formats are only to keep more bits of linear components.
         key_out.format = fetch.format;
       }
     }
@@ -1361,7 +1319,6 @@ void TextureCache::GetTextureKeyFromFetchConstant(const xenos::TextureFetch& fet
 
 u32 TextureCache::GetSamplerBorderValues(const xenos::TextureFetch& fetch,
                                          bool forced_filtering) const {
-  // All unsigned components of a fixed-point format have the unsigned fractions.
   if (!GetTextureBorderFloatBits(fetch.format) && fetch.sign_x == xenos::TextureSign::kUnsigned &&
       fetch.sign_y == xenos::TextureSign::kUnsigned &&
       fetch.sign_z == xenos::TextureSign::kUnsigned &&
@@ -1513,7 +1470,6 @@ void TextureCache::ScaledResolveGlobalWatchCallback(u32 address_first, u32 addre
                                                     bool invalidated_by_gpu) {
   REX_ASSERT(IsDrawResolutionScaled());
   if (invalidated_by_gpu) {
-    // Resolves set these bits themselves, so invalidations by the GPU are ignored.
     return;
   }
   u32 resolve_page_first = address_first >> 12;
