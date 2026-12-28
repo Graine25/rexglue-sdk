@@ -37,7 +37,6 @@ constexpr u32 kApi14 = VK_MAKE_API_VERSION(0, 1, 4, 0);
 
 constexpr const char* kDynamicRendering = "VK_KHR_dynamic_rendering";
 
-/** Every extension the table can request, except dynamic rendering. */
 constexpr const char* kOtherRequested[] = {
     "VK_KHR_portability_subset",
     "VK_KHR_driver_properties",
@@ -116,7 +115,6 @@ std::set<std::string> EnabledSet(const DeviceRequest& request) {
   return enabled;
 }
 
-/** The flags every request sets, true when enabled or core. */
 void CheckOtherFlags(const DeviceRequest& request, const u32 api, const bool all) {
   const auto& e = request.extensions;
   const auto& c = request.creation;
@@ -226,7 +224,6 @@ REX_TEST_CASE("The Vulkan device API version is clamped to the highest used vers
         VK_MAKE_API_VERSION(0, 1, 2, 198));
   CHECK(ResolveDeviceApiVersion(kApi10, VK_MAKE_API_VERSION(0, 1, 3, 250)) ==
         VK_MAKE_API_VERSION(0, 1, 0, 250));
-  // VMA accepts minor versions up to 4.
   CHECK(VK_API_VERSION_MINOR(ResolveDeviceApiVersion(kApi14, VK_MAKE_API_VERSION(0, 1, 9, 0))) <=
         4);
 }
@@ -344,7 +341,6 @@ REX_TEST_CASE("Vulkan device fault is requested whenever properties2 is availabl
       CHECK(CountEnabled(on, kDeviceFault) == 1);
       CHECK(on.extensions.ext_EXT_device_fault);
 
-      // Its feature is only queried through properties2.
       DeviceRequestInput no_properties2 = input;
       no_properties2.instance_properties2 = false;
       const DeviceRequest no_features_query = Resolve(no_properties2, AllAvailable());
