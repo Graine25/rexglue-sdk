@@ -22,7 +22,6 @@ namespace rex {
 namespace xam {
 
 u32 XamVoiceIsActiveProcess_entry() {
-  // Returning 0 skips most of the voice handling.
   return 0;
 }
 
