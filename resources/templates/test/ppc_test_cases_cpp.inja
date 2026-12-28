@@ -16,7 +16,6 @@
 #include <rex/kernel/heap.h>
 #include "ppc_test_decls.h"
 
-// Global memory instance - same class used by real runtime, shared by every case file
 rex::kernel::GuestAddressSpace& GetPPCTestMemory();
 ## if define_memory
 rex::kernel::GuestAddressSpace& GetPPCTestMemory() {
@@ -26,10 +25,8 @@ rex::kernel::GuestAddressSpace& GetPPCTestMemory() {
         if (!memory.Initialize()) {
             throw std::runtime_error("Failed to initialize memory");
         }
-        // Allocate test memory region starting after null guard page (0x10000)
         auto* heap = memory.LookupHeap(0x10000);
         if (heap) {
-            // Allocate from end of guard page (0x10000) up to cover test addresses
             heap->AllocFixed(0x10000, 0x10000000, 0x1000,
                 rex::kernel::kMemoryAllocationReserve | rex::kernel::kMemoryAllocationCommit,
                 rex::kernel::kMemoryProtectRead | rex::kernel::kMemoryProtectWrite);
