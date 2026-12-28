@@ -38,7 +38,6 @@ REX_TEST_CASE("A Vulkan resolve into shared memory is a compute shader write", "
 }
 
 REX_TEST_CASE("Every writing shared memory usage carries a write access", "[gpu]") {
-  // A barrier only makes the writes of its source access scope available.
   for (SharedMemoryUsage usage :
        {SharedMemoryUsage::kGuestDrawReadWrite, SharedMemoryUsage::kComputeWrite,
         SharedMemoryUsage::kTransferDestination}) {
@@ -74,7 +73,6 @@ REX_TEST_CASE("A memexporting draw orders earlier guest draw reads before its wr
   using rex::gpu::vulkan::GetSharedMemoryUsageBarrier;
   using rex::gpu::vulkan::SharedMemoryUsageBarrier;
   constexpr SharedMemoryUsage kDraw = SharedMemoryUsage::kGuestDrawReadWrite;
-  // An earlier draw that wrote nothing still read its indices and vertices from the buffer.
   CHECK(GetSharedMemoryUsageBarrier(kDraw, 0, kDraw, 0x200) ==
         SharedMemoryUsageBarrier::kWrittenRange);
   CHECK(GetSharedMemoryUsageBarrier(kDraw, 0, kDraw, 0) == SharedMemoryUsageBarrier::kNone);
@@ -86,7 +84,6 @@ REX_TEST_CASE("A memexporting draw orders earlier guest draw reads before its wr
         SharedMemoryUsageBarrier::kWholeBuffer);
   CHECK(GetSharedMemoryUsageBarrier(kDraw, 0, SharedMemoryUsage::kRead, 0) ==
         SharedMemoryUsageBarrier::kWholeBuffer);
-  // Other usages never read what they may overwrite in the same usage.
   for (SharedMemoryUsage usage : {SharedMemoryUsage::kRead, SharedMemoryUsage::kComputeWrite,
                                   SharedMemoryUsage::kTransferDestination}) {
     CAPTURE(static_cast<int>(usage));
