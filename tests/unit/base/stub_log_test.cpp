@@ -27,14 +27,11 @@
 
 REX_STUB_RETURN(StubLogTestReturn, 5);
 REX_STUB(StubLogTestPlain);
-// Each stub site warns once per process, so the benchmark calls its own stubs and leaves the first
-// calls of the stubs above to the warning test.
 REX_STUB_RETURN(StubLogBenchReturn, 5);
 REX_STUB(StubLogBenchPlain);
 
 namespace {
 
-/** A function that does nothing, for the baseline of the call path. */
 REX_FUNC(StubLogTestNoOp) {}
 
 using rex::test::RunInInit;
@@ -89,7 +86,6 @@ REX_TEST_CASE("stub call cost", "[base][logging][benchmark]") {
     REQUIRE(REX_SETTINGS().SetText("log.categories.cpu", "info"));
     REQUIRE(REX_SETTINGS().SetText("log.categories.kernel", "info"));
     PPCContext ctx{};
-    // The first call of each stub warns and flushes the log, so it runs before the timed calls.
     StubLogBenchReturn(ctx, nullptr);
     StubLogBenchPlain(ctx, nullptr);
     BenchKernelSite();
