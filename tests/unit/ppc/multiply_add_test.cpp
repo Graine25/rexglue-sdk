@@ -23,7 +23,6 @@ namespace {
 
 using MultiplyAddFunction = simde__m128 (*)(simde__m128, simde__m128, simde__m128);
 
-/** Takes the cases of each vector at the given stride. */
 template <MultiplyAddFunction MultiplyAdd>
 void CheckLanes(std::span<const MultiplyAddCase> cases, size_t stride) {
   for (size_t first = 0; first < cases.size(); ++first) {
@@ -51,7 +50,6 @@ void CheckLanes(std::span<const MultiplyAddCase> cases, size_t stride) {
   }
 }
 
-/** Returns the next splitmix64 output. */
 u64 Next(u64& state) {
   u64 z = (state += 0x9E3779B97F4A7C15ull);
   z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull;
@@ -59,7 +57,6 @@ u64 Next(u64& state) {
   return z ^ (z >> 31);
 }
 
-/** Builds an f32 from a random draw and a biased exponent of 0 through 255. */
 u32 Compose(u64 draw, u32 exponent) {
   return (static_cast<u32>(draw >> 40) & 0x80000000u) | (exponent << 23) |
          (static_cast<u32>(draw) & 0x7FFFFFu);
@@ -83,7 +80,6 @@ bool SameAsFull(const std::array<u32, 4>& a, const std::array<u32, 4>& b,
   return fast == full;
 }
 
-/** Uses random operands where the addend exponent is near the product exponent. */
 template <bool Negate>
 void CheckAgainstFull(bool flush) {
   u64 state = 0x1234ABCDull + (Negate ? 1 : 0) + (flush ? 2 : 0);
@@ -123,7 +119,6 @@ void CheckAgainstFull(bool flush) {
   }
 }
 
-/** Uses operands at or below the smallest normal. */
 template <bool Negate>
 void CheckTinyAgainstFull() {
   u64 state = 0x7157AB1Eull + (Negate ? 1 : 0);
@@ -176,7 +171,6 @@ void CheckTinyAgainstFull() {
   }
 }
 
-/** The x86 control word bits for flush to zero and denormals are zero. */
 constexpr unsigned int kHostFlushBits = 0x8040;
 
 class HostFlushScope {
