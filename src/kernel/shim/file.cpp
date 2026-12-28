@@ -86,9 +86,7 @@ REX_SHIM_FN(RemoveDirectoryA, u32, MappedString lpPathName) {
 REX_SHIM_FN(GetFileType, u32, u32 hFile) {
   auto file = kernel::GetCurrent().GetObjectTable().Get<rex::kernel::FileObject>(hFile);
   if (!file)
-    // FILE_TYPE_UNKNOWN
     return 0;
-  // FILE_TYPE_DISK
   return 1;
 }
 
