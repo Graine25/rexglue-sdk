@@ -155,7 +155,6 @@ REX_TEST_CASE("achievement unlock state persists across manager instances", "[xa
 REX_TEST_CASE("achievement unlock state loads from a folder named in UTF-8",
               "[xam][achievements]") {
   rex::test::TempFolder temp("rex_achievement_save_");
-  // UTF-8 for "日本 é", spelled as bytes so the test does not depend on the source character set.
   const auto save_path =
       temp.path / rex::string::to_path("\xE6\x97\xA5\xE6\x9C\xAC \xC3\xA9") / "12345678.toml";
 
