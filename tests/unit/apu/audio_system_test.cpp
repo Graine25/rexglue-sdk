@@ -115,7 +115,6 @@ class FakeProvider final : public rex::Module {
   FakeDriver driver_;
 };
 
-/** A driver module whose Init fails, or that only counts its Init. */
 class SecondDriver final : public rex::Module, public rex::apu::IAudioDriver {
  public:
   explicit SecondDriver(rex::ModuleName name, bool fails) : name_(name), fails_(fails) {}
@@ -160,8 +159,6 @@ class SecondProvider final : public rex::Module {
   SecondDriver spare{rex::ModuleName("rexapu-spare"), false};
 };
 
-/** Looks the audio system up when the modules after it have disconnected, with the factory still
- * set. */
 class RetireProbe final : public rex::Module {
  public:
   REX_MODULE_NAME(rex::ModuleName("retire_probe"))
@@ -476,7 +473,6 @@ REX_TEST_CASE("an unfocused window mutes only when asked", "[apu]") {
       for (const Block& block : g_device.Take()) {
         silent = silent || Peak(block, 6, 0) == 0.0f;
       }
-      // A late feeder gives silent blocks too, which count as underruns.
       const rex::u64 previous_underruns = std::exchange(underruns, audio.GetStats().underruns);
       return silent && underruns == previous_underruns;
     }));
