@@ -53,16 +53,10 @@ using rex::xenos::ShaderContainerType;
 using rex::xenos::ShaderUsage;
 namespace fetch = rex::gpu::fetch;
 
-/** The constants of one record. */
 constexpr u32 kConstantsPerRecord = 3;
 constexpr u32 kRecordsPerDraw = 256 / kConstantsPerRecord;
-/** The view elements of one row of a texture. */
 constexpr u32 kUnitsPerRow = 64;
 
-/**
- * One vertex for each record fetches its texel with the point filter and the fetch constant of the
- * record.
- */
 constexpr const char* kFetchShader = R"(
 #include "rexglue_shader.hlsli"
 #include "stage_constants.hlsli"
@@ -88,7 +82,6 @@ void main(
 }
 )";
 
-/** The view formats of the stored bits, by the 32 bit words of a view element. */
 struct ViewFormat {
   rex::test::HLSLHostFormat format;
   u32 bytes;
@@ -102,7 +95,6 @@ constexpr std::array<ViewFormat, 5> kViewFormats = {{
     {rex::test::kHLSLR32G32B32A32Uint, 16},
 }};
 
-/** The view format that holds a unit of a texture format. */
 u32 GetViewFormat(u32 format) {
   const rex::xenos::FormatInfo& info = *rex::xenos::FormatInfo::Get(format);
   const u32 unit_bits = info.bits_per_pixel * info.block_width * info.block_height;
@@ -115,7 +107,6 @@ u32 GetViewFormat(u32 format) {
   return 0;
 }
 
-/** Matched and total result components of a fixture. */
 struct Score {
   size_t matched = 0;
   size_t components = 0;
@@ -123,10 +114,6 @@ struct Score {
   std::string report;
 };
 
-/**
- * Runs every record of a fixture through rexFetch2D. The texel or block of each record is one
- * element of the texture of its view format.
- */
 Score RunRecords(HLSLDevice& device, std::span<const u8> vertex_shader, std::string_view name,
                  std::string_view issue) {
   const std::vector<TexelFetchRecord> records = rex::test::ReadTexelFetchRecords(name, issue);
@@ -176,7 +163,6 @@ Score RunRecords(HLSLDevice& device, std::span<const u8> vertex_shader, std::str
       const u32 unit_y = place.unit / kUnitsPerRow;
       const u32 unit_size = u32{1} << row.unit_shift_x;
       const u32 unit_rows = u32{1} << row.unit_shift_y;
-      // A column below 0 stays outside the texture, where clamp mode 6 reads the border color.
       const bool is_outside = record.texel_x > 0x7FFFFFFF;
       const f32 x =
           is_outside
@@ -187,7 +173,6 @@ Score RunRecords(HLSLDevice& device, std::span<const u8> vertex_shader, std::str
       const u32 width = kUnitsPerRow * unit_size;
       const u32 height = heights[place.view] * unit_rows;
       const u32 size = (width - 1) | (height - 1) << 13;
-      // Clamp mode 2 along y, where an unnormalized coordinate counts texels.
       const u32 word_0 = record.fetch[0] | 2 << 13;
       draw.vertex_constants[i * kConstantsPerRecord] =
           rex::test::FromBits({word_0, record.fetch[1], size, record.fetch[3]});
@@ -227,7 +212,6 @@ Score RunRecords(HLSLDevice& device, std::span<const u8> vertex_shader, std::str
   return score;
 }
 
-/** Runs the records of each issue through rexFetch2D and checks every component. */
 void CheckIssues(std::span<const std::string_view> issues) {
   ShaderBindingLayout layout = rex::xenos::MakeReferenceLayout();
   layout.interpolators = {{ShaderUsage::kTexCoord, 0, false}};
@@ -245,11 +229,6 @@ void CheckIssues(std::span<const std::string_view> issues) {
   }
 }
 
-/**
- * One vertex for each record fetches from a texture whose clamp mode is the border on every axis.
- * The third constant holds coordinate z, the linear filter, the texture and 1 for a texture with
- * layers.
- */
 constexpr const char* kBorderShader = R"(
 #include "rexglue_shader.hlsli"
 #include "stage_constants.hlsli"
@@ -287,10 +266,8 @@ void main(
 }
 )";
 
-/** The byte of the textures of T-BORDERPOINT, whose fetches read no texel. */
 constexpr u8 kUnreadByte = 0xA5;
 
-/** The fetch constant of a record. */
 std::array<u32, 6> MakeBorderConstant(const BorderFetch& record) {
   constexpr u32 kClampBorder = 6;
   constexpr u32 kLast = rex::test::kBorderTextureSize - 1;
@@ -317,7 +294,6 @@ std::array<u32, 6> MakeBorderConstant(const BorderFetch& record) {
   return words;
 }
 
-/** The view of the texture of a record, with the words of the fixture or with unread bytes. */
 HLSLTexture MakeBorderTexture(const BorderFetch& record, const BorderRecords& records) {
   const rex::gpu::fetch::TextureFormatRow& row = fetch::kTextureFormatRows[record.format];
   const ViewFormat& view = kViewFormats[GetViewFormat(record.format)];
@@ -351,7 +327,6 @@ HLSLTexture MakeBorderTexture(const BorderFetch& record, const BorderRecords& re
   return texture;
 }
 
-/** Runs every record of a border fixture through the reference header and checks each component. */
 void CheckBorderIssue(std::string_view issue) {
   const BorderRecords records = rex::test::ReadBorderRecords(issue);
   ShaderBindingLayout layout = rex::xenos::MakeReferenceLayout();
