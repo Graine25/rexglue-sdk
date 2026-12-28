@@ -14,7 +14,6 @@
 
 #include <rex/types.h>
 
-/** Operands and results of four vector lanes with VSCR NJ clear, in element order. */
 struct MultiplyAddNJ0Case {
   bool negate;
   std::array<u32, 4> a;
