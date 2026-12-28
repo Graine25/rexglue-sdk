@@ -26,7 +26,6 @@ using rex::gpu::vulkan::UnpackTransferDest16Component;
 
 namespace {
 
-/** A fragment shader unpacking both components of a packed uint constant word. */
 std::vector<u32> BuildUnpack(bool dest_is_uint, bool dest_is_float16) {
   SPIRVBuilder builder(spv::Spv_1_0, 0, nullptr);
   spv::Id ext_inst_glsl_std_450 = builder.import("GLSL.std.450");
@@ -53,11 +52,9 @@ std::vector<u32> BuildUnpack(bool dest_is_uint, bool dest_is_float16) {
 
 struct BitFieldExtracts {
   u32 count = 0;
-  /** Extracts whose base type differs from the result type. */
   u32 base_type_mismatches = 0;
 };
 
-/** Checks the result type of every OpBitFieldSExtract or OpBitFieldUExtract against its base. */
 BitFieldExtracts CheckBitFieldExtracts(const std::vector<u32>& words, spv::Op opcode) {
   std::unordered_map<u32, u32> result_types;
   BitFieldExtracts extracts;
@@ -67,7 +64,6 @@ BitFieldExtracts CheckBitFieldExtracts(const std::vector<u32>& words, spv::Op op
       break;
     }
     const auto op = static_cast<spv::Op>(words[i] & 0xFFFFu);
-    // The bases are constants or bitcasts.
     if (op == spv::Op::OpConstant || op == spv::Op::OpBitcast) {
       result_types[words[i + 2]] = words[i + 1];
     }
