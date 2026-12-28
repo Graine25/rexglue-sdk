@@ -20,10 +20,6 @@
 
 namespace rex::gpu::fetch {
 
-/**
- * The four border colors of a texture with 8 bit channels, components x to w of the fetch result
- * in 255ths. A border tap takes these values in place of the decoded channels of a texel.
- */
 inline constexpr std::array<std::array<u32, 4>, 4> kBorderColors8 = {{
     {0, 0, 0, 0},
     {255, 255, 255, 255},
@@ -31,30 +27,12 @@ inline constexpr std::array<std::array<u32, 4>, 4> kBorderColors8 = {{
     {16, 128, 128, 0},
 }};
 
-/** The border color of a fetch in bytes, component i of the fetch result in byte i. */
 template <typename Value>
 struct BorderBytes {
-  /** The four components in 255ths. */
   Value color;
-  /** 255 in each byte whose component is 255, and 0 in the other bytes. */
   Value full;
 };
 
-/**
- * Emits the border color of a fetch in bytes.
- *
- * The bit of the fetch constant that forces the alpha of the border gives w the value 255.
- *
- * The emitter provides `Value Constant(u32)`, `Value Int(alu::IntOp, Value, Value)`,
- * `Value Compare(alu::IntCompare, Value, Value)` and `Value Select(Value condition, Value if_true,
- * Value if_false)`. The steps use alu::IntOp kOr and alu::IntCompare kEqual and kNotEqual.
- *
- * @tparam Emitter The emitter of a shader translator, or one that calculates on the CPU.
- * @param e The emitter.
- * @param border_color The border color field of the fetch constant, 0 to 3.
- * @param force_alpha The force alpha field of the fetch constant, 0 or 1.
- * @return The bytes.
- */
 template <typename Emitter>
 BorderBytes<typename Emitter::Value> EmitBorderBytes(Emitter& e,
                                                      typename Emitter::Value border_color,
@@ -91,7 +69,6 @@ BorderBytes<typename Emitter::Value> EmitBorderBytes(Emitter& e,
 
 namespace detail {
 
-/** The float32 bits of an 8 bit unsigned fraction channel, value / 255 on the 2^-16 grid. */
 constexpr u32 GetFraction8Bits(u32 value) {
   const u32 number = value * 257 + (value >> 7);
   if (number == 0) {
@@ -116,28 +93,8 @@ constexpr std::array<std::array<u32, 4>, 4> MakeBorderColorBits() {
 
 }  // namespace detail
 
-/**
- * The four border colors as the float32 bits of components x to w of the fetch result, each the
- * unsigned fraction of its 8 bit value.
- */
 inline constexpr std::array<std::array<u32, 4>, 4> kBorderColorBits = detail::MakeBorderColorBits();
 
-/**
- * Emits one component of the border color as float32 bits.
- *
- * The bit of the fetch constant that forces the alpha of the border gives w the value 1.
- *
- * The emitter provides `Value Constant(u32)`, `Value Compare(alu::IntCompare, Value, Value)` and
- * `Value Select(Value condition, Value if_true, Value if_false)`. The steps use alu::IntCompare
- * kEqual and kNotEqual.
- *
- * @tparam Emitter The emitter of a shader translator, or one that calculates on the CPU.
- * @param e The emitter.
- * @param border_color The border color field of the fetch constant, 0 to 3.
- * @param force_alpha The force alpha field of the fetch constant, 0 or 1.
- * @param component The component of the fetch result, 0 to 3 for x to w.
- * @return The float32 bits of the component, before the exponent bias.
- */
 template <typename Emitter>
 Emitter::Value EmitBorderColorBits(Emitter& e, typename Emitter::Value border_color,
                                    typename Emitter::Value force_alpha, u32 component) {
