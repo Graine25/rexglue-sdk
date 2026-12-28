@@ -9,24 +9,12 @@
  * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
  */
 
-// Partial file included by other files to construct tables.
-
 #ifndef REX_XMA_REGISTER
 #define REX_XMA_REGISTER(index, name)
 #define REX_XMA_REGISTER_UNSET
 #endif
 
 #ifndef REX_XMA_REGISTER_CONTEXT_GROUP
-/**
- * Registers the same register for each of the 10 contexts, at consecutive indices.
- *
- * @param index The index of the Context0 register.
- * @param suffix The register name part appended after ContextN.
- *
- * @code
- * REX_XMA_REGISTER_CONTEXT_GROUP(0x0650, Kick)
- * @endcode
- */
 #define REX_XMA_REGISTER_CONTEXT_GROUP(index, suffix) \
   REX_XMA_REGISTER((index) + 0, Context0##suffix)     \
   REX_XMA_REGISTER((index) + 1, Context1##suffix)     \
