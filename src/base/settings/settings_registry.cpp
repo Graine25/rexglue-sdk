@@ -340,7 +340,6 @@ void SettingsRegistry::EndSession() {
   }
   for (SettingBase* setting : ending) {
     {
-      // A change call of an earlier reset can destroy a later setting.
       std::lock_guard lock(state_->mutex);
       if (!state_->Lists(setting)) {
         continue;
