@@ -19,32 +19,13 @@
 
 namespace rex::gpu::fetch {
 
-/**
- * Emits the float steps of the unsigned biased and the gamma sign mode.
- *
- * The emitter provides the types Float and Bool, and:
- * - Float FloatConstant(f32);
- * - Float FloatAdd(Float, Float), FloatSubtract, FloatMultiply and FloatDivide;
- * - Float FloatMax(Float, Float);
- * - Float FloatFloor(Float);
- * - Bool FloatGreaterEqual(Float, Float), false for a NaN;
- * - Float FloatSelect(Bool, Float, Float).
- *
- * @tparam Emitter The emitter of a shader back end, or one that calculates on the CPU.
- */
 template <typename Emitter>
 class HostValueCodeEmitter {
  public:
   using Float = Emitter::Float;
 
-  /**
-   * Creates the steps for an emitter.
-   *
-   * @param emitter Receives the steps. It outlives this object.
-   */
   explicit HostValueCodeEmitter(Emitter& emitter) : e_(emitter) {}
 
-  /** Emits 2 u - 1, the unsigned biased mode of a component with no bit count or 1 bit. */
   Float BiasedUnit(Float value) {
     const Float two = e_.FloatConstant(2.0f);
     const Float doubled = e_.FloatMultiply(value, two);
@@ -52,11 +33,6 @@ class HostValueCodeEmitter {
     return e_.FloatAdd(doubled, minus_one);
   }
 
-  /**
-   * Emits the stored value of a component of w bits from the host's n / (2^w - 1).
-   *
-   * @param half 2^(w - 1).
-   */
   Float BiasedStored(Float value, Float half) {
     const Float two = e_.FloatConstant(2.0f);
     const Float doubled = e_.FloatMultiply(half, two);
@@ -65,7 +41,6 @@ class HostValueCodeEmitter {
     return e_.FloatMultiply(value, highest);
   }
 
-  /** Emits (n - 2^(w - 1)) / (2^(w - 1) - 1). */
   Float BiasedOffsetBinary(Float stored, Float half) {
     const Float offset_binary = e_.FloatSubtract(stored, half);
     const Float one = e_.FloatConstant(1.0f);
@@ -73,13 +48,11 @@ class HostValueCodeEmitter {
     return e_.FloatDivide(offset_binary, highest);
   }
 
-  /** Emits the limit of a normalized number mode to -1. */
   Float BiasedLimit(Float value) {
     const Float minus_one = e_.FloatConstant(-1.0f);
     return e_.FloatMax(value, minus_one);
   }
 
-  /** Emits the rounding of an 8 bit component half up to a multiple of 2^-14. */
   Float BiasedRound(Float value) {
     const Float scale = e_.FloatConstant(16384.0f);
     const Float scaled = e_.FloatMultiply(value, scale);
@@ -90,11 +63,9 @@ class HostValueCodeEmitter {
     return e_.FloatMultiply(whole, inverse);
   }
 
-  /** Emits the linear value in 255ths of a gamma component that is filtered as it is stored. */
   Float GammaLinear(Float value) {
     const Float highest = e_.FloatConstant(255.0f);
     const Float stored = e_.FloatMultiply(value, highest);
-    // Hosts may not decode the first value of a piece exactly, and the pieces do not meet at 192.
     const Float margin = e_.FloatConstant(1.0f / 256.0f);
     const Float piece = e_.FloatAdd(stored, margin);
     const auto from_64 = e_.FloatGreaterEqual(piece, e_.FloatConstant(64.0f));
@@ -110,14 +81,12 @@ class HostValueCodeEmitter {
     return e_.FloatAdd(scaled, offset);
   }
 
-  /** Emits the whole 255th of the linear value of a single texel. */
   Float GammaRound(Float linear) {
     const Float margin = e_.FloatConstant(0.5f + 1.0f / 256.0f);
     const Float raised = e_.FloatAdd(linear, margin);
     return e_.FloatFloor(raised);
   }
 
-  /** Emits the value of a linear value in 255ths. */
   Float GammaUnit(Float linear) {
     const Float highest = e_.FloatConstant(255.0f);
     return e_.FloatDivide(linear, highest);
@@ -134,7 +103,6 @@ class HostValueCodeEmitter {
   Emitter& e_;
 };
 
-/** Calculates the steps of HostValueCodeEmitter on the CPU. */
 class CPUValueCodeEmitter {
  public:
   using Float = f32;
