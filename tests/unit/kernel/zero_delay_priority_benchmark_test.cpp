@@ -23,10 +23,8 @@ using rex::test::KernelFixture;
 namespace {
 
 constexpr u32 kUserMode = 1;
-/** The guest priority increment -1, one step below normal. */
 constexpr u32 kBelowNormal = 0xFFFFFFFF;
 
-/** An export that does nothing, for the baseline of the call path. */
 REX_FUNC(NoOp) {}
 
 }  // namespace
