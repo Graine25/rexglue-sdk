@@ -18,13 +18,11 @@ namespace rex::codegen {
 
 namespace {
 
-/** Emits `crD.Compare<T>(rA.field, rB.field, XER)` for the register forms. */
 void EmitCompareRegister(BuilderContext& ctx, const char* type_name, const char* field) {
   ctx.Println("\t{}.Compare<{}>({}.{}, {}.{}, {});", ctx.CR(ctx.insn.operands[0]), type_name,
               ctx.R(ctx.insn.operands[1]), field, ctx.R(ctx.insn.operands[2]), field, ctx.XER());
 }
 
-/** Emits `crD.Compare<T>(rA.field, imm, XER)` for the immediate forms. */
 void EmitCompareImmediate(BuilderContext& ctx, const char* type_name, const char* field,
                           bool sign_extend) {
   if (sign_extend) {
