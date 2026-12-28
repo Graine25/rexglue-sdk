@@ -19,7 +19,6 @@
 
 namespace rex::xbdm {
 
-/** The XBDM module. It serves the bodies of the XBDM exports. */
 class XBDMModule final : public Module {
  public:
   REX_MODULE_NAME(rex::modules::kXBDM)
