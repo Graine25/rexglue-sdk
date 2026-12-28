@@ -33,12 +33,8 @@ namespace xam {
 
 namespace apps {
 
-/** XAM app 0xFE, which serves content enumeration messages. */
 class XAMApp : public rex::xam::XAMApplet {
  public:
-  /**
-   * @param title The kernel interfaces of the title the app serves.
-   */
   XAMApp(const XAMKernelInterfaces& title, rex::xam::IContentManager& content);
 
   kernel::X_HRESULT DispatchMessageSync(u32 message, u32 buffer_ptr, u32 buffer_length) override;
@@ -47,13 +43,8 @@ class XAMApp : public rex::xam::XAMApplet {
   rex::xam::IContentManager& content_;
 };
 
-/** XGI app 0xFB, which serves XGI messages such as user contexts and properties. */
 class XGIApp : public rex::xam::XAMApplet {
  public:
-  /**
-   * @param title The kernel interfaces of the title the app serves.
-   * @param achievements The achievement manager of the title.
-   */
   XGIApp(const XAMKernelInterfaces& title, rex::xam::IAchievementManager& achievements);
 
   kernel::X_HRESULT DispatchMessageSync(u32 message, u32 buffer_ptr, u32 buffer_length) override;
@@ -62,48 +53,37 @@ class XGIApp : public rex::xam::XAMApplet {
   rex::xam::IAchievementManager& achievements_;
 };
 
-/** XLiveBase app 0xFC, which serves online service queries such as the logon ID and NAT type. */
 class XLiveBaseApp : public rex::xam::XAMApplet {
  public:
-  /**
-   * @param title The kernel interfaces of the title the app serves.
-   */
   explicit XLiveBaseApp(const XAMKernelInterfaces& title);
 
   kernel::X_HRESULT DispatchMessageSync(u32 message, u32 buffer_ptr, u32 buffer_length) override;
 };
 
-/** XMP app 0xFA, which serves the music player state and title playlists. */
 class XMPApp : public rex::xam::XAMApplet {
  public:
-  /** Playback state reported to the title. */
   enum class State : u8 {
     kIdle = 0,
     kPlaying = 1,
     kPaused = 2,
   };
-  /** Which side controls playback. */
   // NOLINTNEXTLINE(performance-enum-size): holds the title u32 unchanged
   enum class PlaybackClient : u32 {
-    kSystem = 0, /**< The system music player. */
+    kSystem = 0,
     kTitle = 1,
   };
-  /** Playback order set by the guest through XMPSetPlaybackBehavior. */
   // NOLINTNEXTLINE(performance-enum-size): the title reads this u32 back
   enum class PlaybackMode : u32 {
-    kUnknown = 0, /**< Value 0, XMP_PLAYBACKMODE_INORDER in the XDK. */
+    kUnknown = 0,
   };
-  /** Repeat mode set by the guest through XMPSetPlaybackBehavior. */
   // NOLINTNEXTLINE(performance-enum-size): the title reads this u32 back
   enum class RepeatMode : u32 {
-    kUnknown = 0, /**< Value 0, XMP_REPEATMODE_PLAYLIST in the XDK. */
+    kUnknown = 0,
   };
-  /** A song added to a title playlist. */
   struct Song {
-    /** Audio container format. */
     // NOLINTNEXTLINE(performance-enum-size): the title reads this u32 back
     enum class Format : u32 {
-      kWma = 0, /**< Windows Media Audio. */
+      kWma = 0,
       kMp3 = 1,
     };
 
@@ -118,85 +98,26 @@ class XMPApp : public rex::xam::XAMApplet {
     u32 duration_ms;
     Format format;
   };
-  /** A playlist created by the guest. */
   struct Playlist {
     u32 handle;
     std::u16string name;
-    u32 flags;                                /**< Flags passed at creation. */
-    std::vector<std::unique_ptr<Song>> songs; /**< Songs in play order. */
+    u32 flags;
+    std::vector<std::unique_ptr<Song>> songs;
   };
 
-  /**
-   * @param title The kernel interfaces of the title the app serves.
-   */
   explicit XMPApp(const XAMKernelInterfaces& title);
 
-  /**
-   * Writes the playback state.
-   *
-   * @param state_ptr Guest address that receives the State value.
-   * @return X_E_SUCCESS.
-   */
   kernel::X_HRESULT XMPGetStatus(u32 state_ptr);
 
-  /**
-   * Creates a playlist from songs in guest memory.
-   *
-   * @param songs_ptr Guest address of the song descriptors, or 0 for an empty playlist.
-   * @param song_count Number of song descriptors.
-   * @param playlist_name_ptr Guest address of the playlist name, used only for logging.
-   * @param playlist_name The playlist name as a UTF-16 string.
-   * @param flags Playlist flags.
-   * @param out_song_handles Guest address of an array that receives the song handles, or 0 to skip.
-   * @param out_playlist_handle Guest address that receives the playlist handle, or 0 to skip.
-   * @return X_E_SUCCESS.
-   */
   kernel::X_HRESULT XMPCreateTitlePlaylist(u32 songs_ptr, u32 song_count, u32 playlist_name_ptr,
                                            const std::u16string& playlist_name, u32 flags,
                                            u32 out_song_handles, u32 out_playlist_handle);
-  /**
-   * Deletes a playlist and stops playback when it was the active one.
-   *
-   * @return X_E_SUCCESS, or X_E_NOTFOUND when the handle is unknown.
-   */
   kernel::X_HRESULT XMPDeleteTitlePlaylist(u32 playlist_handle);
-  /**
-   * Starts playing a playlist from its first song.
-   *
-   * @param song_handle Handle of the song to start with, unused.
-   * @return X_E_SUCCESS, or X_E_NOTFOUND when the handle is unknown.
-   */
   kernel::X_HRESULT XMPPlayTitlePlaylist(u32 playlist_handle, u32 song_handle);
-  /**
-   * Resumes paused playback.
-   *
-   * @return X_E_SUCCESS.
-   */
   kernel::X_HRESULT XMPContinue();
-  /**
-   * Stops playback and clears the active playlist.
-   *
-   * @param reserved Must be 0.
-   * @return X_E_SUCCESS.
-   */
   kernel::X_HRESULT XMPStop(u32 reserved);
-  /**
-   * Pauses playback when a song is playing.
-   *
-   * @return X_E_SUCCESS.
-   */
   kernel::X_HRESULT XMPPause();
-  /**
-   * Advances to the next song of the active playlist, wrapping at the end.
-   *
-   * @return X_E_SUCCESS, or X_E_NOTFOUND when no playlist is active.
-   */
   kernel::X_HRESULT XMPNext();
-  /**
-   * Moves to the previous song of the active playlist, wrapping at the start.
-   *
-   * @return X_E_SUCCESS, or X_E_NOTFOUND when no playlist is active.
-   */
   kernel::X_HRESULT XMPPrevious();
 
   kernel::X_HRESULT DispatchMessageSync(u32 message, u32 buffer_ptr, u32 buffer_length) override;
