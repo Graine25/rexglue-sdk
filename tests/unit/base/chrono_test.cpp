@@ -18,12 +18,11 @@
 
 using rex::WinSystemClock;
 
-// All values are 100 nanosecond intervals since 1601-01-01 00:00:00 UTC.
-static constexpr u64 kFtNtEpoch = 0;                    /**< UTC 1601-01-01 */
-static constexpr u64 kFtUnixEpoch = 116444736000000000; /**< UTC 1970-01-01 */
-static constexpr u64 kFtY2k = 125911584000000000;       /**< UTC 2000-01-01 */
-static constexpr u64 kFtSubDay = 132538032123450000;    /**< UTC 2020-12-30 12:00:12.345 */
-static constexpr u64 kFt2021 = 132539328000000000;      /**< UTC 2021-01-01 */
+static constexpr u64 kFtNtEpoch = 0;
+static constexpr u64 kFtUnixEpoch = 116444736000000000;
+static constexpr u64 kFtY2k = 125911584000000000;
+static constexpr u64 kFtSubDay = 132538032123450000;
+static constexpr u64 kFt2021 = 132539328000000000;
 
 REX_TEST_CASE("FromFileTime and ToFileTime are exact inverses", "[base][chrono]") {
   SECTION("zero (NT epoch)") {
@@ -35,7 +34,6 @@ REX_TEST_CASE("FromFileTime and ToFileTime are exact inverses", "[base][chrono]"
     CHECK(WinSystemClock::ToFileTime(tp) == kFtUnixEpoch);
   }
   SECTION("large value") {
-    // Near year 9999.
     constexpr u64 kLarge = 2650467743990000000ULL;
     auto tp = WinSystemClock::FromFileTime(kLarge);
     CHECK(WinSystemClock::ToFileTime(tp) == kLarge);
@@ -60,13 +58,11 @@ REX_TEST_CASE("to_sys converts known FILETIMEs to correct system_clock values", 
   SECTION("Y2K FILETIME -> 30 years after Unix epoch") {
     auto tp = WinSystemClock::to_sys(WinSystemClock::FromFileTime(kFtY2k));
     auto since_epoch = tp.time_since_epoch();
-    // 2000-01-01 is 10957 days after 1970-01-01
     CHECK(duration_cast<seconds>(since_epoch).count() == 10957LL * 86400);
   }
   SECTION("2021 FILETIME -> known seconds since Unix epoch") {
     auto tp = WinSystemClock::to_sys(WinSystemClock::FromFileTime(kFt2021));
     auto since_epoch = tp.time_since_epoch();
-    // 2021-01-01 is 18628 days after 1970-01-01
     CHECK(duration_cast<seconds>(since_epoch).count() == 18628LL * 86400);
   }
 }
