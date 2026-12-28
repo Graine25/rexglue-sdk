@@ -28,10 +28,6 @@ void DXBCShaderTranslator::StartPixelShaderLoadROVParameters() {
   bool any_color_targets_written = GetCurrentShader().GetWritesColorTargets() != 0;
   const u32 sample_count = GetROVSampleCount();
 
-  // system_temp_rov_params_.y is the absolute depth offset, .z 32bpp and .w 64bpp base relative.
-
-  // 64bpp color uses 40x16 samples per 1280 byte tile, depth tiles have 40 sample halves swapped.
-
   in_position_used_ |= 0b0011;
   a_.OpFToU(dxbc::Dest::R(system_temp_rov_params_, 0b0011), dxbc::Src::V1D(in_reg_ps_position_));
   if (!sample_count) {
@@ -39,11 +35,9 @@ void DXBCShaderTranslator::StartPixelShaderLoadROVParameters() {
               LoadSystemConstant(SystemConstants::Index::kSampleCountLog2,
                                  offsetof(SystemConstants, sample_count_log2), 0b0100));
   } else if (sample_count > 1) {
-    // 2x doubles Y, 4x doubles X and Y.
     a_.OpIShL(dxbc::Dest::R(system_temp_rov_params_, sample_count == 4 ? 0b0011 : 0b0010),
               dxbc::Src::R(system_temp_rov_params_), dxbc::Src::LU(1));
   }
-  // Depth only uses full 80x16 tiles instead of 40x16 half tiles.
   u32 tile_width = xenos::kEDRAMTileWidthSamples * draw_resolution_scale_x_;
   u32 tile_or_tile_half_width = tile_width >> static_cast<u32>(any_color_targets_written);
   u32 tile_height = xenos::kEDRAMTileHeightSamples * draw_resolution_scale_y_;
@@ -59,8 +53,6 @@ void DXBCShaderTranslator::StartPixelShaderLoadROVParameters() {
   u32 tile_size = tile_width * tile_height;
   u32 tile_half_width = tile_width >> 1;
   if (any_color_targets_written) {
-    // 64bpp uses X in the 80x16 dword region, 32bpp color and depth use z & 1, flipped for depth.
-
     u32 rov_address_temp = PushSystemTemp();
 
     a_.OpUMul(dxbc::Dest::Null(), dxbc::Dest::R(system_temp_rov_params_, 0b1000),
@@ -100,7 +92,6 @@ void DXBCShaderTranslator::StartPixelShaderLoadROVParameters() {
               dxbc::Src::R(rov_address_temp, dxbc::Src::kXXXX),
               dxbc::Src::R(system_temp_rov_params_, dxbc::Src::kZZZZ));
 
-    // Depth and stencil flip the 40x16 half tiles relative to 32bpp color.
     a_.OpMovC(dxbc::Dest::R(system_temp_rov_params_, 0b0010),
               dxbc::Src::R(system_temp_rov_params_, dxbc::Src::kYYYY),
               dxbc::Src::LI(-static_cast<i32>(tile_half_width)),
@@ -143,8 +134,6 @@ void DXBCShaderTranslator::StartPixelShaderLoadROVParameters() {
   a_.OpUDiv(dxbc::Dest::Null(), dxbc::Dest::R(system_temp_rov_params_, 0b0010),
             dxbc::Src::R(system_temp_rov_params_, dxbc::Src::kYYYY),
             dxbc::Src::LU(tile_size * xenos::kEDRAMTileCount));
-
-  // ForcedSampleCount is 4 as 2 is unsupported on Nvidia, so 2x MSAA samples 0 and 3 become 0, 1.
 
   if (!sample_count) {
     a_.OpIf(true,
@@ -195,7 +184,6 @@ void DXBCShaderTranslator::ROVDepthStencilTest() {
   dxbc::Src z_ddx_src(dxbc::Src::LF(0.0f)), z_ddy_src(dxbc::Src::LF(0.0f));
 
   if (shader_writes_depth) {
-    // Adreno 200 has no PA_SC_VPORT_ZMIN/ZMAX, so there is no clamp to the viewport depth bounds.
     ROVDepthTo24Bit(system_temp_depth_stencil_, 0, system_temp_depth_stencil_, 0, temp, 0);
   } else {
     dxbc::Src in_position_z(dxbc::Src::V1D(in_reg_ps_position_, dxbc::Src::kZZZZ));
@@ -227,13 +215,11 @@ void DXBCShaderTranslator::ROVDepthStencilTest() {
         LoadSystemConstant(SystemConstants::Index::kEDRAMPolyOffsetBack,
                            offsetof(SystemConstants, edram_poly_offset_back), dxbc::Src::kYYYY));
     a_.OpEndIf();
-    // Do not clamp the center depth, sample derivatives are added to it and it must stay linear.
     in_position_used_ |= 0b0100;
     a_.OpAdd(temp_z_dest, temp_z_src, in_position_z);
   }
 
   for (u32 i = 0; i < sample_loop_count; ++i) {
-    // Early depth/stencil writes may defer to shader end, so write system_temp_depth_stencil_.
     dxbc::Dest sample_depth_stencil_dest(
         depth_stencil_early ? dxbc::Dest::R(system_temp_depth_stencil_, 1 << i) : temp_w_dest);
     dxbc::Src sample_depth_stencil_src(
@@ -261,7 +247,6 @@ void DXBCShaderTranslator::ROVDepthStencilTest() {
       switch (i) {
         case 0:
           if (sample_count == 1) {
-            // A single sample is at the center.
             a_.OpMov(sample_depth_stencil_dest, temp_z_src, true);
             break;
           }
@@ -284,7 +269,6 @@ void DXBCShaderTranslator::ROVDepthStencilTest() {
           }
           break;
         case 1:
-          // With ForcedSampleCount 4 the 2x MSAA bottom sample is 3 and the 4x bottom left is 2.
           if (!sample_count) {
             a_.OpIf(true, LoadSystemConstant(SystemConstants::Index::kSampleCountLog2,
                                              offsetof(SystemConstants, sample_count_log2),
@@ -313,7 +297,6 @@ void DXBCShaderTranslator::ROVDepthStencilTest() {
           }
           break;
         default: {
-          // Samples 2 and 3 (top right and bottom right) map to Direct3D 11 samples 1 and 3.
           const i8* sample_position =
               draw_state::kD3D10StandardSamplePositions4x[i ^ (((i & 1) ^ (i >> 1)) * 0b11)];
           a_.OpMAd(sample_depth_stencil_dest, z_ddx_src,
@@ -487,7 +470,6 @@ void DXBCShaderTranslator::ROVDepthStencilTest() {
     a_.OpEndIf();
     a_.OpINE(sample_temp_x_dest, sample_depth_stencil_src, sample_temp_x_src);
     if (depth_stencil_early && !GetCurrentShader().IsImplicitEarlyZWriteAllowed()) {
-      // The late write sample bits are bits 4:7 of system_temp_rov_params_.x.
       a_.OpBFI(dxbc::Dest::R(system_temp_rov_params_, 0b0001), dxbc::Src::LU(1),
                dxbc::Src::LU(4 + i), sample_temp_x_src,
                dxbc::Src::R(system_temp_rov_params_, dxbc::Src::kXXXX));
@@ -520,7 +502,6 @@ void DXBCShaderTranslator::ROVDepthStencilTest() {
 
     a_.OpEndIf();
 
-    // Sample offsets are +0, +(80*scale_x), +1 and +(80*scale_x+1).
     if (i + 1 < sample_loop_count) {
       i32 sample_address_step = (i & 1) ? -static_cast<i32>(tile_width) + 2 - static_cast<i32>(i)
                                         : static_cast<i32>(tile_width);
@@ -530,7 +511,6 @@ void DXBCShaderTranslator::ROVDepthStencilTest() {
       sample_address_offset += sample_address_step;
     }
   }
-  // The deferred stores start from the first sample.
   if (sample_address_offset) {
     a_.OpIAdd(dxbc::Dest::R(system_temp_rov_params_, 0b0010),
               dxbc::Src::R(system_temp_rov_params_, dxbc::Src::kYYYY),
@@ -538,8 +518,6 @@ void DXBCShaderTranslator::ROVDepthStencilTest() {
   }
 
   if (IsROVDepthStencilEarly()) {
-    // Rejection must be at 2x2 quad granularity because texture fetches need derivatives.
-
     a_.OpAnd(dxbc::Dest::R(temp, 0b0001), dxbc::Src::R(system_temp_rov_params_, dxbc::Src::kXXXX),
              dxbc::Src::LU(0b11111111));
     a_.OpMovC(dxbc::Dest::R(temp, 0b0001), dxbc::Src::R(temp, dxbc::Src::kXXXX),
@@ -560,10 +538,6 @@ void DXBCShaderTranslator::ROVDepthStencilTest() {
 
 namespace {
 
-/**
- * Emits the cases of a switch over the PSI color format flags, calling emit_format with one format
- * of each case. The default case covers k_32_FLOAT and k_32_32_FLOAT.
- */
 template <typename EmitFormat>
 void EmitROVColorFormatCases(dxbc::Assembler& a, bool with_default, EmitFormat&& emit_format) {
   using Format = xenos::ColorRenderTargetFormat;
@@ -634,7 +608,6 @@ void DXBCShaderTranslator::ROVUnpackColor(u32 rt_index, u32 packed_temp, u32 pac
         a_.OpUToF(dxbc::Dest::R(color_temp, 0b1000), dxbc::Src::R(color_temp, dxbc::Src::kWWWW));
         a_.OpMul(dxbc::Dest::R(color_temp, 0b1000), dxbc::Src::R(color_temp, dxbc::Src::kWWWW),
                  dxbc::Src::LF(1.0f / 3.0f));
-        // Process in reverse, color_temp.r holds the packed color when packed_temp is color_temp.
         for (i32 i = 2; i >= 0; --i) {
           Float7e3To32(a_, dxbc::Dest::R(color_temp, 1 << i), packed_temp, packed_temp_components,
                        i * 10, color_temp, i, temp1, temp1_component);
@@ -683,8 +656,6 @@ void DXBCShaderTranslator::ROVPackPreClampedColor(u32 rt_index, u32 color_temp, 
                                                   u32 packed_temp_components, u32 temp1,
                                                   u32 temp1_component, u32 temp2,
                                                   u32 temp2_component, bool is_blended) {
-  // The caller must clamp normalized formats before packing.
-
   REX_ASSERT(color_temp != packed_temp || packed_temp_components == 0);
 
   dxbc::Dest packed_dest_low(dxbc::Dest::R(packed_temp, 1 << packed_temp_components));
@@ -737,7 +708,6 @@ void DXBCShaderTranslator::ROVPackPreClampedColor(u32 rt_index, u32 color_temp, 
         break;
       case Format::k_2_10_10_10_FLOAT:
       case Format::k_2_10_10_10_FLOAT_AS_16_16_16_16:
-        // PreClampedFloat32To7e3 allows the destination to be the source.
         PreClampedFloat32To7e3(a_, packed_temp, packed_temp_components, color_temp, 0, temp1,
                                temp1_component);
         for (u32 i = 1; i < 3; ++i) {
@@ -968,7 +938,6 @@ void DXBCShaderTranslator::CompletePixelShaderWriteToRTVs() {
     const bool alpha_2bit_is_cut = pixel_modification.alpha_2bit_is_cut != 0;
     const dxbc::Dest alpha_dest = dxbc::Dest::R(system_temp_color, 0b1000);
     const dxbc::Src alpha = dxbc::Src::R(system_temp_color, dxbc::Src::kWWWW);
-    // draw_state::GetAlpha2Bit, from the alpha multiplied by 3 plus 0.5 if it is not cut.
     const auto write_alpha_2bit = [&](const dxbc::Dest& dest, const dxbc::Src& scaled) {
       a_.OpRoundNI(dxbc::Dest::R(gamma_temp, 0b0001), scaled);
       a_.OpMul(dest, dxbc::Src::R(gamma_temp, dxbc::Src::kXXXX), dxbc::Src::LF(1.0f / 3.0f), true);
@@ -985,7 +954,6 @@ void DXBCShaderTranslator::CompletePixelShaderWriteToRTVs() {
           scale_alpha_2bit();
           write_alpha_2bit(alpha_dest, alpha);
         } else if (alpha_2bit_is_cut) {
-          // draw_state::GetAlphaSquare2Bit.
           a_.OpMov(alpha_dest, alpha, true);
           a_.OpMul(alpha_dest, alpha, alpha);
           a_.OpMul(alpha_dest, alpha, dxbc::Src::LF(1023.0f / 256.0f));
@@ -1003,7 +971,6 @@ void DXBCShaderTranslator::CompletePixelShaderWriteToRTVs() {
                     alpha);
         }
       } else {
-        // The blend factors take the source without the divide by 32 in the exponent bias.
         a_.OpMul(dxbc::Dest::O(1), dxbc::Src::R(system_temp_color), dxbc::Src::LF(32.0f));
       }
     } else if (alpha_2bit) {
@@ -1015,7 +982,6 @@ void DXBCShaderTranslator::CompletePixelShaderWriteToRTVs() {
     dxbc::Src source_alpha = dxbc::Src::R(system_temp_color, dxbc::Src::kWWWW);
     if ((premultiply_color || premultiply_alpha) &&
         ((pixel_modification.premultiply_source_alpha_fixed16_scaled >> i) & 1)) {
-      // The guest factor is the alpha before the 16-bit fixed divide by 32.
       a_.OpMul(dxbc::Dest::R(gamma_temp, 0b0001), source_alpha, dxbc::Src::LF(32.0f));
       source_alpha = dxbc::Src::R(gamma_temp, dxbc::Src::kXXXX);
     }
@@ -1037,7 +1003,6 @@ void DXBCShaderTranslator::CompletePixelShaderDSVDepthTo24Bit() {
 
   if (!IsDSVWritingFloat24Depth()) {
     if (shader_writes_depth) {
-      // Float24 oDepth is scaled 0...1 to host 0...0.5, viewport scaling skips oDepth.
       a_.OpAnd(dxbc::Dest::R(system_temp_depth_stencil_, 0b0010), LoadFlagsSystemConstant(),
                dxbc::Src::LU(kSysFlagDepthFloat24));
       a_.OpIf(true, dxbc::Src::R(system_temp_depth_stencil_, dxbc::Src::kYYYY));
@@ -1053,7 +1018,6 @@ void DXBCShaderTranslator::CompletePixelShaderDSVDepthTo24Bit() {
   if (shader_writes_depth) {
     temp = system_temp_depth_stencil_;
   } else {
-    // Remap the sample depth from host 0...0.5 back to 0...1 and saturate it for the conversion.
     temp = PushSystemTemp();
     in_position_used_ |= 0b0100;
     a_.OpMul(dxbc::Dest::R(temp, 0b0001), dxbc::Src::V1D(in_reg_ps_position_, dxbc::Src::kZZZZ),
@@ -1067,7 +1031,6 @@ void DXBCShaderTranslator::CompletePixelShaderDSVDepthTo24Bit() {
 
   if (GetDXBCShaderModification().pixel.depth_stencil_mode ==
       Modification::DepthStencilMode::kFloat24Truncating) {
-    // 20e4 loses 3 mantissa bits at exponent -14 or above, up to 23 at -34, anything lower is 0.
     dxbc::Dest truncate_dest(shader_writes_depth ? dxbc::Dest::ODepth() : dxbc::Dest::ODepthLE());
     a_.OpUGE(temp_y_dest, temp_x_src, dxbc::Src::LU(0x2E800000));
     a_.OpIf(true, temp_y_src);
@@ -1099,13 +1062,11 @@ void DXBCShaderTranslator::CompletePixelShaderAlphaToMaskSample(
   dxbc::Src temp_src(dxbc::Src::R(temp).Select(temp_component));
   a_.OpMAd(temp_dest, threshold_offset, dxbc::Src::LF(-threshold_offset_scale),
            dxbc::Src::LF(threshold_base));
-  // A NaN alpha counts as not covered.
   a_.OpGE(temp_dest, dxbc::Src::R(system_temps_color_[0], dxbc::Src::kWWWW), temp_src);
   dxbc::Dest coverage_dest(dxbc::Dest::R(coverage_temp, 1 << coverage_temp_component));
   dxbc::Src coverage_src(dxbc::Src::R(coverage_temp).Select(coverage_temp_component));
   if (edram_rov_used_) {
     REX_ASSERT(coverage_temp != temp || coverage_temp_component != temp_component);
-    // A failed alpha test clears both the coverage and the deferred depth/stencil write bits.
     a_.OpOr(temp_dest, temp_src, dxbc::Src::LU(~(static_cast<u32>(0b00010001) << sample_index)));
     a_.OpAnd(coverage_dest, coverage_src, temp_src);
   } else {
@@ -1139,12 +1100,10 @@ void DXBCShaderTranslator::CompletePixelShaderAlphaToMask() {
 
   in_position_used_ |= 0b0011;
   a_.OpFToU(dxbc::Dest::R(temp, 0b0011), dxbc::Src::V1D(in_reg_ps_position_));
-  // Every host pixel of a guest pixel takes that guest pixel's offset.
   if (draw_resolution_scale_x_ > 1 || draw_resolution_scale_y_ > 1) {
     a_.OpUDiv(dxbc::Dest::R(temp, 0b0011), dxbc::Dest::Null(), dxbc::Src::R(temp),
               dxbc::Src::LU(draw_resolution_scale_x_, draw_resolution_scale_y_, 1, 1));
   }
-  // The offset index in the quad is (x & 1) | ((y & 1) << 1).
   a_.OpAnd(temp_x_dest, temp_x_src, dxbc::Src::LU(1));
   a_.OpBFI(temp_x_dest, dxbc::Src::LU(1), dxbc::Src::LU(1), dxbc::Src::R(temp, dxbc::Src::kYYYY),
            temp_x_src);
@@ -1155,7 +1114,6 @@ void DXBCShaderTranslator::CompletePixelShaderAlphaToMask() {
   u32 coverage_temp = edram_rov_used_ ? system_temp_rov_params_ : temp;
   u32 coverage_temp_component = edram_rov_used_ ? 0 : 2;
 
-  // Always 0 without ROV, where the modification field holds a DepthStencilMode.
   const u32 sample_count = GetROVSampleCount();
   if (!sample_count) {
     a_.OpIf(true,
@@ -1166,8 +1124,6 @@ void DXBCShaderTranslator::CompletePixelShaderAlphaToMask() {
                                offsetof(SystemConstants, sample_count_log2), dxbc::Src::kXXXX));
   }
   if (!sample_count || sample_count == 4) {
-    // Check sample 0 first, CompletePixelShaderAlphaToMaskSample initializes the result with it.
-    // The thresholds rise in guest sample order. Without ROV, host samples 1 and 2 are swapped.
     const u32 sample_1 = edram_rov_used_ ? 1 : 2;
     CompletePixelShaderAlphaToMaskSample(true, 0, 0.25f, temp_x_src, 1.0f / 16.0f, coverage_temp,
                                          coverage_temp_component, temp, 1);
@@ -1182,7 +1138,6 @@ void DXBCShaderTranslator::CompletePixelShaderAlphaToMask() {
     a_.OpElse();
   }
   if (!sample_count || sample_count == 2) {
-    // Without ROV, native 2x maps top to 1 and bottom to 0, 2x as 4x maps top to 0, bottom to 3.
     CompletePixelShaderAlphaToMaskSample(true, (!edram_rov_used_ && msaa_2x_supported_) ? 1 : 0,
                                          0.5f, temp_x_src, 1.0f / 8.0f, coverage_temp,
                                          coverage_temp_component, temp, 1);
@@ -1203,7 +1158,6 @@ void DXBCShaderTranslator::CompletePixelShaderAlphaToMask() {
   }
 
   if (edram_rov_used_) {
-    // The mask covers bits 0:3 and 4:7 as stencil may need writing for samples removed in 0:3.
     a_.OpAnd(temp_x_dest, dxbc::Src::R(system_temp_rov_params_, dxbc::Src::kXXXX),
              dxbc::Src::LU(0b11111111));
     a_.OpRetC(false, temp_x_src);
@@ -1247,7 +1201,6 @@ void DXBCShaderTranslator::CompletePixelShaderWriteToROV() {
                            dxbc::Src::R(system_temp_depth_stencil_).Select(i));
       }
       a_.OpEndIf();
-      // Samples are at +0, +(80*scale_x), +1 and +(80*scale_x+1).
       if (i + 1 < sample_loop_count) {
         a_.OpIAdd(dxbc::Dest::R(system_temp_rov_params_, 0b0010),
                   dxbc::Src::R(system_temp_rov_params_, dxbc::Src::kYYYY),
@@ -1273,7 +1226,6 @@ void DXBCShaderTranslator::CompletePixelShaderWriteToROV() {
       continue;
     }
 
-    // Even render targets use XY and odd ones use ZW.
     dxbc::Src keep_mask_src(LoadSystemConstant(
         SystemConstants::Index::kEDRAMRTKeepMask,
         offsetof(SystemConstants, edram_rt_keep_mask) + sizeof(u32) * 2 * i, 0b0100));
@@ -1294,18 +1246,15 @@ void DXBCShaderTranslator::CompletePixelShaderWriteToROV() {
         SystemConstants::Index::kEDRAMRTFormatFlags,
         offsetof(SystemConstants, edram_rt_format_flags) + sizeof(u32) * i, dxbc::Src::kXXXX));
 
-    // A format known at translation has its flags tested here instead of in the shader.
     const std::optional<xenos::ColorRenderTargetFormat> rt_format = GetROVColorFormat(i);
     const u32 rt_format_flags =
         rt_format ? RenderTargetCache::AddPSIColorFormatFlags(*rt_format) : 0;
     const bool rt_64bpp = (rt_format_flags & RenderTargetCache::kPSIColorFormatFlag64bpp) != 0;
-    // Tests a format flag into flag_dest in the shader.
     auto test_format_flag = [&](const dxbc::Dest& flag_dest, u32 flag) {
       if (!rt_format) {
         a_.OpAnd(flag_dest, rt_format_flags_src, dxbc::Src::LU(flag));
       }
     };
-    // Returns whether to emit a block for a set format flag, opening it with an if in the shader.
     auto begin_format_flag = [&](const dxbc::Src& flag_src, u32 flag) {
       if (rt_format) {
         return (rt_format_flags & flag) != 0;
@@ -1347,7 +1296,6 @@ void DXBCShaderTranslator::CompletePixelShaderWriteToROV() {
     dxbc::Src rt_clamp_vec_src(LoadSystemConstant(
         SystemConstants::Index::kEDRAMRTClamp,
         offsetof(SystemConstants, edram_rt_clamp) + sizeof(f32) * 4 * i, dxbc::Src::kXYZW));
-    // Without blending, the color is packed once for all samples.
     const bool no_blend = IsROVNoBlend();
     if (!no_blend) {
       a_.OpIEq(temp_x_dest, rt_blend_factors_ops_src,
@@ -1385,7 +1333,6 @@ void DXBCShaderTranslator::CompletePixelShaderWriteToROV() {
         }
         if (rt_format && IsROVAlpha2Bit(*rt_format) &&
             !draw_state::IsAlphaCutFrom10Bit(*rt_format)) {
-          // draw_state::GetAlpha2Bit.
           const dxbc::Dest alpha_dest = dxbc::Dest::R(system_temps_color_[i], 0b1000);
           const dxbc::Src alpha = dxbc::Src::R(system_temps_color_[i], dxbc::Src::kWWWW);
           a_.OpMAd(alpha_dest, alpha, dxbc::Src::LF(3.0f), dxbc::Src::LF(0.5f));
@@ -1452,7 +1399,6 @@ void DXBCShaderTranslator::CompletePixelShaderWriteToROV() {
           {
             ROVUnpackColor(i, temp, 2, color_temp, temp, 0, temp, 1);
 
-            // The factors apply to MIN and MAX as well.
             {
               u32 blend_src_temp = PushSystemTemp();
               dxbc::Dest blend_src_temp_rgb_dest(dxbc::Dest::R(blend_src_temp, 0b0111));
@@ -1480,8 +1426,6 @@ void DXBCShaderTranslator::CompletePixelShaderWriteToROV() {
                   a_.OpMin(blend_src_temp_rgb_dest, blend_src_temp_src, rt_clamp_vec_src.Select(2));
                   end_format_flag();
                 }
-                // The host replaces the operations above REV_SUBTRACT with ADD, so only
-                // REV_SUBTRACT has bit 2 set.
                 a_.OpAnd(temp_x_dest, rt_blend_factors_ops_src, dxbc::Src::LU(1 << (5 + 2)));
                 a_.OpMovC(blend_src_temp_rgb_dest, temp_x_src, -blend_src_temp_src,
                           blend_src_temp_src);
@@ -1522,7 +1466,6 @@ void DXBCShaderTranslator::CompletePixelShaderWriteToROV() {
               { a_.OpMov(color_temp_rgb_dest, dxbc::Src::LF(0.0f)); }
               a_.OpEndIf();
 
-              // Bit 1 of the operation is set for MIN and MAX, bit 0 then selects MAX.
               a_.OpAnd(temp_x_dest, rt_blend_factors_ops_src, dxbc::Src::LU(1 << (5 + 1)));
               a_.OpIf(false, temp_x_src);
               {
@@ -1653,7 +1596,6 @@ void DXBCShaderTranslator::CompletePixelShaderWriteToROV() {
                          dxbc::Src::R(system_temp_rov_params_, dxbc::Src::kYYYY), 1, temp_x_src);
       test_format_flag(temp_z_dest, RenderTargetCache::kPSIColorFormatFlag64bpp);
       if (begin_format_flag(temp_z_src, RenderTargetCache::kPSIColorFormatFlag64bpp)) {
-        // temp.x must be preserved since packing is done once for all samples when not blending.
         a_.OpIAdd(temp_z_dest, dxbc::Src::R(system_temp_rov_params_, dxbc::Src::kYYYY),
                   dxbc::Src::LU(1));
         if (uav_index_edram_ == kBindingIndexUnallocated) {
@@ -1666,7 +1608,6 @@ void DXBCShaderTranslator::CompletePixelShaderWriteToROV() {
 
       a_.OpEndIf();
 
-      // Samples are at +0, +(80*scale_x), +dwpp and +(80*scale_x+dwpp).
       if (j + 1 < sample_loop_count) {
         if ((j & 1) && rt_format) {
           a_.OpIAdd(dxbc::Dest::R(system_temp_rov_params_, 0b0010),
@@ -1731,7 +1672,6 @@ void DXBCShaderTranslator::CompletePixelShader() {
                              offsetof(SystemConstants, alpha_test_reference), dxbc::Src::kXXXX));
       if (options_.fuzzy_alpha_epsilon) {
         dxbc::Src fuzzy_epsilon = dxbc::Src::LF(1e-3f);
-        // Not equal must be true for NaN, unlike less or greater.
         a_.OpIEq(alpha_test_op_dest, alpha_test_mask_src,
                  dxbc::Src::LU(std::to_underlying(xenos::CompareFunction::kNotEqual)));
         a_.OpIf(true, alpha_test_op_src);
@@ -1753,21 +1693,17 @@ void DXBCShaderTranslator::CompletePixelShader() {
         a_.OpAnd(alpha_test_mask_dest, alpha_test_mask_src, alpha_test_op_src);
         a_.OpEndIf();
       } else {
-        // As SPIRVShaderTranslator::AlphaTest.
         const u32 bits_temp = PushSystemTemp();
         const auto bits_dest = [&](u32 i) { return dxbc::Dest::R(bits_temp, 1 << i); };
         const auto bits_src = [&](u32 i) { return dxbc::Src::R(bits_temp).Select(i); };
         a_.OpAnd(bits_dest(0), alpha_src, dxbc::Src::LU(0x7FFFFFFF));
         a_.OpAnd(bits_dest(1), alpha_test_reference_src, dxbc::Src::LU(0x7FFFFFFF));
-        // X - whether a NaN is compared.
         a_.OpUMax(bits_dest(2), bits_src(0), bits_src(1));
         a_.OpOr(bits_dest(1), bits_src(0), bits_src(1));
         a_.OpULT(bits_dest(0), dxbc::Src::LU(0x7F800000), bits_src(2));
-        // Y - whether the alpha is equal.
         a_.OpIEq(bits_dest(1), bits_src(1), dxbc::Src::LU(0));
         a_.OpIEq(bits_dest(2), alpha_src, alpha_test_reference_src);
         a_.OpOr(bits_dest(1), bits_src(1), bits_src(2));
-        // Z - whether the alpha is less if not equal.
         a_.OpAnd(bits_dest(2), alpha_src, alpha_test_reference_src);
         a_.OpILT(bits_dest(2), bits_src(2), dxbc::Src::LI(0));
         a_.OpILT(bits_dest(3), alpha_src, alpha_test_reference_src);
@@ -1816,21 +1752,17 @@ void DXBCShaderTranslator::PreClampedFloat32To7e3(dxbc::Assembler& a, u32 f10_te
                                                   u32 temp_temp_component) {
   REX_ASSERT(scratch_temp != f10_temp || temp_temp_component != f10_temp_component);
   REX_ASSERT(scratch_temp != f32_temp || temp_temp_component != f32_temp_component);
-  // Source and destination may be the same.
   dxbc::Dest f10_dest(dxbc::Dest::R(f10_temp, 1 << f10_temp_component));
   dxbc::Src f10_src(dxbc::Src::R(f10_temp).Select(f10_temp_component));
   dxbc::Src f32_src(dxbc::Src::R(f32_temp).Select(f32_temp_component));
   dxbc::Dest temp_dest(dxbc::Dest::R(scratch_temp, 1 << temp_temp_component));
   dxbc::Src temp_src(dxbc::Src::R(scratch_temp).Select(temp_temp_component));
 
-  // The color must be clamped to [0, 31.875].
-
   a.OpULT(temp_dest, f32_src, dxbc::Src::LU(0x3E800000));
   a.OpIf(true, temp_src);
   {
     a.OpUShR(temp_dest, f32_src, dxbc::Src::LU(23));
     a.OpIAdd(temp_dest, dxbc::Src::LI(125), -temp_src);
-    // DXBC shifts use the lower 5 bits of the amount, so clamp it to avoid overflow.
     a.OpUMin(temp_dest, temp_src, dxbc::Src::LU(24));
     a.OpBFI(f10_dest, dxbc::Src::LU(9), dxbc::Src::LU(23), dxbc::Src::LU(1), f32_src);
     a.OpUShR(f10_dest, f10_src, temp_src);
@@ -1846,8 +1778,6 @@ void DXBCShaderTranslator::UnclampedFloat32To7e3(dxbc::Assembler& a, u32 f10_tem
                                                  u32 f10_temp_component, u32 f32_temp,
                                                  u32 f32_temp_component, u32 temp_temp,
                                                  u32 temp_temp_component) {
-  // Source and destination may be the same, clamp to the destination and use it as the source.
-  // Integers give 0 for a set sign and 31.875 for a positive NaN.
   a.OpIMax(dxbc::Dest::R(f10_temp, 1 << f10_temp_component),
            dxbc::Src::R(f32_temp).Select(f32_temp_component), dxbc::Src::LI(0));
   a.OpUMin(dxbc::Dest::R(f10_temp, 1 << f10_temp_component),
@@ -1862,14 +1792,12 @@ void DXBCShaderTranslator::Float7e3To32(dxbc::Assembler& a, const dxbc::Dest& f3
                                         u32 temp2_temp_component) {
   REX_ASSERT(f10_shift <= (32 - 10));
   REX_ASSERT(temp1_temp != temp2_temp || temp1_temp_component != temp2_temp_component);
-  // Source may be the same as temp1 or temp2.
   dxbc::Dest exponent_dest(dxbc::Dest::R(temp1_temp, 1 << temp1_temp_component));
   dxbc::Src exponent_src(dxbc::Src::R(temp1_temp).Select(temp1_temp_component));
   dxbc::Dest mantissa_dest(dxbc::Dest::R(temp2_temp, 1 << temp2_temp_component));
   dxbc::Src mantissa_src(dxbc::Src::R(temp2_temp).Select(temp2_temp_component));
 
   if (!(f10_temp == temp1_temp && f10_temp_component == temp1_temp_component)) {
-    // Unpack the exponent and the mantissa in the order that does not overwrite the source.
     a.OpUBFE(exponent_dest, dxbc::Src::LU(3), dxbc::Src::LU(f10_shift + 7),
              dxbc::Src::R(f10_temp).Select(f10_temp_component));
   }
@@ -1883,7 +1811,6 @@ void DXBCShaderTranslator::Float7e3To32(dxbc::Assembler& a, const dxbc::Dest& f3
   {
     a.OpIf(true, mantissa_src);
     {
-      // firstbithigh(x) is 31 - firstbit_hi(x) for non zero x and -1 for zero in DXBC.
       a.OpFirstBitHi(exponent_dest, mantissa_src);
       a.OpIAdd(exponent_dest, exponent_src, dxbc::Src::LI(7 - 31));
       a.OpIShL(mantissa_dest, mantissa_src, exponent_src);
@@ -1905,24 +1832,19 @@ void DXBCShaderTranslator::PreClampedDepthTo20e4(dxbc::Assembler& a, u32 f24_tem
                                                  bool remap_from_0_to_0_5) {
   REX_ASSERT(temp_temp != f24_temp || temp_temp_component != f24_temp_component);
   REX_ASSERT(temp_temp != f32_temp || temp_temp_component != f32_temp_component);
-  // Source and destination may be the same.
   dxbc::Dest f24_dest(dxbc::Dest::R(f24_temp, 1 << f24_temp_component));
   dxbc::Src f24_src(dxbc::Src::R(f24_temp).Select(f24_temp_component));
   dxbc::Src f32_src(dxbc::Src::R(f32_temp).Select(f32_temp_component));
   dxbc::Dest temp_dest(dxbc::Dest::R(temp_temp, 1 << temp_temp_component));
   dxbc::Src temp_src(dxbc::Src::R(temp_temp).Select(temp_temp_component));
 
-  // The depth must be clamped to [0, 2).
-
   u32 remap_bias = static_cast<u32>(remap_from_0_to_0_5);
 
-  // Signed, so -0 takes the denormal branch and gives 0.
   a.OpILT(temp_dest, f32_src, dxbc::Src::LU(0x38800000 - (remap_bias << 23)));
   a.OpIf(true, temp_src);
   {
     a.OpUShR(temp_dest, f32_src, dxbc::Src::LU(23));
     a.OpIAdd(temp_dest, dxbc::Src::LI(113 - static_cast<i32>(remap_bias)), -temp_src);
-    // DXBC shifts use the lower 5 bits of the amount, so clamp it to avoid overflow.
     a.OpUMin(temp_dest, temp_src, dxbc::Src::LU(24));
     a.OpBFI(f24_dest, dxbc::Src::LU(9), dxbc::Src::LU(23), dxbc::Src::LU(1), f32_src);
     a.OpUShR(f24_dest, f24_src, temp_src);
@@ -1942,7 +1864,6 @@ void DXBCShaderTranslator::Depth20e4To32(dxbc::Assembler& a, const dxbc::Dest& f
                                          u32 temp2_temp_component, bool remap_to_0_to_0_5) {
   REX_ASSERT(f24_shift <= (32 - 24));
   REX_ASSERT(temp1_temp != temp2_temp || temp1_temp_component != temp2_temp_component);
-  // Source may be the same as temp1 or temp2.
   dxbc::Dest exponent_dest(dxbc::Dest::R(temp1_temp, 1 << temp1_temp_component));
   dxbc::Src exponent_src(dxbc::Src::R(temp1_temp).Select(temp1_temp_component));
   dxbc::Dest mantissa_dest(dxbc::Dest::R(temp2_temp, 1 << temp2_temp_component));
@@ -1951,7 +1872,6 @@ void DXBCShaderTranslator::Depth20e4To32(dxbc::Assembler& a, const dxbc::Dest& f
   u32 remap_bias = static_cast<u32>(remap_to_0_to_0_5);
 
   if (!(f24_temp == temp1_temp && f24_temp_component == temp1_temp_component)) {
-    // Unpack the exponent and the mantissa in the order that does not overwrite the source.
     a.OpUBFE(exponent_dest, dxbc::Src::LU(4), dxbc::Src::LU(f24_shift + 20),
              dxbc::Src::R(f24_temp).Select(f24_temp_component));
   }
@@ -1965,7 +1885,6 @@ void DXBCShaderTranslator::Depth20e4To32(dxbc::Assembler& a, const dxbc::Dest& f
   {
     a.OpIf(true, mantissa_src);
     {
-      // firstbithigh(x) is 31 - firstbit_hi(x) for non zero x and -1 for zero in DXBC.
       a.OpFirstBitHi(exponent_dest, mantissa_src);
       a.OpIAdd(exponent_dest, exponent_src, dxbc::Src::LI(20 - 31));
       a.OpIShL(mantissa_dest, mantissa_src, exponent_src);
@@ -1985,7 +1904,6 @@ void DXBCShaderTranslator::ROVDepthTo24Bit(u32 d24_temp, u32 d24_temp_component,
                                            u32 d32_temp_component, u32 temp_temp,
                                            u32 temp_temp_component) {
   REX_ASSERT(temp_temp != d32_temp || temp_temp_component != d32_temp_component);
-  // Source and destination may be the same.
 
   a_.OpAnd(dxbc::Dest::R(temp_temp, 1 << temp_temp_component), LoadFlagsSystemConstant(),
            dxbc::Src::LU(kSysFlagDepthFloat24));
@@ -2000,7 +1918,6 @@ void DXBCShaderTranslator::ROVDepthTo24Bit(u32 d24_temp, u32 d24_temp_component,
     dxbc::Src d24_src(dxbc::Src::R(d24_temp).Select(d24_temp_component));
     a_.OpMul(d24_dest, dxbc::Src::R(d32_temp).Select(d32_temp_component),
              dxbc::Src::LF(static_cast<f32>(0xFFFFFF)));
-    // Round to the nearest even integer, truncation gives 0xFF instead of 0x100 for clears.
     a_.OpRoundNE(d24_dest, d24_src);
     a_.OpFToU(d24_dest, d24_src);
   }
