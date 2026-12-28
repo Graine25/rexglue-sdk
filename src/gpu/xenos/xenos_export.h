@@ -12,16 +12,6 @@
 
 #include <rex/platform.h>
 
-/**
- * Marks a declaration that rexgpu-xenos exports to the host API libraries. It expands to nothing
- * when REX_GPU_XENOS_STATIC is defined, to the export form while rexgpu-xenos builds, and to the
- * import form elsewhere.
- *
- * @code
- * class REX_GPU_XENOS_API CommandProcessor;
- * REX_GPU_XENOS_API void DumpShaders();
- * @endcode
- */
 #if REX_PLATFORM_WIN32
 #if defined(REX_GPU_XENOS_STATIC)
 #define REX_GPU_XENOS_API
