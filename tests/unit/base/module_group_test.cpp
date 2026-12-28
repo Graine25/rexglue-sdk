@@ -128,7 +128,6 @@ class FakeModule final : public rex::Module, public IExample, public IOrder {
   std::vector<rex::InterfaceType> required;
   std::vector<rex::InterfaceType> init_after;
   std::vector<rex::ModuleName> after_modules;
-  /** When not empty, the served list in place of the one serves and serves_order choose. */
   std::vector<rex::InterfaceType> served_types;
   IExample* seen = nullptr;
   IExample* seen_at_init = nullptr;
@@ -606,7 +605,6 @@ REX_TEST_CASE("a module that requires a version nobody serves fails to connect",
   REQUIRE_FALSE(connected);
   CHECK(connected.error().message.find("requires") != std::string::npos);
   CHECK(connected.error().message.find("version 2") != std::string::npos);
-  // The host and the module report the same build, so no line names the builds.
   CHECK(connected.error().message.find("builds:") == std::string::npos);
 }
 
@@ -640,7 +638,6 @@ REX_TEST_CASE("a failure names the builds when the host and the modules differ",
   CHECK(builds.find("rexmodule-test-needsnewer " REXGLUE_BUILD_IDENTITY) != std::string::npos);
   CHECK(message.find("requires rex::test::ITestService version 2, and the host and the earlier "
                      "modules serve it only at version 1") != std::string::npos);
-  // The line ends the message.
   CHECK(builds.find('\n') == std::string::npos);
 
   rex::ModuleGroup refused;
@@ -1113,7 +1110,6 @@ REX_TEST_CASE("an interface a module answers without listing is never found", "[
   group.Disconnect();
 }
 
-/** Serves IExample and reports what lookups find while it connects, inits and disconnects. */
 class WatchedModule final : public rex::Module, public IExample {
  public:
   REX_MODULE_NAME(rex::ModuleName("watched"))
@@ -1230,7 +1226,6 @@ REX_TEST_CASE("module group lookup cost", "[base][module][benchmark]") {
 
 namespace {
 
-/** Records its steps as module "b", which starts after module "a". */
 class AfterA final : public rex::Module {
  public:
   explicit AfterA(Events& events) : events_(events) {}
@@ -1253,7 +1248,6 @@ class AfterA final : public rex::Module {
   Events& events_;
 };
 
-/** Records its connect as module "c", which starts after modules "a" and "b". */
 class AfterTwo final : public rex::Module {
  public:
   explicit AfterTwo(Events& events) : events_(events) {}
@@ -1520,7 +1514,6 @@ REX_TEST_CASE("an Add of several modules into a running group fails for a name n
 
 namespace {
 
-/** Module "adder", which adds a module from its Init while it joins a running group. */
 class AddsOnInit final : public rex::Module {
  public:
   AddsOnInit(rex::ModuleGroup& group, rex::IModule& added) : group_(group), added_(added) {}
@@ -1539,7 +1532,6 @@ class AddsOnInit final : public rex::Module {
   rex::IModule& added_;
 };
 
-/** AddsOnInit that reports its calls to an event list. */
 class AddsOnInitLogged final : public rex::Module {
  public:
   AddsOnInitLogged(rex::ModuleGroup& group, rex::IModule& added, std::vector<std::string>& events)
