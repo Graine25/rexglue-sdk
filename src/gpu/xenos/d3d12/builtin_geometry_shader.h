@@ -20,11 +20,6 @@
 
 namespace rex::gpu::d3d12 {
 
-/**
- * Builds the DXBC container of a built-in primitive expansion geometry shader.
- *
- * @param shader_out Receives the container dwords.
- */
 void BuildGeometryShader(GeometryShaderKey key, std::vector<u32>& shader_out);
 
 }  // namespace rex::gpu::d3d12
