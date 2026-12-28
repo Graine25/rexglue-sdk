@@ -82,7 +82,6 @@ bool AchievementsOverlayDialog::Draw(ImGuiIO& io) {
 
       ImGui::PushID(static_cast<int>(a.id));
 
-      // Channel 0 holds the row band behind the text, painted after the row is measured.
       draw_list->ChannelsSplit(2);
       draw_list->ChannelsSetCurrent(1);
 
