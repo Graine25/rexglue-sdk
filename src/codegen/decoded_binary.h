@@ -75,39 +75,18 @@ class DecodedBinary : public rex::NonCopyable {
 
   void Decode();
 
-  /**
-   * Returns the instruction at an address in O(1), or null when the address is not in an executable
-   * section.
-   */
   DecodedInsn* FindInsn(u32 addr);
   const DecodedInsn* FindInsn(u32 addr) const;
 
-  /**
-   * Returns the instructions in [start, end), empty when the addresses are not in the same section.
-   *
-   * @param end Address after the last instruction.
-   */
   InsnRange GetRange(u32 start, u32 end);
 
-  /**
-   * Returns raw section bytes such as jump table data. It is null when the span is not in a
-   * section.
-   */
   const u8* GetRawData(u32 addr, size_t len) const;
 
-  /**
-   * Reads a value at an address, byte swapping from big endian.
-   *
-   * @tparam T Integer type of 2, 4 or 8 bytes.
-   * @return The value, or nullopt when the bytes are not in a section.
-   */
   template <typename T>
   std::optional<T> Read(u32 addr) const;
 
-  /** Returns the code regions, separated by null padding. */
   const std::vector<CodeRegion>& GetCodeRegions() const { return code_regions_; }
 
-  /** Returns the code region containing an address, or null when none contains the address. */
   const CodeRegion* FindRegionContaining(u32 addr) const;
 
   size_t GetInstructionCount() const;
@@ -166,17 +145,14 @@ inline bool IsBranch(const DecodedInsn& insn) {
   return insn.IsBranch();
 }
 
-/** Reports whether the instruction is a call, a branch with link. */
 inline bool IsCall(const DecodedInsn& insn) {
   return insn.IsCall();
 }
 
-/** Reports whether the instruction is a return, blr. */
 inline bool IsReturn(const DecodedInsn& insn) {
   return insn.IsReturn();
 }
 
-/** Reports whether the instruction ends a block, as an unconditional branch, return or bctr. */
 inline bool IsTerminator(const DecodedInsn& insn) {
   return rex::codegen::detail::IsTerminatorInstruction(insn.opcode);
 }
@@ -185,12 +161,10 @@ inline bool IsConditional(const DecodedInsn& insn) {
   return insn.IsConditional();
 }
 
-/** Returns the target of a direct branch, nullopt when there is none. */
 inline std::optional<u32> GetBranchTarget(const DecodedInsn& insn) {
   return insn.branch_target;
 }
 
-/** Reports whether the instruction is null padding or invalid. */
 inline bool IsInvalid(const DecodedInsn& insn) {
   u32 raw = static_cast<u32>(insn.code);
   return raw == 0x00000000 || raw == 0xFFFFFFFF ||
