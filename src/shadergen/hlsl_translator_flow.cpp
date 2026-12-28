@@ -30,13 +30,6 @@ struct Summary {
   u32 target = 0;
 };
 
-/**
- * Walks the control flow of a program and decides where its blocks open and close. Xenos control
- * flow in practice is structured code lowered to forward jumps, namely a conditional jump over a
- * then block, a then block that ends in an unconditional jump over an else block, and pairs of loop
- * start and loop end. The compiler may retarget the jump that ends a then block at an enclosing
- * merge point.
- */
 class Structurer {
  public:
   Structurer(const std::vector<Summary>& summary, const std::map<u32, u32>& loop_end_for,
@@ -46,21 +39,12 @@ class Structurer {
         close_before_(close_before),
         else_at_(else_at) {}
 
-  /**
-   * Structures the region [lo, hi) whose control flow continues at `cont` after hi.
-   *
-   * @param lo The first instruction of the region.
-   * @param hi One past the last instruction of the region.
-   * @param cont Where control flows after the region.
-   * @return False when a shape in the region has no structured form.
-   */
   bool Region(u32 lo, u32 hi, u32 cont) {
     u32 i = lo;
     while (i < hi) {
       const Summary& item = summary_[i];
       switch (item.shape) {
         case Shape::kUncond:
-          // A jump that ends a region and goes to its continuation does nothing once structured.
           if (i + 1 == hi && (item.target == cont || item.target == hi)) {
             i = hi;
           } else {
@@ -81,7 +65,6 @@ class Structurer {
           } else if (target < hi && target - 1 > i &&
                      summary_[target - 1].shape == Shape::kUncond &&
                      summary_[target - 1].target != target) {
-            // The instruction before the target jumps over an else block to a merge point.
             const u32 merge = summary_[target - 1].target;
             if (merge == cont || merge == hi) {
               else_at_.insert(target);
@@ -107,8 +90,6 @@ class Structurer {
               return false;
             }
           } else {
-            // A plain if. A then block that ends in a jump to the target has an empty else, and
-            // that jump does nothing once structured.
             ++close_before_[target];
             if (!Region(i + 1, target, target == hi ? cont : target)) {
               return false;
@@ -147,11 +128,11 @@ class Structurer {
 
 }  // namespace
 
-void HLSLShaderTranslator::ProcessLabel(u32 /*cf_index*/) {
+void HLSLShaderTranslator::ProcessLabel(u32) {
   label_pending_ = true;
 }
 
-void HLSLShaderTranslator::ProcessControlFlowInstructionBegin(u32 /*cf_index*/) {
+void HLSLShaderTranslator::ProcessControlFlowInstructionBegin(u32) {
   if (label_pending_) {
     ForgetAllCompareTaps();
   }
@@ -163,7 +144,7 @@ void HLSLShaderTranslator::ProcessControlFlowInstructionBegin(u32 /*cf_index*/) 
   indent_ = 0;
 }
 
-void HLSLShaderTranslator::ProcessControlFlowInstructionEnd(u32 /*cf_index*/) {
+void HLSLShaderTranslator::ProcessControlFlowInstructionEnd(u32) {
   indent_ = 0;
 }
 
@@ -242,11 +223,11 @@ void HLSLShaderTranslator::ProcessLoopEndInstruction(const ParsedLoopEndInstruct
   }
 }
 
-void HLSLShaderTranslator::ProcessCallInstruction(const ParsedCallInstruction& /*instr*/) {
+void HLSLShaderTranslator::ProcessCallInstruction(const ParsedCallInstruction&) {
   Refuse("call");
 }
 
-void HLSLShaderTranslator::ProcessReturnInstruction(const ParsedReturnInstruction& /*instr*/) {
+void HLSLShaderTranslator::ProcessReturnInstruction(const ParsedReturnInstruction&) {
   Refuse("return");
 }
 
@@ -259,7 +240,6 @@ bool HLSLShaderTranslator::Structure(StructurePlan& plan) const {
     const CfNode& node = nodes_[i];
     switch (node.kind) {
       case CfNode::Kind::kJump:
-        // Only forward jumps structure.
         if (node.target <= i) {
           return false;
         }
@@ -285,8 +265,6 @@ bool HLSLShaderTranslator::Structure(StructurePlan& plan) const {
   if (!loop_starts.empty()) {
     return false;
   }
-  // The skip address of a loop start must follow its loop end, and the repeat address of a loop
-  // end must follow its loop start, because the structured loop has no other way out or back.
   for (const auto& [start, end] : loop_end_for) {
     if (nodes_[start].target != end + 1 || nodes_[end].target != start + 1) {
       return false;
@@ -461,8 +439,6 @@ std::string HLSLShaderTranslator::RenderStructured(const StructurePlan& plan) co
     }
   };
 
-  // The shader finishes by falling out of the last instruction. An end anywhere else, or inside a
-  // loop, has to do what the end of the shader does and return.
   size_t last_code = nodes_.size();
   for (size_t i = 0; i < nodes_.size(); ++i) {
     if (nodes_[i].kind != CfNode::Kind::kNone) {
@@ -510,7 +486,6 @@ std::string HLSLShaderTranslator::RenderStructured(const StructurePlan& plan) co
         break;
       }
       case CfNode::Kind::kJump:
-        // An unconditional jump is the end of a then block. The else block takes its place.
         if (!node.taken.empty()) {
           emit(level, std::format("if ({})", node.not_taken));
           emit(level, "{");
@@ -585,7 +560,6 @@ std::string HLSLShaderTranslator::RenderSwitch() const {
         if (node.lines.empty() && !node.is_end) {
           break;
         }
-        // A later case label cannot jump past a declaration of the same scope.
         emit(3, "{");
         for (size_t i = 0; i < node.lines.size(); ++i) {
           if (node.is_end && i == node.end_at) {
@@ -613,7 +587,6 @@ std::string HLSLShaderTranslator::RenderSwitch() const {
       case CfNode::Kind::kLoopStart:
         emit(3, "{");
         emit(4, std::format("int4 loopConstant = {};", node.loop_constant));
-        // A count of 0 skips the loop before the push to keep the count of an enclosing loop.
         emit(4, "uint count = uint(loopConstant.x) & 0xFFu;");
         emit(4, "if (count == 0u)");
         emit(4, "{");
