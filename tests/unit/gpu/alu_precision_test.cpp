@@ -50,17 +50,12 @@ using Scalar = rex::xenos::ucode::AluScalarOpcode;
 
 enum class Op : rex::u8 { kAdd, kAdds, kSubs, kSubsPrev, kAddsPrev, kMul, kMuls, kMulsPrev, kMad };
 
-/** A console result. For the scalar operations a is src0.x, b is src0.y and c is ps. */
 struct Record {
   Op op;
   u32 a, b, c;
   u32 result;
 };
 
-/**
- * Console results of the xg01-alu capture. The rounding ones differ from rounding to nearest, and
- * the others cover infinities, NaNs, zeros and denormals.
- */
 constexpr Record kRecords[] = {
     {Op::kAdd, 0xA02F5AB0u, 0x9A188B12u, 0x00000000u, 0xA02F6438u},
     {Op::kAdd, 0x20213283u, 0x276E35F8u, 0x00000000u, 0x276E387Cu},
@@ -106,7 +101,6 @@ constexpr Record kRecords[] = {
     {Op::kMul, 0xA025538Eu, 0x1772C5BEu, 0x00000000u, 0x80000000u},
 };
 
-/** Console dot products of the xg01-alu capture, of the first count terms. */
 struct DotRecord {
   u32 count;
   std::array<u32, 4> a, b;
@@ -291,7 +285,6 @@ REX_TEST_CASE("The shader code steps of sums and products give the CPU results",
   u32 mismatches[4] = {};
   bool misused = false;
   for (u32 i = 0; i < 20000; ++i) {
-    // Exponents near each other, or anywhere with special values in between.
     const bool is_near = (i & 1) != 0;
     auto random_float = [&] {
       if (!is_near) {
@@ -304,7 +297,6 @@ REX_TEST_CASE("The shader code steps of sums and products give the CPU results",
       a[j] = random_float();
       b[j] = random_float();
     }
-    // Often two products that nearly cancel.
     if (percent(random) < 40) {
       const u32 from = any(random) & 3, to = any(random) & 3;
       a[to] = a[from] ^ 0x80000000u;
@@ -339,7 +331,6 @@ REX_TEST_CASE("The shader code steps of sums and products give the CPU results",
   CHECK_FALSE(misused);
 }
 
-/** Runs one scalar operation on r0.w, or r0.wx for two operands, its result written to r1.x. */
 u32 InterpretScalar(rex::xenos::ShaderType type, Scalar opcode, f32 operand) {
   constexpr u32 kExecEnd = std::to_underlying(rex::xenos::ucode::ControlFlowOpcode::kExecEnd);
   std::array<u32, 6> ucode{};
@@ -357,7 +348,6 @@ u32 InterpretScalar(rex::xenos::ShaderType type, Scalar opcode, f32 operand) {
 }
 
 REX_TEST_CASE("The interpreter cuts products toward zero in both stages", "[gpu]") {
-  // A square that rounds away from zero to nearest.
   f32 operand = 1.1f;
   while (alu::MultiplyBits(Bits(operand), Bits(operand)) == Bits(operand * operand)) {
     operand = std::nextafter(operand, 2.0f);
