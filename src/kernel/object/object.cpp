@@ -199,8 +199,6 @@ std::string NameFromAttributes(kernel::GuestAddressSpace* memory, u32 obj_attrib
 
 ObjectBlock AllocObjectBlock(kernel::GuestAddressSpace* memory, u32 size, u32 type_address,
                              WorkspaceHeap* workspace, const ObjectBlockOptions& options) {
-  // A named object takes the name after the 4 byte aligned body and 16 more header bytes, as the
-  // console does. The SDK layout keeps the body after the first header, and the rest is unused.
   const u32 header_size = sizeof(X_OBJECT_HEADER);
   const u32 total_size = options.name_length
                              ? ((size + 3) & ~3u) + options.name_length + 2 * header_size
@@ -397,17 +395,10 @@ std::once_flag g_spin_bound_once;
 constexpr int kWarmupRoundTrips = 32;
 constexpr int kTimedRoundTrips = 200;
 
-/** Returns the lowest set bit of the mask, or 0 for an empty mask. */
 u64 LowestBitOf(u64 mask) {
   return mask & (~mask + 1);
 }
 
-/**
- * Returns half the median round trip of 2 host threads that pass control through 2 auto reset
- * events, the cost of one block and one wake on another processor. Each thread is pinned to its
- * own processor of the process affinity mask, and the measuring thread is unpinned before it ends.
- * Returns 0 when the mask holds 1 processor.
- */
 std::chrono::nanoseconds MeasureBlockAndWake() {
   auto ping = rex::platform::Event::CreateAutoResetEvent(false);
   auto pong = rex::platform::Event::CreateAutoResetEvent(false);
