@@ -75,12 +75,6 @@ struct Bounds {
 
 namespace {
 
-/**
- * Reports whether a block ends at an instruction. Null or all ones padding and returns end a
- * block. An unknown opcode such as a 64 bit rotate does not, and is emitted as a comment. A bcctrl
- * is a call. An unconditional bcctr ends a block and a conditional one falls through when its
- * condition fails.
- */
 bool IsBlockTerminator(const DecodedInsn& insn, const CodeRegion& region,
                        const std::unordered_set<u32>& known_functions) {
   using namespace rex::codegen::detail;
@@ -113,10 +107,6 @@ bool IsBlockTerminator(const DecodedInsn& insn, const CodeRegion& region,
 
 constexpr u8 kEveryCRField = 0xFF;
 
-/**
- * Returns the condition register fields an instruction writes, as a mask with bit n set for crn.
- * A call and an undecodable word give every field.
- */
 u8 GetCRFieldsWritten(const DecodedInsn& insn) {
   using namespace rex::codegen::detail;
 
@@ -147,23 +137,17 @@ u8 GetCRFieldsWritten(const DecodedInsn& insn) {
   return 0;
 }
 
-/** Returns the mnemonic of an instruction, empty for an undecodable word. */
 std::string_view GetMnemonic(const DecodedInsn& insn) {
   ppc_insn decoded{};
   rex::codegen::detail::Disassemble(&insn.code, 4, insn.address, decoded);
   return decoded.opcode ? std::string_view(decoded.opcode->name) : std::string_view();
 }
 
-/** Reports whether an instruction can write memory. An undecodable word counts as a write. */
 bool WritesMemory(const DecodedInsn& insn) {
   const std::string_view name = GetMnemonic(insn);
   return name.empty() || name.starts_with("st") || name.starts_with("dcbz");
 }
 
-/**
- * Reports whether an instruction changes the low 32 bits of a register. A rotate by 0 with a full
- * mask (rlwinm rN,rN,0,0,31) and a move of the register to itself (or rN,rN,rN) do not.
- */
 bool WritesRegister(const DecodedInsn& insn, u8 reg) {
   using namespace rex::codegen::detail;
 
@@ -178,11 +162,6 @@ bool WritesRegister(const DecodedInsn& insn, u8 reg) {
   return true;
 }
 
-/**
- * Reports whether the value an instruction computes depends only on general purpose registers
- * other than its own destination, and on memory. A move from a special register and an add or
- * subtract with carry in do not qualify.
- */
 bool IsRepeatable(const DecodedInsn& insn) {
   const rex::codegen::detail::RegisterEffects effects = GetRegisterEffects(insn);
   if (effects.gpr_def & effects.gpr_use)
@@ -195,41 +174,6 @@ bool IsRepeatable(const DecodedInsn& insn) {
   });
 }
 
-/**
- * Scans back from a bctr for the bound of its index register. The scan starts no lower than the
- * function start and ends at the nearest conditional branch. Before that branch, a clrlwi of the
- * index register (rlwinm with SH 0, ME 31 and MB above 0) gives 2^(32-MB) entries, and an
- * unconditional terminator, the function start and the scan limit give no bound. Any other write
- * to the register gives no bound, except a repeat of the write before the compare (see below).
- * An instruction that leaves the register unchanged (see WritesRegister) is not a write.
- *
- * The branch bounds the table when all of these hold.
- * - It is a bc or bclr that tests the LT or GT bit of one CR field and does not decrement CTR.
- * - The nearest earlier write to that field is a cmpli of the index register with an immediate,
- *   and nothing from the cmpli to the bctr writes the register, except the repeat below.
- * - One side of the branch reaches the bctr. That is the fall through of a conditional return or
- *   of a branch whose target is outside the span from the branch to the bctr, or the taken side
- *   of a branch over an unconditional b that leaves the span.
- *
- * GT clear on the side of the bctr gives the immediate plus one entries. LT set gives the
- * immediate entries, and no bound for an immediate of 0. A signed compare (cmpi) and a test of
- * the EQ or SO bit give no bound. The jump table entry limit applies to a clrlwi bound and not to
- * a cmpli bound.
- *
- * A compiler can repeat the load or the arithmetic that produced the index after the branch. One
- * write to the register after the branch keeps the bound when all of these hold.
- * - The fall through of the branch reaches the bctr.
- * - The nearest write to the register before the cmpli has the same instruction word.
- * - The instruction reads no register that it writes, no special register and no carry.
- * - Every instruction between the two writes, other than the cmpli and conditional branches,
- *   writes no register the repeated instruction reads, no CR field of the compare and no memory,
- *   and is not a call.
- *
- * @param region The code region that holds the bctr.
- * @param expected_reg The index register of the bctr.
- * @param func_start The function start, the lowest address the scan reaches.
- * @return The bound found.
- */
 Bounds ScanForBounds(DecodedBinary& decoded, const Limits& limits, u32 bctr_addr,
                      const CodeRegion& region, u8 expected_reg, u32 func_start) {
   using namespace rex::codegen::detail;
@@ -406,20 +350,6 @@ Bounds ScanForBounds(DecodedBinary& decoded, const Limits& limits, u32 bctr_addr
 
 }  // anonymous namespace
 
-/**
- * The scan runs back from the bctr through mtctr, the load, the optional add of a base, and the
- * lis and addi or ori pairs of the table and base addresses. It does not stop at conditional
- * branches, which are often bounds checks. The index register is traced back through slwi only
- * (rlwinm with SH above 0, MB 0 and ME 31-SH) until another instruction writes it. An addi low
- * half is sign extended and an ori low half is OR ed. Targets must be 4 byte aligned, inside the
- * code region and not below the function start. A target pointing at null padding is stored as
- * the sentinel 0, which codegen emits as a trap.
- *
- * A cmpli bound (see ScanForBounds) gives the entry count. Any other table is read up to the
- * clrlwi bound or the jump table entry limit. The read ends earlier at an entry that fails a
- * target test, at an entry whose address reaches the lowest target above the table address, and
- * at an entry whose address is a known function entry.
- */
 std::optional<JumpTable> DetectJumpTable(DecodedBinary& decoded, const Limits& limits,
                                          u32 bctr_addr, const CodeRegion& containing_region,
                                          u32 func_start, u32 func_end,
@@ -800,16 +730,6 @@ std::optional<JumpTable> DetectJumpTable(DecodedBinary& decoded, const Limits& l
   return jt;
 }
 
-/**
- * A bl is registered as an unresolved branch, and as an external call when its target is outside
- * the function. A conditional bcctr falls through when its condition fails, so the scan follows the
- * fall through and the CTR target gets no label. An unconditional bctr uses a configured switch
- * table first, for a table the compiler emits without an adjacent bounds check, then automatic
- * detection. A table target that is another known function is skipped, with a warning for a
- * configured table. An internal table target past the function end extends it to cover out of line
- * case blocks inside the code region. A linear scan stops at the entry of another known function
- * and adds a tail call to it.
- */
 BlockDiscoveryResult DiscoverBlocks(
     DecodedBinary& decoded, const Limits& limits, u32 entry_point,
     const CodeRegion& containing_region, const std::unordered_set<u32>& known_functions,
@@ -959,7 +879,6 @@ BlockDiscoveryResult DiscoverBlocks(
           } else if (target) {
             result.unresolved_jumps.push_back({addr, *target, false, true});
           }
-          // The fall through needs a label too.
           u32 fallthrough = addr + 4;
           if (is_internal_target(fallthrough)) {
             result.labels.insert(fallthrough);
