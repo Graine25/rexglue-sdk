@@ -15,14 +15,12 @@ namespace rex::gpu {
 
 namespace {
 
-/** The drivers gpu.driver "any" tries, in order. */
 #if REX_PLATFORM_WIN32
 constexpr std::string_view kAnyDrivers = "xenos-d3d12,xenos-vulkan";
 #else
 constexpr std::string_view kAnyDrivers = "xenos-vulkan";
 #endif
 
-/** Returns the entry of the list whose module serves the driver, as LoadFirst resolves it. */
 std::string FindDriverName(IModuleManager& modules, std::string_view names,
                            const IGraphicsDriver* driver) {
   for (const auto part : std::views::split(names, ',')) {
