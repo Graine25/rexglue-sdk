@@ -29,6 +29,6 @@ struct MacOSVulkanRuntimePaths {
 MacOSVulkanRuntimePaths DetectMacOSVulkanRuntimePaths();
 void ConfigureMacOSVulkanEnvironment(const MacOSVulkanRuntimePaths& paths);
 
-#endif  // REX_PLATFORM_MAC
+#endif
 
 }  // namespace rex::gpu::vulkan
