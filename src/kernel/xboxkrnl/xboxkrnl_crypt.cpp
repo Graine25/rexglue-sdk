@@ -86,7 +86,6 @@ struct XECRYPT_SHA256_STATE {
 };
 REX_STATIC_ASSERT_SIZE(XECRYPT_SHA256_STATE, 0x64);
 
-/** SHA-384 and SHA-512 state in guest memory. */
 struct XECRYPT_SHA512_STATE {
   be_u32 count;
   u32 reserved;
@@ -95,7 +94,6 @@ struct XECRYPT_SHA512_STATE {
 };
 REX_STATIC_ASSERT_SIZE(XECRYPT_SHA512_STATE, 0xC8);
 
-/** HMAC-SHA state in guest memory, the inner and the outer SHA-1 state. */
 struct XECRYPT_HMACSHA_STATE {
   XECRYPT_SHA_STATE sha[2];
 };
@@ -268,18 +266,12 @@ void XeCryptSha512_entry(MappedVoid input_1, u32 input_1_size, MappedVoid input_
                 input_3.As<const u8*>(), input_3_size, output.As<u8*>(), output_size);
 }
 
-/**
- * Byte swaps quadwords from qw_inp into qw_out.
- *
- * @param qw_out Receives the swapped quadwords.
- */
 void XeCryptBnQw_SwapDwQwLeBe_entry(GuestPtrT<u64> qw_inp, GuestPtrT<u64> qw_out, u32 size) {
   memory::copy_and_swap<u64>(qw_out, qw_inp, size);
 }
 
-/** RSA key header, followed by the modulus and any private key data. */
 struct XECRYPT_RSA {
-  be_u32 size; /**< Modulus size in 8 byte units. */
+  be_u32 size;
   be_u32 public_exponent;
   be_u64 pad_8;
 };
@@ -306,24 +298,12 @@ void StoreNumber(const Number& number, be_u64* destination) {
   }
 }
 
-/**
- * Compares two numbers from the top quadword down.
- *
- * @return 1 when first is greater, -1 when it is less, otherwise 0.
- */
 i32 CompareNumbers(const Number& first, const Number& second) {
   const auto order = std::lexicographical_compare_three_way(first.rbegin(), first.rend(),
                                                             second.rbegin(), second.rend());
   return order > 0 ? 1 : (order < 0 ? -1 : 0);
 }
 
-/**
- * Subtracts amount from value in place.
- *
- * @param value The minuend, receives the difference.
- * @param amount The subtrahend.
- * @return True when the subtraction borrowed.
- */
 bool SubtractNumber(Number& value, const Number& amount) {
   u64 borrow = 0;
   for (size_t i = 0; i < value.size(); ++i) {
@@ -334,14 +314,6 @@ bool SubtractNumber(Number& value, const Number& amount) {
   return borrow != 0;
 }
 
-/**
- * Returns first * second * R^-1 modulo the odd modulus, with R = 2^(64 * size).
- *
- * @param first The first factor.
- * @param second The second factor.
- * @param modulus The odd modulus.
- * @param inverse The inverse of the low modulus quadword modulo 2^64.
- */
 Number MontgomeryMultiply(const Number& first, const Number& second, const Number& modulus,
                           u64 inverse) {
   const size_t size = modulus.size();
@@ -379,13 +351,6 @@ Number MontgomeryMultiply(const Number& first, const Number& second, const Numbe
 
 constexpr u32 kRsaMinDigits = 2;
 
-/**
- * Adds amount to value in place.
- *
- * @param value The first addend, receives the sum.
- * @param amount The second addend.
- * @return True when the sum carried out of the top quadword.
- */
 bool AddNumber(Number& value, const Number& amount) {
   u64 carry = 0;
   for (size_t i = 0; i < value.size(); ++i) {
@@ -412,13 +377,6 @@ Number ReduceNumber(const Number& value, const Number& modulus) {
   return remainder;
 }
 
-/**
- * Returns first * second modulo the nonzero modulus.
- *
- * @param first The first factor.
- * @param second The second factor.
- * @param modulus The nonzero modulus.
- */
 Number MultiplyModulo(const Number& first, const Number& second, const Number& modulus) {
   Number product(first.size() + second.size(), 0);
   for (size_t i = 0; i < second.size(); ++i) {
@@ -433,7 +391,6 @@ Number MultiplyModulo(const Number& first, const Number& second, const Number& m
   return ReduceNumber(product, modulus);
 }
 
-/** Modular arithmetic for an odd modulus in Montgomery form. */
 class Montgomery {
  public:
   explicit Montgomery(Number modulus)
@@ -482,15 +439,6 @@ bool IsSigKey(const XECRYPT_RSA& rsa) {
   return rsa.size == kSigDigits && (exponent == 3 || exponent == 0x10001);
 }
 
-/**
- * Returns block * R^(exponent - 1) mod modulus, with R = 2^2048 and block the formatted signature
- * block of the hash and salt.
- *
- * @param hash The 20 byte SHA1 hash.
- * @param salt The 10 byte salt.
- * @param modulus The nonzero modulus of kSigDigits quadwords.
- * @param exponent The public exponent, 3 or 65537.
- */
 Number FactoredSigBlock(MappedVoid hash, MappedVoid salt, const Number& modulus, u32 exponent) {
   EXCRYPT_SIG block;
   ExCryptBnQwBeSigFormat(&block, hash.As<const u8*>(), salt.As<const u8*>());
@@ -506,15 +454,6 @@ Number FactoredSigBlock(MappedVoid hash, MappedVoid salt, const Number& modulus,
 
 }  // namespace
 
-/**
- * Applies the RSA public key to qw_a.
- *
- * @param qw_a The input quadwords, least significant first.
- * @param qw_b Receives the result, left untouched on failure.
- * @param rsa The key, a header followed by the modulus.
- * @return 1 on success, 0 when the modulus size is not 2 to 64 quadwords, the modulus is even or
- * the input is not below the modulus.
- */
 u32 XeCryptBnQwNeRsaPubCrypt_entry(MappedU64 qw_a, MappedU64 qw_b, GuestPtrT<XECRYPT_RSA> rsa) {
   if (!IsRsaSizeValid(*rsa)) {
     return 0;
@@ -530,15 +469,6 @@ u32 XeCryptBnQwNeRsaPubCrypt_entry(MappedU64 qw_a, MappedU64 qw_b, GuestPtrT<XEC
   return 1;
 }
 
-/**
- * Applies the RSA private key to qw_a through the Chinese remainder theorem. An input not below the
- * modulus still produces a result.
- *
- * @param qw_a The input quadwords, least significant first.
- * @param qw_b Receives the result.
- * @param rsa The key, a header then the modulus, p, q, dp, dq and qinv.
- * @return 1 on success, otherwise 0.
- */
 u32 XeCryptBnQwNeRsaPrvCrypt_entry(MappedU64 qw_a, MappedU64 qw_b, GuestPtrT<XECRYPT_RSA> rsa) {
   if (!IsRsaSizeValid(*rsa) || rsa->size % 2 != 0) {
     return 0;
@@ -580,14 +510,6 @@ u32 XeCryptBnQwNeRsaPrvCrypt_entry(MappedU64 qw_a, MappedU64 qw_b, GuestPtrT<XEC
   return 1;
 }
 
-/**
- * Verifies a PKCS1 signature block against a hash.
- *
- * @param hash The 20 byte hash.
- * @param sig The signature block.
- * @param size The block size in bytes, 39 to 512.
- * @return 1 when the block is the PKCS1 block of the hash, otherwise 0.
- */
 u32 XeCryptBnDwLePkcs1Verify_entry(MappedVoid hash, MappedVoid sig, u32 size) {
   return ExCryptBnDwLePkcs1Verify(hash.As<const u8*>(), sig.As<const u8*>(), size) ? 1 : 0;
 }
@@ -599,7 +521,6 @@ struct XECRYPT_MD5_STATE {
 };
 REX_STATIC_ASSERT_SIZE(XECRYPT_MD5_STATE, 0x54);
 
-/** HMAC-MD5 state in guest memory, the inner and the outer MD5 state. */
 struct XECRYPT_HMACMD5_STATE {
   XECRYPT_MD5_STATE md5[2];
 };
@@ -617,11 +538,6 @@ void ToGuest(const EXCRYPT_HMACMD5_STATE& host, XECRYPT_HMACMD5_STATE& title) {
   ToGuest(host.Md5State[1], title.md5[1]);
 }
 
-/**
- * Pads and finishes an MD5 state.
- *
- * @return The 16 byte digest.
- */
 std::array<u8, kMD5DigestSize> FinishMD5(EXCRYPT_MD5_STATE& state) {
   static constexpr std::array<u8, 64> kPadding = {0x80};
   const u64 bit_count = u64{state.count} * 8;
@@ -723,14 +639,6 @@ void XeCryptHmacMd5_entry(MappedVoid key, u32 key_size, MappedVoid inp_1, u32 in
 constexpr u32 kPkcs1MinSize = 39;
 constexpr u32 kPkcs1MaxSize = 512;
 
-/**
- * Writes a PKCS1 padded SHA1 hash in the little endian order of the bignum exports.
- *
- * @param hash The 20 byte SHA1 hash.
- * @param format 0 for the standard digest info, 1 for the short form, 2 for no digest info.
- * @param output_sig Receives the padded block.
- * @param output_sig_size The size of the block in bytes, 39 to 512. Anything else writes nothing.
- */
 void XeCryptBnDwLePkcs1Format_entry(MappedVoid hash, u32 format, MappedVoid output_sig,
                                     u32 output_sig_size) {
   if (output_sig_size < kPkcs1MinSize || output_sig_size > kPkcs1MaxSize) {
@@ -739,29 +647,10 @@ void XeCryptBnDwLePkcs1Format_entry(MappedVoid hash, u32 format, MappedVoid outp
   ExCryptBnDwLePkcs1Format(hash.As<const u8*>(), format, output_sig.As<u8*>(), output_sig_size);
 }
 
-/**
- * Builds the 256 byte masked signature block of a 20 byte SHA1 hash and a 10 byte salt.
- *
- * @param sig Receives the block.
- * @param hash The 20 byte SHA1 hash.
- * @param salt The 10 byte salt.
- */
 void XeCryptBnQwBeSigFormat_entry(MappedVoid sig, MappedVoid hash, MappedVoid salt) {
   ExCryptBnQwBeSigFormat(sig.As<EXCRYPT_SIG*>(), hash.As<const u8*>(), salt.As<const u8*>());
 }
 
-/**
- * Computes block * R^(e - 1) mod n, with R = 2^2048, block the formatted signature block of a SHA1
- * hash and a 10 byte salt, n the modulus and e the public exponent. XeCryptBnQwNeRsaPrvCrypt of
- * the result is the signature.
- *
- * @param sig Receives the 256 byte result, left untouched on failure.
- * @param hash The 20 byte SHA1 hash.
- * @param salt The 10 byte salt.
- * @param rsa A public or private key, of which the header and the modulus are read.
- * @return 1 on success, 0 when the key is not 32 quadwords with a nonzero modulus and an exponent
- * of 3 or 65537.
- */
 u32 XeCryptBnQwBeSigCreate_entry(MappedVoid sig, MappedVoid hash, MappedVoid salt,
                                  GuestPtrT<XECRYPT_RSA> rsa) {
   if (!IsSigKey(*rsa)) {
@@ -775,18 +664,6 @@ u32 XeCryptBnQwBeSigCreate_entry(MappedVoid sig, MappedVoid hash, MappedVoid sal
   return 1;
 }
 
-/**
- * Verifies a signature of a SHA1 hash and a 10 byte salt. The signature matches when
- * sig^e mod n equals block * R^(e - 1) mod n, with R = 2^2048, block the formatted signature
- * block, n the modulus and e the public exponent.
- *
- * @param sig The 256 byte signature.
- * @param hash The 20 byte SHA1 hash.
- * @param salt The 10 byte salt.
- * @param rsa The public key, a header followed by the modulus.
- * @return 1 when the signature matches, 0 when the key is not 32 quadwords with an exponent of 3
- * or 65537, the public operation fails or the numbers differ.
- */
 u32 XeCryptBnQwBeSigVerify_entry(MappedVoid sig, MappedVoid hash, MappedVoid salt,
                                  GuestPtrT<XECRYPT_RSA> rsa) {
   if (!IsSigKey(*rsa)) {
@@ -809,7 +686,6 @@ void XeCryptRandom_entry(MappedVoid buf, u32 buf_size) {
   std::memset(buf, 0xFD, buf_size);
 }
 
-/** DES state in guest memory, 16 round keys of 8 bytes each. */
 struct XECRYPT_DES_STATE {
   u8 keytab[16][8];
 };
@@ -820,20 +696,17 @@ struct XECRYPT_DES3_STATE {
 };
 REX_STATIC_ASSERT_SIZE(XECRYPT_DES3_STATE, 0x180);
 
-/** AES 128 state in guest memory, the encryption and the decryption key schedules. */
 struct XECRYPT_AES_STATE {
   u8 keytabenc[11][4][4];
   u8 keytabdec[11][4][4];
 };
 REX_STATIC_ASSERT_SIZE(XECRYPT_AES_STATE, 0x160);
 
-/** AES key schedule in guest memory, the words of EXCRYPT_AES_SCHEDULE in big endian. */
 struct AESSchedule {
   be_u32 words[sizeof(EXCRYPT_AES_SCHEDULE) / sizeof(u32)];
 };
 REX_STATIC_ASSERT_SIZE(AESSchedule, 0x1D4);
 
-/** Maps each title round key bit to its ExCrypt round key bit, -1 where the title bit stays 0. */
 constexpr std::array<i8, 64> kDESRoundKeyBits = {
     -1, -1, 11, 10, 9,  8,  7,  6,  -1, -1, 23, 22, 21, 20, 19, 18, -1, -1, 35, 34, 33, 32,
     31, 30, -1, -1, 47, 46, 45, 44, 43, 42, 15, 14, 13, 12, -1, -1, 5,  4,  27, 26, 25, 24,
@@ -896,12 +769,6 @@ void ToGuest(const EXCRYPT_AES_SCHEDULE& host, AESSchedule& title) {
   std::copy(words.begin(), words.end(), std::begin(title.words));
 }
 
-/**
- * Fills the encryption and decryption key schedules of a guest AES state.
- *
- * @param key The 16 byte key.
- * @param title Receives the schedules.
- */
 void FillAESState(const u8* key, XECRYPT_AES_STATE& title) {
   u32 encryption[RKLENGTH(128)];
   u32 decryption[RKLENGTH(128)];
@@ -921,11 +788,6 @@ void FillAESState(const u8* key, XECRYPT_AES_STATE& title) {
   }
 }
 
-/**
- * Sets bit 0 of each byte so its parity is odd.
- *
- * @param out_ptr Receives the adjusted bytes.
- */
 void XeCryptDesParity_entry(MappedVoid inp, u32 inp_size, MappedVoid out_ptr) {
   std::vector<u8> key(inp.As<const u8*>(), inp.As<const u8*>() + inp_size);
   std::ranges::transform(key, key.begin(), [](u8 byte) { return static_cast<u8>(byte & 0xFE); });
@@ -1012,12 +874,6 @@ void XeCryptDes3Cbc_entry(GuestPtrT<XECRYPT_DES3_STATE> state_ptr, MappedU64 inp
   *feed = last_block;
 }
 
-/**
- * Expands a 16 byte AES 128 key into the encryption and decryption key schedules.
- *
- * @param state_ptr Receives the schedules.
- * @param key The 16 byte key.
- */
 void XeCryptAesKey_entry(GuestPtrT<XECRYPT_AES_STATE> state_ptr, MappedVoid key) {
   FillAESState(key.As<const u8*>(), *state_ptr);
 }
@@ -1037,12 +893,6 @@ void XeCryptAesCbc_entry(GuestPtrT<XECRYPT_AES_STATE> state_ptr, MappedVoid inp_
                 static_cast<u8>(encrypt != 0));
 }
 
-/**
- * Builds an AES key schedule, leaving it untouched for a key size other than 16, 24 or 32 bytes.
- *
- * @param key_size The key size in bytes.
- * @param schedule_ptr Receives the schedule.
- */
 void XeCryptAesCreateKeySchedule_entry(MappedVoid key, u32 key_size,
                                        GuestPtrT<AESSchedule> schedule_ptr) {
   if (key_size != 0x10 && key_size != 0x18 && key_size != 0x20) {
@@ -1093,13 +943,6 @@ void XeCryptAesCbcDecrypt_entry(GuestPtrT<AESSchedule> schedule_ptr, MappedVoid 
                        feed_ptr.As<u8*>());
 }
 
-/**
- * Returns a pointer into the elliptic curve table for a curve ID. It returns 0 for a valid ID, 4
- * for an ID past the table, and 1 when out_ptr is null.
- *
- * @param curve_id Range 0 to 14.
- * @param out_ptr Receives the table pointer, or 0 for an ID past the table.
- */
 u32 XeCryptEccGetCurveParameters_entry(u32 curve_id, GuestPtrT<be_u32> out_ptr) {
   if (!out_ptr) {
     return 1;
@@ -1142,26 +985,10 @@ void XeCryptBnQw_SwapDwQw_entry(MappedVoid source, MappedVoid dest, u32 qwords) 
   ExCryptBnQw_SwapDwQw(source.As<const u64*>(), dest.As<u64*>(), qwords);
 }
 
-/**
- * Compares two numbers of num_qwords quadwords.
- *
- * @param num_qwords The number of quadwords in each.
- * @return 1 when input1 is greater, -1 when it is less, otherwise 0.
- */
 i32 XeCryptBnQwNeCompare_entry(MappedU64 input1, MappedU64 input2, u32 num_qwords) {
   return CompareNumbers(LoadNumber(input1, num_qwords), LoadNumber(input2, num_qwords));
 }
 
-/**
- * Computes A * B * R^-1 modulo the odd modulus, with R = 2^(64 * modulus_size).
- *
- * @param input_a The first factor.
- * @param input_b The second factor.
- * @param output_c Receives the product.
- * @param inverse The inverse of the low modulus quadword modulo 2^64.
- * @param modulus The odd modulus.
- * @param modulus_size The modulus size in quadwords, 1 to 64.
- */
 void XeCryptBnQwNeModMul_entry(MappedU64 input_a, MappedU64 input_b, MappedU64 output_c,
                                u64 inverse, MappedU64 modulus, u32 modulus_size) {
   if (modulus_size == 0 || modulus_size > kBignumMaxDigits) {
@@ -1239,20 +1066,6 @@ void XeCryptHmacSha_entry(MappedVoid key, u32 key_size, MappedVoid inp_1, u32 in
                  out.As<u8*>(), out_size);
 }
 
-/**
- * Checks the first compare_size bytes (at most 20) of an HMAC SHA digest.
- *
- * @param key_size The key size in bytes.
- * @param inp_1 The first input.
- * @param inp_1_size The first input size in bytes.
- * @param inp_2 The second input.
- * @param inp_2_size The second input size in bytes.
- * @param inp_3 The third input.
- * @param inp_3_size The third input size in bytes.
- * @param compare The digest to compare against.
- * @param compare_size The number of bytes to compare.
- * @return 1 when the bytes match, otherwise 0.
- */
 u32 XeCryptHmacShaVerify_entry(MappedVoid key, u32 key_size, MappedVoid inp_1, u32 inp_1_size,
                                MappedVoid inp_2, u32 inp_2_size, MappedVoid inp_3, u32 inp_3_size,
                                MappedVoid compare, u32 compare_size) {
@@ -1263,7 +1076,6 @@ u32 XeCryptHmacShaVerify_entry(MappedVoid key, u32 key_size, MappedVoid inp_1, u
              : 0;
 }
 
-/** Retail key 0x19. */
 static const u8 kKey19[] = {0xE1, 0xBC, 0x15, 0x9C, 0x73, 0xB1, 0xEA, 0xE9,
                             0xAB, 0x31, 0x70, 0xF3, 0xAD, 0x47, 0xEB, 0xF3};
 
@@ -1328,30 +1140,21 @@ u32 XeKeysHmacShaUsingKey_entry(MappedVoid obscured_key, MappedVoid inp_1, u32 i
   return X_STATUS_SUCCESS;
 }
 
-/** Certificate of the console that signs, laid out as the console certificate. */
 struct ConsoleCertificate {
-  be_u16 cert_size;            /**< Size of the certificate. */
-  u8 console_id[5];            /**< Console id with the manufacture month, year and MAC bytes. */
-  u8 console_part_number[11];  /**< Part number text. */
-  u8 reserved[4];              /**< Reserved. */
-  be_u16 privileges;           /**< Privilege bits. */
-  be_u32 console_type;         /**< Console type. */
-  u8 manufacture_date[8];      /**< Manufacture date digits. */
-  u8 console_public_key[0x84]; /**< Public exponent and modulus of the console key. */
-  u8 signature[0x100];         /**< Signature of the certificate. */
+  be_u16 cert_size;
+  u8 console_id[5];
+  u8 console_part_number[11];
+  u8 reserved[4];
+  be_u16 privileges;
+  be_u32 console_type;
+  u8 manufacture_date[8];
+  u8 console_public_key[0x84];
+  u8 signature[0x100];
 };
 REX_STATIC_ASSERT_SIZE(ConsoleCertificate, 0x1A8);
 
-/** Console type the certificate reports. */
 constexpr u32 kConsoleType = 2;
 
-/**
- * Fills a fixed console certificate. The hash is not signed and the signature stays zero.
- *
- * @param hash The hash to sign.
- * @param output Receives the certificate.
- * @return 1 (BOOL TRUE) when both pointers are set, 0 otherwise.
- */
 u32 XeKeysConsolePrivateKeySign_entry(MappedVoid hash,
                                       rex::memory::MappedPtr<ConsoleCertificate> output) {
   if (!hash || !output) {
@@ -1366,14 +1169,6 @@ u32 XeKeysConsolePrivateKeySign_entry(MappedVoid hash,
   return 1;
 }
 
-/**
- * Accepts every console signature.
- *
- * @param hash The signed hash.
- * @param signature The signature.
- * @param pubkey The public key.
- * @return 1 (BOOL TRUE).
- */
 u32 XeKeysConsoleSignatureVerification_entry([[maybe_unused]] MappedVoid hash,
                                              [[maybe_unused]] MappedVoid signature,
                                              [[maybe_unused]] MappedVoid pubkey) {
