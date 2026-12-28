@@ -34,14 +34,6 @@ class SPIRVBuilder : public spv::Builder {
 
   using spv::Builder::createSelectionMerge;
 
-  /**
-   * Appends an OpAccessChain whose result type follows from the base and the offsets.
-   *
-   * @param storage_class Storage class of the result pointer
-   * @param base Pointer the chain starts from
-   * @param offsets Index ids, one per level
-   * @return Id of the result pointer
-   */
   spv::Id CreateAccessChain(spv::StorageClass storage_class, spv::Id base,
                             const std::vector<spv::Id>& offsets);
 
@@ -59,7 +51,6 @@ class SPIRVBuilder : public spv::Builder {
   spv::Id CreateTriBuiltinCall(spv::Id result_type, spv::Id builtins, int entry_point,
                                spv::Id operand1, spv::Id operand2, spv::Id operand3);
 
-  /** Builds nested if-then-else control flow, extending SpvBuilder::If. */
   class IfBuilder : public rex::NonCopyable {
    public:
     IfBuilder(spv::Id condition, spv::SelectionControlMask control, SPIRVBuilder& builder,
@@ -107,7 +98,6 @@ class SPIRVBuilder : public spv::Builder {
 #endif
   };
 
-  /** Switch builder allowing multiple cases to share a block, unlike makeSwitch. */
   class SwitchBuilder {
    public:
     SwitchBuilder(spv::Id selector, spv::SelectionControlMask selection_control,
