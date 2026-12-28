@@ -28,24 +28,6 @@ import java.nio.charset.StandardCharsets;
 
 import org.libsdl.app.SDLActivity;
 
-/**
- * The activity of a ReXGlue app. SDL runs SDL_main of the first library in the list on its own
- * thread.
- *
- * The libraries come from the meta-data "dev.rexglue.libraries" of the activity, a comma separated
- * list of library file names such as libmain.so, and default to libmain.so and libSDL3.so.
- * The library with SDL_main loads first, so the libraries it pulls in use its operator new and
- * delete, as they use those of an executable on other hosts.
- *
- * The arguments come from the string array extra "args" of the launch intent, as in
- * {@code adb shell am start -n <package>/dev.rexglue.app.ReXActivity --esa args a,b}.
- *
- * Before the libraries load, XDG_CONFIG_HOME and XDG_DATA_HOME are set to the external files
- * folder of the app and TMPDIR to its cache folder.
- *
- * The app keeps its access to a document that the user chose in the file picker after a restart.
- * The rexbase library opens the document through {@link #openDocument}.
- */
 public class ReXActivity extends SDLActivity {
   private static final String TAG = "ReXGlue";
   private static final String LIBRARIES_KEY = "dev.rexglue.libraries";
@@ -97,7 +79,6 @@ public class ReXActivity extends SDLActivity {
     }
   }
 
-  /** Opens a document and returns a file descriptor that the caller closes, or -1. */
   static int openDocument(String uri, String mode) {
     try {
       final ParcelFileDescriptor document =
@@ -109,7 +90,6 @@ public class ReXActivity extends SDLActivity {
     }
   }
 
-  /** Returns the display name of a document in UTF-8, or null when its provider has none. */
   static byte[] getDocumentName(String uri) {
     final String[] columns = {OpenableColumns.DISPLAY_NAME};
     try (Cursor cursor =
