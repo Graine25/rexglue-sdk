@@ -31,49 +31,23 @@ class VulkanInstance : public rex::NonCopyable {
  public:
   explicit VulkanInstance(Key) {}
 
-  /**
-   * Creates the instance.
-   *
-   * The patch version of apiVersion is ignored on creation. Vulkan 1.0 implementations return
-   * VK_ERROR_INCOMPATIBLE_DRIVER for an apiVersion above 1.0, so a Vulkan 1.0 loader is given 1.0.
-   *
-   * @param with_surface True to enable the surface extensions.
-   * @param try_enable_validation True to enable the validation layer when present.
-   * @param log_debug_messages True to log the debug utils messages.
-   * @return The instance, or null on failure.
-   */
   static std::unique_ptr<VulkanInstance> Create(bool with_surface, bool try_enable_validation,
                                                 bool log_debug_messages);
 
   ~VulkanInstance();
 
-  /** Returns null when RenderDoc is not connected. */
   RenderDocAPI* GetRenderDocAPI() const { return renderdoc_api_.get(); }
 
   struct Functions {
-    // From the loader module.
     PFN_vkGetInstanceProcAddr vkGetInstanceProcAddr = nullptr;
     PFN_vkDestroyInstance vkDestroyInstance = nullptr;
 
-    // From vkGetInstanceProcAddr for a null instance.
     PFN_vkCreateInstance vkCreateInstance = nullptr;
     PFN_vkEnumerateInstanceExtensionProperties vkEnumerateInstanceExtensionProperties = nullptr;
     PFN_vkEnumerateInstanceLayerProperties vkEnumerateInstanceLayerProperties = nullptr;
-    // Vulkan 1.1.
     PFN_vkEnumerateInstanceVersion vkEnumerateInstanceVersion = nullptr;
 
-    // From vkGetInstanceProcAddr for the instance.
 #define REX_VK_FUNCTION(name) PFN_##name name = nullptr;
-/**
- * Declares a member function pointer named after the core function of a promoted extension.
- *
- * @param extension_name Name of the extension function that the core function was promoted from.
- * @param core_name Name of the core function, used as the member name.
- *
- * @code
- * REX_VK_FUNCTION_PROMOTED(vkBindBufferMemory2KHR, vkBindBufferMemory2)
- * @endcode
- */
 #define REX_VK_FUNCTION_PROMOTED(extension_name, core_name) PFN_##core_name core_name = nullptr;
 #include "gpu/xenos/host/vulkan/functions/instance_1_0.inc"
 #include "gpu/xenos/host/vulkan/functions/instance_khr_surface.inc"
@@ -102,12 +76,6 @@ class VulkanInstance : public rex::NonCopyable {
 
   u32 GetAPIVersion() const { return api_version_; }
 
-  /**
-   * Enabled instance extensions.
-   *
-   * Members with the ext_major_minor_ prefix are true when the extension or the Vulkan version
-   * that promoted it is supported.
-   */
   struct Extensions {
     bool ext_KHR_surface = false;
 #ifdef VK_USE_PLATFORM_XCB_KHR
