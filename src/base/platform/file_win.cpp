@@ -36,7 +36,6 @@ std::filesystem::path GetModulePath(HMODULE module) {
 }  // namespace
 
 std::filesystem::path GetExecutablePath() {
-  // _get_wpgmptr aborts under the debug CRT when the process started through a narrow main.
   return GetModulePath(nullptr);
 }
 
