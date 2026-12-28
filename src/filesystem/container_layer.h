@@ -23,12 +23,10 @@
 
 namespace rex::filesystem {
 
-/** Serves a container image read only. */
 class ContainerLayer final : public Layer {
  public:
   explicit ContainerLayer(Container container);
 
-  /** Returns the volume information, named STFS for a package and GDFX for a disc image. */
   [[nodiscard]] VolumeStat GetVolume() const override;
   [[nodiscard]] Result<LayerEntry> Stat(std::string_view path) override;
   [[nodiscard]] Result<std::vector<LayerEntry>> List(std::string_view path) override;
