@@ -270,14 +270,6 @@ class DeferredCommandList {
     arg = stencil_ref;
   }
 
-  /**
-   * Sets a stencil reference for each face through ID3D12GraphicsCommandList8, which a device with
-   * D3D12_OPTIONS14 IndependentFrontAndBackStencilRefMaskSupported has. Without that interface,
-   * the front reference is set for both faces.
-   *
-   * @param front_stencil_ref The stencil reference of front faces.
-   * @param back_stencil_ref The stencil reference of back faces.
-   */
   void D3DOMSetFrontAndBackStencilRef(UINT front_stencil_ref, UINT back_stencil_ref) {
     auto args = reinterpret_cast<UINT*>(
         WriteCommand(Command::kD3DOMSetFrontAndBackStencilRef, sizeof(UINT) * 2));
@@ -285,11 +277,6 @@ class DeferredCommandList {
     args[1] = back_stencil_ref;
   }
 
-  /**
-   * Sets the depth bias through ID3D12GraphicsCommandList9. Only for devices with D3D12_OPTIONS16
-   * DynamicDepthBiasSupported; applies to pipelines created with
-   * D3D12_PIPELINE_STATE_FLAG_DYNAMIC_DEPTH_BIAS. Without that interface it does nothing.
-   */
   void D3DRSSetDepthBias(FLOAT depth_bias, FLOAT depth_bias_clamp, FLOAT slope_scaled_depth_bias) {
     auto args =
         reinterpret_cast<FLOAT*>(WriteCommand(Command::kD3DRSSetDepthBias, sizeof(FLOAT) * 3));
@@ -482,7 +469,6 @@ class DeferredCommandList {
   }
 
 #ifdef REXGLUE_ENABLE_PROFILING
-  /** Returns the profiler zones of the recorded commands. */
   auto& GetProfileZones() { return profile_zones_; }
 #endif
 
@@ -677,14 +663,12 @@ class DeferredCommandList {
 
   struct DebugMarkerHeader {
     u32 label_length;
-    // Followed by null terminated label string.
   };
 
   void* WriteCommand(Command command, size_t arguments_size_bytes);
 
   const D3D12CommandProcessor& command_processor_;
 
-  /** uintmax_t gives all structures uint64_t and pointer alignment. */
   Stream command_stream_;
 #ifdef REXGLUE_ENABLE_PROFILING
   ProfileZones profile_zones_{command_stream_};
