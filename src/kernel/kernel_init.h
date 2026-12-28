@@ -33,11 +33,6 @@
 
 namespace rex::kernel {
 
-/**
- * Registers the XAM apps and loads the xboxkrnl, XAM and XBDM kernel modules.
- *
- * @return Ok, or the error of the first kernel module that did not load.
- */
 [[nodiscard]] Result<void> InitializeKernel(TitleRuntime& runtime);
 
 }  // namespace rex::kernel
@@ -46,22 +41,12 @@ namespace rex::xam {}  // namespace rex::xam
 
 namespace rex::kernel::xbdm {
 
-/**
- * Creates the xbdm.xex kernel module and registers its exports.
- *
- * @return A handle of the module with a count of 1.
- */
 X_HANDLE CreateXBDMModule(TitleRuntime& runtime);
 
 }  // namespace rex::kernel::xbdm
 
 namespace rex::kernel::xboxkrnl {
 
-/**
- * Creates the xboxkrnl.exe kernel module and registers its exports.
- *
- * @return A handle of the module with a count of 1.
- */
 X_HANDLE CreateXboxkrnlModule(TitleRuntime& runtime);
 
 }  // namespace rex::kernel::xboxkrnl
