@@ -45,7 +45,6 @@ constexpr u32 Reg(Register reg) {
   return std::to_underlying(reg);
 }
 
-/** A command processor with no worker that counts its register writes. */
 class RegisterRunCommandProcessor final : public rex::gpu::CommandProcessor {
  public:
   RegisterRunCommandProcessor(rex::gpu::null::NullXenosGraphicsDriver& driver,
@@ -92,7 +91,6 @@ class RegisterRunCommandProcessor final : public rex::gpu::CommandProcessor {
   void OnGammaRampPWLValueWritten() override { ++pwl_writes; }
 };
 
-/** One processor with its own register file and its own store log. */
 struct Harness {
   Harness() : title(rex::test::GetTestMemory()), cp(driver, title) {}
 
@@ -106,7 +104,6 @@ struct Fixture {
   ~Fixture() { rex::test::ReleaseTestMemory(); }
 };
 
-/** The values as the ring holds them, big endian. */
 std::vector<u32> ToRing(const std::vector<u32>& values) {
   std::vector<u32> ring(values.size());
   for (size_t i = 0; i < values.size(); ++i) {
@@ -115,14 +112,12 @@ std::vector<u32> ToRing(const std::vector<u32>& values) {
   return ring;
 }
 
-/** The loop WriteRegistersFromMem ran before runs were written in bulk. */
 void WritePerRegister(RegisterRunCommandProcessor& cp, u32 start, const u32* data, u32 count) {
   for (u32 i = 0; i < count; ++i) {
     cp.WriteRegister(start + i, rex::memory::load<be_u32>(data + i));
   }
 }
 
-/** The first register index whose values differ, or kRegisterCount. */
 u32 FirstDifference(Harness& a, Harness& b) {
   const RegisterFile& ra = *a.driver.GetRegisterFile();
   const RegisterFile& rb = *b.driver.GetRegisterFile();
@@ -157,7 +152,6 @@ void CheckSameState(Harness& a, Harness& b) {
   CHECK(a.cp.vertex_buffers_in_sync_[1] == b.cp.vertex_buffers_in_sync_[1]);
 }
 
-/** Writes the run through WriteRegistersFromMem on `bulk` and one register at a time on `ref`. */
 void WriteBoth(Harness& bulk, Harness& ref, u32 start, const std::vector<u32>& values) {
   std::vector<u32> ring = ToRing(values);
   const auto count = static_cast<u32>(values.size());
@@ -165,7 +159,6 @@ void WriteBoth(Harness& bulk, Harness& ref, u32 start, const std::vector<u32>& v
   WritePerRegister(ref.cp, start, ring.data(), count);
 }
 
-/** Sets a register on both processors one at a time. */
 void Preset(Harness& a, Harness& b, Register reg, u32 value) {
   a.cp.WriteRegister(Reg(reg), value);
   b.cp.WriteRegister(Reg(reg), value);
@@ -204,12 +197,9 @@ REX_TEST_CASE_METHOD(Fixture, "register runs in bulk leave the state one registe
   run(0x2300, Sequence(0x27, 0x10203040));
   run(0x0570, Sequence(0x20, 0x55000000));
   run(0x0A2F, Sequence(5, 0x00001000));
-  // Table mode: RW_MODE 0, index 5, then one sequential color.
   run(Reg(Register::DC_LUT_RW_MODE), {0, 5, 0xABCDEF00});
-  // 30_COLOR must use the write enable mask from before the run.
   Preset(*bulk, *ref, Register::DC_LUT_WRITE_EN_MASK, 0b101);
   run(Reg(Register::DC_LUT_30_COLOR), {0x3FF003FF, 0x12345678, 0b010});
-  // PWL mode: RW_MODE 1 and index 3, all components enabled, then three PWL values.
   run(Reg(Register::DC_LUT_RW_MODE), {1, 3});
   run(Reg(Register::DC_LUT_WRITE_EN_MASK) - 1, {0, 0b111});
   for (u32 i = 0; i < 3; ++i) {
@@ -230,7 +220,6 @@ REX_TEST_CASE_METHOD(Fixture, "random register runs in bulk match the runs one r
   Preset(*bulk, *ref, Register::SCRATCH_ADDR, AllocateScratchPage());
   Preset(*bulk, *ref, Register::SCRATCH_UMSK, 0xFF);
 
-  // The DC_LUT asserts disagree on RW_MODE, and the scratch address must stay on the page.
   constexpr std::pair<u32, u32> kAvoid[] = {
       {Reg(Register::DC_LUT_RW_MODE), Reg(Register::DC_LUT_WRITE_EN_MASK)},
       {Reg(Register::SCRATCH_UMSK), Reg(Register::SCRATCH_ADDR)},
@@ -278,9 +267,7 @@ REX_TEST_CASE_METHOD(Fixture,
     return cp.write_register_calls - before;
   };
   CHECK(calls(0x2300, 0x27) == 0);
-  // SCRATCH_REG0 to SCRATCH_REG7.
   CHECK(calls(0x0570, 0x20) == 8);
-  // Four float constants and four fetch constants, which the backends hook.
   CHECK(calls(Reg(Register::SHADER_CONSTANT_511_W) - 3, 8) == 8);
   CHECK(calls(Reg(Register::SHADER_CONSTANT_000_X), 0x400) == 0);
   CHECK(calls(Reg(Register::SHADER_CONSTANT_FETCH_00_0), 6) == 0);
@@ -327,11 +314,9 @@ REX_TEST_CASE_METHOD(Fixture, "a shader constant write marks the constant buffer
   CHECK(run(kFirst, 4) == kAllBuffers);
   CHECK(run(kFirst + 4, 4) == without({Buffer::kFloatVertex}));
   CHECK(run(kFirst + 8, 4) == kAllBuffers);
-  // Constants 255 and 256, the last vertex constant and the first pixel constant.
   CHECK(run(kFirst + 255 * 4, 8) == without({Buffer::kFloatVertex, Buffer::kFloatPixel}));
   CHECK(run(kFirst + 256 * 4, 1) == without({Buffer::kFloatPixel}));
 
-  // With every pixel constant read, constant 0 is what reads out of the range give.
   set_maps(0, 0, 0, UINT64_MAX);
   CHECK(run(kFirst, 4) == without({Buffer::kFloatPixel}));
   CHECK(run(kFirst, 1) == without({Buffer::kFloatPixel}));
@@ -349,7 +334,6 @@ REX_TEST_CASE_METHOD(Fixture,
                      "register runs through WriteRegistersFromMem, one at a time and in bulk",
                      "[gpu][xenos][register_run][benchmark]") {
   auto h = std::make_unique<Harness>();
-  // No scratch register is written back, so the store log does not grow.
   h->cp.WriteRegister(Reg(Register::SCRATCH_UMSK), 0);
   std::vector<u32> known = ToRing(Sequence(0x27, 0x10203040));
   std::vector<u32> block = ToRing(Sequence(0x400, 0x01000000));
