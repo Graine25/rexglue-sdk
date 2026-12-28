@@ -112,29 +112,15 @@ struct CLIActionHit {
 
 namespace detail {
 
-/**
- * Reports whether a character can appear in an action name.
- *
- * @return True when c is a lowercase letter, a digit, an underscore or a hyphen.
- */
 constexpr bool IsActionChar(char c) {
   return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-';
 }
 
-/**
- * Reports whether a name can be an action. It starts with a lowercase letter and holds lowercase
- * letters, digits, underscores and hyphens.
- */
 constexpr bool IsActionName(std::string_view name) {
   return !name.empty() && name.front() >= 'a' && name.front() <= 'z' &&
          std::ranges::all_of(name, IsActionChar);
 }
 
-/**
- * Builds an action and stops the compile on an invalid name.
- *
- * @param description One line on what the action does.
- */
 consteval CLIAction MakeAction(std::string_view name, std::string_view description) {
   if (!IsActionName(name)) {
     throw "an action name is lowercase letters, digits, underscores and hyphens";
@@ -142,17 +128,8 @@ consteval CLIAction MakeAction(std::string_view name, std::string_view descripti
   return CLIAction{name, description};
 }
 
-/**
- * The text of a stringized action name with the spaces next to a hyphen removed, usable as a
- * template argument. Any other space stays and the name is refused.
- *
- * @tparam N The size of the stringized name, with its terminator.
- */
 template <size_t N>
 struct ActionNameText {
-  /**
-   * @param source The stringized name, which can hold a space next to a hyphen, as in lua - docs.
-   */
   consteval ActionNameText(const char (&source)[N]) {
     for (size_t i = 0; i + 1 < N; ++i) {
       const bool next_to_hyphen =
@@ -163,39 +140,20 @@ struct ActionNameText {
     }
   }
 
-  /** Returns the name. */
   constexpr std::string_view View() const { return {chars.data(), size}; }
 
   std::array<char, N> chars{};
   size_t size = 0;
 };
 
-/**
- * Holds an action name for the life of the program.
- *
- * @tparam Name The stringized name.
- */
 template <ActionNameText Name>
 inline constexpr ActionNameText kActionName = Name;
 
-/**
- * Builds an action from a stringized name and stops the compile on an invalid name.
- *
- * @tparam Name The stringized name. Spaces next to a hyphen in it are removed.
- * @param description One line on what the action does.
- */
 template <ActionNameText Name>
 consteval CLIAction MakeAction(std::string_view description) {
   return MakeAction(kActionName<Name>.View(), description);
 }
 
-/**
- * Builds a tool action from a stringized name and stops the compile on an invalid name.
- *
- * @tparam Name The stringized name. Spaces next to a hyphen in it are removed.
- * @param description One line on what the action does.
- * @param tool_options What the action uses beyond the system modules.
- */
 template <ActionNameText Name>
 consteval CLIAction MakeAction(std::string_view description, EnumSet<CLIToolOption> tool_options) {
   CLIAction action = MakeAction(kActionName<Name>.View(), description);
