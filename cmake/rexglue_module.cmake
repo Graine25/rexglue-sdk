@@ -1,6 +1,3 @@
-# rexglue_module.cmake
-#   rexglue_add_module(<name> <source>...) - SDK module library
-#   rexglue_configure_module_target(<target> ...) - title DLL module
 include_guard(GLOBAL)
 
 include(${CMAKE_CURRENT_LIST_DIR}/rexglue_target.cmake)
@@ -42,8 +39,6 @@ function (rexglue_add_module)
     rexglue_set_rpath(${name} "@executable_path")
   endif ()
 
-  # The loader adds the postfix of the configuration of rexbase to the module name. The
-  # configuration of the project can map to another one, so the file name of rexbase decides.
   set(base_file "$<TARGET_FILE_NAME:rex::base>")
   set(base_name "${CMAKE_SHARED_LIBRARY_PREFIX}rexbase")
   set(debug "$<STREQUAL:${base_file},${base_name}d${CMAKE_SHARED_LIBRARY_SUFFIX}>")
@@ -78,9 +73,6 @@ function (rexglue_configure_module_target target_name)
                  RUNTIME_OUTPUT_DIRECTORY ${stage_dir}
                  ARCHIVE_OUTPUT_DIRECTORY $<TARGET_FILE_DIR:${ARG_HOST}>
     )
-    # Defer add_dependencies so the host target may be declared after
-    # this module call. Wrapping in EVAL CODE expands the variables now,
-    # which DEFER CALL otherwise treats as literal argument text.
     cmake_language(
       EVAL CODE "cmake_language(DEFER CALL add_dependencies ${ARG_HOST} ${target_name})"
     )
