@@ -55,7 +55,6 @@ class Descriptor : public NonCopyable {
   int value_;
 };
 
-// The caller may run on a fiber stack, which the Java runtime refuses to attach.
 template <typename Call>
 void CallJava(Call&& call) {
   const ActivityBinding& binding = GetActivityBinding();
@@ -191,7 +190,7 @@ Result<void> WriteDocument(const std::filesystem::path& uri, std::span<const u8>
 
 }  // namespace rex::platform::detail
 
-extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void* /*reserved*/) {
+extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void*) {
   auto& binding = rex::platform::detail::GetActivityBinding();
   JNIEnv* env = nullptr;
   if (binding.vm || vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK) {
