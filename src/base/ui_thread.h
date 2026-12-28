@@ -20,14 +20,6 @@
 
 namespace rex {
 
-/**
- * The host object for the UI thread. It serves IUIThread to every module and forwards to the UI
- * system that SetUI gives.
- *
- * Without a UI, the UI thread is the thread that created the object. On it RunSynchronous and
- * PostTask run the function immediately. From another thread RunSynchronous fails and PostTask
- * discards the function.
- */
 class REX_API HostUIThread final : public IUIThread {
  public:
   HostUIThread();
@@ -36,15 +28,9 @@ class REX_API HostUIThread final : public IUIThread {
   void PostTask(MoveOnlyFunction<void()> fn) override;
   [[nodiscard]] bool RunSynchronous(MoveOnlyFunction<void()> fn) override;
 
-  /**
-   * Sets the UI that the calls go to. Any thread.
-   *
-   * @param ui The UI system, or null for none.
-   */
   void SetUI(IUIThread* ui);
 
  private:
-  /** Returns the UI that SetUI gave, or null. */
   IUIThread* GetUI() const;
 
   mutable std::mutex mutex_;
