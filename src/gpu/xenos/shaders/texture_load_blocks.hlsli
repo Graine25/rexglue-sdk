@@ -1,10 +1,7 @@
 // Copyright (c) 2026 Rien Gupta <rgupta9@scu.edu>, BSD license in LICENSE
 
-// Decompresses blocks with the weights of the console.
-
 #include "texture_load.hlsli"
 
-// LoadBlockKind in pipeline/texture/cache.cpp.
 #define XE_BLOCK_DXT1 0u
 #define XE_BLOCK_DXT2_3 1u
 #define XE_BLOCK_DXT4_5 2u
@@ -15,11 +12,9 @@
 #define XE_BLOCK_CTX1 7u
 
 uint XeBlockKind() { return xe_texture_load_conversion & 7u; }
-// 16 bits per component, for DXT1, DXT2_3 and DXT4_5 only to keep those of linear components.
 bool XeBlockIsTo16() { return (xe_texture_load_conversion & (1u << 3u)) != 0u; }
 bool XeBlockIsSigned() { return (xe_texture_load_conversion & (1u << 17u)) != 0u; }
 
-// Components have 5 fractional bits, 255 * 32 being the highest.
 uint XeColorWeight(uint code) { return code < 2u ? (code == 0u ? 32u : 0u) : (code == 2u ? 21u : 11u); }
 
 uint XeUnpack565(uint color) {
@@ -29,7 +24,6 @@ uint XeUnpack565(uint color) {
   return fields.x | (fields.y << 8u) | (fields.z << 16u);
 }
 
-// 8 bits per component.
 uint XeDecodeColor(uint2 block, uint texel, bool is_dxt1) {
   uint end_0 = block.x & 0xFFFFu;
   uint end_1 = block.x >> 16u;
@@ -66,10 +60,8 @@ uint XeDecodeDXT5A(uint2 block, uint texel) {
   }
   uint weight;
   if (end_0 > end_1) {
-    // 27, 23, 18, 14, 9, 5.
     weight = (0x0A974AFBu >> ((code - 2u) * 5u)) & 31u;
   } else if (code < 6u) {
-    // 26, 19, 13, 6.
     weight = (0x0003367Au >> ((code - 2u) * 5u)) & 31u;
   } else {
     return code == 6u ? 0u : 255u * 32u;
@@ -78,13 +70,11 @@ uint XeDecodeDXT5A(uint2 block, uint texel) {
 }
 
 uint2 XeDecodeCTX1(uint2 block, uint texel) {
-  // Y before X.
   uint4 ends = uint4(block.x >> 8u, block.x, block.x >> 24u, block.x >> 16u) & 0xFFu;
   uint weight = XeColorWeight((block.y >> (texel * 2u)) & 3u);
   return ends.xy * weight + ends.zw * (32u - weight);
 }
 
-// A component of DXT3A, DXT5A, DXN or CTX1 in the host format.
 uint XePackComponent(uint value, uint component) {
   bool is_gamma = XeTextureLoadIsGamma(component);
   if (is_gamma) {
@@ -94,7 +84,6 @@ uint XePackComponent(uint value, uint component) {
     if (is_gamma) {
       return (value + 8u) >> 4u;
     }
-    // Nearest, but between 127 and 128 what the signed view has too.
     uint rounded = (value + 16u) >> 5u;
     return (value >> 5u) == 127u ? 127u : rounded;
   }
@@ -102,18 +91,15 @@ uint XePackComponent(uint value, uint component) {
   if (XeBlockIsSigned()) {
     int number = int(value) - (value >= 128u * 32u ? 256 * 32 : 0);
     uint magnitude = uint(abs(number));
-    // Of 16384.
     int fraction = int((magnitude * 129u + (magnitude >= 64u * 32u ? 32u : 16u)) >> 5u);
     fraction = min(fraction, 16384);
     fraction = number < 0 ? -fraction : fraction;
     if (is_float) {
       return XeFloat2ToHalf(float2(float(fraction) / 16384.0, 0.0)) & 0xFFFFu;
     }
-    // Multiplied by 32767 / 16384 and rounded.
     return uint(fraction * 2 - (fraction > 8192 ? 1 : 0) + (fraction < -8192 ? 1 : 0)) & 0xFFFFu;
   }
   uint one_log2 = is_gamma ? 4u : 5u;
-  // Of 65536.
   uint fraction =
       min((value * 257u + ((value >> one_log2) >= 128u ? 2u : 1u) * (1u << (one_log2 - 1u))) >>
               one_log2,
@@ -124,7 +110,6 @@ uint XePackComponent(uint value, uint component) {
   return fraction - uint(fraction > 32768u);
 }
 
-// 16 bits from 8 bits of a component of DXT1, DXT2_3 or DXT4_5.
 uint XeExpandComponent(uint value, uint component) {
   value &= 0xFFu;
   value = XeTextureLoadIsGamma(component) ? XeLinearToUNorm16(XeGammaToLinear10(value << 2u))
