@@ -48,7 +48,6 @@ struct Draw {
   std::vector<u32> immediate_indices;
 };
 
-/** A command processor with no worker that keeps its draws. */
 class DrawCommandProcessor final : public rex::gpu::CommandProcessor {
  public:
   DrawCommandProcessor(rex::gpu::null::NullXenosGraphicsDriver& driver,
@@ -88,7 +87,6 @@ struct Fixture {
   Fixture() { rex::test::ReleaseTestMemory(); }
   ~Fixture() { rex::test::ReleaseTestMemory(); }
 
-  /** Runs the packets, then a register write, which needs every dword before it to be read. */
   std::vector<Draw> Run(std::vector<u32> packets) {
     constexpr u32 kEndMarker = 0x00C0FFEE;
     auto& memory = rex::test::GetTestMemory();
@@ -119,13 +117,11 @@ u32 Initiator(PrimitiveType type, SourceSelect source, IndexFormat format, u32 c
 
 REX_TEST_CASE_METHOD(Fixture, "Draw packets pass on their immediate indices", "[gpu]") {
   const std::vector<Draw> draws = Run({
-      // The indices 1, 2, 3, 4 and 5, then padding.
       rex::xenos::BuildPacketType3(rex::xenos::PM4_DRAW_INDX_2, 4),
       Initiator(PrimitiveType::kTriangleStrip, SourceSelect::kImmediate, IndexFormat::kInt16, 5),
       0x00020001,
       0x00040003,
       0x00000005,
-      // After the visibility query token.
       rex::xenos::BuildPacketType3(rex::xenos::PM4_DRAW_INDX, 4),
       0,
       Initiator(PrimitiveType::kLineList, SourceSelect::kImmediate, IndexFormat::kInt32, 2),
@@ -190,7 +186,6 @@ REX_TEST_CASE_METHOD(Fixture, "A memexport draw requests its streams and marks t
   REQUIRE_FALSE(cp.memexport_ranges_.empty());
   CHECK(shared.uploads == 1);
 
-  // Memory an export wrote is valid, so nothing uploads over it.
   rex::test::TestSharedMemory written(title);
   cp.MarkMemExportWritten(written, false);
   REQUIRE(written.RequestRange(cp.memexport_ranges_[0].base_address_dwords << 2,
