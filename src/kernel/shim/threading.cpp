@@ -103,18 +103,12 @@ static void FiberEntryPoint(void* raw_arg) {
   std::terminate();
 }
 
-/**
- * Converts the fiber of a thread back to a plain thread.
- *
- * @return 1 on success, 0 when the thread is not a fiber.
- */
 u32 ResetThreadFiber(KernelThread* thread) {
   TitleRuntime& runtime = thread->GetRuntime();
   auto [kthread, pcr, ctx, mem] = GetGuestThreadPtrs(thread);
 
   u32 fiber_addr = kthread->fiber_ptr;
   if (!fiber_addr) {
-    // ERROR_ALREADY_THREAD
     kthread->last_error = 0x501;
     return 0;
   }
@@ -126,17 +120,12 @@ u32 ResetThreadFiber(KernelThread* thread) {
   }
 
   kthread->fiber_ptr = 0u;
-  // Cleared after Destroy so ~KernelThread does not destroy it again.
   thread->SetMainFiber(nullptr);
   mem->SystemHeapFree(fiber_addr);
 
   return 1;
 }
 
-/**
- * Releases a fiber the calling thread is not running on: its guest stack, host fiber,
- * registry entry and context block.
- */
 void ReleaseFiber(TitleRuntime& runtime, kernel::GuestAddressSpace* mem, u32 fiber_addr) {
   auto info = runtime.GetThreadRegistry().FindFiber(fiber_addr);
   if (info) {
@@ -159,14 +148,12 @@ REX_SHIM_FN(ConvertThreadToFiber, u32, MappedVoid lpParameter) {
   auto [kthread, pcr, ctx, mem] = GetGuestThreadPtrs(thread);
 
   if (kthread->fiber_ptr) {
-    // ERROR_ALREADY_FIBER
     kthread->last_error = 0x500;
     return 0;
   }
 
   u32 buf_addr = mem->SystemHeapAlloc(sizeof(X_FIBER_CONTEXT));
   if (!buf_addr) {
-    // ERROR_NOT_ENOUGH_MEMORY
     kthread->last_error = 8;
     return 0;
   }
@@ -216,7 +203,6 @@ REX_SHIM_FN(CreateFiber, u32, u32 dwStackSize, u32 lpStartAddress, MappedVoid lp
       ResolveGuestStackSize(dwStackSize, process->kernel_stack_size, kMinimumFiberStackSize);
   Result<GuestStack> stack = AllocateGuestStack(*mem, guest_stack_size, 0, true);
   if (!stack) {
-    // ERROR_NOT_ENOUGH_MEMORY
     kthread->last_error = 8;
     return 0;
   }
