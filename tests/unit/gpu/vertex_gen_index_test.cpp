@@ -9,7 +9,6 @@
  *              See LICENSE file in the project root for full license text.
  */
 
-// For spv::HasResultAndType.
 #define SPV_ENABLE_UTILITY_CODE
 
 #include "rex_test.h"
@@ -40,20 +39,16 @@ using rex::gpu::SPIRVShaderTranslator;
 using HostType = Shader::HostVertexShaderType;
 using Modification = SPIRVShaderTranslator::Modification;
 
-/** A SPIR-V instruction: its opcode and the words after the opcode word. */
 struct Instruction {
   spv::Op op = spv::Op::OpNop;
   std::vector<u32> operands;
 };
 
-/** The result IDs, names and stores of a module. */
 struct Module {
   std::map<u32, Instruction> results;
   std::map<u32, std::string> names;
-  /** Pointer and value of every OpStore, in order. */
   std::vector<std::pair<u32, u32>> stores;
 
-  /** ID of the variable with the name, or 0. */
   u32 Variable(const std::string& name) const {
     for (const auto& [id, variable_name] : names) {
       const auto result = results.find(id);
@@ -65,7 +60,6 @@ struct Module {
     return 0;
   }
 
-  /** Value of a 32-bit OpConstant, or UINT32_MAX for anything else. */
   u32 Constant(u32 id) const {
     const auto result = results.find(id);
     return result != results.end() && result->second.op == spv::Op::OpConstant
@@ -73,13 +67,11 @@ struct Module {
                : UINT32_MAX;
   }
 
-  /** Opcode of the instruction defining the ID. */
   spv::Op Op(u32 id) const {
     const auto result = results.find(id);
     return result != results.end() ? result->second.op : spv::Op::OpNop;
   }
 
-  /** Values stored to xe_var_registers[index].component. */
   std::vector<u32> RegisterComponentStores(u32 index, u32 component) const {
     const u32 registers = Variable("xe_var_registers");
     std::vector<u32> values;
@@ -88,7 +80,6 @@ struct Module {
       if (chain == results.end() || chain->second.op != spv::Op::OpAccessChain) {
         continue;
       }
-      // Result type, result, base, then the indices.
       const std::vector<u32>& words = chain->second.operands;
       if (words.size() == 5 && words[2] == registers && Constant(words[3]) == index &&
           Constant(words[4]) == component) {
@@ -98,7 +89,6 @@ struct Module {
     return values;
   }
 
-  /** Whether the value is OpConvertUToF of the uint masked with 0xFFFFFF. */
   bool IsMasked24BitFloat(u32 value) const {
     const auto convert = results.find(value);
     if (convert == results.end() || convert->second.op != spv::Op::OpConvertUToF) {
@@ -133,7 +123,6 @@ Module Parse(const std::vector<u32>& words) {
   return module;
 }
 
-/** vfetch r1, r0.x; export r1 to the position and r2 to interpolator 0. */
 std::vector<u32> BuildReadR2Ucode() {
   namespace detail = rex::test::ucode_corpus_detail;
   using Export = rex::xenos::ucode::ExportRegister;
@@ -142,7 +131,6 @@ std::vector<u32> BuildReadR2Ucode() {
                                 detail::Export(std::to_underlying(Export::kVSInterpolator0), 2)});
 }
 
-/** vfetch r1, r0.x; export r1 to the position and interpolator 0, using r0 and r1 only. */
 std::vector<u32> BuildTwoRegisterUcode() {
   namespace detail = rex::test::ucode_corpus_detail;
   using Export = rex::xenos::ucode::ExportRegister;
@@ -190,7 +178,6 @@ REX_TEST_CASE("gen_index_vtx is written for vertex host shader types", "[gpu]") 
     CHECK(GenIndexWritten(true, host_type));
     CHECK_FALSE(GenIndexWritten(false, host_type));
   }
-  // Domain shaders have no vertex index.
   for (const HostType host_type :
        {HostType::kLineDomainCPIndexed, HostType::kTriangleDomainCPIndexed,
         HostType::kTriangleDomainPatchIndexed, HostType::kQuadDomainCPIndexed,
@@ -202,7 +189,6 @@ REX_TEST_CASE("gen_index_vtx is written for vertex host shader types", "[gpu]") 
 
 REX_TEST_CASE("Vertex shaders write the 24-bit vertex index to r2.x with gen_index_vtx", "[gpu]") {
   const std::vector<u32> ucode = BuildReadR2Ucode();
-  // The rectangle loop writes it again for the second and third guest vertices.
   const std::pair<HostType, size_t> cases[] = {{HostType::kVertex, 1},
                                                {HostType::kPointListAsTriangleStrip, 1},
                                                {HostType::kRectangleListAsTriangleStrip, 2}};
@@ -214,7 +200,6 @@ REX_TEST_CASE("Vertex shaders write the 24-bit vertex index to r2.x with gen_ind
     for (const u32 value : stores) {
       CHECK(module.IsMasked24BitFloat(value));
     }
-    // r0.x keeps the vertex index after the base, the clamp then converts it.
     const std::vector<u32> r0_stores = module.RegisterComponentStores(0, 0);
     REQUIRE(r0_stores.size() == store_count);
     for (const u32 value : r0_stores) {
@@ -230,7 +215,6 @@ REX_TEST_CASE("Vertex shaders write the 24-bit vertex index to r2.x with gen_ind
 
 REX_TEST_CASE("Memory exporting vertex shaders write the vertex index to r2.x with gen_index_vtx",
               "[gpu]") {
-  // mad eA, r0, c0, r2 addresses the second export with r2.
   const std::vector<u32> ucode =
       rex::test::BuildMemExportVertexUcode(rex::test::SecondMemExportStream::kTemp);
   const Module module = Translate(ucode, HostType::kVertex, true);
