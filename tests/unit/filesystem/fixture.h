@@ -33,18 +33,15 @@
 
 namespace rex::filesystem::test {
 
-/** Host folder removed with its contents on destruction. */
 struct TempFolder : rex::test::TempFolder {
   TempFolder() : rex::test::TempFolder("rex_filesystem_test_") {}
 };
 
-/** Writes text into a host file, creating parent folders. */
 inline void WriteHost(const std::filesystem::path& path, std::string_view text) {
   REQUIRE(platform::WriteHostFile(
       path, std::span(reinterpret_cast<const u8*>(text.data()), text.size())));
 }
 
-/** Returns the whole contents of an open file as text. */
 inline std::string ReadText(IFile& file) {
   std::vector<u8> bytes(file.GetInfo().size);
   if (bytes.empty()) {
@@ -68,7 +65,6 @@ class Fixture : public NonCopyable {
         {std::string(path), ProviderType::kHostDirectory, GetTemp(), flags, {}, {}, {}, {}}));
   }
 
-  /** Opens a guest path and requires success. */
   Opened Open(std::string_view path, const OpenOptions& options = {}) {
     auto opened = GetFileSystem().Open(path, options);
     REQUIRE(opened);
