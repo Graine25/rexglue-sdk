@@ -54,8 +54,6 @@ constexpr size_t kModuleNameSize = 96;
 std::array<bool, kReporterSignals.size()> g_owned{};
 
 #if REX_PLATFORM_ANDROID
-// Bionic installs the system crash dumper for these signals in every process. The reporter writes
-// its report first and then hands the signal to the saved action, which writes the tombstone.
 std::array<struct sigaction, kReporterSignals.size()> g_system_actions{};
 std::array<bool, kReporterSignals.size()> g_has_system_action{};
 
