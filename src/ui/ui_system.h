@@ -46,7 +46,6 @@ class IUIDriver;
 
 namespace rex::ui {
 
-/** Owns the window, the frame loop and the overlays. The app starts and stops it. */
 class UISystem final : public rex::ui::IUISystem, public IUIControl, public IUIThread {
  public:
   UISystem();
@@ -99,16 +98,6 @@ class UISystem final : public rex::ui::IUISystem, public IUIControl, public IUIT
   void SetWindowHandler(MoveOnlyFunction<void(const NativeWindow&)> handler) override;
   bool ServePosts(std::chrono::milliseconds timeout) override;
 
-  /**
-   * Starts the system on the calling thread, which becomes the UI thread. Without an input system
-   * the UI shows binding text unparsed and does not edit chords.
-   *
-   * @param ui_driver The driver, or null to run headless.
-   * @param input The input system, or null for none.
-   * @param settings The settings registry the console and the overlays use.
-   * @param logger The logger the log capture attaches to.
-   * @return Success, or the reason the system cannot start.
-   */
   [[nodiscard]] Result<void> Start(rex::ui::IUIDriver* ui_driver, rex::hid::IInputSystem* input,
                                    rex::apu::IAudioSystem& audio,
                                    rex::gpu::IGraphicsSystem& graphics, ISettingsRegistry& settings,
@@ -118,25 +107,11 @@ class UISystem final : public rex::ui::IUISystem, public IUIControl, public IUIT
 
   void Stop();
 
-  /**
-   * Sets what IsHeadless returns while the system is stopped. Start sets it from its driver.
-   *
-   * @param headless True when the UI has no display.
-   */
   void SetHeadless(bool headless);
 
   bool RunFrame(u32 timeout_ms) override;
 
  private:
-  /**
-   * Runs a function on the UI thread as RunSynchronous does, and refuses it when a thread other
-   * than the UI thread would wait while the flag is set. The flag is read under the lock that
-   * guards the post queue.
-   *
-   * @param fn The function.
-   * @param refuse The flag, or null for none.
-   * @return False when the function did not run.
-   */
   [[nodiscard]] bool RunSynchronousUnless(MoveOnlyFunction<void()> fn,
                                           const std::atomic<bool>* refuse);
 
