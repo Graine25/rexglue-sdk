@@ -18,12 +18,6 @@ namespace rex::codegen {
 
 namespace {
 
-/**
- * Emits `if (<condition>) ppc_trap(ctx, base, 0);` from the TO field, instruction bits 21 to 25.
- * Its 5 bits select signed lt, signed gt, eq, unsigned lt and unsigned gt in that order.
- *
- * @param to The 5 bit TO field
- */
 void EmitTrap(BuilderContext& ctx, u32 to, const std::string& a_signed,
               const std::string& a_unsigned, const std::string& b_signed,
               const std::string& b_unsigned) {
@@ -64,7 +58,6 @@ bool Build<PPC_INST_NOP>(BuilderContext& ctx) {
 
 template <>
 bool Build<PPC_INST_ATTN>(BuilderContext& ctx) {
-  // Xenon debug breakpoint, no effect in recompiled code
   (void)ctx;
   return true;
 }
@@ -89,28 +82,24 @@ bool Build<PPC_INST_EIEIO>(BuilderContext& ctx) {
 
 template <>
 bool Build<PPC_INST_DB16CYC>(BuilderContext& ctx) {
-  // Xenon 16 cycle delay hint, no effect in recompiled code
   (void)ctx;
   return true;
 }
 
 template <>
 bool Build<PPC_INST_CCTPL>(BuilderContext& ctx) {
-  // Xenon cache control thread priority low, no effect in recompiled code
   (void)ctx;
   return true;
 }
 
 template <>
 bool Build<PPC_INST_CCTPM>(BuilderContext& ctx) {
-  // Xenon cache control thread priority medium, no effect in recompiled code
   (void)ctx;
   return true;
 }
 
 template <>
 bool Build<PPC_INST_CCTPH>(BuilderContext& ctx) {
-  // Xenon cache control thread priority high, no effect in recompiled code
   (void)ctx;
   return true;
 }
@@ -131,7 +120,6 @@ bool Build<PPC_INST_TWI>(BuilderContext& ctx) {
   u32 ra = (ctx.insn.instruction >> 16) & 0x1F;
   i32 simm = static_cast<i16>(ctx.insn.instruction & 0xFFFF);
 
-  // twi 31, r0, <imm> is an unconditional trap with service code in the immediate
   if (to == 0x1F && ra == 0) {
     u16 trap_type = static_cast<u16>(simm);
     ctx.Println("\tppc_trap(ctx, base, {});", trap_type);
@@ -165,21 +153,18 @@ bool Build<PPC_INST_TW>(BuilderContext& ctx) {
 
 template <>
 bool Build<PPC_INST_DCBF>(BuilderContext& ctx) {
-  // Hint instruction, writes are covered by the access violation handlers
   (void)ctx;
   return true;
 }
 
 template <>
 bool Build<PPC_INST_DCBT>(BuilderContext& ctx) {
-  // Hint instruction, prefetch has no semantic effect
   (void)ctx;
   return true;
 }
 
 template <>
 bool Build<PPC_INST_DCBTST>(BuilderContext& ctx) {
-  // Hint instruction, prefetch for store has no semantic effect
   (void)ctx;
   return true;
 }
@@ -201,7 +186,6 @@ bool Build<PPC_INST_DCBZ>(BuilderContext& ctx) {
 
 template <>
 bool Build<PPC_INST_DCBST>(BuilderContext& ctx) {
-  // Hint instruction, writes are covered by the access violation handlers
   (void)ctx;
   return true;
 }
@@ -244,7 +228,6 @@ bool Build<PPC_INST_MFCR>(BuilderContext& ctx) {
 
 template <>
 bool Build<PPC_INST_MFOCRF>(BuilderContext& ctx) {
-  // FXM is a one hot mask with bit 7 for CR0, bit 6 for CR1, down to bit 0 for CR7
   u32 fxm = ctx.insn.operands[1];
   u32 cr_field = 0;
   for (u32 i = 0; i < 8; i++) {
@@ -270,7 +253,6 @@ bool Build<PPC_INST_MFLR>(BuilderContext& ctx) {
 template <>
 bool Build<PPC_INST_MFMSR>(BuilderContext& ctx) {
   if (!ctx.GetConfig().skip_msr) {
-    // REX_CHECK_GLOBAL_LOCK reads ctx.msr, where bit 0x8000 is set while interrupts are enabled
     ctx.Println("\t{}.u64 = REX_CHECK_GLOBAL_LOCK();", ctx.R(ctx.insn.operands[0]));
   }
   return true;
@@ -287,7 +269,6 @@ bool Build<PPC_INST_MFTB>(BuilderContext& ctx) {
   if (ctx.insn.operands[1] == 269) {
     return Build<PPC_INST_MFTBU>(ctx);
   }
-  // The timebase runs at 50 MHz
   ctx.Println("\t{}.u64 = REX_QUERY_TIMEBASE();", ctx.R(ctx.insn.operands[0]));
   return true;
 }
@@ -342,7 +323,6 @@ bool Build<PPC_INST_MTMSRD>(BuilderContext& ctx) {
   if (!ctx.GetConfig().skip_msr) {
     ctx.Println("\tctx.msr = ({}.u32 & 0x8002) | (ctx.msr & ~0x8002);",
                 ctx.R(ctx.insn.operands[0]));
-    // r13 clears the interrupt enable bit (interrupts off), any other source register leaves it set
     u32 src_reg = ctx.insn.operands[0];
     if (src_reg == 13) {
       ctx.Println("\tREX_ENTER_GLOBAL_LOCK();");
