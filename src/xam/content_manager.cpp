@@ -130,7 +130,6 @@ std::filesystem::path ContentManager::ResolvePackageRoot(u64 xuid,
   auto title_id_str = std::format("{:08X}", title_id);
   auto content_type_str = std::format("{:08X}", static_cast<u32>(content_type));
 
-  // Layout is content_root/xuid/title_id/content_type/
   return detail::ResolveChain(root_path_, xuid_str, title_id_str, content_type_str);
 }
 
@@ -163,7 +162,6 @@ std::filesystem::path ContentManager::ResolvePackageHeaderPath(
   auto content_type_str = std::format("{:08X}", static_cast<u32>(content_type));
   std::string final_name = std::string(file_name) + ".header";
 
-  // Layout is content_root/xuid/title_id/Headers/content_type/filename.header
   return detail::ResolveChain(root_path_, xuid_str, title_id_str, detail::kGameContentHeaderDirName,
                               content_type_str, final_name);
 }
