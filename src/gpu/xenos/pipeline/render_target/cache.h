@@ -42,24 +42,13 @@ class SharedMemory;
 
 class REX_GPU_XENOS_API RenderTargetCache : public rex::NonCopyable {
  public:
-  /** Output merger emulation path. */
   enum class Path : u8 {
-    /**
-     * Approximate path using conventional host render targets and tile ownership copies.
-     */
     kHostRenderTargets,
-
-    /**
-     * Custom output merger with full per pixel and per sample control, available only on hosts with
-     * raster ordered writes from pixel shaders.
-     */
     kPixelShaderInterlock,
   };
 
-  /** Flags appended to the format in the format constant via bitwise OR. */
   enum : u8 {
     kPSIColorFormatFlag64bppShift = xenos::kColorRenderTargetFormatBits,
-    /** Requires clamping of blending sources and factors. */
     kPSIColorFormatFlagFixedPointColorShift,
     kPSIColorFormatFlagFixedPointAlphaShift,
 
@@ -91,20 +80,6 @@ class REX_GPU_XENOS_API RenderTargetCache : public rex::NonCopyable {
     return format_flags;
   }
 
-  /**
-   * Returns the blending clamp ranges and the keep masks of the bits left unwritten by write_mask.
-   * All keep bits are set for an empty write mask or an invalid format, which makes the shaders
-   * skip the render target.
-   *
-   * @param format Color render target format.
-   * @param write_mask Color component write mask.
-   * @param clamp_rgb_low Receives the lower clamp for RGB.
-   * @param clamp_alpha_low Receives the lower clamp for alpha.
-   * @param clamp_rgb_high Receives the upper clamp for RGB.
-   * @param clamp_alpha_high Receives the upper clamp for alpha.
-   * @param keep_mask_low Receives the keep mask of the low 32 bits.
-   * @param keep_mask_high Receives the keep mask of the high 32 bits.
-   */
   static void GetPSIColorClampsAndKeepMasks(xenos::ColorRenderTargetFormat format, u32 write_mask,
                                             f32& clamp_rgb_low, f32& clamp_alpha_low,
                                             f32& clamp_rgb_high, f32& clamp_alpha_high,
@@ -114,53 +89,25 @@ class REX_GPU_XENOS_API RenderTargetCache : public rex::NonCopyable {
 
   virtual Path GetPath() const = 0;
 
-  /** Returns the horizontal resolution scale. Only integer scales work. */
   u32 GetDrawResolutionScaleX() const { return draw_resolution_scale_x_; }
   u32 GetDrawResolutionScaleY() const { return draw_resolution_scale_y_; }
   bool IsDrawResolutionScaled() const {
     return GetDrawResolutionScaleX() > 1 || GetDrawResolutionScaleY() > 1;
   }
 
-  /** Destroys the render targets that no EDRAM ownership range references. */
   virtual void ClearCache();
 
   virtual void BeginFrame();
 
-  /**
-   * Updates the bound render targets and EDRAM ownership for a draw.
-   *
-   * Render targets whose EDRAM base conflicts with another are eliminated. Lower indexed render
-   * targets are more important than higher ones, and depth is least important.
-   *
-   * @param normalized_depth_control Depth control with the register normalization applied.
-   * @param normalized_color_mask Color write mask, 4 bits per render target.
-   * @param vertex_shader Vertex shader of the draw, used to estimate the extent.
-   * @param pixel_shader Pixel shader of the draw, or null.
-   * @return False when a required render target could not be created or the surface is unsupported.
-   */
   virtual bool Update(bool is_rasterization_done,
                       xenos::reg::RB_DEPTHCONTROL normalized_depth_control,
                       u32 normalized_color_mask, const Shader& vertex_shader,
                       const Shader* pixel_shader);
 
-  /**
-   * True when the last Update left part of a transfer out as the draw overwrites that area. Such a
-   * draw has to run.
-   */
   bool IsLastUpdateTransferSkipped() const { return last_update_transfer_skipped_; }
 
-  /**
-   * Returns a mask where bit 0 is set when a depth render target is bound on the host and bits 1
-   * and up are set for bound color render targets. The mask has one bit per bound render target.
-   *
-   * @param depth_and_color_formats_out Receives each target's resource format, may be null.
-   */
   u32 GetLastUpdateBoundRenderTargets(u32* depth_and_color_formats_out = nullptr) const;
 
-  /**
-   * Makes the next Update bind only the render targets its draw uses when RT1 to RT3 are bound
-   * from earlier draws, for dual-source blending, which allows RT0 alone.
-   */
   void UnbindRenderTargetsAfterRT0();
 
  protected:
@@ -182,25 +129,18 @@ class REX_GPU_XENOS_API RenderTargetCache : public rex::NonCopyable {
 
   virtual bool IsGammaFormatHostStorageSeparate() const = 0;
 
-  /** Initializes the EDRAM ownership ranges as a single empty range. */
   void InitializeCommon();
   void DestroyAllRenderTargets() noexcept;
-  /** Destroys all render targets and EDRAM ownership ranges. */
   void ShutdownCommon() noexcept;
 
   union RenderTargetKey {
     u32 key;
     struct {
       u32 base_tiles : xenos::kEDRAMBaseTilesBits;
-      /**
-       * At most align(8192 * 2, 80) / 80 = 205 at 4x MSAA (2 horizontal samples). Doubled at 64bpp,
-       * or use GetPitchTiles.
-       */
       u32 pitch_tiles_at_32bpp : 8;
       xenos::MSAASamples msaa_samples : xenos::kMSAASamplesBits;
       u32 is_depth : 1;
-      u32 resource_format
-          : xenos::kRenderTargetFormatBits; /**< Ignores blending precision and sRGB. */
+      u32 resource_format : xenos::kRenderTargetFormatBits;
     };
 
     RenderTargetKey() : key(0) { REX_STATIC_ASSERT_SIZE(*this, sizeof(key)); }
@@ -209,10 +149,7 @@ class REX_GPU_XENOS_API RenderTargetCache : public rex::NonCopyable {
     bool operator==(const RenderTargetKey& other_key) const { return key == other_key.key; }
     bool operator!=(const RenderTargetKey& other_key) const { return !(*this == other_key); }
 
-    bool IsEmpty() const {
-      // Meaningless when pitch_tiles_at_32bpp is 0, so only an all zero key counts as empty.
-      return key == 0;
-    }
+    bool IsEmpty() const { return key == 0; }
 
     xenos::ColorRenderTargetFormat GetColorFormat() const {
       REX_ASSERT(!is_depth);
@@ -250,15 +187,11 @@ class REX_GPU_XENOS_API RenderTargetCache : public rex::NonCopyable {
    public:
     virtual ~RenderTarget() = default;
     RenderTargetKey GetKey() const { return key_; }
-    /** Changes the key when the cache reuses the render target for another one. */
     void SetKey(RenderTargetKey key) { key_ = key; }
-    /** Bytes of host memory the render target takes, 0 when unknown. */
     u64 GetHostMemoryUsage() const { return host_memory_usage_; }
     void SetHostMemoryUsage(u64 host_memory_usage) { host_memory_usage_ = host_memory_usage; }
-    /** Frame of the last lookup for a draw or a resolve clear, from GetRenderTargetUseFrame. */
     u64 GetLastUseFrame() const { return last_use_frame_; }
     void SetLastUseFrame(u64 frame) { last_use_frame_ = frame; }
-    /** Order of the render target among the sources of one transfer or dump batch. */
     u32 GetTemporarySortIndex() const { return temporary_sort_index_; }
     void SetTemporarySortIndex(u32 index) { temporary_sort_index_ = index; }
 
@@ -272,18 +205,12 @@ class REX_GPU_XENOS_API RenderTargetCache : public rex::NonCopyable {
     u32 temporary_sort_index_ = 0;
   };
 
-  /**
-   * Range of EDRAM 80x16 sample tiles whose contents move between host render targets. A transfer
-   * writes the depth or color part, the stencil of a depth render target, or both.
-   */
   struct REX_GPU_XENOS_API Transfer {
     u32 start_tiles;
     u32 end_tiles;
     RenderTarget* source;
     RenderTarget* host_depth_source;
-    /** True when the transfer writes the depth or the color. */
     bool has_depth_or_color = true;
-    /** True when the transfer writes the stencil of a depth render target. */
     bool has_stencil = false;
     Transfer(u32 start_tiles, u32 end_tiles, RenderTarget* source, RenderTarget* host_depth_source)
         : start_tiles(start_tiles),
@@ -298,35 +225,15 @@ class REX_GPU_XENOS_API RenderTargetCache : public rex::NonCopyable {
       u32 width_pixels;
       u32 height_pixels;
     };
-    /** Area the caller of the transfer overwrites in the depth or color, empty when none. */
     Rectangle cutout{};
-    /** Area the caller of the transfer overwrites in the stencil, empty when none. */
     Rectangle stencil_cutout{};
     static constexpr u32 kMaxRectanglesWithoutCutout = 3;
     static constexpr u32 kMaxCutoutBorderRectangles = 4;
     static constexpr u32 kMaxRectanglesWithCutout =
         kMaxRectanglesWithoutCutout * kMaxCutoutBorderRectangles;
-    /**
-     * Returns the rectangles covering a tile range, skipping the optional cutout, the area a
-     * draw or a resolve clear overwrites. The result is the number of rectangles written.
-     *
-     * @param start_tiles First tile of the range.
-     * @param end_tiles Tile after the last one of the range.
-     * @param base_tiles Base tile of the render target.
-     * @param pitch_tiles Row pitch in tiles.
-     * @param msaa_samples Multisample count of the render target.
-     * @param is_64bpp True when the render target uses 64 bits per pixel.
-     * @param rectangles_out Receives the rectangles.
-     * @param cutout Area to exclude, may be null.
-     */
     static u32 GetRangeRectangles(u32 start_tiles, u32 end_tiles, u32 base_tiles, u32 pitch_tiles,
                                   xenos::MSAASamples msaa_samples, bool is_64bpp,
                                   Rectangle* rectangles_out, const Rectangle* cutout = nullptr);
-    /**
-     * Returns the rectangles of one part of the transfer, outside the cutout of that part.
-     *
-     * @param is_stencil True for the stencil part, false for the depth or color part.
-     */
     u32 GetRectangles(u32 base_tiles, u32 pitch_tiles, xenos::MSAASamples msaa_samples,
                       bool is_64bpp, Rectangle* rectangles_out, bool is_stencil = false) const {
       return GetRangeRectangles(start_tiles, end_tiles, base_tiles, pitch_tiles, msaa_samples,
@@ -343,42 +250,18 @@ class REX_GPU_XENOS_API RenderTargetCache : public rex::NonCopyable {
                             const Rectangle* cutout = nullptr);
   };
 
-  /**
-   * Transfer modes. The modes with host depth use it if, converted to the guest format, it
-   * matches the owner source, which keeps the host precision. Otherwise they use the title data,
-   * which was significantly modified or possibly cleared. Stencil written through the stencil
-   * reference output always comes from the guest source.
-   */
   // NOLINTNEXTLINE(performance-enum-size): packed key bit field, MSVC packs per type
   enum class TransferMode : u32 {
-    /** 1 SRV (color texture), source constant. */
     kColorToDepth,
-    /** 1 SRV (color texture), source constant. */
     kColorToColor,
 
-    /**
-     * 1 or 2 SRVs (depth texture, stencil texture if the stencil reference output is supported),
-     * source constant.
-     */
     kDepthToDepth,
-    /** 2 SRVs (depth texture, stencil texture), source constant. */
     kDepthToColor,
 
-    /**
-     * 1 SRV (color texture), mask constant (most frequently changed, 8 times per transfer),
-     * source constant.
-     */
     kColorToStencilBit,
-    /** 1 SRV (stencil texture), mask constant, source constant. */
     kDepthToStencilBit,
 
-    /** 2 SRVs (color texture, host depth texture or buffer), source and host depth constants. */
     kColorAndHostDepthToDepth,
-    /**
-     * For different source and destination depth formats. 2 or 3 SRVs (depth texture, stencil
-     * texture if the stencil reference output is supported, host depth texture or buffer),
-     * source constant, host depth source constant.
-     */
     kDepthAndHostDepthToDepth,
 
     kCount,
@@ -386,7 +269,6 @@ class REX_GPU_XENOS_API RenderTargetCache : public rex::NonCopyable {
   enum class TransferOutput : u8 {
     kColor,
     kDepth,
-    /** Uses the stencil mask constant. */
     kStencilBit,
   };
 
@@ -396,18 +278,10 @@ class REX_GPU_XENOS_API RenderTargetCache : public rex::NonCopyable {
       xenos::MSAASamples dest_msaa_samples : xenos::kMSAASamplesBits;
       u32 dest_resource_format : xenos::kRenderTargetFormatBits;
       xenos::MSAASamples source_msaa_samples : xenos::kMSAASamplesBits;
-      /** Always 1x when host_depth_source_is_copy is true, to avoid duplicate pipelines. */
       xenos::MSAASamples host_depth_source_msaa_samples : xenos::kMSAASamplesBits;
       u32 source_resource_format : xenos::kRenderTargetFormatBits;
-      /**
-       * True when host depth, if fetched, is pre copied to the EDRAM buffer. As a scratch
-       * buffer, it starts at destination (0, 0), its tiles are laid out linearly with the pitch of
-       * the original render target, and 40 sample columns are not swapped, which only the color
-       * source does.
-       */
       u32 host_depth_source_is_copy : 1;
 
-      // Last because it affects the host binding layout.
       static_assert(static_cast<size_t>(TransferMode::kCount) <= (static_cast<size_t>(1) << 3));
       TransferMode mode : 3;
     };
@@ -425,11 +299,6 @@ class REX_GPU_XENOS_API RenderTargetCache : public rex::NonCopyable {
     struct {
       u32 dest_pitch : xenos::kEDRAMPitchTilesBits;
       u32 source_pitch : xenos::kEDRAMPitchTilesBits;
-      /**
-       * Destination base in tiles minus source base in tiles, as this transforms the coordinate
-       * system, not the addresses. 1 extra bit for the signed difference between 2 EDRAM bases.
-       * 0 for host_depth_source_is_copy, where destination equals source.
-       */
       i32 source_to_dest : xenos::kEDRAMBaseTilesBits + 1;
     };
     TransferAddressConstant() : constant(0) { REX_STATIC_ASSERT_SIZE(*this, sizeof(constant)); }
@@ -452,10 +321,6 @@ class REX_GPU_XENOS_API RenderTargetCache : public rex::NonCopyable {
     TransferShaderKey shader_key;
     TransferInvocation(const Transfer& transfer, const TransferShaderKey& shader_key)
         : transfer(transfer), shader_key(shader_key) {}
-    /**
-     * Sorts by shader key first to reduce pipeline state switches, then by source and start
-     * tiles. Host depth render targets are ignored, as their existence is part of the shader key.
-     */
     bool operator<(const TransferInvocation& other_invocation) const {
       if (shader_key != other_invocation.shader_key) {
         return shader_key < other_invocation.shader_key;
@@ -475,26 +340,9 @@ class REX_GPU_XENOS_API RenderTargetCache : public rex::NonCopyable {
     }
   };
 
-  /**
-   * Returns the index of the depth render target whose host depth has to be stored before its
-   * transfers, as one of them reads its own host depth, or UINT32_MAX when none.
-   *
-   * @param render_targets Destinations, null where unused.
-   * @param transfers Transfers into each destination.
-   */
   static u32 GetHostDepthStoreRenderTargetIndex(std::span<RenderTarget* const> render_targets,
                                                 std::span<const std::vector<Transfer>> transfers);
 
-  /**
-   * Calls use_source and use_destination for each render target that needs a transition before the
-   * transfers. A render target used by an earlier destination keeps the state of that use.
-   *
-   * @param render_targets Destinations, null where unused.
-   * @param transfers Transfers into each destination.
-   * @param resolve_clear_needed True when a destination without transfers is cleared.
-   * @param use_source Called with each source and host depth source.
-   * @param use_destination Called with each destination.
-   */
   template <typename UseSource, typename UseDestination>
   static void ForEachTransferBarrierTarget(std::span<RenderTarget* const> render_targets,
                                            std::span<const std::vector<Transfer>> transfers,
@@ -518,7 +366,6 @@ class REX_GPU_XENOS_API RenderTargetCache : public rex::NonCopyable {
         if (!source_used_as_destination) {
           use_source(*transfer.source);
         }
-        // A destination that is its own host depth source reads the copy in the EDRAM buffer.
         if (transfer.host_depth_source && transfer.host_depth_source != dest &&
             !host_depth_source_used_as_destination) {
           use_source(*transfer.host_depth_source);
@@ -537,40 +384,13 @@ class REX_GPU_XENOS_API RenderTargetCache : public rex::NonCopyable {
     }
   }
 
-  /**
-   * Fills invocations_out with the draws of the transfers into one render target, sorted to reduce
-   * state switches. Returns the number of stencil rectangles to clear before stencil bit draws.
-   *
-   * @param dest_key Key of the destination.
-   * @param dest Destination, whose own host depth is read from a copy.
-   * @param transfers Transfers into the destination.
-   * @param stencil_bit_draws True when stencil is written by one draw per bit.
-   */
   u32 BuildTransferInvocations(RenderTargetKey dest_key, const RenderTarget* dest,
                                std::span<const Transfer> transfers, bool stencil_bit_draws,
                                std::vector<TransferInvocation>& invocations_out) const;
 
-  /**
-   * Returns the index after the last invocation that shares one draw with the invocation at first.
-   *
-   * @param invocations Sorted invocations of one destination.
-   * @param first First invocation of the run.
-   * @param dest_key Key of the destination.
-   * @param rectangle_count_out Receives the rectangle count of the run.
-   */
   static size_t GetTransferRunEnd(std::span<const TransferInvocation> invocations, size_t first,
                                   RenderTargetKey dest_key, u32& rectangle_count_out);
 
-  /**
-   * Writes the two triangles of a rectangle as six x and y pairs in normalized device
-   * coordinates, with x starting at -1. Returns the position after them.
-   *
-   * @param rectangle Rectangle in pixels.
-   * @param ndc_y_at_top Y of pixel row 0.
-   * @param ndc_per_pixel_x Width of a pixel.
-   * @param ndc_per_pixel_y Height of a pixel, negative when y points up.
-   * @param vertices_out Receives 12 values.
-   */
   static f32* WriteTransferRectangleVertices(const Transfer::Rectangle& rectangle, f32 ndc_y_at_top,
                                              f32 ndc_per_pixel_x, f32 ndc_per_pixel_y,
                                              f32* vertices_out);
@@ -578,7 +398,6 @@ class REX_GPU_XENOS_API RenderTargetCache : public rex::NonCopyable {
   union HostDepthStoreRectangleConstant {
     u32 constant;
     struct {
-      // Minus 1 because the maximum is 0x1FFF / 8, not 0x2000 / 8.
       u32 x_pixels_div_8 : xenos::kResolveSizeBits - 1 - xenos::kResolveAlignmentPixelsLog2;
       u32 y_pixels_div_8 : xenos::kResolveSizeBits - 1 - xenos::kResolveAlignmentPixelsLog2;
       u32 width_pixels_div_8_minus_1 : xenos::kResolveSizeBits - 1 -
@@ -595,7 +414,6 @@ class REX_GPU_XENOS_API RenderTargetCache : public rex::NonCopyable {
       u32 pitch_tiles : xenos::kEDRAMPitchTilesBits;
       u32 resolution_scale_x : 3;
       u32 resolution_scale_y : 3;
-      /** Set when 2x MSAA is supported natively rather than through 4x. */
       u32 msaa_2x_supported : 1;
     };
     HostDepthStoreRenderTargetConstant() : constant(0) {
@@ -608,13 +426,6 @@ class REX_GPU_XENOS_API RenderTargetCache : public rex::NonCopyable {
     HostDepthStoreRenderTargetConstant render_target;
   };
 
-  /**
-   * Row spans of a render target dump, in tiles. With rows == 1, row row_first spans
-   * [row_first_start, row_last_end). With rows > 1, row row_first spans
-   * [row_first_start, row_length_used), rows [row_first + 1, row_first + rows - 1) span
-   * [row * pitch, row * pitch + row_length_used), and row row_first + rows - 1 spans
-   * [row * pitch, row * pitch + row_last_end).
-   */
   struct ResolveCopyDumpRectangle {
     RenderTarget* render_target;
     u32 row_first;
@@ -629,7 +440,6 @@ class REX_GPU_XENOS_API RenderTargetCache : public rex::NonCopyable {
           row_first_start(row_first_start),
           row_last_end(row_last_end) {}
     struct Dispatch {
-      /** Base plus offset may exceed the EDRAM tile count when EDRAM addressing wraps. */
       u32 offset;
       u32 width_tiles;
       u32 height_tiles;
@@ -672,7 +482,6 @@ class REX_GPU_XENOS_API RenderTargetCache : public rex::NonCopyable {
       }
       return dispatch_count;
     }
-    /** Tiles of the span the rectangle covers. */
     u32 GetTileCount(u32 row_length_used) const {
       if (!rows) {
         return 0;
@@ -687,56 +496,21 @@ class REX_GPU_XENOS_API RenderTargetCache : public rex::NonCopyable {
   virtual u32 GetMaxRenderTargetWidth() const = 0;
   virtual u32 GetMaxRenderTargetHeight() const = 0;
 
-  /**
-   * Returns the render target height, limited by the guest and host maximums. EDRAM base and
-   * 32bpp/64bpp are not considered, so one height serves all render targets.
-   *
-   * @param msaa_samples MSAA sample count, which sets the vertical sample factor of the height.
-   */
   u32 GetRenderTargetHeight(u32 pitch_tiles_at_32bpp, xenos::MSAASamples msaa_samples) const;
 
   virtual std::unique_ptr<RenderTarget> CreateRenderTarget(RenderTargetKey key) = 0;
 
-  /** The current frame; 0 means not tracked, which turns reuse off. */
   virtual u64 GetRenderTargetUseFrame() const { return 0; }
-  /**
-   * Called after an idle render target took a new key, the EDRAM base of a missing one. Its
-   * contents are undefined from then on, as for a new render target.
-   *
-   * @param render_target The render target, which has the new key.
-   * @param old_key The key it had before.
-   */
   virtual void RenderTargetReused([[maybe_unused]] RenderTarget& render_target,
                                   [[maybe_unused]] RenderTargetKey old_key) {}
 
-  /** Returns the host memory of all render targets, the sum of GetHostMemoryUsage. */
   u64 GetRenderTargetsHostMemoryUsage() const { return render_targets_host_memory_usage_; }
 
-  /**
-   * Reports whether the depth buffer is encoded differently on the host, so naive aliasing may lose
-   * precision. Host depth must be overwritten only if the new guest value differs from the current
-   * host depth converted to the guest format.
-   */
   virtual bool IsHostDepthEncodingDifferent(xenos::DepthRenderTargetFormat format) const = 0;
 
-  /**
-   * True when the host render target transfers write stencil one bit per draw, apart from depth,
-   * and a depth draw leaves stencil unchanged. The stencil of a range then stays in the render
-   * target holding it until a draw or a resolve reads it.
-   */
   virtual bool IsStencilTransferredByBitDraws() const { return false; }
 
-  /**
-   * Collects the stencil transfers into the depth render targets owning the source of a resolve
-   * copy, to be performed before the source is read. The tile span is the one of
-   * ResolveRequest::GetCopyEDRAMTileSpan.
-   */
   void PrepareResolveCopyStencilRestores(u32 base, u32 row_length, u32 rows, u32 pitch);
-  /**
-   * Render targets that need stencil before the transfers or the reads that follow the last
-   * Update, PrepareResolveCopyStencilRestores or PrepareHostRenderTargetsResolveClear, one for
-   * each element of GetStencilRestoreTransfers.
-   */
   RenderTarget* const* GetStencilRestoreRenderTargets() const {
     return stencil_restore_render_targets_.data();
   }
@@ -758,7 +532,6 @@ class REX_GPU_XENOS_API RenderTargetCache : public rex::NonCopyable {
       u32 pitch_tiles, bool msaa_2x_supported) const {
     HostDepthStoreRenderTargetConstant constant;
     constant.pitch_tiles = pitch_tiles;
-    // 3 bits for each.
     REX_ASSERT(GetDrawResolutionScaleX() <= 7);
     REX_ASSERT(GetDrawResolutionScaleY() <= 7);
     constant.resolution_scale_x = GetDrawResolutionScaleX();
@@ -771,44 +544,14 @@ class REX_GPU_XENOS_API RenderTargetCache : public rex::NonCopyable {
                                           HostDepthStoreRectangleConstant& rectangle_constant_out,
                                           u32& group_count_x_out, u32& group_count_y_out) const;
 
-  /**
-   * Returns mappings between ranges within the tile rectangle (not the render target texture
-   * rectangle) from ResolveRequest::GetCopyEDRAMTileSpan and the render targets owning them.
-   *
-   * @param base First tile.
-   * @param row_length Row length in tiles.
-   * @param rows Row count of the tile rectangle.
-   * @param pitch Row pitch in tiles.
-   * @param rectangles_out Receives the mappings.
-   */
   void GetResolveCopyRectanglesToDump(u32 base, u32 row_length, u32 rows, u32 pitch,
                                       std::vector<ResolveCopyDumpRectangle>& rectangles_out) const;
 
-  /**
-   * Decides whether a resolve can go from the host render targets owning its source straight into
-   * shared memory, skipping the EDRAM buffer round trip. See ClassifyDirectResolve.
-   *
-   * @param copy_shader The shader ResolveRequest::GetCopyShader picked.
-   * @param rectangles_out Receives the GetResolveCopyRectanglesToDump rectangles of the source
-   *        span, or nothing if the path, shader or scale already rule the resolve out.
-   */
   DirectResolveEligibility GetDirectResolveEligibility(
       const draw_state::ResolveRequest& resolve_info,
       draw_state::ResolveCopyShaderIndex copy_shader,
       std::vector<ResolveCopyDumpRectangle>& rectangles_out) const;
 
-  /**
-   * Prepares the render targets and transfers for clearing in a resolve. resolve_info comes from
-   * draw_state::GetResolveInfo. The stencil restores it collects precede the returned transfers.
-   *
-   * @param resolve_info Resolve whose clear flags, EDRAM formats, bases and extent are read.
-   * @param clear_rectangle_out Receives the area to clear.
-   * @param depth_render_target_out Receives the depth render target to clear.
-   * @param depth_transfers_out Receives the transfers needed for the depth render target.
-   * @param color_render_target_out Receives the color render target to clear.
-   * @param color_transfers_out Receives the transfers needed for the color render target.
-   * @return True when any clears need to be done (false when there are none and on error).
-   */
   bool PrepareHostRenderTargetsResolveClear(const draw_state::ResolveRequest& resolve_info,
                                             Transfer::Rectangle& clear_rectangle_out,
                                             RenderTarget*& depth_render_target_out,
@@ -818,7 +561,6 @@ class REX_GPU_XENOS_API RenderTargetCache : public rex::NonCopyable {
 
   virtual void RequestPixelShaderInterlockBarrier() {}
 
-  /** Clears the ownership ranges after a barrier committed interlocked writes to all EDRAM. */
   void PixelShaderInterlockFullEDRAMBarrierPlaced();
 
  private:
@@ -832,18 +574,9 @@ class REX_GPU_XENOS_API RenderTargetCache : public rex::NonCopyable {
 
   struct OwnershipRange {
     u32 end_tiles;
-    /** Last using render target, a key as pixel shader interlock has no host render targets. */
     RenderTargetKey render_target;
-    /**
-     * Last host depth render target of the range, tracked only when the host encodes depth
-     * differently. Empty when the range is unused (render_target.IsEmpty() == true).
-     */
     RenderTargetKey host_depth_render_target_unorm24;
     RenderTargetKey host_depth_render_target_float24;
-    /**
-     * Depth render target whose host texture holds the stencil of the range. Equal to
-     * render_target for a depth owner unless the stencil transfer was deferred, empty otherwise.
-     */
     RenderTargetKey stencil_render_target;
     OwnershipRange(u32 end_tiles, RenderTargetKey render_target,
                    RenderTargetKey host_depth_render_target_unorm24,
@@ -898,40 +631,11 @@ class REX_GPU_XENOS_API RenderTargetCache : public rex::NonCopyable {
   }
 
   RenderTarget* GetOrCreateRenderTarget(RenderTargetKey key);
-  /**
-   * Gives a missing key the render target of the same size and format that has been unused the
-   * longest, if it is unused for kRenderTargetReuseUnusedFrames, unbound, owns no EDRAM and
-   * holds no stencil of it.
-   *
-   * @return The render target, or null when none can be reused.
-   */
   RenderTarget* ReuseRenderTarget(RenderTargetKey key);
   static constexpr u64 kRenderTargetReuseUnusedFrames = 4;
 
-  /**
-   * Reports whether changing ownership of the range would require transferring data.
-   *
-   * @param dest Render target taking ownership.
-   * @param start_tiles_base_relative First tile, relative to the base.
-   * @param length_tiles Tile count of the range.
-   * @param stencil_used True when the stencil of a depth dest is read or written.
-   */
   bool WouldOwnershipChangeRequireTransfers(RenderTargetKey dest, u32 start_tiles_base_relative,
                                             u32 length_tiles, bool stencil_used) const;
-  /**
-   * Updates ownership_ranges_ and adds the transfers needed for the change to transfers_append_out
-   * when it is not null.
-   *
-   * @param dest Render target taking ownership.
-   * @param start_tiles_base_relative First tile, relative to the base.
-   * @param length_tiles Tile count of the range.
-   * @param transfers_append_out Receives the transfers, may be null.
-   * @param stencil_used True when the stencil of a depth dest is read or written. When false, the
-   *                     stencil of a range may stay in the render target holding it.
-   * @param overwritten_area Depth or color area the caller writes in full, may be null.
-   * @param overwritten_stencil_area Stencil area the caller writes in full, may be null.
-   * @return True when an overwritten area removed part of a transfer.
-   */
   bool ChangeOwnership(RenderTargetKey dest, u32 start_tiles_base_relative, u32 length_tiles,
                        std::vector<Transfer>* transfers_append_out, bool stencil_used = false,
                        const Transfer::Rectangle* overwritten_area = nullptr,
@@ -943,23 +647,10 @@ class REX_GPU_XENOS_API RenderTargetCache : public rex::NonCopyable {
     stencil_restore_render_targets_.clear();
     stencil_restore_transfers_.clear();
   }
-  /**
-   * Adds the stencil restores for the depth owners of a tile span whose stencil is held by another
-   * render target, and makes each owner the holder.
-   *
-   * @param start_tiles First tile of the span, which may wrap past the end of EDRAM.
-   * @param length_tiles Tile count of the span.
-   * @param render_target Restricts the restores to ranges owned or held by it unless empty.
-   */
   void CollectStencilRestores(u32 start_tiles, u32 length_tiles,
                               RenderTargetKey render_target = RenderTargetKey());
-  /** Joins a range with the neighbors of the same owners, and returns the range after them. */
   OwnershipRanges::iterator MergeOwnershipRange(const OwnershipRanges::iterator& it);
 
-  /**
-   * Calls function(RenderTargetKey) for each render target of each ownership range, host depth
-   * and stencil ones included. A key owning several ranges is passed once for each of them.
-   */
   template <typename Function>
   void ForEachEDRAMOwner(Function function) const {
     for (const auto& ownership_range_pair : ownership_ranges_) {
@@ -979,35 +670,16 @@ class REX_GPU_XENOS_API RenderTargetCache : public rex::NonCopyable {
     }
   }
 
-  /** May hold null after a failed creation, to prevent attempting to create it twice. */
   std::unordered_map<RenderTargetKey, std::unique_ptr<RenderTarget>, RenderTargetKey::Hasher>
       render_targets_;
-  /** Sum of the host memory usage of render_targets_. */
   u64 render_targets_host_memory_usage_ = 0;
-  /** EDRAM owner keys gathered by ReuseRenderTarget, kept to reuse the allocation. */
   std::vector<RenderTargetKey> reuse_owners_;
 
-  /**
-   * Host render targets holding the most up to date tile data. Has no gaps, unused parts are
-   * represented by empty render target keys.
-   */
   OwnershipRanges ownership_ranges_;
 
-  /**
-   * Render targets of the last successful update draw. Index 0 is depth, colors start from 1.
-   * Valid only off the pixel shader interlock path.
-   */
   RenderTarget* last_update_used_render_targets_[1 + xenos::kMaxColorRenderTargets] = {};
-  /**
-   * Render targets of the last successful update or earlier ones, unless a different or new one
-   * was bound or surface info changed, to avoid needless switching (undesirable on tile based
-   * GPUs) when depth and stencil test or color writes are toggled. Valid only off the pixel
-   * shader interlock path.
-   */
   RenderTarget* last_update_accumulated_render_targets_[1 + xenos::kMaxColorRenderTargets] = {};
-  /** When false, the next update resets the accumulated render targets to the used ones. */
   bool are_accumulated_render_targets_valid_ = false;
-  /** Transfer sources for each render target after an update, grouped by source. */
   std::vector<Transfer> last_update_transfers_[1 + xenos::kMaxColorRenderTargets];
   bool last_update_transfer_skipped_ = false;
   std::vector<RenderTarget*> stencil_restore_render_targets_;
