@@ -33,22 +33,18 @@
 
 namespace rex::kernel {
 
-/** The services the kernel module connected to. Each is set while the module is connected. */
 struct KernelServices {
   filesystem::IFileSystemFactory* file_system = nullptr;
   xam::IXAMLanguage* language = nullptr;
   xam::IXAMTitleLifecycle* xam = nullptr;
   xam::IXAMTitleServices* managers = nullptr;
-  IInterfaceFactory* controls =
-      nullptr; /**< The private factory the app set, null until it is set. */
+  IInterfaceFactory* controls = nullptr;
   KernelSettings* kernel_settings = nullptr;
-  std::function<void()> title_ended; /**< Called each time a loaded title has ended, when set. */
+  std::function<void()> title_ended;
 };
 
-/** Returns the services of the running kernel module, or null when the module is not connected. */
 const KernelServices* GetKernelServices();
 
-/** The kernel module. The program registers one with the app or loads it from rexkernel. */
 class KernelModule final : public Module,
                            public IKernelControl,
                            public ICoreUnload,
@@ -66,22 +62,14 @@ class KernelModule final : public Module,
   IInterface* QueryInterface(std::string_view name, u32 version) override;
   void SetControls(IInterfaceFactory& controls) override;
 
-  /**
-   * Unloads the loaded title before the modules stop.
-   *
-   * @param reload True to unload with TitleUnloadReason::kReload, false for kAppStop.
-   */
   void OnModulesStop(bool reload) override;
 
   bool IsTitleLoaded() const override;
   void SetTitleEndHandler(std::function<void()> handler) override;
   bool IsTitleChanging() const override;
 
-  /** Refuses the recompiled code of the loaded title. */
   Result<void> CheckModuleUnload(const ModuleName& name) override;
-  /** Calls OnTitleLaunch of the module when the title launched the others. */
   Result<void> OnModuleLoad(const ModuleName& name) override;
-  /** Calls OnTitleUnload of a module that got OnTitleLaunch. */
   void OnModuleUnload(const ModuleName& name) override;
 
  private:
