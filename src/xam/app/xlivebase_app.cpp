@@ -38,20 +38,14 @@ kernel::X_HRESULT XLiveBaseApp::DispatchMessageSync(u32 message, u32 buffer_ptr,
     case 0x00058006: {
       REX_ASSERT(!buffer_length || buffer_length == 4);
       REXXAM_DEBUG("XLiveBaseGetNatType({:08X})", buffer_ptr);
-      // XONLINE_NAT_OPEN
       memory::store<be_u32>(buffer + 0, 1);
       return kernel::X_E_SUCCESS;
     }
     case 0x00058007: {
-      // The buffer holds dwServiceId and a pServiceInfo pointer to XONLINE_SERVICE_INFO.
       REXXAM_DEBUG("CXLiveLogon::GetServiceInfo({:08X}, {:08X})", buffer_ptr, buffer_length);
-      // XONLINE_E_LOGON_NO_NETWORK_CONNECTION
       return 0x80151802;
     }
     case 0x0005800E: {
-      // XUserMuteListQuery(dwUserIndex, XuidRemoteTalker, pfOnMuteList):
-      //   buffer_ptr (arg1)    = { be_u32 user_index, u32 pad, be_u64 xuid, be_u32 out_result }
-      //   buffer_length (arg2) = guest pointer to be_u32 pfOnMuteList (BOOL*)
       REXXAM_DEBUG("XUserMuteListQuery({:08X}, {:08X})", buffer_ptr, buffer_length);
       memory::store<be_u32>(membase_.TranslateVirtual(buffer_length), 0);
       memory::store<be_u32>(buffer + 16, 0);
