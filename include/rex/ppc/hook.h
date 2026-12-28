@@ -35,84 +35,21 @@
 #include "rex_variants.h"
 #endif
 
-/**
- * Stringizes a name after macro expansion, as a hook macro that forwards its name does.
- *
- * @param name The name.
- *
- * @code
- * REX_DETAIL_EXPAND_TEXT(__imp__CloseHandle)
- * @endcode
- */
 #define REX_DETAIL_EXPAND_TEXT(name) #name
 
-/**
- * Defines the function a hook macro expands to for a kernel export. Every variant shares the
- * export, and it keeps the plain symbol.
- *
- * @param name The export symbol.
- *
- * @code
- * REX_DETAIL_EXPORT_DEFINE(__imp__CloseHandle) { ctx.r3.u64 = 0; }
- * @endcode
- */
 #define REX_DETAIL_EXPORT_DEFINE(name) extern "C" REX_DETAIL_ENTRY_EXPORT REX_FUNC(name)
 
 #ifdef REX_VARIANTS
 
-/**
- * Lists the variant names as a trailing list for REX_DETAIL_HOOK_EACH.
- *
- * @param v The variant name.
- *
- * @code
- * REX_VARIANTS(REX_DETAIL_HOOK_LIST)
- * @endcode
- */
 #define REX_DETAIL_HOOK_LIST(v) , v
 
-/**
- * Calls a macro for each of up to 8 variant names.
- *
- * @param M The macro, called as M(name, variant).
- * @param name The function name.
- * @param first The empty entry that REX_DETAIL_HOOK_LIST leaves in front.
- *
- * @code
- * REX_DETAIL_HOOK_EACH(Macro, ExampleFunction, , global, asia)
- * @endcode
- */
 #define REX_DETAIL_HOOK_EACH(M, name, first, ...)                                                 \
   REX_DETAIL_HOOK_SELECT(__VA_ARGS__, REX_DETAIL_HOOK_E8, REX_DETAIL_HOOK_E7, REX_DETAIL_HOOK_E6, \
                          REX_DETAIL_HOOK_E5, REX_DETAIL_HOOK_E4, REX_DETAIL_HOOK_E3,              \
                          REX_DETAIL_HOOK_E2, REX_DETAIL_HOOK_E1, )(M, name, __VA_ARGS__)
 
-/**
- * Picks the macro that matches the count of variant names.
- *
- * @param _1 The first of up to 8 variant names, and the following parameters hold the rest.
- * @param NAME The macro that matches the count of variant names.
- *
- * @code
- * REX_DETAIL_HOOK_SELECT(a, b, REX_DETAIL_HOOK_E8, REX_DETAIL_HOOK_E7, REX_DETAIL_HOOK_E6,
- * REX_DETAIL_HOOK_E5, REX_DETAIL_HOOK_E4, REX_DETAIL_HOOK_E3, REX_DETAIL_HOOK_E2,
- * REX_DETAIL_HOOK_E1, )
- * @endcode
- */
 #define REX_DETAIL_HOOK_SELECT(_1, _2, _3, _4, _5, _6, _7, _8, NAME, ...) NAME
 
-/**
- * Calls a macro for the first variant name and for the rest. REX_DETAIL_HOOK_E1, E2, E3, E4, E5,
- * E6, E7 and E8 take one to eight variant names, the suffix being the count.
- *
- * @param M The macro, called as M(n, a).
- * @param n The function name.
- * @param a The variant name.
- *
- * @code
- * REX_DETAIL_HOOK_E2(Macro, ExampleFunction, global, asia)
- * @endcode
- */
 #define REX_DETAIL_HOOK_E1(M, n, a) M(n, a)
 #define REX_DETAIL_HOOK_E2(M, n, a, ...) M(n, a) REX_DETAIL_HOOK_E1(M, n, __VA_ARGS__)
 #define REX_DETAIL_HOOK_E3(M, n, a, ...) M(n, a) REX_DETAIL_HOOK_E2(M, n, __VA_ARGS__)
@@ -122,27 +59,8 @@
 #define REX_DETAIL_HOOK_E7(M, n, a, ...) M(n, a) REX_DETAIL_HOOK_E6(M, n, __VA_ARGS__)
 #define REX_DETAIL_HOOK_E8(M, n, a, ...) M(n, a) REX_DETAIL_HOOK_E7(M, n, __VA_ARGS__)
 
-/**
- * Passes the expanded variant list on to REX_DETAIL_HOOK_EACH.
- *
- * @param M The macro, called as M(name, variant).
- * @param name The function name.
- * @param ... The empty entry that REX_DETAIL_HOOK_LIST leaves in front, then the variant names.
- *
- * @code
- * REX_DETAIL_HOOK_EACH_OF(Macro, ExampleFunction, , global, asia)
- * @endcode
- */
 #define REX_DETAIL_HOOK_EACH_OF(M, name, ...) REX_DETAIL_HOOK_EACH(M, name, __VA_ARGS__)
 
-/**
- * Keeps the link reference of a hook alias. ELF section collection removes an unreferenced static
- * unless it is retained.
- *
- * @code
- * [[maybe_unused]] REX_DETAIL_HOOK_KEEP static const u8* const guard = &marker;
- * @endcode
- */
 #if defined(__ELF__)
 #define REX_DETAIL_HOOK_KEEP __attribute__((used, retain))
 #else
@@ -151,18 +69,6 @@
 
 #if defined(__APPLE__)
 
-/**
- * Defines the function that the symbol of one variant resolves to. Mach-O has no alias. The
- * function jumps to the body. It refers to the marker that a tree emits for each function with a
- * name in its function table. A variant without that name fails to link.
- *
- * @param name The function name the hook replaces.
- * @param v The variant name.
- *
- * @code
- * REX_DETAIL_HOOK_ALIAS(ExampleFunction, global)
- * @endcode
- */
 #define REX_DETAIL_HOOK_ALIAS(name, v)                                                      \
   extern "C" u8 rex_named_##v##_##name;                                                     \
   [[maybe_unused]] REX_DETAIL_HOOK_KEEP static const u8* const rex_hook_link_##v##_##name = \
@@ -173,17 +79,6 @@
   }
 #else
 
-/**
- * Defines the strong alias of the body for one variant. It refers to the marker that a tree emits
- * for each function with a name in its function table. A variant without that name fails to link.
- *
- * @param name The function name the hook replaces.
- * @param v The variant name.
- *
- * @code
- * REX_DETAIL_HOOK_ALIAS(ExampleFunction, global)
- * @endcode
- */
 #define REX_DETAIL_HOOK_ALIAS(name, v)                                                      \
   extern "C" u8 rex_named_##v##_##name;                                                     \
   [[maybe_unused]] REX_DETAIL_HOOK_KEEP static const u8* const rex_hook_link_##v##_##name = \
@@ -191,57 +86,19 @@
   extern "C" REX_DETAIL_ENTRY_EXPORT __attribute__((alias(#name "_rex_hook"))) REX_FUNC(v##_##name)
 #endif
 
-/**
- * Defines the aliases of a hook body, one for each variant, in front of the body.
- *
- * @param name The function name the hook replaces.
- *
- * @code
- * REX_DETAIL_HOOK_ALIASES(ExampleFunction)
- * @endcode
- */
 #define REX_DETAIL_HOOK_ALIASES(name) \
   REX_DETAIL_HOOK_EACH_OF(REX_DETAIL_HOOK_ALIAS_ONE, name, REX_VARIANTS(REX_DETAIL_HOOK_LIST))
 
-/**
- * Defines the alias of one variant and ends it as a statement where the alias is a declaration.
- *
- * @param name The function name the hook replaces.
- * @param v The variant name.
- *
- * @code
- * REX_DETAIL_HOOK_ALIAS_ONE(ExampleFunction, global)
- * @endcode
- */
 #if defined(__APPLE__)
 #define REX_DETAIL_HOOK_ALIAS_ONE(name, v) REX_DETAIL_HOOK_ALIAS(name, v)
 #else
 #define REX_DETAIL_HOOK_ALIAS_ONE(name, v) REX_DETAIL_HOOK_ALIAS(name, v);
 #endif
 
-/**
- * Defines the function a hook macro expands to. The body has a private name, and one alias of it
- * is defined for each variant.
- *
- * @param name The function name the hook replaces.
- *
- * @code
- * REX_DETAIL_HOOK_DEFINE(ExampleFunction) { ctx.r3.u64 = 0; }
- * @endcode
- */
 #define REX_DETAIL_HOOK_DEFINE(name) \
   REX_DETAIL_HOOK_ALIASES(name)      \
   extern "C" __attribute__((visibility("hidden"))) REX_FUNC(name##_rex_hook)
 
-/**
- * Declares the plain function that a detour passes to its debug check.
- *
- * @param name The function name the hook replaces.
- *
- * @code
- * REX_DETAIL_DETOUR_HOST(ExampleFunction)
- * @endcode
- */
 #define REX_DETAIL_DETOUR_HOST(name) REX_EXTERN(name);
 
 #else
@@ -251,18 +108,6 @@
 
 #endif
 
-/**
- * Defines the body of a hook that calls a native function.
- *
- * @param define The macro that defines the function.
- * @param subroutine The recompiled function symbol.
- * @param function The native function the hook calls.
- * @param text The name as a string literal, stringized by the caller.
- *
- * @code
- * REX_DETAIL_HOOK_BODY(REX_DETAIL_HOOK_DEFINE, ExampleFunction, ExampleHook, "ExampleFunction");
- * @endcode
- */
 #ifdef REXGLUE_ENABLE_PROFILING
 #include <tracy/Tracy.hpp>
 #define REX_DETAIL_HOOK_BODY(define, subroutine, function, text) \
@@ -303,18 +148,6 @@
  */
 #define REX_HOOK_RAW(name) REX_DETAIL_HOOK_DEFINE(name)
 
-/**
- * Defines the body of a stub that logs a warning on the first call and at Dev level on later
- * calls.
- *
- * @param define The macro that defines the function.
- * @param subroutine The recompiled function symbol.
- * @param text The name as a string literal, stringized by the caller.
- *
- * @code
- * REX_DETAIL_STUB_BODY(REX_DETAIL_HOOK_DEFINE, ExampleFunction, "ExampleFunction");
- * @endcode
- */
 #define REX_DETAIL_STUB_BODY(define, subroutine, text)                        \
   define(subroutine) {                                                        \
     static constinit ::std::atomic_flag rex_stub_seen_;                       \
@@ -332,20 +165,6 @@
  */
 #define REX_STUB(subroutine) REX_DETAIL_STUB_BODY(REX_DETAIL_HOOK_DEFINE, subroutine, #subroutine)
 
-/**
- * Defines the body of a stub that logs a message on the first call and at Dev level on later
- * calls.
- *
- * @param define The macro that defines the function.
- * @param subroutine The recompiled function symbol.
- * @param msg The message logged with the stub.
- * @param text The name as a string literal, stringized by the caller.
- *
- * @code
- * REX_DETAIL_STUB_LOG_BODY(REX_DETAIL_HOOK_DEFINE, ExampleFunction, "skips the save",
- * "ExampleFunction");
- * @endcode
- */
 #define REX_DETAIL_STUB_LOG_BODY(define, subroutine, msg, text)                \
   define(subroutine) {                                                         \
     static constinit ::std::atomic_flag rex_stub_seen_;                        \
@@ -365,18 +184,6 @@
 #define REX_STUB_LOG(subroutine, msg) \
   REX_DETAIL_STUB_LOG_BODY(REX_DETAIL_HOOK_DEFINE, subroutine, msg, #subroutine)
 
-/**
- * Defines the body of a stub that returns a fixed value in r3 and logs it like REX_STUB.
- *
- * @param define The macro that defines the function.
- * @param subroutine The recompiled function symbol.
- * @param value The value returned in r3.
- * @param text The name as a string literal, stringized by the caller.
- *
- * @code
- * REX_DETAIL_STUB_RETURN_BODY(REX_DETAIL_HOOK_DEFINE, ExampleFunction, 0, "ExampleFunction");
- * @endcode
- */
 #define REX_DETAIL_STUB_RETURN_BODY(define, subroutine, value, text)              \
   define(subroutine) {                                                            \
     static constinit ::std::atomic_flag rex_stub_seen_;                           \
@@ -461,79 +268,35 @@ namespace rex::ppc {
 
 namespace detail {
 
-/** The state of one running detour, linked to the detour it interrupted on the same thread. */
 struct DetourFrame {
   PPCContext* ctx;
   u8* base;
   u32 entry_r1;
   u64 entry_lr;
-  bool ran_original;     /**< Set once the body has run the original. */
-  DetourFrame* previous; /**< The detour this one interrupted, null for the outermost. */
+  bool ran_original;
+  DetourFrame* previous;
 };
 
-/**
- * Returns the innermost running detour of the calling thread, shared by every module, null when no
- * detour is running.
- */
 REX_PPC_API DetourFrame*& GetInnermostDetourFrame();
 
-/**
- * Reports the first register a detour body changed that the image keeps in a local. Warns once per
- * flag.
- *
- * @param flags The codegen flags of the running image.
- * @param at_entry The context at detour entry.
- * @param at_exit The context at detour exit.
- * @param warned The flag that limits the warning to once.
- * @return The name of the first changed register, empty when none changed.
- */
 REX_PPC_API std::string CheckDetourLocalWrites(const char* name, const PPCCodegenFlags& flags,
                                                const PPCContext& at_entry,
                                                const PPCContext& at_exit, std::atomic_flag& warned);
 
-/**
- * Runs CheckDetourLocalWrites with the codegen flags of the runtime bound to the calling thread.
- * Does nothing when no runtime is bound.
- *
- * @param at_entry The context at detour entry.
- * @param at_exit The context at detour exit.
- * @param warned The flag that limits the warning to once.
- */
 REX_PPC_API void CheckBoundDetourLocalWrites(const char* name, const PPCContext& at_entry,
                                              const PPCContext& at_exit, std::atomic_flag& warned);
 
-/**
- * Warns when a function reads an argument register that a detour did not declare.
- *
- * @param usage The argument registers the function reads at its entry.
- * @param declared_gpr The integer argument registers the detour declares, bit 0 is r3.
- * @param declared_fpr The float argument registers the detour declares, bit 0 is f1.
- * @return True when a register was missing and the warning was logged.
- */
 REX_PPC_API bool CheckDetourArguments(const char* name, const PPCCallUsage& usage, u8 declared_gpr,
                                       u16 declared_fpr);
 
-/**
- * Runs CheckDetourArguments with the usage of the runtime bound to the calling thread. Does nothing
- * when no runtime is bound or the image lists none.
- *
- * @param host The hook, as the image maps it.
- * @param declared_gpr The integer argument registers the detour declares, bit 0 is r3.
- * @param declared_fpr The float argument registers the detour declares, bit 0 is f1.
- */
 REX_PPC_API void CheckBoundDetourArguments(const char* name, PPCFunc* host, u8 declared_gpr,
                                            u16 declared_fpr);
 
-/** The argument registers the parameters of a detour cover. */
 struct DeclaredArguments {
-  u8 gpr_mask;  /**< Bit n is set for r(3 + n). */
-  u16 fpr_mask; /**< Bit n is set for f(1 + n). */
+  u8 gpr_mask;
+  u16 fpr_mask;
 };
 
-/**
- * Returns the argument registers the parameters of a detour cover. A float covers the
- * integer register of its slot.
- */
 template <typename Guest>
 constexpr DeclaredArguments GetDeclaredArguments() {
   DeclaredArguments declared{};
@@ -549,33 +312,25 @@ constexpr DeclaredArguments GetDeclaredArguments() {
   return declared;
 }
 
-/** Splits the signature of a detour body into its guest signature and its context parameter. */
 template <typename F>
 struct DetourBody;
 
-/** A body without a context parameter. */
 template <typename R, typename... A>
 struct DetourBody<R (*)(A...)> {
   static constexpr bool kContext = false;
   using Result = R;
-  using Guest = R(A...);         /**< The signature the original has. */
-  using Args = std::tuple<A...>; /**< The parameters the registers are read into. */
+  using Guest = R(A...);
+  using Args = std::tuple<A...>;
 };
 
-/** A body whose first parameter is the context. */
 template <typename R, typename... A>
 struct DetourBody<R (*)(PPCContext&, A...)> {
   static constexpr bool kContext = true;
   using Result = R;
-  using Guest = R(A...);         /**< The signature the original has. */
-  using Args = std::tuple<A...>; /**< The parameters the registers are read into. */
+  using Guest = R(A...);
+  using Args = std::tuple<A...>;
 };
 
-/**
- * Runs the original on the context of the innermost detour.
- *
- * @return The value the original left in its result register.
- */
 template <typename R, typename... Args>
 R CallOriginal(DetourFrame& frame, PPCFunc& fn, Args... args) {
   static_assert(!HiddenReturnType<R>, "A detour cannot return a structure by value");
@@ -598,7 +353,6 @@ R CallOriginal(DetourFrame& frame, PPCFunc& fn, Args... args) {
   return LoadGuestResult<R>(base, ctx.r3, ctx.f1, ctx.v1, 0);
 }
 
-/** Reads the arguments of a detour from the register file and stack image. */
 template <typename Guest, typename Args, size_t... I>
 void ReadDetourArgs(PPCContext& ctx, u8* base, Args& args, std::index_sequence<I...>) noexcept {
   constexpr auto kPlaces = PlaceSignatureArgs(static_cast<Guest*>(nullptr));
@@ -607,15 +361,8 @@ void ReadDetourArgs(PPCContext& ctx, u8* base, Args& args, std::index_sequence<I
    ...);
 }
 
-/** Holds the frame of one running detour and restores r1, lr and the detour links at scope exit. */
 class DetourScope : public rex::NonCopyable {
  public:
-  /**
-   * Links a frame for the detour.
-   *
-   * @param chained True when the body calls the original without the context, which needs the
-   *        frame on the thread chain.
-   */
   DetourScope(PPCContext& ctx, u8* base, bool chained)
       : frame_{&ctx,   base,  ctx.r1.u32,
                ctx.lr, false, chained ? GetInnermostDetourFrame() : nullptr},
@@ -627,7 +374,6 @@ class DetourScope : public rex::NonCopyable {
     ctx.detour_frame = &frame_;
   }
 
-  /** Restores r1 and lr and unlinks the frame. */
   ~DetourScope() {
     frame_.ctx->r1.u32 = frame_.entry_r1;
     frame_.ctx->lr = frame_.entry_lr;
@@ -769,15 +515,6 @@ __attribute__((noinline)) void RunDetour(PPCContext& ctx, u8* base, const char* 
 
 }  // namespace rex::ppc
 
-/**
- * Opens a profiling zone for a detoured function when profiling is enabled.
- *
- * @param name The recompiled function symbol.
- *
- * @code
- * REX_DETAIL_DETOUR_ZONE(ExampleFunction)
- * @endcode
- */
 #ifdef REXGLUE_ENABLE_PROFILING
 #define REX_DETAIL_DETOUR_ZONE(name) ZoneNamedN(___tracy_hook_zone, #name, TracyIsStarted);
 #else
