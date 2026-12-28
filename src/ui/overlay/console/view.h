@@ -26,50 +26,27 @@ namespace rex::ui {
 
 struct ConsoleStyle;
 
-/** Dock changes a console view asks its owner for. The owner applies them after the frame. */
 class IConsoleHost : public NonCopyable {
  public:
   virtual ~IConsoleHost() = default;
 
-  /**
-   * Reports whether the console can move to its own OS window.
-   *
-   * @return True when the graphics driver can present a second window.
-   */
   virtual bool CanUndock() const = 0;
 
-  /** Moves the console to its own OS window. */
   virtual void Undock() = 0;
 
-  /** Moves the console back into the title window. */
   virtual void Dock() = 0;
 
-  /** Hides the console, docked or undocked. */
   virtual void Hide() = 0;
 
-  /** Shows or hides the undocked OS window. */
   virtual void ToggleWindow() = 0;
 };
 
-/** Draws a console model into the current ImGui window. */
 class ConsoleView : public NonCopyable {
  public:
-  /**
-   * Builds a view.
-   *
-   * @param model The model drawn and edited. Outlives the view.
-   * @param host Receives dock changes. Outlives the view.
-   */
   ConsoleView(ConsoleModel& model, IConsoleHost& host);
 
-  /**
-   * Draws the filter row, the output, the completion popup, the input and the help line.
-   *
-   * @param style Colors of the levels and the completion popup.
-   */
   void Draw(const ConsoleStyle& style);
 
-  /** Moves keyboard focus to the input on the next Draw. */
   void FocusInput() { focus_input_ = true; }
 
  private:
