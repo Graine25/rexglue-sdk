@@ -9,12 +9,9 @@ struct XeTriangleFactors {
   float inside : SV_InsideTessFactor;
 };
 
-// The factors of a patch are those of the edges from point 0 to 1, 1 to 2 and 2 to 0. The edges of
-// the host are U0 from point 1 to 2, V0 from 2 to 0 and W0 from 0 to 1.
 XeTriangleFactors XePatchConstant(InputPatch<XeAdaptiveControlPoint, 3> xe_input_patch) {
   XeTriangleFactors factors = (XeTriangleFactors)0;
   [unroll] for (uint i = 0u; i < 3u; ++i) {
-    // Clamped in the vertex shader.
     factors.edges[i] = xe_input_patch[(i + 1u) % 3u].tessellation_factor;
   }
   factors.inside = min(min(factors.edges[0u], factors.edges[1u]), factors.edges[2u]);
