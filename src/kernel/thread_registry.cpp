@@ -93,7 +93,6 @@ Result<X_HANDLE> ThreadRegistry::Launch(std::unique_ptr<KernelThread> thread) {
   raw->thread_id_ = ++next_id_;
   raw->registry_ = this;
   const bool system_thread = !raw->IsGuestThread() || (raw->creation_params_.creation_flags & 2);
-  // The console sizes the thread object as the thread block plus the TLS of the title process.
   const auto* title_process = raw->GetAddressSpace()->TranslateVirtual<const X_KPROCESS*>(
       StateOf(runtime_).GetTitleProcess());
   u32 object_size = sizeof(X_KTHREAD) + title_process->tls_slot_size;
