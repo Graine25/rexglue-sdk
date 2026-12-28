@@ -16,7 +16,6 @@
 
 using rex::platform::Fiber;
 
-// Fiber entry functions cannot capture closures, so these are globals.
 static Fiber* g_main = nullptr;
 static int g_count = 0;
 
