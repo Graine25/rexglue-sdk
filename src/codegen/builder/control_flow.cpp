@@ -23,7 +23,6 @@ namespace rex::codegen {
 
 namespace {
 
-/** Emits a goto when the target is inside the function, otherwise a warning and a return. */
 void EmitBranchWithBoundsCheck(BuilderContext& ctx, u32 target, std::string_view condition,
                                std::string_view instr_name) {
   if (target < ctx.fn.GetBase() || target >= ctx.fn.GetEnd()) {
