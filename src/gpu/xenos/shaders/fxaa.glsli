@@ -1,14 +1,8 @@
 // From the Vulkan command processor, added by Ryan Fisher in 38cbd3024
 // BSD license in LICENSE
 
-// The shaders that include this define
-// - XE_FXAA_EDGE_THRESHOLD, the contrast of an edge relative to the highest luma
-// - XE_FXAA_EDGE_THRESHOLD_MIN, the lowest contrast of an edge
-// - XE_FXAA_SPAN_MAX, the longest blend along an edge in pixels
-
 layout(local_size_x = 16, local_size_y = 8, local_size_z = 1) in;
 
-// SwapFXAAConstants in command_processor.h.
 layout(push_constant) uniform XeFXAAConstants {
   uvec2 xe_fxaa_size;
   vec2 xe_fxaa_size_inv;
