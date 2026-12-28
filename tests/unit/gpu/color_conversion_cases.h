@@ -26,7 +26,6 @@
 
 namespace rex::test {
 
-/** The inputs of a conversion and the expected result of each. */
 struct ConversionCases {
   std::vector<u32> inputs;
   std::vector<u32> expected;
@@ -37,7 +36,6 @@ struct ConversionCases {
   }
 };
 
-/** Fails the test with the first results that differ. */
 inline void CheckConversion(const ConversionCases& cases, std::span<const u32> results) {
   REQUIRE(results.size() == cases.expected.size());
   size_t count = 0;
@@ -52,12 +50,10 @@ inline void CheckConversion(const ConversionCases& cases, std::span<const u32> r
   CHECK(count == 0);
 }
 
-/** @return True for a float32 denormal, which a shader may flush. */
 inline bool IsDenormalFloat(u32 bits) {
   return !(bits & 0x7F800000) && (bits & 0x007FFFFF);
 }
 
-/** Cases of the clamped float32 to 7e3 conversion away from the ties between two codes. */
 inline ConversionCases Float32To7e3Cases() {
   ConversionCases cases;
   for (u32 code = 0; code <= 0x3FF; ++code) {
@@ -85,10 +81,6 @@ inline ConversionCases Float32To7e3Cases() {
   return cases;
 }
 
-/**
- * Cases of the ties between two 7e3 codes and the values one bit above them. The console stores a
- * tie as the upper code.
- */
 inline ConversionCases Float32To7e3TieCases() {
   ConversionCases cases;
   for (u32 code = 0; code < 0x3FF; ++code) {
@@ -100,7 +92,6 @@ inline ConversionCases Float32To7e3TieCases() {
   return cases;
 }
 
-/** Cases of the positive NaNs, which the console stores as the largest 7e3 code. */
 inline ConversionCases Float32To7e3NaNCases() {
   ConversionCases cases;
   cases.Add(0x7FC00000, 0x3FF);
@@ -108,7 +99,6 @@ inline ConversionCases Float32To7e3NaNCases() {
   return cases;
 }
 
-/** Cases of the 7e3 to float32 conversion for every code at a bit offset, with other bits set. */
 inline ConversionCases Float7e3To32Cases(u32 shift) {
   ConversionCases cases;
   const u32 others = 0xA5A5A5A5 & ~(u32{0x3FF} << shift);
@@ -118,7 +108,6 @@ inline ConversionCases Float7e3To32Cases(u32 shift) {
   return cases;
 }
 
-/** 20e4 codes with every exponent, and every leading bit of the denormal mantissa. */
 inline std::vector<u32> Float20e4Codes() {
   std::vector<u32> codes;
   for (u32 exponent = 0; exponent <= 0xF; ++exponent) {
@@ -134,12 +123,6 @@ inline std::vector<u32> Float20e4Codes() {
   return codes;
 }
 
-/**
- * Cases of the float32 to 20e4 conversion of a depth that is clamped to [0, 2).
- *
- * @param round_half_up Round as the GPU does. The values end below 0x3FFFFFFC.
- * @param remap The shader takes half of the depth.
- */
 inline ConversionCases Float32To20e4Cases(bool round_half_up, bool remap) {
   ConversionCases cases;
   const u32 end = round_half_up ? 0x3FFFFFFC : 0x40000000;
@@ -155,7 +138,6 @@ inline ConversionCases Float32To20e4Cases(bool round_half_up, bool remap) {
     const f32 value = xenos::Float20e4To32(code);
     const u32 bits = std::bit_cast<u32>(value);
     add(bits);
-    // The neighbors of 0 are denormals, which halve with a loss.
     if (code) {
       add(bits - 1);
       add(bits + 1);
@@ -177,21 +159,12 @@ inline ConversionCases Float32To20e4Cases(bool round_half_up, bool remap) {
   return cases;
 }
 
-/**
- * Cases of -0 in the float32 to 20e4 conversion with the remap. The console stores a depth of -0
- * as 0.
- */
 inline ConversionCases NegativeZeroRemapTo20e4Cases() {
   ConversionCases cases;
   cases.Add(0x80000000, 0);
   return cases;
 }
 
-/**
- * Cases of the 20e4 to float32 conversion of a code at a bit offset, with other bits set.
- *
- * @param remap The shader gives half of the depth.
- */
 inline ConversionCases Float20e4To32Cases(u32 shift, bool remap) {
   ConversionCases cases;
   const u32 others = 0xA5A5A5A5 & ~(u32{0xFFFFFF} << shift);
@@ -202,10 +175,6 @@ inline ConversionCases Float20e4To32Cases(u32 shift, bool remap) {
   return cases;
 }
 
-/**
- * Cases of the 20e4 codes above 0xF00000, which are depths above 1, through the float32 with the
- * remap and back.
- */
 inline ConversionCases Float20e4AboveOneCases() {
   ConversionCases cases;
   cases.Add(0xF00001, 0xF00001);
@@ -217,13 +186,11 @@ inline ConversionCases Float20e4AboveOneCases() {
   return cases;
 }
 
-/** Each value with its neighbors one bit below and above, and the values outside [0, 1]. */
 inline std::vector<u32> GammaInputs(const std::vector<f32>& values) {
   std::vector<u32> inputs;
   for (const f32 value : values) {
     const u32 bits = std::bit_cast<u32>(value);
     for (const u32 input : {bits - 1, bits, bits + 1}) {
-      // The neighbors of 0 are a NaN and a denormal.
       if ((bits || input == bits) && !IsDenormalFloat(input)) {
         inputs.push_back(input);
       }
@@ -237,10 +204,6 @@ inline std::vector<u32> GammaInputs(const std::vector<f32>& values) {
   return inputs;
 }
 
-/**
- * Cases of the linear to piecewise linear gamma conversion a quarter of a 10 bit step past the
- * start of each gamma step and three quarters before it.
- */
 inline ConversionCases LinearToPWLGammaCases() {
   std::vector<f32> values;
   for (u32 byte = 0; byte <= 0xFF; ++byte) {
@@ -265,7 +228,6 @@ inline ConversionCases LinearToPWLGammaCases() {
   return cases;
 }
 
-/** Cases of the piecewise linear gamma to linear conversion at every gamma byte. */
 inline ConversionCases PWLGammaToLinearCases() {
   std::vector<f32> values;
   for (u32 byte = 0; byte <= 0xFF; ++byte) {
@@ -278,7 +240,6 @@ inline ConversionCases PWLGammaToLinearCases() {
   return cases;
 }
 
-/** Cases of the round trip linear value of every gamma byte. */
 inline ConversionCases PWLGammaByteCases() {
   ConversionCases cases;
   for (u32 byte = 0; byte <= 0xFF; ++byte) {
