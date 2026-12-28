@@ -57,7 +57,6 @@ constexpr xenos::MSAASamples kSampleCounts[] = {
     xenos::MSAASamples::k4X,
 };
 
-/** Whether the D3D12 render target cache reads the format through an integer view. */
 bool IsSourceUint(xenos::ColorRenderTargetFormat format) {
   switch (format) {
     case xenos::ColorRenderTargetFormat::k_16_16:
@@ -72,7 +71,6 @@ bool IsSourceUint(xenos::ColorRenderTargetFormat format) {
   }
 }
 
-/** Every key the dumps support, color and depth, at every sample count. */
 std::vector<std::pair<EDRAMDumpShaderKey, EDRAMDumpShaderDXBCOptions>> AllKeys(bool direct) {
   std::vector<std::pair<EDRAMDumpShaderKey, EDRAMDumpShaderDXBCOptions>> keys;
   for (xenos::MSAASamples msaa : kSampleCounts) {
@@ -103,7 +101,6 @@ std::span<const u8> Bytes(const std::vector<u32>& shader) {
   return {reinterpret_cast<const u8*>(shader.data()), shader.size() * sizeof(u32)};
 }
 
-/** Checks the container and returns its shader code walk. */
 rex::test::DXBCShaderStats CheckContainer(std::vector<u32> shader) {
   REQUIRE(shader.size() > sizeof(rex::gpu::dxbc::ContainerHeader) / sizeof(u32));
   auto& header = *reinterpret_cast<rex::gpu::dxbc::ContainerHeader*>(shader.data());
@@ -115,12 +112,10 @@ rex::test::DXBCShaderStats CheckContainer(std::vector<u32> shader) {
   CHECK(std::memcmp(hash, header.hash, sizeof(hash)) == 0);
   rex::test::DXBCShaderStats stats = rex::test::WalkDXBCShader(Bytes(shader));
   REQUIRE(stats.found);
-  // Every instruction is walked, so the lengths of the tokens add up.
   CHECK(stats.walked_dwords == stats.length_dwords);
   return stats;
 }
 
-/** The operands of the first instruction with the opcode. */
 std::vector<u32> FirstOperands(const rex::test::DXBCShaderStats& stats, Opcode opcode) {
   size_t index = rex::test::FirstIndexOf(stats, {opcode});
   REQUIRE(index != SIZE_MAX);
@@ -158,12 +153,10 @@ TEST_CASE("DXBC direct resolve shader stores two blocks of a whole run for every
     CHECK(FirstOperands(stats, Opcode::kDclTemps) == std::vector<u32>{6});
     CHECK(rex::test::CountOpcode(stats, Opcode::kDclConstantBuffer) == 3);
     CHECK(rex::test::CountOpcode(stats, Opcode::kStoreUAVTyped) == 2);
-    // One load per pixel of the run, two for depth with stencil.
     bool is_64bpp = !key.is_depth && xenos::IsColorRenderTargetFormat64bpp(key.GetColorFormat());
     CHECK(rex::test::CountOpcode(stats, Opcode::kLd) +
               rex::test::CountOpcode(stats, Opcode::kLdMS) ==
           rex::gpu::GetEDRAMDumpShaderResolvePixelsPerThread(is_64bpp) * (1u + key.is_depth));
-    // Threads outside the resolve rectangle or the dispatch return before loading.
     CHECK(rex::test::FirstIndexOf(stats, {Opcode::kRetC}) <
           rex::test::FirstIndexOf(stats, {Opcode::kLd, Opcode::kLdMS}));
     std::vector<u32> dump_shader;
