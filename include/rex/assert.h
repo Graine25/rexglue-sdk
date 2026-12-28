@@ -24,12 +24,6 @@
 
 namespace rex::detail {
 
-/**
- * Builds the report of a failed assertion.
- *
- * @param message Detail for the failure, empty when the site gave none.
- * @return The expression line, a message line when the message is not empty, and the location.
- */
 inline std::string FormatAssertFailure(const char* file, int line, const char* expr,
                                        const char* message) {
   std::string text = std::string("Assertion failed: ") + expr + "\n";
@@ -40,11 +34,6 @@ inline std::string FormatAssertFailure(const char* file, int line, const char* e
   return text;
 }
 
-/**
- * Prints a failed assertion to stderr and aborts.
- *
- * @param message Detail for the failure, empty when the site gave none.
- */
 [[noreturn]] inline void AssertFail(const char* file, int line, const char* expr,
                                     const char* message) noexcept {
   try {
@@ -56,7 +45,6 @@ inline std::string FormatAssertFailure(const char* file, int line, const char* e
   std::abort();
 }
 
-/** Supplies the empty message of an assertion written without one. */
 constexpr const char* AssertMessage() {
   return "";
 }
@@ -120,15 +108,5 @@ constexpr const char* AssertMessage(const char* message) {
   ::rex::detail::AssertFail(__FILE__, __LINE__, "unhandled case: " #var, "")
 #endif
 
-/**
- * Checks the size of a type at compile time.
- *
- * @param type A complete type, since sizeof evaluates it.
- * @param size Its required size in bytes.
- *
- * @code
- * REX_STATIC_ASSERT_SIZE(X_KEVENT, 0x10);
- * @endcode
- */
 #define REX_STATIC_ASSERT_SIZE(type, size) \
   static_assert(sizeof(type) == (size), "bad definition for " #type ": must be " #size " bytes")
