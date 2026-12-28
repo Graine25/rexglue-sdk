@@ -42,7 +42,6 @@ u32 RenderTargetCache::BuildTransferInvocations(
   new_transfer_shader_key.dest_resource_format = dest_key.resource_format;
   u32 stencil_clear_rectangle_count = 0;
   for (u32 j = 0; j <= static_cast<u32>(stencil_bit_draws); ++j) {
-    // j == 1 writes stencil bits, with their own binding layout and no host depth source.
     for (const Transfer& transfer : transfers) {
       if (!transfer.HasPart(j != 0)) {
         continue;
@@ -71,7 +70,6 @@ u32 RenderTargetCache::BuildTransferInvocations(
       new_transfer_shader_key.source_resource_format = source_key.resource_format;
       bool host_depth_source_is_copy = host_depth_source == dest;
       new_transfer_shader_key.host_depth_source_is_copy = host_depth_source_is_copy;
-      // The host depth copy buffer has only raw samples.
       new_transfer_shader_key.host_depth_source_msaa_samples =
           (host_depth_source && !host_depth_source_is_copy)
               ? host_depth_source->GetKey().msaa_samples
@@ -111,7 +109,6 @@ u32 RenderTargetCache::GetHostDepthStoreRenderTargetIndex(
     if (!dest || !dest->GetKey().is_depth) {
       continue;
     }
-    // Only one depth render target is bound.
     const bool reads_own_host_depth = std::ranges::any_of(
         transfers[i],
         [dest](const Transfer& transfer) { return transfer.host_depth_source == dest; });
@@ -270,11 +267,9 @@ u32 RenderTargetCache::Transfer::GetRangeRectangles(u32 start_tiles, u32 end_til
                                                     xenos::MSAASamples msaa_samples, bool is_64bpp,
                                                     Rectangle* rectangles_out,
                                                     const Rectangle* cutout) {
-  // EDRAM wrapping uses two clamped ranges, so start_tiles == end_tiles means an empty range.
   REX_ASSERT(start_tiles < xenos::kEDRAMTileCount);
   REX_ASSERT(end_tiles <= xenos::kEDRAMTileCount);
   REX_ASSERT(start_tiles <= end_tiles);
-  // If start_tiles < base_tiles, this is the tail after EDRAM addressing wrapping.
   REX_ASSERT(start_tiles >= base_tiles || end_tiles <= base_tiles);
   REX_ASSERT(pitch_tiles != 0);
   if (start_tiles == end_tiles) {
@@ -289,9 +284,7 @@ u32 RenderTargetCache::Transfer::GetRangeRectangles(u32 start_tiles, u32 end_til
   u32 local_offset = start_tiles < base_tiles ? xenos::kEDRAMTileCount : 0;
   u32 local_start = local_offset + start_tiles - base_tiles;
   u32 local_end = local_offset + end_tiles - base_tiles;
-  // Inclusive.
   u32 rows_start = local_start / pitch_tiles;
-  // Exclusive.
   u32 rows_end = (local_end + (pitch_tiles - 1)) / pitch_tiles;
   u32 row_first_start = local_start - rows_start * pitch_tiles;
   u32 row_last_end = pitch_tiles - (rows_end * pitch_tiles - local_end);
@@ -412,10 +405,6 @@ namespace {
 constexpr u32 kOverwrittenDepth = 1;
 constexpr u32 kOverwrittenStencil = 1 << (1 + xenos::kMaxColorRenderTargets);
 
-/**
- * Returns what gets new contents independent of the old ones in every pixel the draw covers, as
- * kOverwrittenDepth, bits 1 and up for the color render targets and kOverwrittenStencil.
- */
 u32 GetOverwrittenRenderTargets(const xenos::RegisterFile& regs,
                                 xenos::reg::RB_DEPTHCONTROL depth_control,
                                 u32 normalized_color_mask, const Shader* pixel_shader) {
@@ -437,7 +426,6 @@ u32 GetOverwrittenRenderTargets(const xenos::RegisterFile& regs,
   }
 
   u32 overwritten = 0;
-  // Only the front face state applies, as rectangles have no back faces.
   if (depth_control.z_enable && depth_control.z_write_enable) {
     overwritten |= kOverwrittenDepth;
   }
@@ -563,7 +551,6 @@ bool RenderTargetCache::Update(bool is_rasterization_done,
     }
   }
 
-  // Index 0 is depth and stencil, 1 to 4 are color. Depth and stencil precede color.
   u32 depth_and_color_rts_used_bits = 0;
   u32 edram_bases[1 + xenos::kMaxColorRenderTargets];
   u32 resource_formats[1 + xenos::kMaxColorRenderTargets];
@@ -573,7 +560,6 @@ bool RenderTargetCache::Update(bool is_rasterization_done,
       depth_and_color_rts_used_bits |= 1;
       auto rb_depth_info = regs.Get<xenos::reg::RB_DEPTH_INFO>();
       edram_bases[0] = rb_depth_info.depth_base;
-      // With pixel shader interlock the addressing is the same regardless of the format.
       resource_formats[0] =
           interlock_barrier_only ? 0 : static_cast<u32>(rb_depth_info.depth_format);
     }
@@ -595,7 +581,6 @@ bool RenderTargetCache::Update(bool is_rasterization_done,
       }
       xenos::ColorRenderTargetFormat color_resource_format;
       if (interlock_barrier_only) {
-        // Only address mapping and access overlap between draws matter, so only pixel size does.
         color_resource_format = is_64bpp ? xenos::ColorRenderTargetFormat::k_16_16_16_16
                                          : xenos::ColorRenderTargetFormat::k_8_8_8_8;
       } else {
@@ -709,7 +694,6 @@ bool RenderTargetCache::Update(bool is_rasterization_done,
       rts[rt_bit_index] = render_target;
     }
     u32 rt_is_64bpp = (rts_are_64bpp >> rt_bit_index) & 1;
-    // The last target can extend to the first one's base (itself if alone), wrapping in EDRAM.
     rt_lengths_tiles[i] = std::min(std::min(length_used_tiles_at_32bpp << rt_is_64bpp,
                                             rt_max_distance_tiles_at_64bpp >> (rt_is_64bpp ^ 1)),
                                    ((i + 1 < edram_bases_sorted_count)
@@ -719,7 +703,6 @@ bool RenderTargetCache::Update(bool is_rasterization_done,
   }
 
   if (interlock_barrier_only) {
-    // The full barrier may clear the ownership map, so check for an overlap needing it first.
     bool interlock_barrier_needed = false;
     for (u32 i = 0; i < edram_bases_sorted_count; ++i) {
       const std::pair<u32, u32>& rt_base_index = edram_bases_sorted[i];
@@ -734,13 +717,10 @@ bool RenderTargetCache::Update(bool is_rasterization_done,
     }
   }
 
-  // Transfers are assumed to succeed from here on, even if the implementation fails them.
-
   u32 overwritten_rts = interlock_barrier_only
                             ? 0
                             : GetOverwrittenRenderTargets(regs, normalized_depth_control,
                                                           normalized_color_mask, pixel_shader);
-  // One draw writes depth and stencil in a transfer, so both are cut or neither.
   constexpr u32 kOverwrittenDepthStencil = kOverwrittenDepth | kOverwrittenStencil;
   if (!IsStencilDeferred() &&
       (overwritten_rts & kOverwrittenDepthStencil) != kOverwrittenDepthStencil) {
@@ -763,7 +743,6 @@ bool RenderTargetCache::Update(bool is_rasterization_done,
         is_area_estimated = true;
         if (const auto covered = draw_extent_estimator_.EstimateCoveredRectangle(
                 vertex_shader, IsDrawResolutionScaled(), shared_memory_)) {
-          // The host depth store works on whole 8x8 pixel blocks, so the area shrinks to them.
           constexpr u32 kAlignment = xenos::kResolveAlignmentPixels;
           const u32 left = rex::RoundUpPow2(covered->x, kAlignment);
           const u32 top = rex::RoundUpPow2(covered->y, kAlignment);
@@ -845,7 +824,6 @@ bool RenderTargetCache::Update(bool is_rasterization_done,
     are_accumulated_render_targets_valid_ = true;
   }
 
-  // Depth left out for a base shared with color stays bound and its stencil is read and written.
   if (normalized_depth_control.stencil_enable && !(depth_and_color_rts_used_bits & 1) &&
       last_update_accumulated_render_targets_[0]) {
     CollectStencilRestores(0, xenos::kEDRAMTileCount,
@@ -891,9 +869,7 @@ u32 RenderTargetCache::GetRenderTargetHeight(u32 pitch_tiles_at_32bpp,
   if (!pitch_tiles_at_32bpp) {
     return 0;
   }
-  // Down to the beginning of the render target in the next 11 bit EDRAM addressing period.
   u32 tile_rows = (xenos::kEDRAMTileCount + (pitch_tiles_at_32bpp - 1)) / pitch_tiles_at_32bpp;
-  // Clamp to the guest limit (tile padding should exceed it) and host limit (padding must not).
   static_assert(!(xenos::kTexture2DCubeMaxWidthHeight % xenos::kEDRAMTileHeightSamples),
                 "Maximum guest render target height is assumed to always be a multiple "
                 "of an EDRAM tile height");
@@ -912,7 +888,6 @@ void RenderTargetCache::GetHostDepthStoreRectangleDispatch(
     HostDepthStoreRectangleConstant& rectangle_constant_out, u32& group_count_x_out,
     u32& group_count_y_out) const {
   HostDepthStoreRectangleConstant rectangle_constant;
-  // The resolve granularity is 8 pixels, so clearing and tile size are aligned to 8.
   REX_ASSERT((transfer_rectangle.x_pixels & 7) == 0);
   REX_ASSERT((transfer_rectangle.y_pixels & 7) == 0);
   REX_ASSERT((transfer_rectangle.width_pixels & 7) == 0);
@@ -922,7 +897,6 @@ void RenderTargetCache::GetHostDepthStoreRectangleDispatch(
   rectangle_constant.y_pixels_div_8 = transfer_rectangle.y_pixels >> 3;
   rectangle_constant.width_pixels_div_8_minus_1 = (transfer_rectangle.width_pixels >> 3) - 1;
   rectangle_constant_out = rectangle_constant;
-  // 1 thread group = 64x8 host samples.
   u32 pixel_size_x = GetDrawResolutionScaleX()
                      << static_cast<u32>(msaa_samples >= xenos::MSAASamples::k4X);
   u32 pixel_size_y = GetDrawResolutionScaleY()
@@ -1117,7 +1091,6 @@ bool RenderTargetCache::PrepareHostRenderTargetsResolveClear(
       ((clear_rectangle.x_pixels + clear_rectangle.width_pixels - 1) << msaa_samples_x_log2) /
           xenos::kEDRAMTileWidthSamples +
       1 - clear_start_tiles_at_32bpp;
-  // The cleared range can reach from the base in the current 11 tile index bits to the next 11.
   u32 depth_clear_start_tiles_base_relative = 0;
   u32 depth_clear_length_tiles = 0;
   if (resolve_info.IsClearingDepth()) {
@@ -1330,7 +1303,6 @@ bool RenderTargetCache::WouldOwnershipChangeRequireTransfers(RenderTargetKey des
                                                              u32 start_tiles_base_relative,
                                                              u32 length_tiles,
                                                              bool stencil_used) const {
-  // xenos::kEDRAMTileCount with length 0 is valid when both start and end are clamped to it.
   REX_ASSERT(start_tiles_base_relative <=
              (xenos::kEDRAMTileCount - static_cast<u32>(length_tiles != 0)));
   REX_ASSERT(length_tiles <= xenos::kEDRAMTileCount);
@@ -1362,7 +1334,6 @@ bool RenderTargetCache::WouldOwnershipChangeRequireTransfers(RenderTargetKey des
     }
     return false;
   };
-  // start_tiles_base_relative may be in the next 11 bit period, so wrap the start tile.
   u32 start_tiles = (dest.base_tiles + start_tiles_base_relative) & (xenos::kEDRAMTileCount - 1);
   u32 end_tiles = start_tiles + length_tiles;
   if (would_require_transfers_in_extent(start_tiles, std::min(end_tiles, xenos::kEDRAMTileCount))) {
@@ -1383,7 +1354,6 @@ bool RenderTargetCache::ChangeOwnership(RenderTargetKey dest, u32 start_tiles_ba
                                         bool stencil_used,
                                         const Transfer::Rectangle* overwritten_area,
                                         const Transfer::Rectangle* overwritten_stencil_area) {
-  // xenos::kEDRAMTileCount with length 0 is valid when both start and end are clamped to it.
   REX_ASSERT(start_tiles_base_relative <=
              (xenos::kEDRAMTileCount - static_cast<u32>(length_tiles != 0)));
   REX_ASSERT(length_tiles <= xenos::kEDRAMTileCount);
@@ -1395,13 +1365,11 @@ bool RenderTargetCache::ChangeOwnership(RenderTargetKey dest, u32 start_tiles_ba
   bool dest_is_64bpp = dest.Is64bpp();
   bool host_depth_encoding_different = dest.is_depth && GetPath() == Path::kHostRenderTargets &&
                                        IsHostDepthEncodingDifferent(dest.GetDepthFormat());
-  // Without deferral a depth owner always holds its stencil, so it moves with the depth.
   const bool takes_stencil = dest.is_depth && (stencil_used || !IsStencilDeferred());
 
   auto add_transfer = [&](u32 start_tiles, u32 end_tiles, RenderTargetKey source,
                           RenderTargetKey host_depth_source, bool has_depth_or_color,
                           bool has_stencil) {
-    // True when the part has rectangles left outside the area overwritten by the caller.
     auto keep_part = [&](const Transfer::Rectangle* area) {
       if (!area) {
         return true;
@@ -1455,7 +1423,6 @@ bool RenderTargetCache::ChangeOwnership(RenderTargetKey dest, u32 start_tiles_ba
     if (has_stencil && overwritten_stencil_area) {
       transfer.stencil_cutout = *overwritten_stencil_area;
     }
-    // A range may add a depth and a stencil transfer, so the one to extend can be the second last.
     for (size_t i = 0; i < 2 && i < transfers_append_out->size(); ++i) {
       Transfer& previous = (*transfers_append_out)[transfers_append_out->size() - 1 - i];
       if (previous.end_tiles == start_tiles && previous.AreSourcesSame(transfer) &&
@@ -1493,13 +1460,11 @@ bool RenderTargetCache::ChangeOwnership(RenderTargetKey dest, u32 start_tiles_ba
       }
       const RenderTargetKey owner = it->second.render_target;
       const RenderTargetKey stencil_holder = it->second.stencil_render_target;
-      // Color takes a depth range only after CollectStencilRestores.
       REX_ASSERT(dest.is_depth || owner == dest || stencil_holder == RenderTargetKey() ||
                  stencil_holder == owner);
       if (transfers_append_out && !owner.IsEmpty()) {
         u32 transfer_end_tiles = std::min(it->second.end_tiles, extent_end);
         if (owner != dest) {
-          // A color source holds the stencil in its bits, so both always move from it.
           const bool stencil_with_owner =
               dest.is_depth && (!owner.is_depth || (takes_stencil && stencil_holder == owner));
           add_transfer(it->first, transfer_end_tiles, owner,
@@ -1526,7 +1491,6 @@ bool RenderTargetCache::ChangeOwnership(RenderTargetKey dest, u32 start_tiles_ba
       it = MergeOwnershipRange(it);
     }
   };
-  // start_tiles_base_relative may be in the next 11 bit period, so wrap the start tile.
   u32 start_tiles = (dest.base_tiles + start_tiles_base_relative) & (xenos::kEDRAMTileCount - 1);
   u32 end_tiles = start_tiles + length_tiles;
   change_ownership_in_extent(start_tiles, std::min(end_tiles, xenos::kEDRAMTileCount));
@@ -1543,7 +1507,6 @@ RenderTargetCache::OwnershipRanges::iterator RenderTargetCache::MergeOwnershipRa
     it->second.end_tiles = it_next->second.end_tiles;
     it_next = ownership_ranges_.erase(it_next);
   }
-  // Merge with the previous range only after merging with the next, to get the correct end.
   if (it != ownership_ranges_.begin()) {
     auto it_prev = std::prev(it);
     if (it_prev->second.AreOwnersSame(it->second)) {
@@ -1601,7 +1564,6 @@ void RenderTargetCache::CollectStencilRestores(u32 start_tiles, u32 length_tiles
         ownership_ranges_.emplace(extent_end, it->second);
         it->second.end_tiles = extent_end;
       }
-      // A transfer cannot cross the base of its destination.
       u32 base_tiles = dest.base_tiles;
       if (it->first < base_tiles && it->second.end_tiles > base_tiles) {
         add_restore(dest, source, it->first, base_tiles);
