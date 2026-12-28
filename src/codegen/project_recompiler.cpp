@@ -50,7 +50,6 @@ namespace {
 
 [[maybe_unused]] const bool kTagNamed = (memory::SetTagName(kCodegen, "Codegen"), true);
 
-/** Revision of the emitted code, part of the module fingerprint. */
 constexpr u32 kEmitterRevision = 12;
 
 std::string GuestRelativePath(std::string path) {
@@ -164,14 +163,6 @@ void ReportBinaryInfo(IProgressReporter* reporter, std::string_view display_name
   reporter->BinaryLoaded(info);
 }
 
-/**
- * Reads the base address and image size of an XEX from its header without decoding the image.
- *
- * @param files The file system factory that parses the header.
- * @param name The file named in messages.
- * @param read Reads bytes of the file at an offset.
- * @return The base address and image size, or the failure.
- */
 Result<std::pair<u32, u32>> ReadImageRange(
     rex::filesystem::IFileSystemFactory& files, const std::string& name,
     const std::function<Result<std::vector<u8>>(u64 offset, size_t length)>& read) {
@@ -195,15 +186,6 @@ Result<std::pair<u32, u32>> ReadImageRange(
   return std::pair<u32, u32>{base, (*image)->GetImageSize()};
 }
 
-/**
- * Reads bytes of a file of the game mount.
- *
- * @param file_system The mount table of the tool runtime.
- * @param path The guest path of the file.
- * @param offset The first byte to read.
- * @param length The count of bytes to read.
- * @return The bytes read, which are fewer at the end of the file, or the failure.
- */
 Result<std::vector<u8>> ReadGuestFile(rex::filesystem::IFileSystem& file_system,
                                       const std::string& path, u64 offset, size_t length) {
   REX_TRY(rex::filesystem::Opened opened,
