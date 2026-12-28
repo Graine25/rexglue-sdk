@@ -28,7 +28,6 @@ using rex::test::KernelFixture;
 
 namespace {
 
-/** Creates a notification event and returns its handle and its KEVENT's guest address. */
 std::pair<rex::u32, rex::u32> NewReferencedEvent(Caller& c) {
   const rex::u32 handle_ptr = c.Alloc(4);
   REQUIRE(c.Kernel("NtCreateEvent", {handle_ptr, 0, 0, 0}) == 0);
@@ -43,7 +42,6 @@ bool IsSet(Caller& c, rex::u32 handle) {
          rex::kernel::X_STATUS_SUCCESS;
 }
 
-/** Loads an executable that is disc `disc` of `count` and has the system flags `flags`. */
 std::unique_ptr<KernelFixture> NewDiscFixture(
     rex::u8 disc, rex::u8 count, rex::u32 flags = rex::kernel::kXEXSystemMultiDiscSwap) {
   auto fixture = std::make_unique<KernelFixture>([=](const std::filesystem::path& root) {
@@ -76,7 +74,6 @@ std::unique_ptr<KernelFixture> NewDiscFixture(
   return fixture;
 }
 
-/** An event for a swap request. The KEVENT reference is held until the destructor. */
 struct SwapEvent {
   explicit SwapEvent(Caller& caller) : c(caller) {
     std::tie(handle, kevent) = NewReferencedEvent(c);
