@@ -14,7 +14,6 @@
 extern "C" void rex_fiber_switch(void** save_stack_pointer, void* load_stack_pointer);
 extern "C" void rex_fiber_start();
 
-/** Called by rex_fiber_start when a fiber entry returns. Reports it and stops the process. */
 extern "C" [[noreturn]] void rex_fiber_entry_returned() {
   constexpr const char* kMessage = "A fiber entry returned. A fiber must switch away instead.";
   std::fputs(kMessage, stderr);
@@ -27,11 +26,10 @@ namespace rex::platform {
 namespace {
 thread_local Fiber* g_current_fiber = nullptr;
 
-// Slots of 8 bytes in the frame rex_fiber_switch pushes. x19 to x30, d8 to d15, FPCR, then padding.
 constexpr size_t kFrameSlots = 22;
-constexpr size_t kSlotEntry = 0;     // x19
-constexpr size_t kSlotArgument = 1;  // x20
-constexpr size_t kSlotReturn = 11;   // x30
+constexpr size_t kSlotEntry = 0;
+constexpr size_t kSlotArgument = 1;
+constexpr size_t kSlotReturn = 11;
 constexpr size_t kSlotFpcr = 20;
 
 u64 ReadFpcr() {
@@ -90,4 +88,4 @@ void Fiber::Destroy() {
 
 }  // namespace rex::platform
 
-#endif  // REX_PLATFORM_ANDROID
+#endif
