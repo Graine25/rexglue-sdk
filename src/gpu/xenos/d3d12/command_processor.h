@@ -70,7 +70,6 @@ class D3D12CommandProcessor : public CommandProcessor {
   }
 
 #ifdef REXGLUE_ENABLE_PROFILING
-  /** Returns the profiler zones of the submission that executes. */
   gpu::d3d12::D3D12ProfileZones& GetGPUProfileZones() const { return *gpu_profile_zones_; }
 #endif
 
@@ -82,10 +81,6 @@ class D3D12CommandProcessor : public CommandProcessor {
   u64 GetCurrentSubmission() const { return submission_current_; }
   u64 GetCompletedSubmission() const { return submission_completed_; }
 
-  /**
-   * Tracks queue operations done outside submissions, such as UpdateTileMappings, so
-   * CheckSubmissionFence(submission_current_) awaits them.
-   */
   void NotifyQueueOperationsDoneDirectly() {
     queue_operations_done_since_submission_signal_ = true;
   }
@@ -93,10 +88,6 @@ class D3D12CommandProcessor : public CommandProcessor {
   u64 GetCurrentFrame() const { return frame_current_; }
   u64 GetCompletedFrame() const { return frame_completed_; }
 
-  /**
-   * @param subresource Subresource index, or all subresources.
-   * @return True when the barrier was inserted, as the new state differs.
-   */
   bool PushTransitionBarrier(ID3D12Resource* resource, D3D12_RESOURCE_STATES old_state,
                              D3D12_RESOURCE_STATES new_state,
                              UINT subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES);
@@ -104,12 +95,6 @@ class D3D12CommandProcessor : public CommandProcessor {
   void PushUAVBarrier(ID3D12Resource* resource);
   void SubmitBarriers();
 
-  /**
-   * Finds or creates the root signature for a pipeline. Thread safe. A shader whose bindings are
-   * not published yet counts as having none.
-   *
-   * @param pixel_shader Pixel shader of the pipeline, may be null.
-   */
   ID3D12RootSignature* GetRootSignature(const DXBCShader* vertex_shader,
                                         const DXBCShader* pixel_shader, bool tessellated);
 
@@ -121,32 +106,15 @@ class D3D12CommandProcessor : public CommandProcessor {
     REX_ASSERT(bindless_resources_used_);
     return view_bindless_heap_cpu_start_;
   }
-  /**
-   * When the unbounded SRV range is used in the root signature of the referencing draw or dispatch,
-   * it must only allocate SRVs, otherwise root signature creation fails on Nvidia Fermi.
-   *
-   * @return The descriptor index, or UINT32_MAX if no descriptors are free.
-   */
   u32 RequestPersistentViewBindlessDescriptor();
   void ReleaseViewBindlessDescriptorImmediately(u32 descriptor_index) noexcept;
-  /**
-   * Requests non contiguous CBV, SRV and UAV descriptors for the next internal draw or dispatch
-   * only. May change the current descriptor heap. The Nvidia Fermi rule of
-   * RequestPersistentViewBindlessDescriptor applies.
-   *
-   * @param handles_out Receives count handle pairs.
-   * @return True when the descriptors were allocated.
-   */
   bool RequestOneUseSingleViewDescriptors(
       u32 count, gpu::d3d12::objects::DescriptorCPUGPUHandlePair* handles_out);
-  /** Needed often, so always allocated. */
   enum class SystemBindlessView : u8 {
-    /** Both may be bound as one root parameter. */
     kSharedMemoryRawSRVAndNullRawUAVStart,
     kSharedMemoryRawSRV = kSharedMemoryRawSRVAndNullRawUAVStart,
     kNullRawUAV,
 
-    /** Both may be bound as one root parameter. */
     kNullRawSRVAndSharedMemoryRawUAVStart,
     kNullRawSRV = kNullRawSRVAndSharedMemoryRawUAVStart,
     kSharedMemoryRawUAV,
@@ -170,10 +138,6 @@ class D3D12CommandProcessor : public CommandProcessor {
     kGammaRampTableSRV,
     kGammaRampPWLSRV,
 
-    /**
-     * SRVs from here are accessible to shaders through an unbounded range. Descriptors of other
-     * types must not follow here.
-     */
     kUnboundedSRVsStart,
     kNullTexture2DArray = kUnboundedSRVsStart,
     kNullTexture3D,
@@ -191,30 +155,13 @@ class D3D12CommandProcessor : public CommandProcessor {
   gpu::d3d12::objects::DescriptorCPUGPUHandlePair GetEDRAMUintPow2BindlessUAVHandlePair(
       u32 element_size_bytes_pow2) const;
 
-  /**
-   * Returns a temporary GPU side buffer within a submission, for texture untiling and resolving.
-   *
-   * @param state State the buffer is in on return.
-   */
   ID3D12Resource* RequestScratchGPUBuffer(u32 size, D3D12_RESOURCE_STATES state);
-  /**
-   * Releases the scratch buffer and sets its tracked state.
-   *
-   * @param buffer Buffer from RequestScratchGPUBuffer.
-   */
   void ReleaseScratchGPUBuffer(ID3D12Resource* buffer, D3D12_RESOURCE_STATES new_state);
 
-  /**
-   * Returns a pipeline by its handle, or null while it is being created and when creation failed.
-   */
   ID3D12PipelineState* GetD3D12PipelineByHandle(void* handle) const {
     return pipeline_cache_->GetD3D12PipelineByHandle(handle);
   }
 
-  /**
-   * Sets the cached state to external values, mainly for cache invalidation. A submission must be
-   * open.
-   */
   void SetExternalPipeline(ID3D12PipelineState* pipeline);
   void SetExternalGraphicsRootSignature(ID3D12RootSignature* root_signature);
   void SetViewport(const D3D12_VIEWPORT& viewport);
@@ -222,7 +169,6 @@ class D3D12CommandProcessor : public CommandProcessor {
   void SetStencilReference(u32 stencil_ref);
   void SetPrimitiveTopology(D3D12_PRIMITIVE_TOPOLOGY primitive_topology);
 
-  /** Returns the GPU driver name text for the window title. */
   std::string GetWindowTitleText() const;
 
  protected:
@@ -251,55 +197,27 @@ class D3D12CommandProcessor : public CommandProcessor {
  private:
   static constexpr u32 kQueueFrames = 3;
 
-  /**
-   * Root parameters. The root signature at each stage must stay at 13 dwords or less (better 12)
-   * to fit in AMD user data. Descriptor tables take 1 dword and root descriptors 2, though root
-   * descriptors need less CPU setup. CBVs use root descriptors in both bindful and bindless cases.
-   * Bindful uses multiple root signatures depending on extra parameters. Bindless uses two global
-   * root signatures, for non tessellated and tessellated drawing.
-   */
   enum RootParameter : u8 {
-    /** Changes often, especially for UI draws and models drawn in parts. Holds fetch constants. */
-    kRootParameterBindfulFetchConstants = 0, /**< +2 dwords = 2 in all. */
-    /** Changes often, such as for an object drawn repeatedly. May hold projection matrices. */
-    kRootParameterBindfulFloatConstantsVertex, /**< +2 = 4 in VS. */
-    /** Changes less often, per material. */
-    kRootParameterBindfulFloatConstantsPixel, /**< +2 = 4 in PS. */
-    /** May stay the same across many draws. */
+    kRootParameterBindfulFetchConstants = 0,
+    kRootParameterBindfulFloatConstantsVertex,
+    kRootParameterBindfulFloatConstantsPixel,
     kRootParameterBindfulSystemConstants,
-    /** Rarely used and changed, holds flow control constants. */
     kRootParameterBindfulBoolLoopConstants,
-    /**
-     * Changes only when starting a new descriptor heap or switching shared memory between SRV
-     * and UAV. Holds the shared memory byte address buffer (SRV and UAV, either may be null) and,
-     * if ROV is used for EDRAM, the EDRAM R32_UINT UAV.
-     */
     kRootParameterBindfulSharedMemoryAndEDRAM,
 
     kRootParameterBindfulCountBase,
 
-    /**
-     * Extra parameters that may exist are pixel textures (+1 = 10 in PS), pixel samplers (+1 = 11
-     * in PS), vertex textures (+1 = 10 in VS) and vertex samplers (+1 = 11 in VS).
-     */
     kRootParameterBindfulCountMax = kRootParameterBindfulCountBase + 4,
 
     kRootParameterBindlessFetchConstants = 0,
-    kRootParameterBindlessFloatConstantsVertex, /**< +2 = 4 in VS. */
-    kRootParameterBindlessFloatConstantsPixel,  /**< +2 = 4 in PS. */
-    /** Texture and sampler descriptor indices, changed per material. */
-    kRootParameterBindlessDescriptorIndicesPixel,  /**< +2 = 6 in PS. */
-    kRootParameterBindlessDescriptorIndicesVertex, /**< +2 = 6 in VS. */
+    kRootParameterBindlessFloatConstantsVertex,
+    kRootParameterBindlessFloatConstantsPixel,
+    kRootParameterBindlessDescriptorIndicesPixel,
+    kRootParameterBindlessDescriptorIndicesVertex,
     kRootParameterBindlessSystemConstants,
     kRootParameterBindlessBoolLoopConstants,
-    /**
-     * Changes only when switching shared memory between SRV and UAV. Holds the shared memory
-     * byte address buffer (SRV and UAV, either may be null).
-     */
     kRootParameterBindlessSharedMemory,
-    /** Unbounded sampler descriptor table, changed in case of overflow. */
     kRootParameterBindlessSamplerHeap,
-    /** Unbounded SRV and UAV descriptor table, never changed. */
     kRootParameterBindlessViewHeap,
 
     kRootParameterBindlessCount,
@@ -312,38 +230,12 @@ class D3D12CommandProcessor : public CommandProcessor {
     u32 samplers_vertex;
     static constexpr u32 kUnavailable = UINT32_MAX;
   };
-  /**
-   * Fills the indices of the optional root parameters.
-   *
-   * @param pixel_shader The pixel shader, may be null.
-   * @param indices_out Receives the indices.
-   * @return The total parameter count.
-   */
   static u32 GetRootBindfulExtraParameterIndices(const DXBCShader* vertex_shader,
                                                  const DXBCShader* pixel_shader,
                                                  RootBindfulExtraParameterIndices& indices_out);
 
-  /**
-   * Rechecks the submission number and reclaims per submission resources.
-   *
-   * @param await_submission The submission to wait for, 0 to check the status, or
-   * submission_current_ to wait for all queue operations.
-   */
   void CheckSubmissionFence(u64 await_submission);
-  /**
-   * Begins a submission, promoting an open non frame submission to a frame when is_guest_command
-   * is true. Submission boundaries are implicit full UAV and aliasing barriers and cause common
-   * resource state promotion and decay.
-   *
-   * @param is_guest_command True when the submission carries a guest command.
-   * @return True when a submission is open and the device is not removed.
-   */
   bool BeginSubmission(bool is_guest_command);
-  /**
-   * Ends a submission. On failure the submission stays open.
-   *
-   * @param is_swap True to close the frame whether or not the submission closes.
-   */
   bool EndSubmission(bool is_swap);
   bool AwaitAllQueueOperationsCompletion() {
     CheckSubmissionFence(submission_current_);
@@ -357,17 +249,8 @@ class D3D12CommandProcessor : public CommandProcessor {
   void InsertDebugMarker(const char* format, ...);
   bool AreDebugMarkersEnabled() const { return debug_markers_enabled_; }
 
-  /** Submission completion must be awaited first. */
   void ClearCommandAllocatorCache();
 
-  /**
-   * Requests descriptors and rebinds the descriptor heap on the draw command list. See
-   * D3D12DescriptorHeapPool::Request for the partial and full update counts. Not for bindless
-   * descriptors.
-   *
-   * @param cpu_handle_out Receives the CPU handle of the descriptors.
-   * @param gpu_handle_out Receives the GPU handle of the descriptors.
-   */
   u64 RequestViewBindfulDescriptors(u64 previous_heap_index, u32 count_for_partial_update,
                                     u32 count_for_full_update,
                                     D3D12_CPU_DESCRIPTOR_HANDLE& cpu_handle_out,
@@ -395,7 +278,6 @@ class D3D12CommandProcessor : public CommandProcessor {
   bool IssueDrawMemexportReadbackFullPath(u32 total_size);
   bool IssueDrawMemexportReadbackFastPath(u32 total_size);
 
-  /** Returns a COPY_DEST buffer for reading GPU data back, synchronized right after use. */
   ID3D12Resource* RequestReadbackBuffer(u32 size);
   struct ReadbackBuffer {
     ID3D12Resource* buffers[2] = {nullptr, nullptr};
@@ -406,17 +288,14 @@ class D3D12CommandProcessor : public CommandProcessor {
     u32 current_index = 0;
     u64 last_used_frame = 0;
   };
-  /** Unmaps a slot and releases its buffer now or after its last write completes. */
   void RetireReadbackSlot(ReadbackBuffer& readback, u32 index);
   void EvictOldReadbackBuffers(std::unordered_map<u64, ReadbackBuffer>& buffer_map);
 
   bool InitializeOcclusionQueryResources();
   void ShutdownOcclusionQueryResources();
 #ifdef REXGLUE_ENABLE_PERF_COUNTERS
-  /** Creates the timestamp query heap and readback buffer when perf.gpu_timing is set. */
   void InitializeGPUTiming();
   void ShutdownGPUTiming();
-  /** Reads the timestamps of the submissions after first_submission up to last_submission. */
   void CollectGPUTimestamps(u64 first_submission, u64 last_submission);
 #endif
   bool BeginGuestOcclusionQuery(u32 sample_count_address);
@@ -434,17 +313,14 @@ class D3D12CommandProcessor : public CommandProcessor {
   HANDLE fence_completion_event_ = nullptr;
 
   bool submission_open_ = false;
-  /** Values of submission_fence_. */
   u64 submission_current_ = 1;
   u64 submission_completed_ = 0;
   ID3D12Fence* submission_fence_ = nullptr;
 
-  /** Awaits queue operations such as UpdateTileMappings queued after the latest Signal. */
   ID3D12Fence* queue_operations_since_submission_fence_ = nullptr;
   u64 queue_operations_since_submission_fence_last_ = 0;
   bool queue_operations_done_since_submission_signal_ = false;
 
-  /** Title frame index, updated at the start of a frame. */
   u64 frame_current_ = 1;
   u64 frame_completed_ = 0;
   u64 closed_frame_submissions_[kQueueFrames] = {};
@@ -466,7 +342,6 @@ class D3D12CommandProcessor : public CommandProcessor {
 
   draw_state::HostViewportCache host_viewport_cache_;
 
-  /** Bindless is much faster than bindful, where CopyDescriptorsSimple dominates UpdateBindings. */
   bool bindless_resources_used_ = false;
 
   std::unique_ptr<D3D12SharedMemory> shared_memory_;
@@ -482,11 +357,6 @@ class D3D12CommandProcessor : public CommandProcessor {
   static_assert(kViewBindfulHeapSize <= D3D12_MAX_SHADER_VISIBLE_DESCRIPTOR_HEAP_SIZE_TIER_1);
   std::unique_ptr<gpu::d3d12::D3D12DescriptorHeapPool> view_bindful_heap_pool_;
   ID3D12DescriptorHeap* view_bindful_heap_current_;
-  /**
-   * Textures have 4 KB alignment in guest memory, so at most 512 MB / 4 KB exist, times 3 for
-   * swizzles, signedness, multiple host textures per guest texture and transient descriptors.
-   * The limit is 1000000 for resource binding tier 2.
-   */
   static constexpr u32 kViewBindlessHeapSize = 262144;
   static_assert(kViewBindlessHeapSize <= D3D12_MAX_SHADER_VISIBLE_DESCRIPTOR_HEAP_SIZE_TIER_2);
   ID3D12DescriptorHeap* view_bindless_heap_ = nullptr;
@@ -495,12 +365,8 @@ class D3D12CommandProcessor : public CommandProcessor {
   u32 view_bindless_heap_allocated_ = 0;
   std::vector<u32> view_bindless_heap_free_;
   u32 view_bindless_heap_free_count_ = 0;
-  /** Descriptor index and requesting submission pairs, sorted by submission. */
   std::deque<std::pair<u32, u64>> view_bindless_one_use_descriptors_;
 
-  /**
-   * Shader visible heaps hold at most 2048 samplers.
-   */
   static constexpr u32 kSamplerHeapSize = 2000;
   static_assert(kSamplerHeapSize <= D3D12_MAX_SHADER_VISIBLE_SAMPLER_HEAP_SIZE);
   std::unique_ptr<gpu::d3d12::D3D12DescriptorHeapPool> sampler_bindful_heap_pool_;
@@ -509,13 +375,7 @@ class D3D12CommandProcessor : public CommandProcessor {
   D3D12_CPU_DESCRIPTOR_HANDLE sampler_bindless_heap_cpu_start_;
   D3D12_GPU_DESCRIPTOR_HANDLE sampler_bindless_heap_gpu_start_;
   u32 sampler_bindless_heap_allocated_ = 0;
-  /**
-   * Heap and overflow submission pairs, kept when the sampler count exceeds kSamplerHeapSize and
-   * the heap is switched. Direct3D 9 sampler parameter state means one changed parameter may double
-   * the sampler count. Sorted by submission, so checking the first for reuse is enough.
-   */
   std::deque<std::pair<ID3D12DescriptorHeap*, u64>> sampler_bindless_heaps_overflowed_;
-  /** Maps D3D12TextureCache::SamplerParameters::value to indices in the current bindless heap. */
   std::unordered_map<u64, u32> texture_cache_bindless_sampler_map_;
 
   std::mutex root_signatures_bindful_mutex_;
@@ -529,14 +389,8 @@ class D3D12CommandProcessor : public CommandProcessor {
 
   std::unique_ptr<D3D12TextureCache> texture_cache_;
 
-  /**
-   * Bytes 0x0 to 0x3FF hold the 256 entry gamma ramp table as B10G10R10X2, read as R10G10B10X2
-   * with swizzle. Bytes 0x400 to 0x9FF hold the 128 entry PWL R16G16 gamma ramp with R as base and
-   * G as delta, the low 6 bits of each zero, and 3 elements per entry.
-   */
   Microsoft::WRL::ComPtr<ID3D12Resource> gamma_ramp_buffer_;
   D3D12_RESOURCE_STATES gamma_ramp_buffer_state_;
-  /** Like gamma_ramp_buffer_ as an image with kQueueFrames array layers. */
   Microsoft::WRL::ComPtr<ID3D12Resource> gamma_ramp_upload_buffer_;
   u8* gamma_ramp_upload_buffer_mapping_ = nullptr;
   bool gamma_ramp_256_entry_table_up_to_date_ = false;
@@ -593,19 +447,12 @@ class D3D12CommandProcessor : public CommandProcessor {
   Microsoft::WRL::ComPtr<ID3D12Resource> resolve_downscale_buffer_;
   u32 resolve_downscale_buffer_size_ = 0;
 
-  /**
-   * The PWL gamma ramp can produce more than 10 bits per channel. The FXAA shader needs luma in
-   * alpha, so R16G16B16A16_UNORM keeps all 13 bits generated with an increment of 2^3 and leaves
-   * room for fractional luma weights.
-   */
   static constexpr DXGI_FORMAT kFXAASourceTextureFormat = DXGI_FORMAT_R16G16B16A16_UNORM;
-  /** Kept in NON_PIXEL_SHADER_RESOURCE state. */
   Microsoft::WRL::ComPtr<ID3D12Resource> fxaa_source_texture_;
   u64 fxaa_source_texture_submission_ = 0;
 
   std::vector<D3D12_RESOURCE_BARRIER> barriers_;
 
-  /** Requesting submission and resource pairs, sorted by submission. */
   std::deque<std::pair<u64, ID3D12Resource*>> resources_for_deletion_;
 
   static constexpr u32 kScratchBufferSizeIncrement = 16 * 1024 * 1024;
@@ -635,7 +482,6 @@ class D3D12CommandProcessor : public CommandProcessor {
 #endif
 
 #ifdef REXGLUE_ENABLE_PERF_COUNTERS
-  /** perf.gpu_timing state, a begin and an end timestamp per ring slot. */
   bool gpu_timing_ = false;
   Microsoft::WRL::ComPtr<ID3D12QueryHeap> gpu_timestamp_heap_;
   Microsoft::WRL::ComPtr<ID3D12Resource> gpu_timestamp_readback_;
@@ -648,7 +494,6 @@ class D3D12CommandProcessor : public CommandProcessor {
   f32 ff_blend_factor_[4];
   u32 ff_stencil_ref_;
   u32 ff_stencil_ref_back_ = 0;
-  /** Set through the command list only with the dynamic depth bias. */
   f32 ff_depth_bias_ = 0.0f;
   f32 ff_depth_bias_slope_scaled_ = 0.0f;
   bool ff_viewport_update_needed_;
@@ -657,22 +502,14 @@ class D3D12CommandProcessor : public CommandProcessor {
   bool ff_stencil_ref_update_needed_;
   bool ff_depth_bias_update_needed_ = true;
 
-  /**
-   * The bound pipeline is either a pipeline cache graphics pipeline, possibly with deferred
-   * creation, with current_external_pipeline_ null, or a non Xenos graphics or compute pipeline,
-   * with current_guest_pipeline_ null.
-   */
   void* current_guest_pipeline_;
   ID3D12PipelineState* current_external_pipeline_;
 
   ID3D12RootSignature* current_graphics_root_signature_;
   RootBindfulExtraParameterIndices current_graphics_root_bindful_extras_;
-  /** Bits of the up to date root parameters, reset when a new signature is bound. */
   u32 current_graphics_root_up_to_date_;
 
   DXBCShaderTranslator::SystemConstants system_constants_;
-  // Whether the draw reads texture_layer_border_colors, and whether the uploaded system constants
-  // have it.
   bool system_constants_layer_borders_used_ = false;
   bool system_constants_layer_borders_uploaded_ = false;
 
@@ -688,35 +525,19 @@ class D3D12CommandProcessor : public CommandProcessor {
   ConstantBufferBinding cbuffer_binding_descriptor_indices_vertex_;
   ConstantBufferBinding cbuffer_binding_descriptor_indices_pixel_;
 
-  /**
-   * True when the latest shared memory and EDRAM binding holds the shared memory UAV, not the SRV.
-   * Separate SRV and UAV descriptor tables prevent a PIX validation message about missing resource
-   * states, though only one is accessed dynamically in shaders.
-   */
   std::optional<bool> current_shared_memory_binding_is_uav_;
 
   u64 draw_view_bindful_heap_index_;
   u64 draw_sampler_bindful_heap_index_;
 
-  /** True when the last texture and sampler bindings are in the current descriptor heap. */
   bool bindful_textures_written_vertex_;
   bool bindful_textures_written_pixel_;
   bool bindful_samplers_written_vertex_;
   bool bindful_samplers_written_pixel_;
-  /**
-   * Layout UIDs and the last texture and sampler bindings written to the current descriptor heaps
-   * (bindful) or descriptor index constant buffer (bindless). Valid only when
-   * bindful_#_written_#_ (bindful) or cbuffer_binding_descriptor_indices_#_.up_to_date (bindless)
-   * is true.
-   */
   size_t current_texture_layout_uid_vertex_;
   size_t current_texture_layout_uid_pixel_;
   size_t current_sampler_layout_uid_vertex_;
   size_t current_sampler_layout_uid_pixel_;
-  /**
-   * Sizes are ignored when checking whether these are up to date, as the layout UID is checked
-   * first and differs for different binding counts.
-   */
   std::vector<D3D12TextureCache::TextureSRVKey> current_texture_srv_keys_vertex_;
   std::vector<D3D12TextureCache::TextureSRVKey> current_texture_srv_keys_pixel_;
   std::vector<D3D12TextureCache::SamplerParameters> current_samplers_vertex_;
