@@ -175,10 +175,6 @@ inline rex::hid::PadState Buttons(u16 buttons) {
   return state;
 }
 
-/**
- * Runs a sequence of pad reads until one run takes no longer than the gap a kept press survives,
- * and returns what that run returned. The sequence must give the same result on every run.
- */
 template <typename Sequence>
 auto ReadWithinTapGap(const Sequence& sequence) {
   constexpr int kAttempts = 20;
