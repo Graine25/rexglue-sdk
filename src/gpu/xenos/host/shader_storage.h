@@ -23,12 +23,6 @@
 
 namespace rex::gpu {
 
-/**
- * The shader and pipeline storage files of a pipeline cache and the thread that writes them.
- *
- * @tparam ShaderType The shader type the writer queue holds.
- * @tparam PipelineType The stored pipeline description the writer queue holds.
- */
 template <typename ShaderType, typename PipelineType>
 struct ShaderStorage {
   std::filesystem::path cache_root;
@@ -36,14 +30,14 @@ struct ShaderStorage {
 
   std::fstream shader_file;
   std::filesystem::path shader_file_path;
-  u32 shader_index = 0; /**< Incremented when switching the storage. */
+  u32 shader_index = 0;
   bool shader_file_flush_needed = false;
   std::fstream pipeline_file;
   std::filesystem::path pipeline_file_path;
   bool pipeline_file_flush_needed = false;
 
-  std::mutex write_request_lock;              /**< Guards the queues and flags below. */
-  std::condition_variable write_request_cond; /**< Signaled when the queues or flags change. */
+  std::mutex write_request_lock;
+  std::condition_variable write_request_cond;
   std::deque<const ShaderType*> write_shader_queue;
   std::deque<PipelineType> write_pipeline_queue;
   bool write_flush_shaders = false;
@@ -51,7 +45,6 @@ struct ShaderStorage {
   bool write_thread_shutdown = false;
   std::unique_ptr<rex::platform::Thread> write_thread;
 
-  /** Stops the writer thread, discards the queues and closes both streams. */
   void Shutdown() {
     if (write_thread) {
       {
