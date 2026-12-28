@@ -2,7 +2,6 @@
 // src/xenia/ui/shaders/immediate.ps.xesl
 // Copyright 2022 Ben Vanik, BSD license in LICENSE
 
-// Multiplies the texture by the color.
 #ifdef XESL_LANGUAGE_GLSL
 layout(set = 0, binding = 0) uniform sampler2D xe_immediate_texture;
 
