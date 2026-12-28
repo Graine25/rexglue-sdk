@@ -352,31 +352,15 @@ using GuestPtrT = rex::memory::MappedPtr<T>;
 
 namespace rex::memory::detail {
 
-/**
- * True on hosts whose MMU page is above 4 KiB, where a memory view cannot start at the physical
- * offset 0x1000 of the 0xE0000000 range. The view then maps physical memory from 0 and code adds
- * the offset. This is macOS on arm64, which has 16 KiB pages, and Linux on aarch64 when the
- * CMake option REX_PHYSICAL_OFFSET_IN_CODE is on. Windows maps the offset through placeholders,
- * which only need a page aligned offset, and every other host maps it with a 4 KiB page.
- */
 #ifndef REX_PHYSICAL_OFFSET_IN_CODE
 #error "REX_PHYSICAL_OFFSET_IN_CODE is set by the CMake option of the same name"
 #endif
 inline constexpr bool kPhysicalOffsetInCode = static_cast<bool>(REX_PHYSICAL_OFFSET_IN_CODE);
 
-/**
- * Returns the offset code adds to the host address of a guest address: 0x1000 from 0xE0000000 up
- * on a host with kPhysicalOffsetInCode, else 0.
- */
 constexpr u32 PhysicalHostOffset(u32 guest_addr) noexcept {
   return (kPhysicalOffsetInCode && guest_addr >= 0xE0000000u) ? 0x1000u : 0u;
 }
 
-/**
- * Inverts PhysicalHostOffset for a host offset from the virtual base.
- *
- * @param host_offset The host address minus the virtual base.
- */
 constexpr u32 RemovePhysicalHostOffset(std::size_t host_offset) noexcept {
   constexpr std::size_t kOffset = PhysicalHostOffset(0xE0000000u);
   const bool shifted =
