@@ -1,8 +1,5 @@
 add_library(rexbase SHARED)
 
-# Each group below names the target it moves to when the library splits.
-
-# rexbase
 target_sources(
   rexbase
   PRIVATE bit_map.cpp
@@ -50,8 +47,6 @@ target_sources(
           ${PROJECT_BINARY_DIR}/generated/base/build_stamp.cpp
 )
 
-# rexapp
-
 add_library(rex::base ALIAS rexbase)
 rex_target_headers(
   rexbase
@@ -78,11 +73,9 @@ rex_target_pch(rexbase)
 rexglue_add_version_resource(rexbase DESCRIPTION "ReXGlue base")
 
 if (APPLE)
-  # Apple's libc++ hides std::jthread behind this flag, and rex::platform::Spawn returns it.
   target_compile_options(rexbase PUBLIC -fexperimental-library)
 endif ()
 
-# rexbase and, for the seh files, rexppc
 if (WIN32)
   target_sources(
     rexbase
@@ -109,7 +102,6 @@ if (WIN32)
   )
   target_compile_definitions(rexbase PUBLIC NOMINMAX WIN32_LEAN_AND_MEAN)
 elseif (UNIX)
-  # Linux and macOS share the POSIX sources.
   target_sources(
     rexbase
     PRIVATE clock_posix.cpp
@@ -131,7 +123,6 @@ elseif (UNIX)
             threading_posix.cpp
             utf8_posix.cpp
   )
-  # Bionic lacks getcontext and swapcontext. Android fibers use their own switch routine.
   if (ANDROID)
     enable_language(ASM)
     target_sources(
@@ -146,7 +137,6 @@ elseif (UNIX)
   else ()
     target_sources(rexbase PRIVATE platform/locale_posix.cpp)
   endif ()
-  # These define _XOPEN_SOURCE before any system header, which a precompiled header would precede.
   set_source_files_properties(
     exception_handler_posix.cpp fiber_posix.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON
   )
@@ -159,7 +149,6 @@ target_include_directories(
          $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
 )
 
-# rexbase
 set(REXGLUE_IMGUI_DIR "${REXGLUE_ROOT}/thirdparty/imgui")
 set(REXGLUE_IMGUI_SOURCES
     ${REXGLUE_IMGUI_DIR}/imgui.cpp ${REXGLUE_IMGUI_DIR}/imgui_draw.cpp
