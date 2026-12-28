@@ -4,7 +4,6 @@
 
 #include "float24.hlsli"
 
-// Rounds the depth to the nearest 20e4 value with ties up.
 uint XeRoundToFloat24(uint value) {
   value = min(value <= 0x7FFFFFFFu ? value : 0u, 0x3FFFFFF8u);
   uint denormal = ((value & 0x7FFFFFu) | 0x800000u) >> min(113u - (value >> 23u), 24u);
@@ -13,7 +12,6 @@ uint XeRoundToFloat24(uint value) {
   return (value >> 3u) & 0xFFFFFFu;
 }
 
-// Returns half of the 20e4 value as float32.
 uint XeFloat24ToHostDepth(uint value) {
   uint mantissa = value & 0xFFFFFu;
   uint exponent = value >> 20u;
