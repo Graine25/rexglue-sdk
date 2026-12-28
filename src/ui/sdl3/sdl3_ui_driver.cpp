@@ -43,7 +43,6 @@ namespace rex::ui::sdl3 {
 
 namespace {
 
-/** Wheel units per detent that the pointer reports, matching the Windows WHEEL_DELTA. */
 constexpr i32 kScrollPerDetent = 120;
 
 MouseButton TranslateButton(Uint8 button) {
@@ -165,19 +164,8 @@ struct SDL3UIDriver::State {
   void* metal_view = nullptr;
 #endif
 #if REX_PLATFORM_ANDROID
-  /**
-   * References on the last two native windows GetNativeWindow reported. Android releases its own
-   * reference when the app goes to the background, and the present thread may create a Vulkan
-   * surface from the old window until it receives the new one.
-   */
   std::array<ANativeWindow*, 2> held_windows{};
 
-  /**
-   * Reads the native window of the SDL window and holds a reference on it. The property lock keeps
-   * the Java thread from releasing the window between the read and the acquire.
-   *
-   * @return The native window, or null while the activity has no surface.
-   */
   ANativeWindow* HoldNativeWindow() {
     const SDL_PropertiesID props = SDL_GetWindowProperties(window);
     SDL_LockProperties(props);
@@ -477,7 +465,6 @@ struct SDL3UIDriver::State {
         break;
       case SDL_EVENT_DROP_FILE:
         if (event.drop.windowID == window_id) {
-          // SDL gives the dropped file's name as UTF-8.
           FileDropEvent e(rex::string::to_path(event.drop.data));
           Deliver(e);
         }
@@ -572,8 +559,6 @@ Result<void> SDL3UIDriver::OpenWindow(const WindowConfig& config) {
   }
   SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_HIDDEN;
 #if REX_PLATFORM_ANDROID
-  // SDL replaces the orientation of the activity when it creates a resizable window. Without this
-  // hint it selects the orientation of the user's rotation setting, portrait on a locked phone.
   SDL_SetHintWithPriority(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight", SDL_HINT_DEFAULT);
 #endif
 #if REX_PLATFORM_LINUX
