@@ -85,17 +85,10 @@ class VulkanPipelineCache {
   void EndSubmission();
 
   VulkanShader* LoadShader(xenos::ShaderType shader_type, const u32* host_address, u32 dword_count);
-  // Analyze shader microcode on the translator thread.
   void AnalyzeShaderUCode(Shader& shader);
 
-  /**
-   * Returns the interpolators of interpolator_mask the draw flat shades from their Flat copies, 0
-   * for none. Draws with any pass true to the shader
-   * modifications.
-   */
   u32 GetCurrentFlatInterpolators(u32 interpolator_mask) const;
 
-  // The shader must have microcode analyzed.
   SPIRVShaderTranslator::Modification GetCurrentVertexShaderModification(
       const Shader& shader, Shader::HostVertexShaderType host_vertex_shader_type,
       u32 interpolator_mask, bool ps_param_gen_used, bool flat_interpolator_copies) const;
@@ -105,11 +98,6 @@ class VulkanPipelineCache {
 
   bool TranslateShaders(VulkanShader::VulkanTranslation* vertex_shader,
                         VulkanShader::VulkanTranslation* pixel_shader);
-  /**
-   * rasterizer_discard_out: the pipeline discards the primitives before rasterization.
-   * transfer_skipped: a render target transfer of the draw was skipped, which creates the pipeline
-   * before returning.
-   */
   bool ConfigurePipeline(
       VulkanShader::VulkanTranslation* vertex_shader, VulkanShader::VulkanTranslation* pixel_shader,
       const PrimitiveProcessor::ProcessingResult& primitive_processing_result,
@@ -117,7 +105,6 @@ class VulkanPipelineCache {
       VulkanRenderTargetCache::RenderPassKey render_pass_key, VkPipeline& pipeline_out,
       const IPipelineLayoutProvider*& pipeline_layout_out, bool transfer_skipped,
       void** pipeline_handle_out = nullptr, bool* rasterizer_discard_out = nullptr);
-  /** Waits until the creation threads have created every queued pipeline. */
   void AwaitPipelineCreation();
   void GetPipelineAndLayoutByHandle(void* handle, VkPipeline& pipeline_out,
                                     const IPipelineLayoutProvider*& pipeline_layout_out,
@@ -143,7 +130,6 @@ class VulkanPipelineCache {
     kPoint,
   };
 
-  // Update PipelineDescription::kVersion if anything is changed!
   REX_PACKED_STRUCT(PipelineRenderTarget, {
     PipelineBlendFactor src_color_blend_factor : 4;
     PipelineBlendFactor dst_color_blend_factor : 4;
@@ -160,7 +146,6 @@ class VulkanPipelineCache {
   REX_PACKED_STRUCT(PipelineDescription, {
     u64 vertex_shader_hash;
     u64 vertex_shader_modification;
-    /** Zero when there is no pixel shader. */
     u64 pixel_shader_hash;
     u64 pixel_shader_modification;
     VulkanRenderTargetCache::RenderPassKey render_pass_key;
@@ -188,14 +173,9 @@ class VulkanPipelineCache {
     xenos::StencilOp stencil_back_depth_fail_op : 3;
     xenos::CompareFunction stencil_back_compare_op : 3;
     u32 sample_rate_shading : 1;
-    /**
-     * Flat interpolators take the last vertex of each primitive, from the geometry shader or
-     * VK_EXT_provoking_vertex.
-     */
     u32 provoking_vertex_last : 1;
     u32 padding : 18;
 
-    /** Filled only for the attachments present in the render pass object. */
     PipelineRenderTarget render_targets[xenos::kMaxColorRenderTargets];
 
     static constexpr u32 kVersion = 0x20261214;
@@ -228,7 +208,6 @@ class VulkanPipelineCache {
 
   struct Pipeline;
 
-  /** Everything a pipeline is created from, gathered on the command processor thread. */
   struct PipelineCreationArguments {
     u8 priority = 0;
     std::pair<const PipelineDescription, Pipeline>* pipeline = nullptr;
@@ -239,18 +218,13 @@ class VulkanPipelineCache {
     VkShaderModule tessellation_control_shader = VK_NULL_HANDLE;
     u32 tessellation_patch_control_points = 0;
     VkShaderModule geometry_shader = VK_NULL_HANDLE;
-    /** VK_NULL_HANDLE when dynamic rendering is used. */
     VkRenderPass render_pass = VK_NULL_HANDLE;
   };
   struct Pipeline {
     std::atomic<VkPipeline> pipeline{VK_NULL_HANDLE};
-    /** Owned by VulkanCommandProcessor, which must keep it alive while the cache is active. */
     std::atomic<const IPipelineLayoutProvider*> pipeline_layout{nullptr};
-    /** Pending while queued or being created, and its draws are skipped. */
     AsyncPipelineCreation creation;
-    /** Set before the pipeline is queued. */
     PipelineCreationArguments creation_arguments;
-    /** Set when creation failed, so draws stop retrying it. */
     PipelineCreationFailure failure;
     Pipeline() = default;
     Pipeline(const IPipelineLayoutProvider* pipeline_layout_provider)
@@ -300,10 +274,8 @@ class VulkanPipelineCache {
   VulkanShader* LoadShader(xenos::ShaderType shader_type, const u32* host_address, u32 dword_count,
                            u64 data_hash);
 
-  /** Creates a translator for this device and render target path. */
   std::unique_ptr<SPIRVShaderTranslator> CreateShaderTranslator() const;
 
-  // Can be called from multiple threads.
   bool TranslateAnalyzedShader(SPIRVShaderTranslator& translator,
                                VulkanShader::VulkanTranslation& translation);
 
@@ -336,16 +308,8 @@ class VulkanPipelineCache {
       std::pair<const PipelineDescription, Pipeline>* pipeline,
       PipelineCreationArguments& creation_arguments);
 
-  /**
-   * Creates the pipeline. Callable from creation threads once the shaders are translated and the
-   * pipeline layout and render pass object (unless dynamic rendering is used) are available.
-   *
-   * @return True on success.
-   */
   bool CreatePipeline(const PipelineCreationArguments& creation_arguments);
-  /** Creates a queued pipeline and stores the pipeline or its failure. */
   bool CreateQueuedPipeline(std::pair<const PipelineDescription, Pipeline>& pipeline);
-  /** Creates a pending pipeline on this thread, or waits for the creation thread that has it. */
   void AwaitPendingPipeline(std::pair<const PipelineDescription, Pipeline>& pipeline);
   void CreationThread(size_t thread_index);
 
@@ -366,15 +330,12 @@ class VulkanPipelineCache {
     size_t vector_span_offset;
     size_t vector_span_length;
   };
-  /** Guards the texture binding layouts. Taken once per new shader, not per draw. */
   std::mutex layouts_mutex_;
   std::vector<VulkanShader::TranslatedTextureBinding> texture_binding_layouts_;
-  /** Keys are XXH3 hashes of layouts, collisions resolved through texture_binding_layouts_. */
   std::unordered_multimap<u64, LayoutUID, rex::IdentityHasher<u64>> texture_binding_layout_map_;
 
   std::unordered_map<u64, std::unique_ptr<VulkanShader>, rex::IdentityHasher<u64>> shaders_;
 
-  /** Holds VK_NULL_HANDLE when creation failed. */
   std::unordered_map<GeometryShaderKey, VkShaderModule, GeometryShaderKey::Hasher>
       geometry_shaders_;
 
