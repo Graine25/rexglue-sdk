@@ -39,15 +39,11 @@ rex::u32 GetNative(rex::kernel::GuestAddressSpace& memory, rex::u32 physical) {
   return *memory.TranslatePhysical<const volatile rex::u32*>(physical);
 }
 
-// Pairs with the CP thread's release store so later plain reads see its writes.
 rex::u32 GetNativeAcquire(rex::kernel::GuestAddressSpace& memory, rex::u32 physical) {
   return std::atomic_ref<rex::u32>(*memory.TranslatePhysical<rex::u32*>(physical))
       .load(std::memory_order_acquire);
 }
 
-// Runs the packets from the primary ring, then a MEM_WRITE of kDoneMarker to
-// done_address. Returns whether the marker landed, which needs every packet
-// before it to be handled.
 bool RunRing(rex::gpu::null::NullXenosGraphicsDriver& driver,
              rex::kernel::GuestAddressSpace& memory, rex::u32 ring, std::vector<rex::u32> packets,
              rex::u32 done_address) {
@@ -94,7 +90,6 @@ REX_TEST_CASE_METHOD(Fixture, "WAIT_IB_PFD_COMPLETE is skipped without dropping 
 
 REX_TEST_CASE_METHOD(Fixture, "EVENT_WRITE_CFL is skipped without writing memory", "[gpu]") {
   constexpr rex::u32 kUntouched = 0xEEEEEEEE;
-  // GPUINITIATOR_CACHE_FLUSH_AND_INV_EVENT.
   constexpr rex::u32 kInitiator = 22;
 
   auto& memory = rex::test::GetTestMemory();
@@ -138,7 +133,6 @@ REX_TEST_CASE_METHOD(Fixture, "A stop during WAIT_REG_MEM runs no later packet",
   const rex::u32 after_wait = ring + 0x2008;
   const rex::u32 after_indirect = ring + 0x200C;
 
-  // Waits for the flag in memory to become 1, which never happens.
   const std::vector<rex::u32> indirect_packets = {
       rex::xenos::BuildPacketType3(rex::xenos::PM4_WAIT_REG_MEM, 5),
       0x10 | 0x3,
@@ -178,7 +172,6 @@ REX_TEST_CASE_METHOD(Fixture, "A stop during WAIT_REG_MEM runs no later packet",
   REQUIRE(GetNativeAcquire(memory, started) == kStarted);
   std::this_thread::sleep_for(std::chrono::milliseconds(20));
 
-  // Stops the command processor while it waits.
   driver.DetachTitle();
   CHECK(GetNative(memory, after_wait) != kAfter);
   CHECK(GetNative(memory, after_indirect) != kAfter);
@@ -186,7 +179,6 @@ REX_TEST_CASE_METHOD(Fixture, "A stop during WAIT_REG_MEM runs no later packet",
 }
 
 REX_TEST_CASE_METHOD(Fixture, "EVENT_WRITE_SHD stores the GPU clock for the counter bit", "[gpu]") {
-  // GPUINITIATOR_CACHE_FLUSH_AND_INV_EVENT with the counter bit.
   constexpr rex::u32 kInitiator = 22 | 0x80000000;
   const rex::u64 frequency = rex::Clock::GetGuestTickFrequency();
   const rex::f64 scalar = rex::Clock::GetGuestTimeScalar();
@@ -217,7 +209,6 @@ REX_TEST_CASE_METHOD(Fixture, "EVENT_WRITE_SHD stores the GPU clock for the coun
                      area, 0x12345678},
                     done));
     const rex::u64 after = rex::Clock::QueryGuestTickCount();
-    // 10 GPU clocks a tick, with 32 bits stored.
     const rex::u32 elapsed = GetNative(memory, area) - static_cast<rex::u32>(before * 10);
     CHECK(elapsed <= (after - before) * 10);
     driver.DetachTitle();
