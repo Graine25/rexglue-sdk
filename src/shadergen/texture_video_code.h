@@ -17,39 +17,13 @@
 
 namespace rex::gpu::fetch {
 
-/**
- * Emits the steps that turn a 16 bit channel of an MPEG format into the channel that the 16 bit
- * rules read.
- *
- * The emitter provides, for 32-bit unsigned values and bools:
- * - Value Constant(u32);
- * - Value Int(alu::IntOp, Value, Value);
- * - Value Compare(alu::IntCompare, Value, Value), a bool;
- * - Value Select(Value condition, Value if_true, Value if_false).
- *
- * The steps use alu::IntOp kAnd, kOr, kXor, kSubtract and kSignedMax, and alu::IntCompare
- * kNotEqual and kSignedGreaterEqual. No step is a float operation.
- *
- * @tparam Emitter The emitter of a shader translator, or one that calculates on the CPU.
- */
 template <typename Emitter>
 class TextureVideoCodeEmitter {
  public:
   using Value = Emitter::Value;
 
-  /**
-   * Creates the steps for an emitter.
-   *
-   * @param emitter Receives the steps. It outlives this object.
-   */
   explicit TextureVideoCodeEmitter(Emitter& emitter) : e_(emitter) {}
 
-  /**
-   * Emits the clamp of the unsigned, signed and biased sign modes.
-   *
-   * @param channel The 16 bits of the channel.
-   * @return The channel read as a signed 16 bit value and clamped to -256 to 255, as 16 bits.
-   */
   Value ClampMPEG(Value channel) {
     const Value flipped = With(alu::IntOp::kXor, channel, 0x8000);
     const Value value = With(alu::IntOp::kSubtract, flipped, 0x8000);
@@ -62,13 +36,6 @@ class TextureVideoCodeEmitter {
     return With(alu::IntOp::kAnd, clamped, 0xFFFF);
   }
 
-  /**
-   * Emits the bytes of the gamma sign mode. The high byte is 255 when bit 15 of the channel is
-   * set, the low byte 255 when bit 7 is set, and each is 0 otherwise.
-   *
-   * @param channel The 16 bits of the channel.
-   * @return The two bytes, the high one in bits 8 to 15.
-   */
   Value GammaBytesMPEG(Value channel) {
     const Value zero = e_.Constant(0);
     const Value high_bit = With(alu::IntOp::kAnd, channel, 0x8000);
