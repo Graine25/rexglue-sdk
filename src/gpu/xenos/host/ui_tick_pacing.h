@@ -17,22 +17,14 @@
 
 namespace rex::gpu {
 
-/**
- * Returns the sleep of the UI tick thread after each vertical blank wait. Only a run of short waits
- * gets one, as when the monitor sleeps.
- */
 class UITickPacer {
  public:
   using Duration = std::chrono::steady_clock::duration;
 
-  /** A wait below this did not wait for a blank. */
   static constexpr Duration kShortWait = std::chrono::milliseconds(1);
-  /** Short waits in a row that pass without a sleep. */
   static constexpr u32 kShortWaitsAllowed = 4;
-  /** The sleep for each further short wait, which is also the longest wait of a UI paint. */
   static constexpr Duration kPacedSleep = std::chrono::milliseconds(4);
 
-  /** @return The sleep before the next wait, zero for none. */
   constexpr Duration OnWait(Duration waited) {
     if (waited >= kShortWait) {
       short_waits_ = 0;
