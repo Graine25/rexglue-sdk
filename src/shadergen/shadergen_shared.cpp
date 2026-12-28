@@ -27,7 +27,6 @@ using rex::xenos::SharedConstantType;
 
 constexpr char kComponents[4] = {'x', 'y', 'z', 'w'};
 
-/** The HLSL scalar type of a shared constant type, the name without its width. */
 std::string_view GetScalarName(SharedConstantType type) {
   const std::string_view name = rex::xenos::GetSharedConstantTypeName(type);
   return name.substr(0, name.find_first_of("234"));
@@ -38,13 +37,8 @@ std::string GetCppScalarName(SharedConstantType type) {
   return scalar == "float" ? "f32" : scalar == "uint" ? "u32" : "i32";
 }
 
-/** The words of one texture fetch constant, which the macro `REX_TEXTURE_FETCH_WORD` indexes. */
 constexpr u32 kTextureFetchWords = sizeof(rex::xenos::TextureFetch) / sizeof(u32);
 
-/**
- * The macro that reads one dword of a texture fetch constant from the rows of the shared constant.
- * Slot s holds its dwords from dword 6 * s of the array, four dwords to a row.
- */
 std::string RenderTextureFetchWordMacro(const SharedConstant& constant, bool is_vulkan) {
   const std::string index = std::format("((slot) * {}u + (word))", kTextureFetchWords);
   const std::string row = std::format("{} / 4u", index);
@@ -55,7 +49,6 @@ std::string RenderTextureFetchWordMacro(const SharedConstant& constant, bool is_
                                  constant.name, row, component);
 }
 
-/** The host views of the texture formats, which every texture of the fetch constants needs. */
 std::string RenderTextureViews() {
   std::string out =
       "/** The host view of one texture format. */\n"
