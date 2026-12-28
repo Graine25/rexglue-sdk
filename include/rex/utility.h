@@ -43,11 +43,6 @@ class NonCopyable {
 
 namespace detail {
 
-/**
- * Owning holder for a callable that may be move only.
- *
- * @tparam Const Whether the call operator is const and calls the target as a const lvalue.
- */
 template <bool Const, typename R, typename... Args>
 class MoveOnlyCallable {
   static constexpr std::size_t kStorageSize = 3 * sizeof(void*);
@@ -108,8 +103,6 @@ class MoveOnlyCallable {
   template <typename D>
   static constexpr Ops kOps{&Invoke<D>, &Relocate<D>, &Destroy<D>};
 
-  // Checks the call before the construction, as std::move_only_function does, so a type that is
-  // constructible from this class does not recurse.
   template <typename F>
   static constexpr bool kAccepts =
       std::conjunction_v<std::negation<std::is_same<std::remove_cvref_t<F>, MoveOnlyCallable>>,
@@ -211,21 +204,14 @@ class MoveOnlyCallable {
   const Ops* ops_ = nullptr;
 };
 
-/**
- * Maps a call signature to its MoveOnlyCallable.
- *
- * @tparam Signature The call signature, R(Args...) or R(Args...) const.
- */
 template <typename Signature>
 struct MoveOnlyFunctionFor;
 
-/** Maps R(Args...) to a holder whose call operator is not const. */
 template <typename R, typename... Args>
 struct MoveOnlyFunctionFor<R(Args...)> {
   using type = MoveOnlyCallable<false, R, Args...>;
 };
 
-/** Maps R(Args...) const to a holder whose call operator is const. */
 template <typename R, typename... Args>
 struct MoveOnlyFunctionFor<R(Args...) const> {
   using type = MoveOnlyCallable<true, R, Args...>;
