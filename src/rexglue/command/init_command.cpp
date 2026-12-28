@@ -41,7 +41,6 @@ using rex::Ok;
 
 namespace {
 
-/** Where the running SDK is. One folder is set: the install, or the source tree it was built in. */
 struct SDKLocation {
   fs::path prefix;
   fs::path source;
@@ -81,7 +80,6 @@ SDKLocation FindSDK(const fs::path& exe) {
   return found;
 }
 
-/** Writes the target as a path relative to the base, which fails when no relative path exists. */
 Result<std::string> ManifestPath(const fs::path& target, const fs::path& base) {
   std::error_code ec;
   fs::path rel = fs::relative(target, base, ec);
@@ -163,7 +161,6 @@ Result<fs::path> FindInitManifest(const std::string& project_root = {}) {
   }
 }
 
-/** The file a manifest names as its entrypoint, and the entry inside it when it is a game image. */
 struct ManifestSource {
   fs::path source;
   std::string entry;
@@ -197,7 +194,6 @@ Result<ManifestSource> ResolveManifestSource(const fs::path& manifest_path) {
   return Ok(std::move(found));
 }
 
-/** Checks the name by the rule of LIBRARY_FOLDER in rexglue_configure_target. */
 Result<void> ValidateLibraryFolder(std::string_view folder, std::string_view project_name) {
   const auto is_alnum = [](char c) {
     return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');
@@ -330,7 +326,6 @@ Result<void> InitProject(const InitOptions& opts, const CLIContext& ctx) {
     registry.LoadOverrides(opts.template_dir);
 
   const SDKLocation sdk = FindSDK(rex::platform::GetExecutablePath());
-  // A source tree inside the project, such as a submodule, is a folder relative to the project.
   std::string sdk_dir;
   if (!sdk.source.empty()) {
     const fs::path relative = fs::relative(fs::weakly_canonical(sdk.source, ec), project_root, ec);
