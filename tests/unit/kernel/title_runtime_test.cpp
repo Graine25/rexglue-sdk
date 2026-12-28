@@ -686,7 +686,6 @@ REX_TEST_CASE("a tool runtime puts the title paths back when it ends or fails to
   const rex::test::TempFolder app_root("rex_tool_runtime_paths_app_");
   rex::test::ReleaseTestMemory();
   rex::kernel::TitlePaths& paths = rex::kernel::GetTitlePaths();
-  // From the defaults, whatever an earlier test left set.
   REQUIRE(paths.game_root.Reset());
   REQUIRE(paths.entry.Reset());
   REQUIRE(paths.imports.Reset());
