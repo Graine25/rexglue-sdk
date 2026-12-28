@@ -29,7 +29,6 @@ constexpr u32 kReserved = 16u << 20;
 constexpr u32 kCommitted = 1u << 20;
 constexpr u32 kProofCalls = 2000;
 
-/** An export that does nothing, for the baseline of the call path. */
 REX_FUNC(NoOp) {}
 
 }  // namespace
@@ -37,7 +36,6 @@ REX_FUNC(NoOp) {}
 REX_TEST_CASE("Querying guest pages", "[kernel][memory][benchmark]") {
   KernelFixture fixture;
   fixture.RunBenchmarkOnGuestThread([](Caller& c) {
-    // 16 MiB reserved in 4 KiB pages, the first MiB of them committed.
     const u32 base_ptr = c.Alloc(4);
     const u32 size_ptr = c.Alloc(4);
     c.Store32(base_ptr, 0);
