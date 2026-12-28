@@ -350,7 +350,6 @@ REX_TEST_CASE("threads: a zero delay at the normal priority yields without sleep
               "[kernel][threads][delay]") {
   KernelFixture fixture;
   fixture.RunOnGuestThread([](Caller& c) {
-    // A sleep never ends early, so one zero delay under 100 us shows that the delays do not sleep.
     constexpr int kRuns = 50;
     const u32 zero = c.AllocQuad(0);
     const auto delay = Caller::Resolve("KeDelayExecutionThread");
@@ -670,7 +669,6 @@ REX_TEST_CASE("threads: a new thread starts on its creator's processor", "[kerne
 
 namespace {
 
-/** Spends CPU time on the calling host thread until its CPU clock reaches at least the target. */
 void BurnCPUUntil(std::chrono::milliseconds target) {
   while (rex::platform::GetCurrentThreadCPUTime() < target) {}
 }
