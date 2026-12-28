@@ -70,15 +70,12 @@ inline constexpr size_t kMaxCategories = 256;
 
 namespace detail {
 
-/** Effective level of one category slot. */
 struct SlotLevel {
   std::atomic<Level> level{Level::kInfo};
 };
 
-/** The effective level of every slot, written by the logger when a level changes. */
 REX_API extern SlotLevel g_slot_levels[kMaxCategories];
 
-/** Resolves the slot of a category that has not written yet and returns its effective level. */
 REX_API Level ResolveCategoryLevel(const LogCategory& category);
 
 }  // namespace detail
@@ -139,40 +136,23 @@ namespace detail {
 
 REX_API void Write(const LogCategory& category, Level level, std::string_view text);
 
-/** Writes the line that replaces a message that threw. Falls back to stderr. */
 REX_API void WriteFailure(const LogCategory& category, const char* what) noexcept;
 
-/** Formats and writes a message. A throw becomes a WriteFailure line. */
 REX_API void WriteArgs(const LogCategory& category, Level level, std::string_view fmt,
                        std::format_args args) noexcept;
 
-/** Formats and writes a message. A throw becomes a WriteFailure line. */
 template <typename... Args>
 void WriteFormatted(const LogCategory& category, Level level, std::format_string<Args...> fmt,
                     Args&&... args) noexcept {
   WriteArgs(category, level, fmt.get(), std::make_format_args(args...));
 }
 
-/**
- * Writes a stub call. The first call of each stub is a warning, later calls are Dev.
- *
- * @param seen Per stub flag, set by the first call.
- * @param detail Text after the name, may be empty.
- */
 REX_API void WriteStub(const LogCategory& category, std::atomic_flag& seen, std::string_view name,
                        std::string_view detail);
 
-/**
- * Writes a stub call that returns a value. The first call of each stub is a warning, later calls
- * are Dev. The text is formatted only when the level is enabled.
- *
- * @param seen Per stub flag, set by the first call.
- * @param value The value the stub returns.
- */
 REX_API void WriteStubValue(const LogCategory& category, std::atomic_flag& seen,
                             std::string_view name, u32 value);
 
-/** Collects categories for Logger::AddCategories. */
 template <typename... Categories>
 constexpr std::array<const LogCategory*, sizeof...(Categories)> BuildTable(
     const Categories&... categories) noexcept {
