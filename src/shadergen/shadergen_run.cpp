@@ -131,7 +131,6 @@ std::string GetVertexFormatText(rex::xenos::VertexFormat format) {
   return name.empty() ? std::format("unknown {}", static_cast<u32>(format)) : std::string(name);
 }
 
-/** The name the container gives the sampler of a fetch constant, or "none". */
 std::string GetSamplerConstantName(const ShaderContainer& container, u32 fetch_constant) {
   for (const auto& constant : container.GetConstants()) {
     if (constant.register_set == ConstantRegisterSet::kSampler &&
@@ -142,7 +141,6 @@ std::string GetSamplerConstantName(const ShaderContainer& container, u32 fetch_c
   return "none";
 }
 
-/** Gives the report read access to the vertex bindings the analysis found. */
 class InfoShader final : public rex::gpu::Shader {
  public:
   using Shader::Shader;
@@ -152,7 +150,6 @@ class InfoShader final : public rex::gpu::Shader {
   }
 };
 
-/** What a walk over the control flow and instructions of the microcode found. */
 struct MicrocodeFeatures {
   u32 relative_operands = 0;
   bool has_call_or_return = false;
@@ -230,7 +227,6 @@ class FeatureTranslator final : public rex::gpu::ShaderTranslator {
   u32 instruction_address_ = 0;
 };
 
-/** The text and findings for one shader. */
 struct Analysis {
   std::string info;
   std::string disassembly;
@@ -487,7 +483,6 @@ struct Summary {
   return static_cast<bool>(in) || size == 0;
 }
 
-/** True when the bytes start with the magic of an XEX1 or XEX2 file. */
 bool HasXEXMagic(std::span<const u8> bytes) {
   if (bytes.size() < 4) {
     return false;
@@ -496,16 +491,8 @@ bool HasXEXMagic(std::span<const u8> bytes) {
   return magic == "XEX1" || magic == "XEX2";
 }
 
-/** The largest XEX image a run decodes, the size of the guest address range that holds images. */
 constexpr size_t kMaxXEXImageSize = 0x20000000;
 
-/**
- * Decodes the image of a XEX that is not a patch, with the size checks of the XEX loader.
- *
- * @param xex The parsed XEX.
- * @param file The whole file the XEX was parsed from.
- * @return The bytes of the image, or the error of a header or of the decode.
- */
 [[nodiscard]] rex::Result<std::vector<u8>> DecodeXEXImage(rex::filesystem::IXEXImage& xex,
                                                           std::span<const u8> file) {
   const auto* format =
@@ -531,19 +518,11 @@ constexpr size_t kMaxXEXImageSize = 0x20000000;
   return image;
 }
 
-/** The data of an input file that a run searches for shaders. */
 struct ShaderData {
   std::vector<u8> bytes;
-  /** The address of the first byte, 0 for a file that is not a XEX. */
   u32 base = 0;
 };
 
-/**
- * Reads an input file. The data of a XEX is its decoded image, and a XEX patch has none.
- *
- * @param path The file to read.
- * @return The data, or the reason the file cannot be read.
- */
 [[nodiscard]] rex::Result<ShaderData> ReadShaderData(const fs::path& path) {
   ShaderData data;
   if (!ReadFileBytes(path, data.bytes)) {
@@ -574,26 +553,16 @@ struct ShaderData {
   return ShaderData{std::move(*image), base};
 }
 
-/** A shader container in the data of an input file. */
 struct FoundShader {
   size_t offset = 0;
-  /** Views the data the shader was found in. */
   ShaderContainer container;
 };
 
-/** A place that holds the container magic and no shader. */
 struct RejectedPlace {
   size_t offset = 0;
   std::string reason;
 };
 
-/**
- * Finds the shader containers in the data of a file at 4 byte alignment.
- *
- * @param bytes The data to search.
- * @param rejected Receives the places that hold the container magic and no shader.
- * @return The shaders in the order of the data.
- */
 std::vector<FoundShader> FindShaders(std::span<const u8> bytes,
                                      std::vector<RejectedPlace>& rejected) {
   constexpr size_t kShaderOffsetAt = 0x18;
@@ -646,14 +615,12 @@ void PrintSummary(const Summary& summary, const ShaderRunPrinter& print) {
   print(text);
 }
 
-/** The hash of a shader, with the name the layout file gives it. */
 std::string GetShaderLabel(const rex::xenos::ShaderBindingLayout& layout, u64 hash) {
   const auto name = layout.shader_names.find(hash);
   return name == layout.shader_names.end() ? FormatHash(hash)
                                            : std::format("{} ({})", FormatHash(hash), name->second);
 }
 
-/** The literals of a rule as the layout file writes them, such as c7.xy. */
 std::string FormatLiterals(const std::vector<rex::xenos::LiteralComponent>& literals) {
   std::string text;
   for (size_t i = 0; i < literals.size(); ++i) {
@@ -665,23 +632,15 @@ std::string FormatLiterals(const std::vector<rex::xenos::LiteralComponent>& lite
   return text;
 }
 
-/** How many shaders one rule of the layout applied to and how many rewrites it made. */
 struct RuleCount {
-  /** How the summary names the rule. */
   std::string name;
-  /** The table and position of the rule in the file, for an error. */
   std::string position;
-  /** The container hashes the rule lists. */
   std::vector<u64> listed;
-  /** The rule has `allow_unused` set. */
   bool allow_unused = false;
   u32 shaders = 0;
   u32 rewrites = 0;
-  /** Fetches the rule left as they were because a limit was reached. */
   u32 skipped = 0;
-  /** Fetches of a texture class that has no function for them. */
   u32 without_function = 0;
-  /** Fetches of a texture class past the limit of their slot. */
   u32 over_limit = 0;
 
   void Add(u32 count) {
@@ -693,34 +652,21 @@ struct RuleCount {
   }
 };
 
-/** What the hlsl verb wrote and what it refused. */
 struct HLSLSummary {
-  /** The shaders parsed, with the repeats of a shader counted. */
   u32 read = 0;
-  /** The parsed shaders that an earlier one of the run held. */
   u32 repeated = 0;
-  /** The distinct shaders written. */
   u32 written = 0;
   u32 refused = 0;
   std::map<std::string, u32> refusals;
-  /** One entry for each `compare_fetch` rule of the layout. */
   std::vector<RuleCount> compare_fetch;
-  /** One entry for each `literal_rule` of the layout. */
   std::vector<RuleCount> literal_rules;
-  /** One entry for each `exact_texture` of the layout. */
   std::vector<RuleCount> exact_textures;
-  /** One entry for each `fetch_constant_texture` of the layout. */
   std::vector<RuleCount> fetch_constant_textures;
-  /** One entry for each `texture_class` of the layout. */
   std::vector<RuleCount> texture_classes;
-  /** The hashes of every shader the run parsed. */
   std::set<u64> hashes;
-  /** The vertex elements of every shader the run parsed, by hash, as keys from GetElementKey. */
   std::map<u64, std::set<u32>> vertex_elements;
-  /** The lines of the errors one shader caused in a rule, in the order the run found them. */
   std::vector<std::string> shader_errors;
 
-  /** Lines of an error for each rule without `allow_unused` that rewrote nothing in the run. */
   [[nodiscard]] std::vector<std::string> GetUnusedRules() const {
     std::vector<std::string> lines;
     for (const auto* group : {&compare_fetch, &literal_rules, &exact_textures,
@@ -737,8 +683,6 @@ struct HLSLSummary {
     return lines;
   }
 
-  /** The listed hashes of rules without `allow_unused` that no shader of the run has, as lines of
-   * an error. */
   [[nodiscard]] std::vector<std::string> GetUnknownShaders(
       const rex::xenos::ShaderBindingLayout& layout) const {
     std::vector<std::string> lines;
@@ -760,7 +704,6 @@ struct HLSLSummary {
   }
 };
 
-/** Adds the count of each rule of an array of rules that select texture reads. */
 template <typename Rule>
 void AddTextureRuleCounts(std::vector<RuleCount>& counts, std::string_view key,
                           const std::vector<Rule>& rules) {
@@ -773,27 +716,15 @@ void AddTextureRuleCounts(std::vector<RuleCount>& counts, std::string_view key,
   }
 }
 
-/** True when the rule lists the shader of the container. */
 bool ListsShader(const RuleCount& rule, const ShaderContainer& container) {
   return std::find(rule.listed.begin(), rule.listed.end(), container.GetHash()) !=
          rule.listed.end();
 }
 
-/** The key of a vertex element or vertex input in a set. */
 u32 GetElementKey(ShaderUsage usage, u32 usage_index) {
   return (static_cast<u32>(usage) << 8) | usage_index;
 }
 
-/**
- * Checks the vertex input tables of the layout against the vertex elements of the run.
- *
- * @param summary The shaders the run parsed.
- * @param layout The layout of the run.
- * @param is_whole_run True when the run reads a folder or a file with several shaders. Only such a
- * run checks that the run holds the shader of each override and that a shader fetches each entry of
- * a declared `vertex_input` table.
- * @return Lines of an error, one for each problem.
- */
 std::vector<std::string> GetVertexInputErrors(const HLSLSummary& summary,
                                               const rex::xenos::ShaderBindingLayout& layout,
                                               bool is_whole_run) {
@@ -1267,7 +1198,6 @@ rex::Result<void> RunShadergen(ShaderRunMode mode, const ShaderRunOptions& optio
   }
   std::error_code error;
   fs::create_directories(output, error);
-  // An object file of a target that was not built is written empty, so no stale objects stay.
   const std::pair<fs::path, std::string_view> writes[] = {
       {output / kShaderCacheDXILFileName,
        {reinterpret_cast<const char*>(cache->dxil.data()), cache->dxil.size()}},
