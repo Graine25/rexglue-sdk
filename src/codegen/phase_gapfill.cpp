@@ -40,12 +40,6 @@ namespace rex::codegen {
 
 namespace {
 
-/**
- * Reports whether an address holds exception handler data, a known entry point at +0 followed by
- * a pointer into .rdata at +4.
- *
- * @param graph Function graph holding the known entry points.
- */
 bool IsExceptionData(const BinaryView& binary, const FunctionGraph& graph, u32 addr) {
   const u8* data = binary.Translate(addr);
   if (!data)
@@ -75,7 +69,6 @@ bool IsExceptionData(const BinaryView& binary, const FunctionGraph& graph, u32 a
   return false;
 }
 
-/** Disjoint address ranges covered by functions. */
 class Coverage {
  public:
   void Add(u32 start, u32 end) {
@@ -97,11 +90,6 @@ class Coverage {
     (*ranges_)[start] = end;
   }
 
-  /**
-   * Finds the end of the range that holds an address.
-   *
-   * @return The address 1 past the range, or 0 when none holds the address.
-   */
   u32 GetCoveredEnd(u32 addr) const {
     auto it = ranges_->upper_bound(addr);
     if (it == ranges_->begin())
@@ -130,13 +118,6 @@ std::vector<u32> GetRegisterOperands(std::string_view operands) {
   return regs;
 }
 
-/**
- * Reports whether an instruction reads a nonvolatile register before anything wrote it, or writes
- * one before saving it. A store through r1 only saves.
- *
- * @param code The big endian instruction word.
- * @return True when the word cannot start a function.
- */
 bool HasNonvolatileFirst(const u8* code) {
   constexpr u32 kFirstNonvolatile = 14;
   constexpr u32 kStackPointer = 1;
@@ -163,15 +144,6 @@ bool HasNonvolatileFirst(const u8* code) {
   return std::any_of(regs.begin(), regs.end(), [&](u32 reg) { return reg >= kFirstNonvolatile; });
 }
 
-/**
- * Reports whether an uncovered word is data rather than the start of a function.
- *
- * @param ctx Codegen context holding the function graph after discovery.
- * @param region Executable region that holds the word.
- * @param addr Address of the candidate word.
- * @return True when the word does not decode, starts with a nonvolatile register, is exception
- *         data, or never reaches a terminator inside the region.
- */
 bool IsDataWord(const CodegenContext& ctx, const BinaryView& binary, const CodeRegion& region,
                 u32 addr) {
   const u8* first = binary.Translate(addr);
