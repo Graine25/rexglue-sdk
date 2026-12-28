@@ -33,7 +33,6 @@ using rex::test::Float4;
 using rex::test::WARPDevice;
 using rex::test::WARPPatchDraw;
 
-/** Writes the vertex index to both interpolators. The corners go around a square. */
 constexpr const char* kCornerVertexShader = R"(
 struct Output {
   float4 smooth_index : TEXCOORD0;
@@ -50,13 +49,11 @@ Output main(uint index : SV_VertexID) {
 )";
 
 struct EmittedTriangle {
-  /** The value of the smooth interpolator of each vertex, the lowest first. */
   std::array<f32, 3> vertices;
   std::array<f32, 3> flat;
   bool operator==(const EmittedTriangle&) const = default;
 };
 
-/** Draws one primitive with interpolator 1 flat. */
 std::vector<EmittedTriangle> DrawPrimitive(WARPDevice& device, const std::vector<u8>& vertex_shader,
                                            PipelineGeometryShader type,
                                            bool provoking_vertex_last) {
