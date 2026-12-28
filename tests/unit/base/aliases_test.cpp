@@ -33,7 +33,7 @@ using rex::test::HarnessApp;
 
 struct OldName {
   const char* name;
-  const char* target; /**< Same as name for a setting, null for a cvar, empty when removed. */
+  const char* target;
 };
 
 constexpr OldName kOldCvars[] = {
@@ -309,7 +309,6 @@ void CheckNotice(rex::log::LogCaptureSink& sink, const OldName& old) {
   CHECK(Count(sink, text) == 1);
 }
 
-/** Sets each driver setting a check changed back to none, so no driver module loads. */
 void TurnDriversOff() {
   for (const char* name : {"apu.driver", "gpu.driver", "hid.drivers", "ui.driver"}) {
     auto found = REX_SETTINGS().Find(name);
