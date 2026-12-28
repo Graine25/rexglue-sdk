@@ -54,17 +54,14 @@ std::string FormatHash(rex::u64 hash) {
   return std::format("{:016x}", hash);
 }
 
-/** What one run printed and returned. */
 struct RunResult {
   rex::Result<void> result;
   std::string text;
 };
 
-/** A folder of shader files and the layout for one run. */
 struct RunFolder {
   rex::test::TempFolder folder;
 
-  /** Writes a shader file and returns the hash of its container. */
   rex::u64 Add(const char* name, const Program& program, Fixture fixture) const {
     fixture.microcode = program.Words();
     const Built built = Build(fixture);
@@ -83,7 +80,6 @@ struct RunFolder {
 
   [[nodiscard]] fs::path GetOutput() const { return folder.path / "out"; }
 
-  /** Runs over the input folder, or over one file of it when a name is given. */
   RunResult Run(ShaderRunMode mode, const std::string& layout, const char* file = nullptr) const {
     ShaderRunOptions options;
     options.path = (file ? folder.path / "in" / file : folder.path / "in").generic_string();
@@ -126,7 +122,6 @@ Alu TapCompare(rex::u32 destination, rex::u32 tap, rex::u32 ref) {
   return alu;
 }
 
-/** Exports the register to color 0, so the trimmed shader keeps the instructions that wrote it. */
 Alu ExportColor(rex::u32 source) {
   Alu alu;
   alu.vector_dest = 0;
@@ -137,7 +132,6 @@ Alu ExportColor(rex::u32 source) {
   return alu;
 }
 
-/** A pixel shader with one fetch whose result a compare reads. */
 Program MakeTapProgram() {
   Program program;
   program.Add(Exec(0, 3, Sequence({true, false, false}), true));
@@ -147,10 +141,6 @@ Program MakeTapProgram() {
   return program;
 }
 
-/**
- * A pixel shader with more fetches that feed a compare than one rule stores. Every compare writes
- * r11, which the color export reads.
- */
 Program MakeManyTapProgram() {
   Program program;
   for (rex::u32 i = 0; i < 3; ++i) {
@@ -165,7 +155,6 @@ Program MakeManyTapProgram() {
   return program;
 }
 
-/** A pixel shader that has no fetch, so a compare rule cannot rewrite it. */
 Program MakeAddProgram() {
   Alu alu;
   alu.vector_opcode = AluVectorOpcode::kAdd;
@@ -180,7 +169,6 @@ Program MakeAddProgram() {
   return program;
 }
 
-/** A vertex shader with one fetch of a usage. */
 Program MakeVertexProgram() {
   VtxFetchFields fetch;
   fetch.destination = 1;
@@ -326,8 +314,6 @@ REX_TEST_CASE("A vertex input that no shader fetches fails the run", "[rexglue][
                  "Normal0"));
   CHECK_FALSE(Mentions(run.text, "[[vertex_input]] number 1"));
 
-  // The reference table is not a rule of the project, so a run without a layout file or with a
-  // file that does not declare the table passes.
   CHECK(files.Run(ShaderRunMode::kHLSL, "").result);
   CHECK(files.Run(ShaderRunMode::kHLSL, "trim_output = false\n").result);
 }
@@ -400,7 +386,6 @@ REX_TEST_CASE("A shadergen run over a file with one shader skips the checks of t
   CHECK(Mentions(several.text, "error: [[compare_fetch]] number 2: the shader " +
                                    FormatHash(tap_hash ^ 1) + " is in no file of the run"));
 
-  // The checks of one shader stay.
   const RunResult listed = files.Run(ShaderRunMode::kHLSL, MakeCompareRule({add_hash}), "add.bin");
   REQUIRE_FALSE(listed.result);
   CHECK(Mentions(listed.text,
@@ -415,8 +400,6 @@ REX_TEST_CASE("The summary of a run counts the fetches of each texture class",
   RunFolder files;
   const rex::u64 tap_hash = files.Add("tap.bin", MakeTapProgram(), MakeShadowFixture());
   const rex::u64 add_hash = files.Add("add.bin", MakeAddProgram(), MakeShadowFixture());
-  // Two classes with a function, and one of a format without a function. A class applies to an
-  // exact slot alone.
   const std::string layout =
       "texture_class_limit = 1\n"
       "[accuracy]\ntextures = \"exact\"\n"
@@ -598,7 +581,6 @@ REX_TEST_CASE("A refused shader does not hide the errors of the layout rules",
 
 namespace {
 
-/** The modules that a run over a XEX reads it with. */
 struct XEXModules {
   rex::test::TempFolder root{"rexglue_shadergen_tool_"};
   rex::test::ObjectApp<rex::codegen::ToolApp> tools{"shadergen_test", root.path};
@@ -615,7 +597,6 @@ rex::u64 HashShader(const std::vector<rex::u8>& bytes) {
   return container->GetHash();
 }
 
-/** An image that starts as a PE image does and holds zeros. */
 std::vector<rex::u8> MakeImage() {
   std::vector<rex::u8> image(0x2000, 0);
   image[0] = 0x4D;
@@ -629,7 +610,6 @@ void Place(std::vector<rex::u8>& image, size_t offset, const std::vector<rex::u8
   std::copy(bytes.begin(), bytes.end(), image.begin() + static_cast<std::ptrdiff_t>(offset));
 }
 
-/** An encrypted and compressed XEX with the image at 0x82000000. */
 std::vector<rex::u8> PackXEX(std::vector<rex::u8> image) {
   rex::test::XEXSpec spec;
   spec.compression = rex::kernel::kXEXCompressionNormal;
@@ -674,16 +654,13 @@ REX_TEST_CASE("The container magic is a shader only when a shader follows it",
   XEXModules modules;
   REQUIRE(modules.tools.Start());
   std::vector<rex::u8> image = MakeImage();
-  // The magic and data that is no header.
   rex::test::PutBE32(image, 0x100, 0x102A1100);
   for (size_t i = 0x104; i < 0x180; ++i) {
     image[i] = static_cast<rex::u8>(i * 37 + 11);
   }
-  // A header that the parser accepts, with no microcode.
   rex::test::PutBE32(image, 0x200, 0x102A1100);
   rex::test::PutBE32(image, 0x204, 0x100);
   rex::test::PutBE32(image, 0x218, 0x24);
-  // A shader that is not at a multiple of 4.
   Place(image, 0x402, BuildShader(MakeAddProgram(), MakeShadowFixture()));
   const RunFolder files;
   files.Write("game.xex", PackXEX(image));
