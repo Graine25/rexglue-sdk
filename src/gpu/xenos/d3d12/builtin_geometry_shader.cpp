@@ -516,7 +516,6 @@ void BuildGeometryShader(GeometryShaderKey key, std::vector<u32>& shader_out) {
     a.OpDclInput(dxbc::Dest::V2D(input_primitive_vertex_count, input_register_point_size, 0b0001));
   }
 
-  // At least 1 temporary register is needed to discard primitives with a NaN position.
   size_t dcl_temps_count_position_dwords = a.OpDclTemps(1);
 
   a.OpDclInputPrimitive(input_primitive);
@@ -543,7 +542,6 @@ void BuildGeometryShader(GeometryShaderKey key, std::vector<u32>& shader_out) {
 
   a.OpDclMaxOutputVertexCount(max_output_vertex_count);
 
-  // Discard the primitive if any vertex position is NaN, which emulates vertex kill with OR.
   for (u32 i = 0; i < input_primitive_vertex_count; ++i) {
     a.OpNE(dxbc::Dest::R(0), dxbc::Src::V2D(i, input_register_position),
            dxbc::Src::V2D(i, input_register_position));
@@ -553,7 +551,6 @@ void BuildGeometryShader(GeometryShaderKey key, std::vector<u32>& shader_out) {
     a.OpRetC(true, dxbc::Src::R(0, dxbc::Src::kXXXX));
   }
 
-  // Cull if a cull distance is < 0 for all vertices, ps_ucp_mode 3 points cull per vertex later.
   if (input_cull_distance_count) {
     u32 cull_distance_start =
         point_recalculate_cull_distances ? distance_counts.user_cull_distance_count : 0;
@@ -576,7 +573,6 @@ void BuildGeometryShader(GeometryShaderKey key, std::vector<u32>& shader_out) {
   }
 
   const u32 flat_vertex_index = key.provoking_vertex_last ? input_primitive_vertex_count - 1 : 0;
-  // The input vertex an output vertex takes an interpolator from.
   const auto get_interpolator_vertex = [&](const dxbc::Index& vertex, u32 interpolator) {
     return ((key.interpolators_flat >> interpolator) & 1) ? dxbc::Index(flat_vertex_index) : vertex;
   };
@@ -591,19 +587,16 @@ void BuildGeometryShader(GeometryShaderKey key, std::vector<u32>& shader_out) {
                 3)
                << 2)));
       if (key.has_point_size) {
-        // point_size defaults to -1.0, so a non negative value overrides the constant size.
         a.OpGE(dxbc::Dest::R(0, 0b0001),
                dxbc::Src::V2D(0, input_register_point_size, dxbc::Src::kXXXX), dxbc::Src::LF(0.0f));
         a.OpMovC(dxbc::Dest::R(0, 0b0011), dxbc::Src::R(0, dxbc::Src::kXXXX),
                  dxbc::Src::V2D(0, input_register_point_size, dxbc::Src::kXXXX), point_size_src);
         point_size_src = dxbc::Src::R(0, 0b0100);
       }
-      // Zero size points are discarded early, as memexport may use point lists as compute.
       for (u32 i = 0; i < 2; ++i) {
         a.OpLT(dxbc::Dest::R(0, 0b0100), dxbc::Src::LF(0.0f), point_size_src.SelectFromSwizzled(i));
         a.OpRetC(false, dxbc::Src::R(0, dxbc::Src::kZZZZ));
       }
-      // Convert the screen diameter to an NDC radius, then to clip space by multiplying by W.
       a.OpMul(dxbc::Dest::R(0, 0b0011), point_size_src,
               dxbc::Src::CB(
                   0, std::to_underlying(DXBCShaderTranslator::CbufferRegister::kSystemConstants),
@@ -688,12 +681,10 @@ void BuildGeometryShader(GeometryShaderKey key, std::vector<u32>& shader_out) {
           a.OpMov(dxbc::Dest::O(output_register_interpolators + j),
                   dxbc::Src::V2D(0, input_register_interpolators + j));
         }
-        // Order is TL, TR, BL, BR, bottom is -Y in NDC and +V in point coordinates.
         if (key.has_point_coordinates) {
           a.OpMov(dxbc::Dest::O(output_register_point_coordinates, 0b0011),
                   dxbc::Src::LF(static_cast<f32>(i & 1), static_cast<f32>(i >> 1), 0.0f, 0.0f));
         }
-        // o# only takes mov, so r0.zw is temporary as r0.xy holds the point size.
         a.OpAdd(dxbc::Dest::R(0, 0b0100),
                 dxbc::Src::V2D(0, input_register_position, dxbc::Src::kXXXX),
                 (i & 1) ? point_radius_x_src : -point_radius_x_src);
@@ -704,7 +695,6 @@ void BuildGeometryShader(GeometryShaderKey key, std::vector<u32>& shader_out) {
         a.OpMov(dxbc::Dest::O(output_register_position, 0b1100),
                 dxbc::Src::V2D(0, input_register_position));
         if (point_recalculate_clip_distances) {
-          // Convert host clip space back to guest clip space before applying user clip planes.
           dxbc::Src ndc_scale_xy(dxbc::Src::CB(
               0, std::to_underlying(DXBCShaderTranslator::CbufferRegister::kSystemConstants),
               offsetof(DXBCShaderTranslator::SystemConstants, ndc_scale) >> 4,
@@ -808,7 +798,6 @@ void BuildGeometryShader(GeometryShaderKey key, std::vector<u32>& shader_out) {
         a.OpEmitStream(stream);
       }
 
-      // r1 is temporary for the fourth vertex as o# only takes mov.
       stat.temp_register_count = std::max(UINT32_C(2), stat.temp_register_count);
       for (u32 j = 0; j < key.interpolator_count; ++j) {
         u32 input_register_interpolator = input_register_interpolators + j;
