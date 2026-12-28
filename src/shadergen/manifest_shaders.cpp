@@ -29,7 +29,6 @@ namespace {
 namespace fs = std::filesystem;
 using rex::codegen::PathToGenericUTF8;
 
-/** What the last build stored. */
 struct Stamp {
   std::string fingerprint;
   std::vector<fs::path> includes;
@@ -77,7 +76,6 @@ std::vector<fs::path> ListShaderFiles(const fs::path& input) {
   return files;
 }
 
-/** The input folder and every folder under it. A file added to one changes its timestamp. */
 std::vector<fs::path> ListShaderFolders(const fs::path& input) {
   std::vector<fs::path> folders;
   if (fs::is_directory(input)) {
@@ -194,7 +192,6 @@ rex::Result<ManifestShadersResult> BuildManifestShaders(const rex::codegen::Shad
         rex::ErrorCategory::kIO,
         std::format("the folder {} cannot be created", PathToGenericUTF8(job.output)));
   }
-  // A build that stops part way leaves files that an old stamp can match.
   fs::remove(stamp_path, error);
   if (error) {
     return rex::Err<ManifestShadersResult>(
@@ -210,7 +207,6 @@ rex::Result<ManifestShadersResult> BuildManifestShaders(const rex::codegen::Shad
   Stamp stamp;
   stamp.includes.assign(report.includes.begin(), report.includes.end());
   stamp.fingerprint = fingerprint_of(stamp.includes);
-  // The cache can hold the old content of an input that changed, so it gets no stamp.
   if (fingerprint_of({}) == before_build && !SaveStamp(stamp_path, stamp)) {
     return rex::Err<ManifestShadersResult>(
         rex::ErrorCategory::kIO,
