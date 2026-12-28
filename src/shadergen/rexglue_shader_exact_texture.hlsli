@@ -1,11 +1,6 @@
 #ifndef REXGLUE_SHADER_EXACT_TEXTURE_HLSLI
 #define REXGLUE_SHADER_EXACT_TEXTURE_HLSLI
 
-// Each function returns 0 when the fetch constant holds another data dimension than the instruction
-// reads. A 1D texture is a view of height 1, read at the center of its row. tfetch3DExact takes a
-// stacked and a 3D texture, and a tfetchCubeExact takes the face in z. The sampler index is for a
-// project header that defines these functions with host samplers.
-
 float4 tfetch1DExact(uint textureIndex, uint samplerIndex, rexTextureFetch fetch, float texCoord, bool isUnnormalized, uint offset, uint4 filters, bool hasComputedLOD, rexGradients gradients, bool hasRegisterLOD, uint registerLOD, uint instructionBias)
 {
     if (rexGetTextureDimension(fetch) != 0u)
@@ -24,10 +19,6 @@ float4 tfetch2DExact(uint textureIndex, uint samplerIndex, rexTextureFetch fetch
     return rexFetch2D(textureIndex, fetch, texCoord, isUnnormalized, offset, filters, hasComputedLOD, gradients.horizontal.xy, gradients.vertical.xy, hasRegisterLOD, registerLOD, instructionBias);
 }
 
-// The function rexFetchByClass of a shader with texture classes runs these steps for a texture that
-// no class matches. The bits of the result are the ones of tfetch2D. With usesQuadGradients, which
-// only a pixel shader sets, the gradients are the ones of the coordinate between the pixels of the
-// quad, and every pixel of the quad runs the steps.
 #define REX_TEXTURE_CLASSES
 
 void rexFetchAnyClass(uint textureIndex, uint word0, uint word1, uint word2, uint word3, uint word4, uint word5, uint texCoordX, uint texCoordY, uint unnormalized, uint offsetX, uint offsetY, uint magFilter, uint minFilter, uint mipFilter, uint anisoFilter, uint computedLOD, uint usesQuadGradients, float pixelX, float pixelY, uint gradientHX, uint gradientHY, uint gradientVX, uint gradientVY, uint usesRegisterLOD, uint registerLOD, uint instructionBias, out uint x, out uint y, out uint z, out uint w)
