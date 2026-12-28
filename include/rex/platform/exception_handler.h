@@ -143,7 +143,7 @@ enum class X64Register : u8 {
   kXMM15,
 };
 
-#endif  // REX_ARCH_AMD64
+#endif
 
 #if REX_ARCH_AMD64
 using HostRegister = X64Register;
@@ -152,7 +152,7 @@ using HostRegister = ARM64Register;
 #else
 /** Register enumeration of the host architecture, empty on other architectures. */
 enum class HostRegister {};
-#endif  // REX_ARCH
+#endif
 
 /** Register state of a host thread captured when an exception is raised. */
 class HostThreadContext {
@@ -210,7 +210,7 @@ class HostThreadContext {
   u32 fpsr;
   u32 fpcr;
   VectorRegister v[32];
-#endif  // REX_ARCH
+#endif
 };
 
 /*
@@ -360,7 +360,7 @@ class Exception {
 #else
     REX_ASSERT_ALWAYS();
     return 0;
-#endif  // REX_ARCH
+#endif
   }
 
   void SetResumePC(u64 pc) {
@@ -370,7 +370,7 @@ class Exception {
     thread_context_->pc = pc;
 #else
     REX_ASSERT_ALWAYS();
-#endif  // REX_ARCH
+#endif
   }
 
 #if REX_ARCH_AMD64
@@ -435,7 +435,7 @@ class Exception {
    * @return Bit mask by register index.
    */
   u32 GetModifiedVRegisters() const { return modified_v_registers_; }
-#endif  // REX_ARCH
+#endif
 
   /** Returns the fault address of an access violation. It is the address read or written. */
   u64 GetFaultAddress() const { return fault_address_; }
@@ -453,7 +453,7 @@ class Exception {
 #elif REX_ARCH_ARM64
   u32 modified_x_registers_ = 0;
   u32 modified_v_registers_ = 0;
-#endif  // REX_ARCH
+#endif
   u64 fault_address_ = 0;
   AccessViolationOperation access_violation_operation_ = AccessViolationOperation::kUnknown;
 };
