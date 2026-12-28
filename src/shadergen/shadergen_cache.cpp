@@ -37,10 +37,8 @@ struct Layout {
   u32 size = 0;
 };
 
-/** Where each object of one target starts among the decoded objects, and their decoded size. */
 struct Section {
   std::vector<Layout> objects;
-  /** The objects without the alpha test, at offset 0 with size 0 for a shader with none. */
   std::vector<Layout> no_alpha_test;
   u32 size = 0;
 };
@@ -120,10 +118,6 @@ bool DecodesTo(const smolv::ByteArray& encoded, const std::vector<u8>& module) {
          decoded == module;
 }
 
-/**
- * Adds the size of the encoding of a module, the encoding and the padding to the stream. A shader
- * without the module adds the size 0.
- */
 rex::Result<void> AppendModule(std::vector<u8>& content, u64 hash, const std::vector<u8>& module,
                                std::string_view variant) {
   if (module.empty()) {
@@ -196,7 +190,6 @@ rex::Result<std::vector<u8>> Compress(const std::vector<u8>& content) {
   return frame;
 }
 
-/** Declares the array of one target, which embeds its frame file, or one byte when it has none. */
 void AppendFrame(std::string& out, const char* name, const char* file, size_t size) {
   if (size == 0) {
     out += std::format("constexpr u8 {}[1] = {{0}};\n\n", name);
@@ -216,7 +209,6 @@ std::string RenderSource(const ShaderCacheFiles& files) {
       "              \"this shader cache source was generated for another shader cache format, run "
       "the codegen step again\");\n\n",
       rex::xenos::kShaderCacheFormat);
-  // #embed is a C23 feature that Clang accepts in C++ as an extension.
   out += "#if defined(__clang__)\n";
   out += "#pragma clang diagnostic push\n";
   out += "#pragma clang diagnostic ignored \"-Wc23-extensions\"\n";
