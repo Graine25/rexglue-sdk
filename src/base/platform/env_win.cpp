@@ -13,7 +13,6 @@ namespace rex::platform {
 
 std::optional<std::string> GetEnvironmentValue(std::string_view name) {
   std::u16string wname = rex::string::ToUTF16(name);
-  // Returns the size including the NUL, or 0 on error or when unset.
   DWORD required = GetEnvironmentVariableW(reinterpret_cast<LPCWSTR>(wname.c_str()), nullptr, 0);
   if (required == 0) {
     return std::nullopt;
