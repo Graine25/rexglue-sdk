@@ -45,7 +45,6 @@ u32 GetBig(rex::kernel::GuestAddressSpace& memory, u32 physical) {
   return memory.TranslatePhysical<const be_u32*>(physical)->Load(std::memory_order_acquire);
 }
 
-/** The six big-endian words of a k8in16 report. */
 ScreenExtentReport ReadReport(rex::kernel::GuestAddressSpace& memory, u32 physical) {
   ScreenExtentReport report{};
   for (u32 i = 0; i < report.size(); ++i) {
@@ -55,7 +54,6 @@ ScreenExtentReport ReadReport(rex::kernel::GuestAddressSpace& memory, u32 physic
   return report;
 }
 
-/** Feeds the ring buffer one batch at a time and waits for each. */
 class Ring {
  public:
   Ring(rex::gpu::null::NullXenosGraphicsDriver& driver, rex::kernel::GuestAddressSpace& memory,
@@ -96,7 +94,6 @@ std::vector<u32> Report(u32 address) {
           rex::xenos::SCREEN_EXT_RPT, address | std::to_underlying(rex::xenos::Endian::k8in16)};
 }
 
-/** An auto-indexed triangle list draw. */
 std::vector<u32> Draw(u32 num_indices) {
   rex::xenos::reg::VGT_DRAW_INITIATOR initiator{};
   initiator.prim_type = rex::xenos::PrimitiveType::kTriangleList;
