@@ -33,14 +33,6 @@ class VulkanDevice : public rex::NonCopyable {
   explicit VulkanDevice(Key, const VulkanInstance* vulkan_instance,
                         VkPhysicalDevice physical_device);
 
-  /**
-   * Creates the device when the physical device meets the requirements.
-   *
-   * @param with_gpu_emulation True to require and enable the GPU emulation features.
-   * @param with_swapchain True to require swapchain and presentation support.
-   * @param settings The gpu.vulkan settings.
-   * @return The device, or null when unsupported or creation fails.
-   */
   static std::unique_ptr<VulkanDevice> CreateIfSupported(const VulkanInstance* vulkan_instance,
                                                          VkPhysicalDevice physical_device,
                                                          bool with_gpu_emulation,
@@ -53,7 +45,6 @@ class VulkanDevice : public rex::NonCopyable {
 
   VkPhysicalDevice GetPhysicalDevice() const { return physical_device_; }
 
-  /** Highest Vulkan version used, for VkApplicationInfo apiVersion. The patch is ignored. */
   static constexpr u32 kHighestUsedAPIVersion = VK_MAKE_API_VERSION(0, 1, 3, 0);
 
   struct Properties {
@@ -123,29 +114,18 @@ class VulkanDevice : public rex::NonCopyable {
     bool sparseResidencyBuffer = false;
     bool variableMultisampleRate = false;
 
-    /** Whether RT0 can blend with the SRC1 factors of a second fragment shader output. */
     bool SupportsDualSourceBlend() const {
       return dualSrcBlend && maxFragmentDualSrcAttachments >= 1;
     }
 
-    // Vulkan 1.1 subgroup properties
-
     VkShaderStageFlags subgroupSupportedStages = 0;
     VkSubgroupFeatureFlags subgroupSupportedOperations = 0;
 
-    // VK_KHR_sampler_mirror_clamp_to_edge (#15, promoted to 1.2)
-
     bool samplerMirrorClampToEdge = false;
-
-    // VK_KHR_uniform_buffer_standard_layout (#253, promoted to 1.2)
 
     bool uniformBufferStandardLayout = false;
 
-    // VK_EXT_scalar_block_layout (#222, promoted to 1.2)
-
     bool scalarBlockLayout = false;
-
-    // VK_KHR_portability_subset (#164)
 
     bool constantAlphaColorBlendFactors = false;
     bool imageViewFormatReinterpretation = false;
@@ -155,93 +135,56 @@ class VulkanDevice : public rex::NonCopyable {
     bool shaderSampleRateInterpolationFunctions = false;
     bool tessellationIsolines = false;
 
-    // VK_KHR_driver_properties (#197, promoted to 1.2)
-
     VkDriverId driverID = static_cast<VkDriverId>(0);
     char driverName[VK_MAX_DRIVER_NAME_SIZE] = {};
     char driverInfo[VK_MAX_DRIVER_INFO_SIZE] = {};
-
-    // VK_KHR_shader_float_controls (#198, promoted to 1.2)
 
     bool shaderSignedZeroInfNanPreserveFloat32 = false;
     bool shaderDenormFlushToZeroFloat32 = false;
     bool shaderRoundingModeRTEFloat32 = false;
 
-    // VK_EXT_fragment_shader_interlock (#252)
-
     bool fragmentShaderSampleInterlock = false;
     bool fragmentShaderPixelInterlock = false;
 
-    // VK_EXT_shader_demote_to_helper_invocation (#277, promoted to 1.3)
-
     bool shaderDemoteToHelperInvocation = false;
 
-    // VK_KHR_dynamic_rendering (#55, promoted to 1.3)
-
     bool dynamicRendering = false;
-
-    // VK_EXT_custom_border_color
 
     bool customBorderColors = false;
     bool customBorderColorWithoutFormat = false;
     u32 maxCustomBorderColorSamplers = 0;
 
-    // VK_EXT_border_color_swizzle, only enabled when the swizzle is taken from the image view
-
     bool borderColorSwizzle = false;
     bool borderColorSwizzleFromImage = false;
 
-    // VK_EXT_robustness2
-
     bool nullDescriptor = false;
-
-    // VK_EXT_depth_bias_control (#284)
 
     bool depthBiasControl = false;
     bool leastRepresentableValueForceUnormRepresentation = false;
     bool depthBiasExact = false;
 
-    /** Whether vkCmdSetDepthBias2EXT can apply an exact bias in constant UNORM-like units. */
     bool SupportsExactForceUnormDepthBias() const {
       return depthBiasControl && leastRepresentableValueForceUnormRepresentation && depthBiasExact;
     }
 
-    // VK_EXT_provoking_vertex (#255)
-
     bool provokingVertexLast = false;
     bool provokingVertexModePerPipeline = false;
 
-    /** Whether pipelines in one render pass may mix the first and the last provoking vertex. */
     bool SupportsProvokingVertexLastPerPipeline() const {
       return provokingVertexLast && provokingVertexModePerPipeline;
     }
 
-    // VK_EXT_device_fault (#342)
-
     bool deviceFault = false;
   };
 
-  /**
-   * Returns the properties of the core API, enabled extensions and enabled features.
-   *
-   * Some functionality is enabled by the with_swapchain and with_gpu_emulation options.
-   */
   const Properties& GetProperties() const { return properties_; }
 
-  /**
-   * Enabled extensions not covered by the device properties and optional feature flags in
-   * Properties, mostly those adding API functionality rather than GPU features.
-   *
-   * Members with the ext_major_minor_ prefix are true when the extension or the Vulkan version that
-   * promoted it is supported.
-   */
   struct Extensions {
     bool ext_KHR_swapchain = false;
     bool ext_1_1_KHR_dedicated_allocation = false;
     bool ext_EXT_shader_stencil_export = false;
     bool ext_1_1_KHR_get_memory_requirements2 = false;
     bool ext_1_2_KHR_image_format_list = false;
-    // Optional features need their own flags.
     bool ext_1_1_KHR_sampler_ycbcr_conversion = false;
     bool ext_1_1_KHR_bind_memory2 = false;
     bool ext_1_2_KHR_spirv_1_4 = false;
@@ -251,11 +194,8 @@ class VulkanDevice : public rex::NonCopyable {
     bool ext_EXT_robustness2 = false;
     bool ext_1_3_KHR_maintenance4 = false;
     bool ext_1_3_KHR_dynamic_rendering = false;
-    // Optional features need their own flags.
     bool ext_EXT_depth_bias_control = false;
-    // Optional features need their own flags.
     bool ext_EXT_provoking_vertex = false;
-    // Usable when Properties::deviceFault is set.
     bool ext_EXT_device_fault = false;
     bool calibrated_timestamps = false;
   };
@@ -266,16 +206,6 @@ class VulkanDevice : public rex::NonCopyable {
 
   struct Functions {
 #define REX_VK_FUNCTION(name) PFN_##name name = nullptr;
-/**
- * Declares a member function pointer named after the core function of a promoted extension.
- *
- * @param extension_name Name of the extension function that the core function was promoted from.
- * @param core_name Name of the core function, used as the member name.
- *
- * @code
- * REX_VK_FUNCTION_PROMOTED(vkBindBufferMemory2KHR, vkBindBufferMemory2)
- * @endcode
- */
 #define REX_VK_FUNCTION_PROMOTED(extension_name, core_name) PFN_##core_name core_name = nullptr;
 #include "gpu/xenos/host/vulkan/functions/device_1_0.inc"
 #include "gpu/xenos/host/vulkan/functions/device_khr_swapchain.inc"
@@ -309,7 +239,6 @@ class VulkanDevice : public rex::NonCopyable {
   }
 
   struct Queue {
-    // Host access to queues must be externally synchronized in Vulkan.
     std::recursive_mutex mutex;
     VkQueue queue = nullptr;
 
@@ -332,18 +261,12 @@ class VulkanDevice : public rex::NonCopyable {
   struct QueueFamily {
     VkQueueFlags queue_flags = 0;
     bool may_support_presentation = false;
-    /** Bits of timestamps written on the queues, 0 when they have no timestamps. */
     u32 timestamp_valid_bits = 0;
     std::vector<std::unique_ptr<Queue>> queues;
   };
 
   const std::vector<QueueFamily>& GetQueueFamilies() const { return queue_families_; }
   u32 GetQueueFamilyGraphicsCompute() const { return queue_family_graphics_compute_; }
-  /**
-   * Returns the sparse binding queue family, UINT32_MAX if not supported or not enabled.
-   *
-   * May equal GetQueueFamilyGraphicsCompute().
-   */
   u32 GetQueueFamilySparseBinding() const { return queue_family_sparse_binding_; }
 
   Queue::Acquisition AcquireQueue(const u32 queue_family_index, const u32 queue_index) const {
@@ -359,15 +282,9 @@ class VulkanDevice : public rex::NonCopyable {
 
   const MemoryTypes& GetMemoryTypes() const { return memory_types_; }
 
-  /**
-   * Logs the driver's fault report with VK_EXT_device_fault once the device is lost, only the first
-   * time and only with Properties::deviceFault. Call after a function returns VK_ERROR_DEVICE_LOST.
-   */
   void LogFaultInfo() const;
 
-  /** Reports whether vulkan.require_geometry_shader was set at creation. */
   bool IsGeometryShaderRequired() const { return requires_geometry_shader_; }
-  /** Reports whether vulkan.require_fill_mode_non_solid was set at creation. */
   bool IsFillModeNonSolidRequired() const { return requires_fill_mode_non_solid_; }
 
  private:
