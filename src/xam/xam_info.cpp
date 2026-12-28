@@ -168,8 +168,6 @@ u32 XamBuildResourceLocator_entry(u64 module, MappedWString container, MappedWSt
 
 u32 XamBuildGamercardResourceLocator_entry(MappedWString filename, MappedVoid buffer_ptr,
                                            u32 buffer_count) {
-  // Resources resolve to local .xzp files extracted from xam.xex.
-
   return BuildResourceLocator(0, u"gamercrd", HostText(filename), buffer_ptr, buffer_count);
 }
 
@@ -213,9 +211,6 @@ u32 XGetLanguage_entry() {
   return static_cast<u32>(CurrentXAM().GetUserLanguage());
 }
 
-/**
- * Returns the console language, the same value XGetLanguage returns.
- */
 u32 XamGetLanguage_entry() {
   return static_cast<u32>(CurrentXAM().GetUserLanguage());
 }
@@ -302,12 +297,10 @@ void XamLoaderLaunchTitle_entry(MappedString raw_name_ptr, u32 flags) {
     }
   }
 
-  // This function does not return.
   CurrentTitle().exit.TerminateTitle();
 }
 
 void XamLoaderTerminateTitle_entry() {
-  // This function does not return.
   CurrentTitle().exit.TerminateTitle();
 }
 
@@ -330,7 +323,6 @@ u32 AllocHeapBlock(u32 flags, u32 size, MappedU32 out_ptr) {
   }
   *out_ptr = 0;
   auto& xam = CurrentXAM();
-  // Flags 0 selects the title workspace, as kXamAllocWorkspace does.
   if (flags != 0 && !(flags & (kXamAllocWorkspace | kXamAllocSystem))) {
     REXXAM_ERROR("XamAlloc: flags {:#010x} select no heap", flags);
     return kernel::kXEUnexpected;
@@ -418,24 +410,11 @@ u32 XamQueryLiveHiveW_entry([[maybe_unused]] MappedWString name,
 }
 
 u32 XamLoaderGetDvdTrayState_entry(MappedU32 out_state) {
-  // 0 is tray open, 1 is tray closed with disc.
   if (out_state)
     *out_state = 1;
   return kernel::X_STATUS_SUCCESS;
 }
 
-/**
- * Asks for a disc of a multi disc title. The disc the title runs from is in the drive, so a request
- * for it sets the completion event and finishes. A request for another disc cannot complete, so the
- * swap stays in progress with the event clear until XamSwapCancel.
- *
- * @param disc_number The disc the title asks for, from 1.
- * @param completion_event Guest address of the KEVENT set when the disc is in the drive.
- * @param error_message Guest address of the message shown with the swap prompt.
- * @return X_ERROR_INVALID_PARAMETER for a zero disc number, a null pointer or a disc past the disc
- *         count, X_ERROR_FUNCTION_FAILED while a swap is in progress, X_ERROR_ACCESS_DENIED when
- *         the title lacks the multi disc swap privilege, otherwise X_ERROR_SUCCESS.
- */
 u32 XamSwapDisc_entry(u32 disc_number, u32 completion_event, u32 error_message) {
   if (!disc_number || !completion_event || !error_message) {
     return kernel::X_ERROR_INVALID_PARAMETER;
@@ -471,12 +450,6 @@ u32 XamSwapDisc_entry(u32 disc_number, u32 completion_event, u32 error_message) 
   return kernel::X_ERROR_SUCCESS;
 }
 
-/**
- * Cancels the disc swap in progress. The swap returns to the disc the title runs from, which is in
- * the drive, so the completion event of the request is set and the swap ends.
- *
- * @return 1 when a swap was in progress, otherwise 0.
- */
 u32 XamSwapCancel_entry() {
   const std::optional<u32> completion_event = CurrentXAM().EndDiscSwap();
   if (!completion_event) {
