@@ -129,20 +129,12 @@ REX_API bool IsGPUTimingRequested();
 
 namespace detail {
 
-/** Counts a frame end against the run limit, which Profiler::EndFrame calls. */
 REX_API void OnRunFrameEnd();
 
-/**
- * Counts a frame end at a given time, for tests.
- *
- * @param now_ns A monotonic time in nanoseconds.
- */
 REX_API void OnRunFrameEndAt(u64 now_ns);
 
-/** Clears the run limit, which reads its settings again at the next frame end. */
 REX_API void ResetRunLimit();
 
-/** True when a run limit handler is set. */
 REX_API bool HasRunLimitHandler();
 
 }  // namespace detail
@@ -358,12 +350,6 @@ enum class PlotFormat : u8 {
 
 namespace rex::platform::detail {
 
-/**
- * Returns the Tracy plot format of a PlotFormat.
- *
- * @param format The format.
- * @return The Tracy plot format.
- */
 constexpr ::tracy::PlotFormatType ToTracyPlotFormat(PlotFormat format) {
   switch (format) {
     case PlotFormat::kMemory:
@@ -564,11 +550,6 @@ constexpr ::tracy::PlotFormatType ToTracyPlotFormat(PlotFormat format) {
 
 namespace rex::platform::detail {
 
-/**
- * Ends a GPU zone at the end of the enclosing scope.
- *
- * @tparam Zones The zones of a command list, with Begin and End.
- */
 template <typename Zones>
 class GPUProfileScope {
  public:
@@ -687,7 +668,7 @@ class GPUProfileScope {
 #define REX_PROFILE_GPU_RUN_END(zones)
 #define REX_PROFILE_IS_CONNECTED() (false)
 
-#endif  // REXGLUE_ENABLE_PROFILING
+#endif
 
 namespace rex::platform {
 
