@@ -202,8 +202,6 @@ REX_TEST_CASE("XEX header delta patch runs every entry of its list", "[base][xex
   const auto base_header = base->GetHeaderBytes();
   const u32 base_size = static_cast<u32>(base_header.size());
 
-  // A copy that changes nothing, then a copy of the first 16 header bytes past the base header,
-  // then the empty entry that ends the list.
   auto descriptor = test::BuildPatchDescriptor(*base);
   descriptor.resize(0x4C + 3 * 12, 0);
   test::PutBE32(descriptor, 0x0, static_cast<u32>(descriptor.size()));
@@ -258,8 +256,6 @@ REX_TEST_CASE("XEX header delta patch gives the section digest of the updated he
     updated[i] = static_cast<u8>(0x40 + i);
   }
 
-  // One entry that writes the new digest over the old one through a stored stream, then the
-  // empty entry that ends the list.
   const auto stream = test::LZXStoredStream(updated);
   auto descriptor = test::BuildPatchDescriptor(*base);
   descriptor.resize(0x4C + 12, 0);
