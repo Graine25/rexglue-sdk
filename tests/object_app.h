@@ -22,7 +22,6 @@ namespace rex::test {
 
 #ifdef REX_TEST_REAL_MODULES
 
-/** The base app, with the modules supplied by the module libraries. */
 template <typename Base>
 class ObjectApp : public Base {
  public:
@@ -31,19 +30,13 @@ class ObjectApp : public Base {
 
 #else
 
-/**
- * The module instances an ObjectApp registers, built before the app base and destroyed after.
- * Defined in object_app.cpp, so the module headers stay out of the tests that include this one.
- */
 class ObjectModules {
  public:
   ObjectModules();
   ~ObjectModules();
 
-  /** Returns every module instance above core. */
   std::vector<IModule*> GetAll();
 
-  /** Returns the core module instances, which live until the process ends. */
   static std::vector<IModule*> GetCore();
 
  private:
@@ -51,12 +44,6 @@ class ObjectModules {
   std::unique_ptr<Impl> impl_;
 };
 
-/**
- * Runs an app over the module objects linked into the test executable and loads only rexgpu from
- * its library. The core modules are objects that live until the process ends. Leaves out a module
- * that the module list no longer names when OnModules ends, so an override that removes a name
- * calls ObjectApp::OnModules last.
- */
 template <typename Base>
 class ObjectApp : private ObjectModules, public Base {
  public:
