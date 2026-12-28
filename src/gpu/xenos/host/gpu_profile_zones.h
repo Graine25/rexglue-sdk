@@ -31,26 +31,11 @@
 
 namespace rex::gpu {
 
-/**
- * A Tracy GPU context and the timestamp queries of its zones. Every submission is one outer zone.
- * The results go to Tracy after the submission completes. Zones exist only for the submissions
- * begun with a connected profiler. Not thread safe.
- *
- * @tparam Timestamps The timestamp queries of the graphics API.
- */
 template <typename Timestamps>
 class GPUProfileZones {
  public:
-  /** The query numbers of Tracy have 16 bits. */
   static constexpr u32 kQueryCount = 32768;
 
-  /**
-   * Creates the queries and the Tracy context when Tracy runs. Tracy sends the context again for
-   * every connection, so it exists before the first one.
-   *
-   * @param name The context name in the capture.
-   * @param args The arguments of Timestamps::Initialize after the query count.
-   */
   template <typename... Args>
   void Initialize(std::string_view name, Args&&... args) {
     if (!TracyIsStarted) {
@@ -79,30 +64,18 @@ class GPUProfileZones {
     usable_ = true;
   }
 
-  /** Releases the queries. The GPU must have completed every submission or be lost. */
   void Shutdown() {
     timestamps_.Shutdown();
     *this = GPUProfileZones();
   }
 
-  /** Stops the zones for good, after a lost device or a failed submit. */
   void Stop() {
     usable_ = false;
     recording_ = false;
   }
 
-  /** True when a profiler takes zones now. */
   bool IsConnected() const { return usable_ && REX_PROFILE_IS_CONNECTED(); }
 
-  /**
-   * Begins the outer zone of a submission. Does nothing without a connected profiler. When the
-   * free queries do not suffice, the submission has no zones.
-   *
-   * @param list The open command list, outside a render pass.
-   * @param submission The submission number, above the previous one.
-   * @param zone_count The most zones that Begin adds.
-   * @param location The source location of the outer zone.
-   */
   void BeginSubmission(Timestamps::CommandList list, u64 submission, u32 zone_count,
                        const tracy::SourceLocationData* location) {
     if (!IsConnected()) {
@@ -123,7 +96,6 @@ class GPUProfileZones {
     Begin(location);
   }
 
-  /** Ends the outer zone of the submission. */
   void EndSubmission() {
     if (!recording_) {
       return;
@@ -134,12 +106,6 @@ class GPUProfileZones {
     recording_ = false;
   }
 
-  /**
-   * Begins a zone in the command list of the submission.
-   *
-   * @param location The source location, which stays valid until the profiler stops.
-   * @return The zone for End, 0 when the submission has no zones.
-   */
   u32 Begin(const tracy::SourceLocationData* location) {
     if (!recording_) {
       return 0;
@@ -154,7 +120,6 @@ class GPUProfileZones {
     return 1;
   }
 
-  /** Ends the innermost zone. */
   void End() {
     if (!recording_) {
       return;
@@ -166,18 +131,12 @@ class GPUProfileZones {
     }
   }
 
-  /** Ends the innermost zone when Begin returned a zone. */
   void End(u32 zone) {
     if (zone != 0) {
       End();
     }
   }
 
-  /**
-   * Sends the timestamps of the completed submissions to Tracy.
-   *
-   * @param completed The last completed submission. UINT64_MAX is a lost device.
-   */
   void CompleteSubmissions(u64 completed) {
     if (!usable_) {
       return;
@@ -191,11 +150,9 @@ class GPUProfileZones {
       if (timestamps_.Read(range->first, ticks_) && ticks_.front() != 0 &&
           ticks_.back() >= ticks_.front()) {
         last_ticks_ = ticks_.back();
-        // A slot held only here is always free, however many submissions are in flight.
         busy_time_.BeginSubmission(range->submission);
         busy_time_.Complete(range->submission, ticks_.front(), ticks_.back());
       } else {
-        // Tracy needs a time for every query before the query is used again.
         std::ranges::fill(ticks_, last_ticks_);
       }
       if (!HasConnection(range->connection)) {
@@ -214,18 +171,15 @@ class GPUProfileZones {
     }
   }
 
-  /** Returns the GPU busy time of the submissions completed since the last call. */
   f64 TakeBusyMilliseconds() { return busy_time_.TakeTotals().busy_ns / 1.0e6; }
 
  private:
   static constexpr auto kCalibrationInterval = std::chrono::seconds(1);
 
-  /** True while the profiler connection is the given one, not a later one. */
   static bool HasConnection(u64 connection) {
     return REX_PROFILE_IS_CONNECTED() && tracy::GetProfiler().ConnectionId() == connection;
   }
 
-  /** Sends the relation of CPU and GPU time at most once per interval and for a new connection. */
   void Calibrate(u64 connection) {
     if (!calibrated_ || (calibrated_connection_ == connection &&
                          std::chrono::steady_clock::now() - calibration_ < kCalibrationInterval)) {
@@ -236,7 +190,6 @@ class GPUProfileZones {
       return;
     }
     const auto now = std::chrono::steady_clock::now();
-    // A new connection starts from the times of the context.
     const auto previous = calibrated_connection_ == connection ? calibration_ : created_;
     ___tracy_emit_gpu_calibration_serial({
         .gpuTime = static_cast<i64>(*clock),
@@ -255,7 +208,6 @@ class GPUProfileZones {
   u64 last_ticks_ = 0;
   std::chrono::steady_clock::time_point created_;
   std::chrono::steady_clock::time_point calibration_;
-  /** Connection numbers start at 1. */
   u64 calibrated_connection_ = 0;
   u64 synced_connection_ = 0;
   u8 context_ = 0;
@@ -267,4 +219,4 @@ class GPUProfileZones {
 
 }  // namespace rex::gpu
 
-#endif  // REXGLUE_ENABLE_PROFILING
+#endif
