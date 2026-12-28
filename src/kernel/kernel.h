@@ -17,10 +17,6 @@
 
 namespace rex::kernel {
 
-/**
- * Returns the kernel instance of the title or worker thread that calls it. It aborts on a host
- * thread.
- */
 inline kernel::TitleState& GetCurrentState() {
   return StateOf(kernel::GetCurrent());
 }
