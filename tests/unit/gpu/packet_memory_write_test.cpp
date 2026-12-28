@@ -68,7 +68,6 @@ REX_TEST_CASE("Packet stores reach fetches at the next fetch cache invalidate", 
   CHECK_FALSE(watch.by_gpu);
   CHECK(scene.memory.GetInvalidationGeneration() != generation);
 
-  // Applied once.
   REQUIRE(scene.memory.RequestRange(scene.Address(11), 4));
   scene.memory.ApplyCommandProcessorWrites();
   CHECK(scene.IsValid(11));
@@ -88,7 +87,6 @@ REX_TEST_CASE("Packet stores keep the pages that hold data of the GPU", "[gpu]")
   Scene scene;
   REQUIRE(scene.memory.RequestRange(scene.Address(30), scene.Address(3)));
   scene.memory.RangeWrittenByGPU(scene.Address(31), 64);
-  // One store over the three pages.
   scene.memory.RangeWrittenByCommandProcessor(scene.Address(30), scene.Address(3));
   scene.memory.ApplyCommandProcessorWrites();
   CHECK_FALSE(scene.IsValid(30));
