@@ -556,26 +556,26 @@ struct alignas(u32) VertexFetchInstruction {
       u32 dst_reg : 6;
       u32 dst_reg_am : 1;
       u32 must_be_one : 1;
-      u32 const_index : 5;     /**< Index of a group of 3 vertex fetch constants. */
-      u32 const_index_sel : 2; /**< Constant within the group. */
-      u32 prefetch_count : 3;  /**< Prefetch count minus 1. */
-      u32 src_swiz : 2;        /**< Absolute, 1 component. */
+      u32 const_index : 5;
+      u32 const_index_sel : 2;
+      u32 prefetch_count : 3;
+      u32 src_swiz : 2;
     };
     struct {
       u32 dst_swiz : 12;
-      u32 format_comp_all : 1; /**< Data is signed. */
-      u32 num_format_all : 1;  /**< Data is integer, clear when normalized. */
+      u32 format_comp_all : 1;
+      u32 num_format_all : 1;
       xenos::SignedRepeatingFractionMode signed_rf_mode_all : 1;
       u32 is_index_rounded : 1;
       xenos::VertexFormat format : 6;
       u32 reserved2 : 2;
       i32 exp_adjust : 6;
-      u32 is_mini_fetch : 1; /**< Clear for vfetch_full. */
+      u32 is_mini_fetch : 1;
       u32 is_predicated : 1;
     };
     struct {
-      u32 stride : 8;  /**< Stride in dwords. */
-      i32 offset : 23; /**< Offset in dwords. */
+      u32 stride : 8;
+      i32 offset : 23;
       u32 pred_condition : 1;
     };
   };
@@ -646,7 +646,7 @@ struct alignas(u32) TextureFetchInstruction {
       u32 fetch_valid_only : 1;
       u32 const_index : 5;
       u32 tx_coord_denorm : 1;
-      u32 src_swiz : 6; /**< Absolute, 3 components. */
+      u32 src_swiz : 6;
     };
     struct {
       u32 dst_swiz : 12;
@@ -665,10 +665,10 @@ struct alignas(u32) TextureFetchInstruction {
     struct {
       u32 use_reg_gradients : 1;
       xenos::SampleLocation sample_location : 1;
-      i32 lod_bias : 7; /**< In 1/16 increments. */
+      i32 lod_bias : 7;
       u32 unused : 5;
       xenos::FetchOpDimension dimension : 2;
-      i32 offset_x : 5; /**< In 1/2 increments. */
+      i32 offset_x : 5;
       i32 offset_y : 5;
       i32 offset_z : 5;
       u32 pred_condition : 1;
@@ -707,7 +707,7 @@ union alignas(u32) FetchInstruction {
       u32 dst_reg : 6;
       u32 dst_reg_am : 1;
       u32 : 1;
-      u32 const_index : 5; /**< [0-31], points to 1 tf# or 3 vf# constants. */
+      u32 const_index : 5;
       u32 : 7;
     };
     struct {
@@ -2141,21 +2141,11 @@ struct alignas(u32) AluInstruction {
  private:
   struct Data {
     struct {
-      /** The assembler forces it to 0 when both write masks are empty. */
       u32 vector_dest : 6;
       u32 vector_dest_rel : 1;
       u32 abs_constants : 1;
       u32 scalar_dest : 6;
       u32 scalar_dest_rel : 1;
-      /**
-       * Exports write vector_dest from both operations and can write constants 0 and 1. Per
-       * component, with vector and scalar write masks in that order.
-       * - 0, 0 is unchanged for scalar_dest_rel 0 and constant 0 for scalar_dest_rel 1. The first
-       *   write of a memory export element has the vector operation result in place of unchanged.
-       * - 1, 0 is from the vector operation.
-       * - 0, 1 is from the scalar operation.
-       * - 1, 1 is constant 1.
-       */
       u32 export_data : 1;
       u32 vector_write_mask : 4;
       u32 scalar_write_mask : 4;
@@ -2164,7 +2154,7 @@ struct alignas(u32) AluInstruction {
       AluScalarOpcode scalar_opc : 6;
     };
     struct {
-      u32 src3_swiz : 8; /**< Swizzles are component relative. */
+      u32 src3_swiz : 8;
       u32 src2_swiz : 8;
       u32 src1_swiz : 8;
       u32 src3_reg_negate : 1;
@@ -2172,7 +2162,6 @@ struct alignas(u32) AluInstruction {
       u32 src1_reg_negate : 1;
       u32 pred_condition : 1;
       u32 is_predicated : 1;
-      /** Temporaries can be absolute or aL relative, never a0 relative. */
       u32 const_address_register_relative : 1;
       u32 const_1_rel_abs : 1;
       u32 const_0_rel_abs : 1;
@@ -2182,7 +2171,7 @@ struct alignas(u32) AluInstruction {
       u32 src2_reg : 8;
       u32 src1_reg : 8;
       AluVectorOpcode vector_opc : 5;
-      u32 src3_sel : 1; /**< Temporary register, clear for a constant. */
+      u32 src3_sel : 1;
       u32 src2_sel : 1;
       u32 src1_sel : 1;
     };
