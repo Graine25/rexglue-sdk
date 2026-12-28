@@ -49,8 +49,7 @@ void D3D12XenosGraphicsDriver::Disconnect() {
   XenosGraphicsDriverBase::Disconnect();
 }
 
-Result<void> D3D12XenosGraphicsDriver::CreateProvider(bool /*with_presentation*/) {
-  // The presenter creates swapchains per window, so the provider ignores with_presentation.
+Result<void> D3D12XenosGraphicsDriver::CreateProvider(bool) {
   auto provider =
       rex::gpu::d3d12::D3D12Provider::Create(d3d12_settings_.adapter.Get(), d3d12_settings_);
   if (!provider) {
