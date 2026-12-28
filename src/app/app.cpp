@@ -82,7 +82,6 @@ void LogOpenFileLimit() {
   }
 }
 
-/** Writes the lines at warn and above to stderr, for a tool run with the console log off. */
 class StderrSink final : public log::ILogSink {
  public:
   void Write(const log::Message& message) override {
@@ -97,9 +96,6 @@ class StderrSink final : public log::ILogSink {
   void Flush() override { std::fflush(stderr); }
 };
 
-/**
- * Returns the tool actions given on the command line, in command line order.
- */
 std::vector<CLIActionHit> FindToolHits(const CLIArgList& args, std::span<const CLIAction> actions) {
   std::vector<CLIActionHit> hits;
   for (const CLIOption& option : args.GetOptions()) {
@@ -563,7 +559,6 @@ Result<void> App::Init(const CLIArgList& args) {
     State::DrainNotices(settings_control);
 
     if (IsShutdownRequested()) {
-      // The error only unwinds rex::Init. Init reports success to the caller.
       state.ended_early = true;
       return Result<void>(
           std::unexpected(Error(ErrorCategory::kRuntime, "startup ended by a shutdown request")));
@@ -587,7 +582,6 @@ Result<void> App::Init(const CLIArgList& args) {
     ILogger* const logger = state.logger;
     state.ForgetSystems();
     if (state.ended_early) {
-      // Shutdown flushes the log file through this pointer.
       state.logger = logger;
       return Ok();
     }
