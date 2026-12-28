@@ -44,14 +44,11 @@ using rex::xenos::ShaderContainerType;
 
 using Fields = std::span<const fetch::TextureFetchField>;
 
-/** The width and the height of the pixels of one draw. */
 constexpr u32 kTileSize = 8;
 constexpr u32 kTilePixels = kTileSize * kTileSize;
-/** The draws in a row and in a column of the render target. */
 constexpr u32 kTilesPerRow = 32;
 constexpr u32 kTargetSize = kTileSize * kTilesPerRow;
 
-/** One tile of the render target. Constant 0 of the vertex stage holds its corner and its size. */
 constexpr const char* kTileShader = R"(
 #include "stage_constants.hlsli"
 void main(uint id : SV_VertexID, out float4 oPos : SV_Position)
@@ -63,11 +60,6 @@ void main(uint id : SV_VertexID, out float4 oPos : SV_Position)
 }
 )";
 
-/**
- * The start of both pixel shaders. Constants 0 to 4 hold the fetch constant, the texture, the
- * register LOD, the class, the marks and the filters of the instruction. The constants from 5 on
- * hold the coordinates of the pixels of the tile, and the last one the gradient registers.
- */
 constexpr const char* kPixelStart = R"(
 void main(float4 iPos : SV_Position, out float4 oC0 : SV_Target0)
 {
@@ -83,7 +75,6 @@ void main(float4 iPos : SV_Position, out float4 oC0 : SV_Target0)
     uint4 result = uint4(0u, 0u, 0u, 0u);
 )";
 
-/** The arguments of a class function after kPixelStart. */
 constexpr rex::test::TextureClassArguments kPixelArguments = {
     "second.z",
     {"first.x", "first.y", "first.z", "first.w", "second.x", "second.y"},
@@ -94,10 +85,6 @@ constexpr rex::test::TextureClassArguments kPixelArguments = {
     "second.w",
     "result"};
 
-/**
- * The rest of the pixel shader of the general function. It returns the result, or the mip levels
- * when the last constant holds 1.
- */
 constexpr const char* kGeneralEnd = R"(
     rexTextureFetch fetch;
     fetch.words[0] = first.x;
@@ -131,7 +118,6 @@ constexpr const char* kGeneralEnd = R"(
 }
 )";
 
-/** A generator of the same numbers for every run. */
 class Random {
  public:
   u32 Next() {
@@ -140,9 +126,7 @@ class Random {
     state_ ^= state_ << 5;
     return state_;
   }
-  /** A number below `count`. */
   u32 Below(u32 count) { return static_cast<u32>((u64{Next()} * count) >> 32); }
-  /** A number from 0 to 1. */
   f32 Fraction() { return static_cast<f32>(Next() >> 8) / 16777216.0f; }
 
  private:
@@ -163,18 +147,14 @@ void SetFields(std::array<u32, 6>& words, Fields fields, const std::array<u32, C
   }
 }
 
-/** The state of one class of the test. */
 struct ClassState {
   std::array<u32, 2> clamp_modes = {};
-  /** The sign modes of x to w. 0 is unsigned, 1 signed, 2 biased and 3 gamma. */
   std::array<u32, 4> signs = {};
   u32 number_mode = 0;
   std::array<u32, 4> swizzle = {0, 1, 2, 3};
-  /** The mip filter. 0 is point, 1 linear and 2 the base map. */
   u32 mip_filter = 1;
   u32 trilinear_threshold = 0;
   u32 border_size = 0;
-  /** The offsets of x and y in halves of a texel, in two's complement. */
   std::array<u32, 2> offset = {};
   TextureFetchForm form;
 };
@@ -211,13 +191,10 @@ std::vector<ClassState> MakeClassStates() {
   states[13].form.lod_bias = static_cast<u32>(-5);
   states[13].offset = {static_cast<u32>(-1), 2};
   states[13].form.has_offset = true;
-  // The filters of the instruction in place of the ones of the fetch constant.
   states[13].form.filters = {1, 1, 1, 0};
   return states;
 }
 
-/** The states of fetches with the gradients of registers and of fetches that read a part of the
- * result. */
 std::vector<ClassState> MakeGradientAndMaskStates() {
   std::vector<ClassState> states = {
       {.clamp_modes = {0, 0}, .form = {}},
@@ -243,7 +220,6 @@ std::vector<ClassState> MakeGradientAndMaskStates() {
   return states;
 }
 
-/** Sets the class fields of a state in a fetch constant. */
 void SetClassFields(std::array<u32, 6>& words, const ClassState& state) {
   SetFields(words, Fields(fetch::kTextureClampModeFields).first(2), state.clamp_modes);
   SetFields(words, fetch::kTextureSignFields, state.signs);
@@ -263,7 +239,6 @@ void SetClassFields(std::array<u32, 6>& words, const ClassState& state) {
            static_cast<u32>(rex::xenos::DataDimension::k2DOrStacked));
 }
 
-/** The texel counts of the textures. */
 constexpr std::array<std::array<u32, 2>, 5> kSizes = {
     {{16, 16}, {13, 7}, {64, 3}, {1, 32}, {1, 1}}};
 
@@ -271,7 +246,6 @@ u32 GetLevelCount(const std::array<u32, 2>& size) {
   return static_cast<u32>(std::bit_width(std::max(size[0], size[1])));
 }
 
-/** A view of random texels that is large enough for a border of one texel at each mip level. */
 HLSLTexture MakeTexture(u32 descriptor, const std::array<u32, 2>& size, Random& random) {
   HLSLTexture texture;
   texture.descriptor_index = descriptor;
@@ -297,23 +271,19 @@ HLSLTexture MakeTexture(u32 descriptor, const std::array<u32, 2>& size, Random& 
   return texture;
 }
 
-/** One draw of a tile. */
 struct Tile {
   u32 class_index = 0;
   u32 texture = 0;
   std::array<u32, 6> words = {};
   u32 register_lod = 0;
-  /** The float bits of the horizontal gradient of x and y, then of the vertical one. */
   std::array<u32, 4> gradients = {};
   std::array<std::array<u32, 2>, kTilePixels> coordinates = {};
 };
 
-/** The mip limits of the tiles, where kLastLevel is the last level of the texture. */
 constexpr u32 kLastLevel = 16;
 constexpr std::array<std::array<u32, 2>, 8> kMipLimits = {
     {{0, kLastLevel}, {0, 0}, {1, kLastLevel}, {3, 1}, {0, 15}, {2, 2}, {0, 1}, {15, 0}}};
 
-/** The coordinates of the pixels of a tile, which a number selects. */
 void SetCoordinates(Tile& tile, u32 type, const std::array<u32, 2>& size, bool is_unnormalized,
                     Random& random) {
   constexpr std::array<u32, 12> kPatterns = {0x7F800000, 0xFF800000, 0x7FC00000, 0xFFC12345,
@@ -324,7 +294,6 @@ void SetCoordinates(Tile& tile, u32 type, const std::array<u32, 2>& size, bool i
   for (size_t axis = 0; axis < 2; ++axis) {
     start[axis] = random.Fraction() * 4.0f - 2.0f;
     for (f32& value : step[axis]) {
-      // An eighth of a texel to 16 texels in each pixel.
       const f32 texels = static_cast<f32>(u32{1} << random.Below(8)) / 8.0f;
       value = (random.Fraction() * 2.0f - 1.0f) * texels / static_cast<f32>(size[axis]);
     }
@@ -336,7 +305,6 @@ void SetCoordinates(Tile& tile, u32 type, const std::array<u32, 2>& size, bool i
       f32 value = start[axis] + step[axis][0] * static_cast<f32>(pixel % kTileSize) +
                   step[axis][1] * static_cast<f32>(row);
       if (type == 1) {
-        // Multiples of a 64th of a texel around the edges of the address modes.
         const f32 edge = static_cast<f32>(random.Below(5)) - 2.0f;
         const f32 offset = static_cast<f32>(random.Below(257)) - 128.0f;
         value = edge + offset / (64.0f * texel_count);
@@ -352,7 +320,6 @@ void SetCoordinates(Tile& tile, u32 type, const std::array<u32, 2>& size, bool i
   }
 }
 
-/** The gradient registers of a tile, from a 64th of a texel to 32 texels and other numbers. */
 void SetGradients(Tile& tile, const std::array<u32, 2>& size, bool is_unnormalized,
                   Random& random) {
   constexpr std::array<u32, 6> kPatterns = {0x7F800000, 0xFFC00000, 0x00000001,
@@ -368,7 +335,6 @@ void SetGradients(Tile& tile, const std::array<u32, 2>& size, bool is_unnormaliz
   }
 }
 
-/** Tiles of every class with other data fields and coordinates in each. */
 std::vector<Tile> MakeTiles(std::span<const ClassState> states, Random& random) {
   constexpr u32 kTilesPerClass = 64;
   std::vector<Tile> tiles;
@@ -376,11 +342,9 @@ std::vector<Tile> MakeTiles(std::span<const ClassState> states, Random& random) 
     for (u32 i = 0; i < kTilesPerClass; ++i) {
       Tile& tile = tiles.emplace_back();
       tile.class_index = class_index;
-      // 40 pairs of a size and mip limits, with the coordinates of the types in turn.
       tile.texture = i % kSizes.size();
       const std::array<u32, 2>& size = kSizes[tile.texture];
       const std::array<u32, 2>& limits = kMipLimits[i % kMipLimits.size()];
-      // The bits of no field are random, as no function reads them.
       for (u32& word : tile.words) {
         word = random.Next();
       }
@@ -389,7 +353,6 @@ std::vector<Tile> MakeTiles(std::span<const ClassState> states, Random& random) 
                    {size[0] - 1, size[1] - 1});
       SetFields<2>(tile.words, fetch::kTextureMipLimitFields,
                    {limits[0], limits[1] == kLastLevel ? GetLevelCount(size) - 1 : limits[1]});
-      // From -2 to 2 levels, and every number for some tiles.
       if (i % 4 != 0) {
         SetField(tile.words, fetch::kTextureLODBiasField, random.Below(129) - 64);
       }
@@ -407,11 +370,6 @@ std::vector<Tile> MakeTiles(std::span<const ClassState> states, Random& random) 
   return tiles;
 }
 
-/**
- * Draws the tiles and returns the bits of their pixels, tile after tile.
- *
- * @param has_levels True for the mip levels of the general shader in place of its result.
- */
 std::vector<Bits4> RunTiles(HLSLDevice& device, std::span<const u8> vertex_shader,
                             std::span<const u8> pixel_shader,
                             const std::vector<HLSLTexture>& textures,
@@ -463,7 +421,6 @@ std::vector<Bits4> RunTiles(HLSLDevice& device, std::span<const u8> vertex_shade
   return pixels;
 }
 
-/** The text of the pixel shader that runs the function of the class of a tile. */
 std::string RenderClassShader(std::span<const TextureClassFunction> classes) {
   return "#include \"rexglue_shader.hlsli\"\n#include \"stage_constants.hlsli\"\n" +
          rex::test::RenderTextureClassFunctions(classes) + kPixelStart +
@@ -471,16 +428,13 @@ std::string RenderClassShader(std::span<const TextureClassFunction> classes) {
          "    oC0 = asfloat(result);\n}\n";
 }
 
-/** The results of the tiles of one class. */
 struct ClassCounts {
   std::set<Bits4> results;
-  /** The pairs of a mip level and a weight of the tiles with a computed level. */
   std::set<Bits4> computed_levels;
   size_t computed_tiles = 0;
   size_t constant_tiles = 0;
 };
 
-/** Checks that the class functions of the states give the bits of the general function. */
 void CheckClassStates(std::span<const ClassState> states) {
   std::vector<TextureClassFunction> classes;
   for (const ClassState& state : states) {
@@ -516,7 +470,6 @@ void CheckClassStates(std::span<const ClassState> states) {
   std::vector<Bits4> expected = run(general_shader, false);
   const std::vector<Bits4> levels = run(general_shader, true);
 
-  // The class shader leaves 0 in the components that its function does not write.
   for (size_t i = 0; i < expected.size(); ++i) {
     const u32 result_mask = states[tiles[i / kTilePixels].class_index].form.result_mask;
     for (u32 component = 0; component < 4; ++component) {
@@ -568,7 +521,6 @@ void CheckClassStates(std::span<const ClassState> states) {
     CHECK(counts[i].results.size() > 100);
     CHECK(counts[i].computed_tiles > 0);
     CHECK(counts[i].constant_tiles > 0);
-    // The base map filter selects one level.
     CHECK((counts[i].computed_levels.size() > 3 || states[i].mip_filter == 2));
   }
 }
