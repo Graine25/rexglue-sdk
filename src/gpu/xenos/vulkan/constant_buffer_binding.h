@@ -16,18 +16,11 @@
 
 namespace rex::gpu::vulkan {
 
-/**
- * Tracks the constant buffers of a set of dynamic uniform buffer descriptors. The set holds the
- * buffer and range of each binding, and the offsets are given when the set is bound. Buffer is
- * VkBuffer in the driver.
- */
 template <typename Buffer, u32 Count>
 class DynamicConstantBindings {
  public:
   struct UpdateResult {
-    /** The set must be written again, the buffer or range differs from the written one. */
     bool rewrite;
-    /** The set must be bound again with the new offsets. */
     bool offset_changed;
   };
 
@@ -41,13 +34,10 @@ class DynamicConstantBindings {
     return result;
   }
 
-  /** Count offsets in binding order. */
   const u32* GetOffsets() const { return offsets_.data(); }
 
-  /** The set is gone, so the next update of each binding rewrites. */
   void Invalidate() { written_ = false; }
 
-  /** A set was written with the buffers and ranges of the last updates. */
   void MarkWritten() { written_ = true; }
 
  private:
