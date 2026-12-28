@@ -1,12 +1,3 @@
-# Fails when the object files of a provider module hold a dynamic initializer. A module loads
-# before the runtime is up, so nothing in it may run until its provider is connected.
-# Included, it defines rexglue_audit_provider_init. Run as a script it checks one folder of
-# objects, as in
-#   cmake -DOBJECT_DIR=<folder> -DCONFIG=<config> -P rexglue_init_audit.cmake
-# An object file with an .init_array, .ctors or __mod_init_func section, or a .CRT$XCU section on
-# Windows, has a dynamic initializer. Only the objects of the module's own sources are checked, so
-# a vendored static library linked into the module keeps its own.
-
 if (DEFINED CMAKE_SCRIPT_MODE_FILE)
   if (NOT OBJECT_DIR)
     message(
