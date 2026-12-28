@@ -33,10 +33,6 @@ class BindTable : public NonCopyable {
 
   void Attach(ISettingsRegistry* settings);
 
-  /**
-   * Sets the input system that reads and writes the chords. Call it before Register. Without one,
-   * binds keep their default chord and ignore changes to the setting text.
-   */
   void SetInput(const hid::IInputSystem* input);
   void Register(std::string_view name, KeyChord default_key, std::string_view description,
                 rex::MoveOnlyFunction<void()> callback);
