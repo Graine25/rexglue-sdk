@@ -72,7 +72,6 @@ class SplitMix {
   u64 state_;
 };
 
-/** Draws ordinary values, zeros, denormals, infinities and NaNs. */
 u32 RandomOperand(SplitMix& rng) {
   const u32 sign = static_cast<u32>(rng() & 1) << 31;
   const u32 mantissa = static_cast<u32>(rng()) & 0x7FFFFFu;
