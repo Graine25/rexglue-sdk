@@ -193,7 +193,6 @@ void ShaderInterpreter::Execute() {
       } break;
 
       case xenos::ucode::ControlFlowOpcode::kReturn: {
-        // Skipping a return outside a function call is well defined, so no stack depth assertion.
         if (!state_.call_stack_depth) {
           continue;
         }
@@ -245,7 +244,6 @@ const std::array<f32, 4> ShaderInterpreter::GetFloatConstant(u32 address, bool i
       shader_type_ == xenos::ShaderType::kVertex ? xenos::Register::SQ_VS_CONST
                                                  : xenos::Register::SQ_PS_CONST);
   if (static_cast<u32>(index) > base_and_size_minus_1.size) {
-    // The console reads the first constant of the whole file, of the vertex shader.
     index = 0;
   } else {
     index += base_and_size_minus_1.base;
@@ -302,7 +300,6 @@ f32 ShaderInterpreter::AluAdd(f32 a, f32 b) {
 }
 
 f32 ShaderInterpreter::AluSubtract(f32 a, f32 b) {
-  // Flips the sign of a NaN too, as the console does.
   return AluAdd(a, std::bit_cast<f32>(std::bit_cast<u32>(b) ^ UINT32_C(0x80000000)));
 }
 
@@ -336,8 +333,6 @@ void ShaderInterpreter::ExecuteALUInstruction(xenos::ucode::AluInstruction instr
   u32 vector_result_write_mask = instr.GetVectorOpResultWriteMask();
   if (vector_result_write_mask || vector_opcode_info.changed_state) {
     f32 vector_operands[3][4];
-    // Operands for selections. A selection returns the bits of the source, as the console does,
-    // and compares the flushed operands.
     f32 vector_select_operands[3][4];
     for (u32 i = 0; i < 3; ++i) {
       if (!vector_opcode_info.operand_components_used[i]) {
@@ -479,12 +474,10 @@ void ShaderInterpreter::ExecuteALUInstruction(xenos::ucode::AluInstruction instr
         replicate_vector_result_x = true;
       } break;
       case xenos::ucode::AluVectorOpcode::kCube: {
-        // Operand [0] is .z_xy.
         f32 x = vector_operands[0][2];
         f32 y = vector_operands[0][3];
         f32 z = vector_operands[0][0];
         f32 x_abs = std::abs(x), y_abs = std::abs(y), z_abs = std::abs(z);
-        // Result is T coordinate, S coordinate, 2 * major axis, face ID.
         if (z_abs >= x_abs && z_abs >= y_abs) {
           bool z_negative = std::isless(z, 0.0f);
           vector_result[0] = -y;
@@ -585,7 +578,6 @@ void ShaderInterpreter::ExecuteALUInstruction(xenos::ucode::AluInstruction instr
       } break;
       case xenos::ucode::AluVectorOpcode::kDst: {
         vector_result[0] = 1.0f;
-        // Direct3D 9 gives +0 for 0 or denormal * anything.
         vector_result[1] = (vector_operands[0][1] != 0.0f && vector_operands[1][1] != 0.0f)
                                ? vector_operands[0][1] * vector_operands[1][1]
                                : 0.0f;
@@ -616,13 +608,11 @@ void ShaderInterpreter::ExecuteALUInstruction(xenos::ucode::AluInstruction instr
   const xenos::ucode::AluScalarOpcodeTraits& scalar_opcode_info =
       xenos::ucode::GetAluScalarOpcodeTraits(scalar_opcode);
   f32 scalar_operands[2];
-  // As vector_select_operands.
   f32 scalar_select_operands[2];
   u32 scalar_operand_component_count = 0;
   bool scalar_src_absolute = false;
   switch (scalar_opcode_info.operand_count) {
     case 1: {
-      // r#/c#.w or r#/c#.wx.
       const f32* scalar_src_ptr;
       u32 scalar_src_register = instr.GetSrcReg(3);
       std::array<f32, 4> scalar_src_float_constant;
@@ -649,11 +639,9 @@ void ShaderInterpreter::ExecuteALUInstruction(xenos::ucode::AluInstruction instr
       scalar_operand_component_count = 2;
       scalar_src_absolute = instr.HasAbsConstants();
       u32 scalar_src_swizzle = instr.GetSrcSwizzle(3);
-      // c#.w.
       scalar_operands[0] = GetFloatConstant(instr.GetSrcReg(3), instr.IsSrcConstAddressed(3),
                                             instr.IsConstAddressRegisterRelative())
           [xenos::ucode::AluInstruction::GetSwizzledComponentIndex(scalar_src_swizzle, 3)];
-      // r#.x.
       scalar_operands[1] = GetTempRegister(
           instr.GetScalarConstRegOpSrcTempReg(),
           false)[xenos::ucode::AluInstruction::GetSwizzledComponentIndex(scalar_src_swizzle, 0)];
@@ -661,7 +649,6 @@ void ShaderInterpreter::ExecuteALUInstruction(xenos::ucode::AluInstruction instr
     default:
       break;
   }
-  // The scalar operands are read with the a0 from before the instruction.
   state_.address_register = address_register;
   if (scalar_operand_component_count) {
     u32 scalar_src_absolute_mask = ~(static_cast<u32>(scalar_src_absolute) << 31);
@@ -876,7 +863,6 @@ void ShaderInterpreter::ExecuteALUInstruction(xenos::ucode::AluInstruction instr
       REX_UNHANDLED_CASE(scalar_opcode);
     }
   }
-  // The predicate of the vector operation stays when both operations write one.
   if (vector_opcode_info.changed_state & scalar_opcode_info.changed_state &
       xenos::ucode::kAluOpChangedStatePredicate) {
     state_.predicate = vector_predicate;
@@ -959,7 +945,6 @@ void ShaderInterpreter::StoreFetchResult(u32 dest, bool is_dest_relative, u32 sw
       case xenos::ucode::FetchDestinationSwizzle::kKeep:
         break;
       default:
-        // k0 or the invalid swizzle 6.
         REX_ASSERT(component_swizzle == xenos::ucode::FetchDestinationSwizzle::k0);
         dest_data[i] = 0.0f;
         break;
@@ -974,11 +959,9 @@ void ShaderInterpreter::ExecuteVertexFetchInstruction(xenos::ucode::VertexFetchI
 
   xenos::VertexFetch fetch_constant =
       register_file_.GetVertexFetch(state_.vfetch_full_last.GetFetchConstantIndex());
-  // Masked like the host shaders, mirrors above 512 MB are physical memory too.
   const u32 buffer_base_dwords = ToPhysicalAddressDwords(fetch_constant.address);
 
   if (!instr.IsMiniFetch()) {
-    // A negative index reads the first vertex.
     const f32 vertex_index =
         std::max(0.0f, std::floor(GetTempRegister(instr.GetSrcReg(),
                                                   instr.IsSrcRelative())[instr.GetSrcSwizzle()] +
@@ -1000,7 +983,6 @@ void ShaderInterpreter::ExecuteVertexFetchInstruction(xenos::ucode::VertexFetchI
       continue;
     }
     if (component >= component_count) {
-      // Components that the format lacks are not written.
       dest_swizzle |= static_cast<u32>(xenos::ucode::FetchDestinationSwizzle::kKeep) << (3 * i);
     } else {
       used_result_components |= UINT32_C(1) << (repeats_x && component == 3 ? 0 : component);
@@ -1025,7 +1007,6 @@ void ShaderInterpreter::ExecuteVertexFetchInstruction(xenos::ucode::VertexFetchI
       const u32 offset = state_.vfetch_address_dwords - buffer_base_dwords +
                          static_cast<u32>(instr.GetOffset()) + i;
       if (offset <= last_offset || repeats_last) {
-        // A buffer may run past the end of physical memory.
         data[i] = xenos::GPUSwap(memory_dwords[ToPhysicalAddressDwords(
                                      buffer_base_dwords + std::min(offset, last_offset))],
                                  fetch_constant.endian);
