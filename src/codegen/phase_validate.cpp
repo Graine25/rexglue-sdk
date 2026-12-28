@@ -40,11 +40,6 @@ const CallEdge* FindCallEdgeAt(const FunctionNode* node, u32 site) {
   return nullptr;
 }
 
-/**
- * Warns when the graph contradicts a config function boundary. Never fatal. A PDATA entry inside a
- * config extent is normal for a function with an SEH funclet, so only an entry point carved out of
- * a declared range warns.
- */
 void ValidateConfigBoundaries(CodegenContext& ctx) {
   auto& graph = ctx.graph;
 
@@ -90,11 +85,6 @@ bool IsInsideMillicodeRun(const FunctionGraph& graph, u32 addr) {
 
 namespace detail {
 
-/**
- * Validates that every direct b and bl target resolves. A target inside another function counts
- * as resolved and is emitted as a tail call to that function's internal label. A target in no
- * function, or a call with no registered edge, stops the build.
- */
 [[nodiscard]] Result<void> ValidateGraph(CodegenContext& ctx) {
   REXCG_TRACE("Analyze: validating call graph...");
 
