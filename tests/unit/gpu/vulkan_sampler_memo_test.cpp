@@ -21,7 +21,6 @@ namespace {
 
 int sampler_object;
 
-/** Stands in for VkSampler. */
 const void* const kSampler = &sampler_object;
 constexpr u32 kParameters = 0x1234;
 constexpr u64 kSubmission = 7;
@@ -34,13 +33,9 @@ REX_TEST_CASE("A sampler kept in this submission with the same parameters is reu
 }
 
 REX_TEST_CASE("A kept sampler is looked up again when anything differs", "[gpu][vulkan]") {
-  // Other parameters.
   CHECK_FALSE(CanReuseSampler(kParameters, kSampler, kSubmission, kParameters + 1, kSubmission, 0));
-  // Kept in an earlier submission, so it may have been freed.
   CHECK_FALSE(CanReuseSampler(kParameters, kSampler, kSubmission - 1, kParameters, kSubmission, 0));
-  // The retry after a sampler overflow needs fresh last usage indices.
   CHECK_FALSE(CanReuseSampler(kParameters, kSampler, kSubmission, kParameters, kSubmission, 1));
-  // No sampler was obtained for the slot.
   CHECK_FALSE(CanReuseSampler(kParameters, static_cast<const void*>(nullptr), kSubmission,
                               kParameters, kSubmission, 0));
 }
