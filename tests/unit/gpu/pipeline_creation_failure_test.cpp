@@ -20,7 +20,6 @@ namespace {
 using rex::gpu::FailedPipelineAction;
 using rex::gpu::PipelineCreationFailure;
 
-/** A cached pipeline with the flags the caches keep. */
 struct FakePipeline {
   std::atomic<bool> pending{false};
   std::atomic<int> state{0};
@@ -28,7 +27,6 @@ struct FakePipeline {
   PipelineCreationFailure failure;
 };
 
-/** Creates the pipeline, marking the failure as the caches do. */
 template <typename Succeeds>
 void Create(FakePipeline& pipeline, Succeeds&& succeeds) {
   int attempt = pipeline.attempts.fetch_add(1, std::memory_order_relaxed) + 1;
@@ -39,7 +37,6 @@ void Create(FakePipeline& pipeline, Succeeds&& succeeds) {
   }
 }
 
-/** The command processor side of a draw with async compilation off. Returns whether it drew. */
 template <typename Succeeds>
 bool Draw(FakePipeline& pipeline, Succeeds&& succeeds) {
   bool pending = pipeline.pending.load(std::memory_order_acquire);
@@ -67,7 +64,6 @@ REX_TEST_CASE("A pipeline that did not fail needs no failure action", "[gpu]") {
   CHECK(failure.Resolve(false, true) == FailedPipelineAction::kNone);
   failure.MarkFromStorage();
   CHECK(failure.Resolve(false, false) == FailedPipelineAction::kNone);
-  // Only a failure uses up the storage pipeline's rebuild.
   CHECK(failure.IsFromStorage());
 }
 
@@ -78,7 +74,6 @@ REX_TEST_CASE("A failed pipeline a draw asked for stays failed", "[gpu]") {
   for (int i = 0; i < 3; ++i) {
     CHECK(failure.Resolve(false, false) == FailedPipelineAction::kFail);
   }
-  // Pending or created is never acted on, whatever the flag says.
   CHECK(failure.Resolve(true, false) == FailedPipelineAction::kNone);
   CHECK(failure.Resolve(false, true) == FailedPipelineAction::kNone);
   CHECK(failure.IsFailed());
@@ -91,7 +86,6 @@ REX_TEST_CASE("A failed stored pipeline is rebuilt once and then fails for good"
   CHECK(failure.Resolve(false, false) == FailedPipelineAction::kRebuild);
   CHECK_FALSE(failure.IsFailed());
   CHECK_FALSE(failure.IsFromStorage());
-  // While the rebuild runs.
   CHECK(failure.Resolve(false, false) == FailedPipelineAction::kNone);
   failure.MarkFailed();
   CHECK(failure.Resolve(false, false) == FailedPipelineAction::kFail);
@@ -108,7 +102,6 @@ REX_TEST_CASE("A pipeline failure copies with the pipeline", "[gpu]") {
   PipelineCreationFailure assigned;
   assigned = stored_failed;
   CHECK(assigned.Resolve(false, false) == FailedPipelineAction::kRebuild);
-  // The source keeps its own state.
   CHECK(stored_failed.Resolve(false, false) == FailedPipelineAction::kRebuild);
 }
 
