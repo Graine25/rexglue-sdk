@@ -26,7 +26,6 @@ std::vector<u8> ParseHexBytes(const std::string& hex) {
   return result;
 }
 
-/** The source lists the four words high to low, vec_values stores them low to high. */
 RegValue ParseVectorRegister(const std::string& line, std::string reg, size_t after) {
   RegValue rv;
   rv.reg = std::move(reg);
