@@ -45,7 +45,6 @@ constexpr u32 kTruncateExisting = 5;
 
 constexpr u32 kFileEnd = 2;
 
-/** Stores a time as a guest FILETIME, which is the high word then the low word. */
 static void StoreFileTime(rex::BE<u32>* out, u64 time) {
   out[0] = static_cast<u32>(time >> 32);
   out[1] = static_cast<u32>(time & 0xFFFFFFFF);
@@ -55,7 +54,6 @@ static u64 LoadFileTime(const rex::BE<u32>* in) {
   return (static_cast<u64>(static_cast<u32>(in[0])) << 32) | static_cast<u32>(in[1]);
 }
 
-/** Sets the last error of the calling thread from an NT status, as RtlSetLastNTError does. */
 static void SetLastNTError(X_STATUS status) {
   CurrentTitle().threads.GetCallingThread()->SetLastError(
       kernel::xboxkrnl::RtlNtStatusToDosError(status));
@@ -243,7 +241,6 @@ REX_XAM_SHIM_FN(CloseHandle, u32, u32 hObject) {
   return 1;
 }
 
-/** Fills a WIN32_FIND_DATA of 0x140 bytes. */
 static void FillFindData(MappedVoid lpFindFileData, const filesystem::FileStat& entry) {
   auto* buf = lpFindFileData.As<u8*>();
   std::memset(buf, 0, 0x140);
@@ -329,7 +326,6 @@ REX_XAM_SHIM_FN(GetFileAttributesA, u32, MappedString lpFileName) {
   auto entry = CurrentTitle().file_system.Stat(path);
   if (!entry) {
     REXXAM_DEBUG("rexshim_GetFileAttributesA: not found '{}'", path);
-    // INVALID_FILE_ATTRIBUTES
     return kernel::kXInvalidHandleValue;
   }
   REXXAM_TRACE("rexshim_GetFileAttributesA: '{}' -> attrs={:#x}", path,
@@ -347,7 +343,6 @@ REX_XAM_SHIM_FN(GetFileAttributesExA, u32, [[maybe_unused]] u32 fInfoLevelId,
     return 0;
   }
 
-  // WIN32_FILE_ATTRIBUTE_DATA for GetFileExInfoStandard (0).
   auto* buf = lpFileInformation.AsArray<u32>();
   buf[0] = std::to_underlying(entry->attributes);
   StoreFileTime(&buf[1], entry->create_time);
@@ -380,7 +375,6 @@ REX_XAM_SHIM_FN(SetFilePointerEx, u32, u32 hFile, u32 dist_high, u32 dist_low,
 
 REX_XAM_SHIM_FN(SetFileTime, u32, u32 hFile, MappedVoid lpCreationTime, MappedVoid lpLastAccessTime,
                 MappedVoid lpLastWriteTime) {
-  // The filesystem cannot modify timestamps, so report success.
   (void)hFile;
   (void)lpCreationTime;
   (void)lpLastAccessTime;
