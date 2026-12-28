@@ -185,7 +185,6 @@ u32 XamInputGetKeystrokeEx_entry(MappedU32 user_index_ptr, u32 flags,
 }
 
 i32 XamUserGetDeviceContext_entry(u32 user_index, [[maybe_unused]] u32 unk, MappedU32 out_ptr) {
-  // Titles read the output as zero when the call fails.
   *out_ptr = 0;
   if (!user_index || (user_index & 0xFF) == 0xFF) {
     return kernel::X_E_SUCCESS;
