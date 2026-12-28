@@ -262,10 +262,6 @@ nlohmann::json BuildMMIOReport(const std::vector<MMIOReportSite>& sites) {
   return report;
 }
 
-/**
- * Lists the names the tree defines, sorted. A name is a function with a name beyond its address,
- * and the entry point as xstart. Kernel exports, shims and save and restore helpers are left out.
- */
 std::vector<std::string> ListNamedFunctions(
     std::span<const FunctionNode* const> functions,
     const std::unordered_map<u32, std::string>& shim_by_addr, u32 entry_point) {
@@ -454,7 +450,6 @@ bool CodegenWriter::Write(bool force, u32 threads) {
   };
   const auto emit_functions = [&] {
     EmitContext local = emit_ctx;
-    // Only the text crosses threads. Clang on Windows can lose an exception's copy function.
     try {
       for (size_t i = next.fetch_add(1); i < count; i = next.fetch_add(1)) {
         local.referenced = &references[i];
@@ -514,7 +509,6 @@ bool CodegenWriter::Write(bool force, u32 threads) {
   auto buckets = partition.Assign(sizes, max_file_bytes);
 
   for (size_t index = 0; index < buckets.size(); ++index) {
-    // Buckets are address ordered, so a call can precede its definition.
     std::unordered_set<std::string> needed;
     for (size_t entry : buckets[index]) {
       needed.insert(references[entry].begin(), references[entry].end());
@@ -603,7 +597,6 @@ bool FlushOutputs(const std::filesystem::path& output_path, std::string_view pro
   std::unordered_set<std::string> emitted(kept.begin(), kept.end());
   emitted.reserve(writes.size());
 
-  // A swallowed failure would be stamped as success and skipped on the next run.
   bool ok = true;
 
   for (const auto& [filename, content] : writes) {
