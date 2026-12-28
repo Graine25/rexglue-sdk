@@ -1,15 +1,11 @@
-# rexglue_android.cmake
-#   rexglue_add_android_apk(<name> ...) - signed APK of an Android app
 include_guard(GLOBAL)
 
-# The API level an APK targets, from ANDROID_PLATFORM_LEVEL of the NDK toolchain file.
 if (DEFINED ANDROID_PLATFORM_LEVEL)
   set(_rexglue_android_api ${ANDROID_PLATFORM_LEVEL})
 else ()
   set(_rexglue_android_api ${CMAKE_SYSTEM_VERSION})
 endif ()
 
-# The SDK source tree and the installed package hold these files in the folder of this file.
 set(_rexglue_android_manifest "${CMAKE_CURRENT_LIST_DIR}/android/AndroidManifest.xml.in")
 set(_rexglue_android_activity
     "${CMAKE_CURRENT_LIST_DIR}/android/java/dev/rexglue/app/ReXActivity.java"
