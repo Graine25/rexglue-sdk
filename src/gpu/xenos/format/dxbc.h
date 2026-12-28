@@ -22,27 +22,19 @@
 #include <rex/math.h>
 #include <rex/memory.h>
 
-/**
- * Shader model 5_1 byte code generation for Direct3D 12.
- *
- * Only the parts of DXBC the emitters use are present.
- */
 namespace rex::gpu::dxbc {
 
-/** Fills the alignment padding so equal input gives equal DXBC. */
 constexpr u8 kAlignmentPadding = 0xAB;
 
 constexpr u32 BuildFourCC(u32 ch0, u32 ch1, u32 ch2, u32 ch3) {
   return ch0 | (ch1 << 8) | (ch2 << 16) | (ch3 << 24);
 }
 
-/** Followed by uint32_t[blob_count] byte offsets from the container start to each blob header. */
 struct alignas(u32) ContainerHeader {
   static constexpr u32 kFourCC = BuildFourCC('D', 'X', 'B', 'C');
   static constexpr u16 kVersionMajor = 1;
   static constexpr u16 kVersionMinor = 0;
   u32 fourcc;
-  /** Checksum of the container including this header, computed with this set to 0. */
   u32 hash[4];
   u16 version_major;
   u16 version_minor;
@@ -57,7 +49,6 @@ struct alignas(u32) ContainerHeader {
 REX_STATIC_ASSERT_SIZE(ContainerHeader, sizeof(u32) * 8);
 
 struct alignas(u32) BlobHeader {
-  /** FourCC values in order of appearance in a container. */
   enum class FourCC : u32 {
     kResourceDefinition = BuildFourCC('R', 'D', 'E', 'F'),
     kInputSignature = BuildFourCC('I', 'S', 'G', 'N'),
@@ -77,15 +68,8 @@ REX_STATIC_ASSERT_SIZE(BlobHeader, sizeof(u32) * 2);
 
 inline constexpr u32 kBlobHeaderSizeDwords = sizeof(BlobHeader) / sizeof(u32);
 
-/** Blobs of a container that holds RDEF, ISGN, OSGN, SHEX and STAT. */
 inline constexpr u32 kBlobCount = 5;
 
-/**
- * Appends a string to a DWORD stream, padded with kAlignmentPadding.
- *
- * @param source Null terminated string.
- * @return Length in bytes aligned to a DWORD.
- */
 inline u32 AppendAlignedString(std::vector<u32>& dest, const char* source) {
   size_t size = std::strlen(source) + 1;
   size_t size_aligned = rex::RoundUpPow2(size, sizeof(u32));
@@ -97,19 +81,11 @@ inline u32 AppendAlignedString(std::vector<u32>& dest, const char* source) {
   return static_cast<u32>(size_aligned);
 }
 
-/**
- * Returns the length in bytes of a string as appended to a DWORD stream. The length is aligned to a
- * DWORD.
- *
- * @param source Null terminated string.
- */
 inline u32 GetAlignedStringLength(const char* source) {
   return static_cast<u32>(rex::RoundUpPow2(std::strlen(source) + 1, sizeof(u32)));
 }
 
-// D3DCOMPILE subset
 enum CompileFlags : u32 {
-  /** NoPreshader and PreferFlowControl are set by default for shader model 5_1. */
   kCompileFlagNoPreshader = 1 << 8,
   kCompileFlagPreferFlowControl = 1 << 10,
   kCompileFlagIEEEStrictness = 1 << 13,
@@ -117,7 +93,6 @@ enum CompileFlags : u32 {
   kCompileFlagAllResourcesBound = 1 << 21,
 };
 
-// D3D_SHADER_VARIABLE_CLASS
 // NOLINTNEXTLINE(performance-enum-size): DXBC container field width
 enum class RDEFVariableClass : u16 {
   kScalar,
@@ -130,7 +105,6 @@ enum class RDEFVariableClass : u16 {
   kInterfacePointer,
 };
 
-// D3D_SHADER_VARIABLE_TYPE subset
 // NOLINTNEXTLINE(performance-enum-size): DXBC container field width
 enum class RDEFVariableType : u16 {
   kInt = 2,
@@ -138,7 +112,6 @@ enum class RDEFVariableType : u16 {
   kUInt = 19,
 };
 
-// D3D_SHADER_VARIABLE_FLAGS
 enum RDEFVariableFlags : u8 {
   kRdefVariableFlagUserPacked = 1 << 0,
   kRdefVariableFlagUsed = 1 << 1,
@@ -146,12 +119,10 @@ enum RDEFVariableFlags : u8 {
   kRdefVariableFlagInterfaceParameter = 1 << 3,
 };
 
-// D3D_SHADER_CBUFFER_FLAGS
 enum RDEFCbufferFlags : u8 {
   kRdefCbufferFlagUserPacked = 1 << 0,
 };
 
-// D3D_CBUFFER_TYPE
 // NOLINTNEXTLINE(performance-enum-size): DXBC container field width
 enum class RDEFCbufferType : u32 {
   kCbuffer,
@@ -160,7 +131,6 @@ enum class RDEFCbufferType : u32 {
   kResourceBindInfo,
 };
 
-// D3D_SHADER_INPUT_TYPE
 // NOLINTNEXTLINE(performance-enum-size): DXBC container field width
 enum class RDEFInputType : u32 {
   kCbuffer,
@@ -177,7 +147,6 @@ enum class RDEFInputType : u32 {
   kUAVRWStructuredWithCounter,
 };
 
-// D3D_RESOURCE_RETURN_TYPE / D3D10_SB_RESOURCE_RETURN_TYPE
 // NOLINTNEXTLINE(performance-enum-size): DXBC container field width
 enum class ResourceReturnType : u32 {
   kVoid,
@@ -191,7 +160,6 @@ enum class ResourceReturnType : u32 {
   kContinued,
 };
 
-// D3D12_SRV_DIMENSION / D3D12_UAV_DIMENSION
 // NOLINTNEXTLINE(performance-enum-size): DXBC container field width
 enum class RDEFDimension : u32 {
   kUnknown = 0,
@@ -215,12 +183,9 @@ enum class RDEFDimension : u32 {
   kUAVTexture3D,
 };
 
-// D3D_SHADER_INPUT_FLAGS
 enum RDEFInputFlags : u8 {
-  /** For constant buffers, set when declared as `cbuffer` rather than `ConstantBuffer<T>`. */
   kRDEFInputFlagUserPacked = 1 << 0,
   kRdefInputFlagComparisonSampler = 1 << 1,
-  /** Texture and typed buffer component count minus 1. */
   kRDEFInputFlagComponentsShift = 2,
   kRdefInputFlags2Component = 1 << kRDEFInputFlagComponentsShift,
   kRdefInputFlags3Component = 2 << kRDEFInputFlagComponentsShift,
@@ -236,23 +201,15 @@ enum class RDEFShaderModel : u32 {
   kComputeShader51 = 0x43530501u,
 };
 
-// D3D12_SHADER_TYPE_DESC with some differences.
 struct alignas(u32) RDEFType {
   RDEFVariableClass variable_class;
   RDEFVariableType variable_type;
-  /** Matrix rows, 1 for other numeric, 0 if not applicable. */
   u16 row_count;
-  /** Vector and matrix columns, 1 for other numerics, 0 if not applicable. */
   u16 column_count;
-  /** 0 if not an array, except for structures which have 1. */
   u16 element_count;
-  /** 0 if not a structure. */
   u16 member_count;
-  /** Null if not a structure. */
   u32 members_ptr;
-  /** Always 0. */
   u32 unknown_0[4];
-  /** A scalar uint is named dword, while uint vectors are named uintN. */
   u32 name_ptr;
 };
 REX_STATIC_ASSERT_SIZE(RDEFType, sizeof(u32) * 9);
@@ -264,56 +221,39 @@ struct alignas(u32) RDEFStructureMember {
 };
 REX_STATIC_ASSERT_SIZE(RDEFStructureMember, sizeof(u32) * 3);
 
-/** D3D12_SHADER_VARIABLE_DESC variant, used for constants in constant buffers. */
 struct alignas(u32) RDEFVariable {
   u32 name_ptr;
   u32 start_offset_bytes;
   u32 size_bytes;
-  /** Bits of RDEFVariableFlags. */
   u32 flags;
   u32 type_ptr;
   u32 default_value_ptr;
-  /** UINT32_MAX if no textures used. */
   u32 start_texture;
-  /** Number of texture slots possibly used, 0 if no textures used. */
   u32 texture_size;
-  /** UINT32_MAX if no textures used. */
   u32 start_sampler;
-  /** Number of sampler slots possibly used, 0 if no textures used. */
   u32 sampler_size;
 };
 REX_STATIC_ASSERT_SIZE(RDEFVariable, sizeof(u32) * 10);
 
-/** Sorted by ID. */
 struct alignas(u32) RDEFCbuffer {
   u32 name_ptr;
   u32 variable_count;
   u32 variables_ptr;
-  /** 16 byte aligned. */
   u32 size_vector_aligned_bytes;
   RDEFCbufferType type;
-  /** Bits of RDEFCbufferFlags. */
   u32 flags;
 };
 REX_STATIC_ASSERT_SIZE(RDEFCbuffer, sizeof(u32) * 6);
 
-/** D3D12_SHADER_INPUT_BIND_DESC variant, placed in samplers, SRVs, UAVs, CBVs order by ID. */
 struct alignas(u32) RDEFInputBind {
   u32 name_ptr;
   RDEFInputType type;
   ResourceReturnType return_type;
   RDEFDimension dimension;
-  /**
-   * 0 for multisampled textures, whose sample count is in the SRV descriptor, constant buffers,
-   * ByteAddressBuffers and samplers. UINT32_MAX for single sampled textures and typed buffers.
-   */
   u32 sample_count;
   u32 bind_point;
-  /** 0 for unbounded. */
   u32 bind_count;
-  /** Bits of RDEFInputFlags. */
   u32 flags;
-  /** Bind point space and ID added in shader model 5_1. */
   u32 bind_point_space;
   u32 id;
 };
@@ -321,9 +261,7 @@ REX_STATIC_ASSERT_SIZE(RDEFInputBind, sizeof(u32) * 10);
 
 struct alignas(u32) RDEFHeader {
   enum class FourCC : u32 {
-    /** RD11 in Shader Model 5_0 shaders. */
     k50 = BuildFourCC('R', 'D', '1', '1'),
-    /** RD11 with reversed nibbles in Shader Model 5_1 shaders. */
     k51 = 0x25441313u,
   };
   u32 cbuffer_count;
@@ -340,7 +278,6 @@ struct alignas(u32) RDEFHeader {
   u32 sizeof_variable_bytes;
   u32 sizeof_type_bytes;
   u32 sizeof_structure_member_bytes;
-  /** Always 0. */
   u32 unknown_0;
   void InitializeSizes() {
     sizeof_header_bytes = sizeof(*this);
@@ -353,7 +290,6 @@ struct alignas(u32) RDEFHeader {
 };
 REX_STATIC_ASSERT_SIZE(RDEFHeader, sizeof(u32) * 15);
 
-// D3D_NAME subset
 // NOLINTNEXTLINE(performance-enum-size): DXBC container field width
 enum class SystemValueName : u32 {
   kUndefined = 0,
@@ -371,7 +307,6 @@ enum class SystemValueName : u32 {
   kFinalLineDensityTessFactor = 16,
 };
 
-// D3D_REGISTER_COMPONENT_TYPE
 // NOLINTNEXTLINE(performance-enum-size): DXBC container field width
 enum class SignatureRegisterComponentType : u32 {
   kUnknown,
@@ -380,7 +315,6 @@ enum class SignatureRegisterComponentType : u32 {
   kFloat32,
 };
 
-// D3D_MIN_PRECISION
 // NOLINTNEXTLINE(performance-enum-size): DXBC container field width
 enum class MinPrecision : u32 {
   kDefault,
@@ -392,28 +326,21 @@ enum class MinPrecision : u32 {
   kAny10,
 };
 
-// D3D10_INTERNALSHADER_PARAMETER
 struct alignas(u32) SignatureParameter {
   u32 semantic_name_ptr;
   u32 semantic_index;
-  /** kUndefined for pixel shader outputs, inferred from the component type and shader usage. */
   SystemValueName system_value;
   SignatureRegisterComponentType component_type;
-  /** o#/v# when there is linkage, SV_Target index or UINT32_MAX in pixel shader output. */
   u32 register_index;
   u8 mask;
   union {
-    /** For an output signature. */
     u8 never_writes_mask;
-    /** For an input signature. */
     u8 always_reads_mask;
   };
 };
 REX_STATIC_ASSERT_SIZE(SignatureParameter, sizeof(u32) * 6);
 
-/** D3D11_INTERNALSHADER_PARAMETER_FOR_GS, extends SignatureParameter. */
 struct alignas(u32) SignatureParameterForGS {
-  /** Stream index, parameters must appear in non decreasing stream order. */
   u32 stream;
   u32 semantic_name_ptr;
   u32 semantic_index;
@@ -428,7 +355,6 @@ struct alignas(u32) SignatureParameterForGS {
 };
 REX_STATIC_ASSERT_SIZE(SignatureParameterForGS, sizeof(u32) * 7);
 
-/** D3D11_INTERNALSHADER_PARAMETER_11_1, extends SignatureParameterForGS. */
 struct alignas(u32) SignatureParameter111 {
   u32 stream;
   u32 semantic_name_ptr;
@@ -445,15 +371,12 @@ struct alignas(u32) SignatureParameter111 {
 };
 REX_STATIC_ASSERT_SIZE(SignatureParameter111, sizeof(u32) * 8);
 
-// D3D10_INTERNALSHADER_SIGNATURE
 struct alignas(u32) Signature {
   u32 parameter_count;
-  /** Points after the header even if the signature is empty. */
   u32 parameter_info_ptr;
 };
 REX_STATIC_ASSERT_SIZE(Signature, sizeof(u32) * 2);
 
-/** SHADER_FEATURE, low 32 bits. */
 enum ShaderFeature0 : u16 {
   kShaderFeature0Doubles = 1 << 0,
   kShaderFeature0ComputeShadersPlusRawAndStructuredBuffersViaShader4X = 1 << 1,
@@ -472,12 +395,10 @@ enum ShaderFeature0 : u16 {
 };
 
 struct alignas(u32) ShaderFeatureInfo {
-  /** UINT64 originally, but aligned to 4 rather than 8. */
   u32 feature_flags[2];
 };
 REX_STATIC_ASSERT_SIZE(ShaderFeatureInfo, sizeof(u32) * 2);
 
-// D3D11_SB_TESSELLATOR_DOMAIN
 // NOLINTNEXTLINE(performance-enum-size): DXBC container field width
 enum class TessellatorDomain : u32 {
   kUndefined,
@@ -486,7 +407,6 @@ enum class TessellatorDomain : u32 {
   kQuad,
 };
 
-// D3D10_SB_PRIMITIVE_TOPOLOGY
 // NOLINTNEXTLINE(performance-enum-size): DXBC container field width
 enum class PrimitiveTopology : u32 {
   kUndefined = 0,
@@ -501,7 +421,6 @@ enum class PrimitiveTopology : u32 {
   kTriangleStripWithAdjacency = 13,
 };
 
-// D3D10_SB_PRIMITIVE
 // NOLINTNEXTLINE(performance-enum-size): DXBC container field width
 enum class Primitive : u32 {
   kUndefined = 0,
@@ -545,18 +464,14 @@ enum class Primitive : u32 {
 };
 
 struct alignas(u32) Statistics {
-  /** Not increased by declarations and labels. */
   u32 instruction_count;
   u32 temp_register_count;
   u32 def_count;
-  /** Only inputs and outputs, not CBVs, SRVs, UAVs and samplers. */
   u32 dcl_count;
   u32 float_instruction_count;
   u32 int_instruction_count;
   u32 uint_instruction_count;
-  /** Counts ret, call, case and default. */
   u32 static_flow_control_count;
-  /** Counts if but not else. */
   u32 dynamic_flow_control_count;
   u32 macro_instruction_count;
   u32 temp_array_count;
@@ -568,7 +483,6 @@ struct alignas(u32) Statistics {
   u32 texture_comp_instructions;
   u32 texture_bias_instructions;
   u32 texture_gradient_instructions;
-  /** Not including indexable temp load and store. */
   u32 mov_instruction_count;
   u32 movc_instruction_count;
   u32 conversion_instruction_count;
@@ -590,7 +504,6 @@ struct alignas(u32) Statistics {
 };
 REX_STATIC_ASSERT_SIZE(Statistics, sizeof(u32) * 37);
 
-/** D3D10_SB_TOKENIZED_PROGRAM_TYPE. */
 enum class ProgramType : u8 {
   kPixelShader,
   kVertexShader,
@@ -604,7 +517,6 @@ constexpr u32 VersionToken(ProgramType program_type, u32 major_version, u32 mino
   return (static_cast<u32>(program_type) << 16) | (major_version << 4) | minor_version;
 }
 
-// D3D10_SB_CUSTOMDATA_CLASS
 enum class CustomDataClass : u8 {
   kComment,
   kDebugInfo,
@@ -614,12 +526,10 @@ enum class CustomDataClass : u8 {
   kShaderClipPlaneConstantMappingsForDX9,
 };
 
-// D3D10_SB_OPERAND_TYPE subset
 enum class OperandType : u8 {
   kTemp = 0,
   kInput = 1,
   kOutput = 2,
-  /** Destination or source, not both, of a mov, which makes it an array instruction. */
   kIndexableTemp = 3,
   kImmediate32 = 4,
   kSampler = 6,
@@ -642,11 +552,10 @@ enum class OperandType : u8 {
   kOutputStencilRef = 41,
 };
 
-// D3D10_SB_OPERAND_NUM_COMPONENTS
 enum class OperandDimension : u8 {
-  kNoData, /**< D3D10_SB_OPERAND_0_COMPONENT */
-  kScalar, /**< D3D10_SB_OPERAND_1_COMPONENT */
-  kVector, /**< D3D10_SB_OPERAND_4_COMPONENT */
+  kNoData,
+  kScalar,
+  kVector,
 };
 
 constexpr OperandDimension GetOperandDimension(OperandType type, bool in_dcl = false) {
@@ -670,7 +579,6 @@ constexpr OperandDimension GetOperandDimension(OperandType type, bool in_dcl = f
   }
 }
 
-// D3D10_SB_OPERAND_4_COMPONENT_SELECTION_MODE
 enum class ComponentSelection : u8 {
   kMask,
   kSwizzle,
@@ -678,7 +586,6 @@ enum class ComponentSelection : u8 {
 };
 
 struct Index {
-  // D3D10_SB_OPERAND_INDEX_REPRESENTATION
   enum class Representation : u8 {
     kImmediate32,
     kImmediate64,
@@ -688,7 +595,6 @@ struct Index {
   };
 
   u32 index;
-  /** UINT32_MAX if absolute. Lower 2 bits are the component index, the rest the temp index. */
   u32 relative_to_temp;
 
   Index(u32 index = 0) : index(index), relative_to_temp(UINT32_MAX) {}
@@ -776,13 +682,11 @@ struct OperandAddress {
   }
 };
 
-// D3D10_SB_EXTENDED_OPERAND_TYPE
 enum class ExtendedOperandType : u8 {
   kEmpty,
   kModifier,
 };
 
-// D3D10_SB_OPERAND_MODIFIER
 enum class OperandModifier : u8 {
   kNone,
   kNegate,
@@ -790,12 +694,7 @@ enum class OperandModifier : u8 {
   kAbsoluteNegate,
 };
 
-/**
- * Input destinations (v*) are for declarations only. Vector input declarations use read masks
- * instead of swizzle, while resource declarations use swizzle when they are vector.
- */
 struct Dest : OperandAddress {
-  /** Ignored for 0 and 1 component operand types. For 4 component types, 0 means 0 component. */
   u32 write_mask;
 
   explicit Dest(OperandType operand_type, u32 write_mask)
@@ -906,11 +805,9 @@ struct Src : OperandAddress {
     kWWWW = 0b11111111,
   };
 
-  /** Ignored for 0 and 1 component operand types. */
   u32 swizzle;
   bool absolute = false;
   bool negate = false;
-  /** Only valid for OperandType::kImmediate32. */
   u32 immediate[4];
 
   explicit Src(OperandType operand_type, u32 swizzle)
@@ -923,7 +820,6 @@ struct Src : OperandAddress {
                Index third_index)
       : OperandAddress(operand_type, first_index, second_index, third_index), swizzle(swizzle) {}
 
-  /** Tag for declaration operands. */
   struct DclT {};
   static constexpr DclT kDcl = {};
 
@@ -1060,11 +956,6 @@ struct Src : OperandAddress {
     return GetModifiedImmediate(immediate[(swizzle >> (swizzle_index * 2)) & 3], is_integer,
                                 absolute, negate);
   }
-  /**
-   * Appends the operand tokens, pointing swizzle components outside the mask at a used component.
-   *
-   * @param force_vector True to write a vector operand even for a single component mask.
-   */
   void Write(std::vector<u32>& code, bool is_integer, u32 mask, bool force_vector = false,
              bool in_dcl = false) const {
     u32 operand_token = GetOperandTokenTypeAndIndex();
@@ -1139,37 +1030,29 @@ struct Src : OperandAddress {
   }
 };
 
-// D3D10_SB_GLOBAL_FLAGS_MASK
 enum GlobalFlags : u32 {
   kGlobalFlagRefactoringAllowed = 1 << 11,
   kGlobalFlagEnableDoublePrecisionFloatOps = 1 << 12,
   kGlobalFlagForceEarlyDepthStencil = 1 << 13,
-  /** Enables RAW and structured buffers in non CS 4.x shaders, not needed on 5.x. */
   kGlobalFlagEnableRawAndStructuredBuffers = 1 << 14,
-  /** Direct3D 11.1. Skips shader IL optimizations when translating to native code. */
   kGlobalFlagSkipOptimization = 1 << 15,
   kGlobalFlagEnableMinimumPrecision = 1 << 16,
-  /** Enables 11.1 double precision floating point instruction extensions, not needed on 5.1. */
   kGlobalFlagEnableDoubleExtensions = 1 << 17,
-  /** Enables 11.1 non double instruction extensions, not needed on 5.1. */
   kGlobalFlagEnableShaderExtensions = 1 << 18,
   kGlobalFlagAllResourcesBound = 1 << 19,
 };
 
-// D3D10_SB_SAMPLER_MODE
 enum class SamplerMode : u8 {
   kDefault,
   kComparison,
   kMono,
 };
 
-// D3D10_SB_CONSTANT_BUFFER_ACCESS_PATTERN
 enum class ConstantBufferAccessPattern : u8 {
   kImmediateIndexed,
   kDynamicIndexed,
 };
 
-// D3D10_SB_INTERPOLATION_MODE
 enum class InterpolationMode : u8 {
   kUndefined,
   kConstant,
@@ -1181,7 +1064,6 @@ enum class InterpolationMode : u8 {
   kLinearNoPerspectiveSample,
 };
 
-// D3D10_SB_RESOURCE_DIMENSION
 enum class ResourceDimension : u8 {
   kUnknown,
   kBuffer,
@@ -1198,14 +1080,12 @@ enum class ResourceDimension : u8 {
   kStructuredBuffer,
 };
 
-// D3D11_SB_RESOURCE_FLAGS_MASK
 enum UAVFlags : u32 {
   kUAVFlagGloballyCoherentAccess = 1 << 16,
   kUAVFlagRasterizerOrderedAccess = 1 << 17,
   kUAVFlagHasOrderPreservingCounter = 1 << 23,
 };
 
-// D3D10_SB_OPCODE_TYPE subset
 enum class Opcode : u8 {
   kAdd = 0,
   kAnd = 1,
@@ -1331,7 +1211,6 @@ enum class Opcode : u8 {
   kEvalCentroid = 205,
 };
 
-// D3D10_SB_EXTENDED_OPCODE_TYPE
 enum class ExtendedOpcodeType : u8 {
   kEmpty,
   kSampleControls,
@@ -1361,10 +1240,6 @@ constexpr u32 ResourceReturnTypeToken(ResourceReturnType x, ResourceReturnType y
          (static_cast<u32>(w) << 12);
 }
 
-/**
- * Returns the resource return type token with the same type for all 4 components, as dcl
- * requires even for a texture or typed buffer with fewer components.
- */
 constexpr u32 ResourceReturnTypeX4Token(ResourceReturnType xyzw) {
   return ResourceReturnTypeToken(xyzw, xyzw, xyzw, xyzw);
 }
@@ -1533,7 +1408,6 @@ class Assembler {
     EmitAluOp(Opcode::kIToF, 0b1, dest, src);
     ++stat_.conversion_instruction_count;
   }
-  /** Emits a label. Not counted in stat_.instruction_count. */
   void OpLabel(const Src& label) {
     u32 operands_length = label.GetLength(0b0000);
     code_.reserve(code_.size() + 1 + operands_length);
@@ -1608,10 +1482,6 @@ class Assembler {
     EmitAluOp(Opcode::kMax, 0b00, dest, src0, src1, saturate);
     ++stat_.float_instruction_count;
   }
-  /**
-   * Reserves custom data in the code and returns a pointer for writing it.
-   * The padding is filled with kAlignmentPadding.
-   */
   void* OpCustomData(CustomDataClass custom_data_class, u32 length_bytes) {
     u32 length_bytes_aligned = rex::RoundUpPow2(length_bytes, static_cast<u32>(sizeof(u32)));
     u32 total_length_dwords = length_bytes_aligned / sizeof(u32) + 2;
@@ -1703,7 +1573,6 @@ class Assembler {
     ++stat_.instruction_count;
     ++stat_.texture_normal_instruction_count;
   }
-  /** Emits a sample with explicit derivatives, which have as many components as the address. */
   void OpSampleD(const Dest& dest, const Src& address, u32 address_components, const Src& resource,
                  const Src& sampler, const Src& x_derivatives, const Src& y_derivatives,
                  u32 derivatives_components, i32 aoffimmi_u = 0, i32 aoffimmi_v = 0,
@@ -1797,7 +1666,6 @@ class Assembler {
     code_.push_back(return_type_token);
     code_.push_back(space);
   }
-  /** Declares a constant buffer. Declaration order hints the driver at priority, highest first. */
   void OpDclConstantBuffer(
       const Src& operand, u32 size_vectors,
       ConstantBufferAccessPattern access_pattern = ConstantBufferAccessPattern::kImmediateIndexed,
@@ -1818,29 +1686,16 @@ class Assembler {
     operand.Write(code_, false, 0b1111, false, true);
     code_.push_back(space);
   }
-  /**
-   * Declares the geometry shader output topology, one of kPointList, kLineStrip or
-   * kTriangleStrip.
-   */
   void OpDclOutputTopology(PrimitiveTopology output_topology) {
     code_.push_back(OpcodeToken(Opcode::kDclOutputTopology, 0) |
                     (static_cast<u32>(output_topology) << 11));
     stat_.gs_output_topology = output_topology;
   }
-  /**
-   * Declares the geometry shader input primitive, one of kPoint, kLine, kTriangle,
-   * kLineWithAdjacency or kTriangleWithAdjacency.
-   */
   void OpDclInputPrimitive(Primitive input_primitive) {
     code_.push_back(OpcodeToken(Opcode::kDclInputPrimitive, 0) |
                     (static_cast<u32>(input_primitive) << 11));
     stat_.input_primitive = input_primitive;
   }
-  /**
-   * Declares the maximum output vertex count.
-   *
-   * @return Index of the count written in the code_ vector.
-   */
   size_t OpDclMaxOutputVertexCount(u32 count) {
     code_.reserve(code_.size() + 2);
     code_.push_back(OpcodeToken(Opcode::kDclMaxOutputVertexCount, 1));
@@ -1879,12 +1734,6 @@ class Assembler {
     operand.Write(code_, true);
     ++stat_.dcl_count;
   }
-  /**
-   * Declares a pixel shader system generated value input.
-   *
-   * Constant interpolation mode is encoded as FXC does (seen for SV_IsFrontFace), although
-   * d3d12TokenizedProgramFormat.hpp says bits 11:23 are ignored.
-   */
   void OpDclInputPSSGV(const Dest& operand, SystemValueName name) {
     u32 operands_length = operand.GetLength();
     code_.reserve(code_.size() + 2 + operands_length);
@@ -1919,11 +1768,6 @@ class Assembler {
     code_.push_back(static_cast<u32>(name));
     ++stat_.dcl_count;
   }
-  /**
-   * Declares the temporary register count.
-   *
-   * @return Index of the count written in the code_ vector.
-   */
   size_t OpDclTemps(u32 count) {
     code_.reserve(code_.size() + 2);
     code_.push_back(OpcodeToken(Opcode::kDclTemps, 1));
@@ -1939,11 +1783,6 @@ class Assembler {
     code_.push_back(component_count);
     stat_.temp_array_count += count;
   }
-  /**
-   * Declares the global flags.
-   *
-   * @param flags The GlobalFlags bits.
-   */
   void OpDclGlobalFlags(u32 flags) {
     code_.push_back(OpcodeToken(Opcode::kDclGlobalFlags, 0) | flags);
   }
@@ -1978,10 +1817,6 @@ class Assembler {
     ++stat_.instruction_count;
     ++stat_.cut_instruction_count;
   }
-  /**
-   * Emits a vertex and then cuts the stream. Crashes the AMD shader compiler when used
-   * conditionally, so use OpEmitStream and OpCutStream instead.
-   */
   void OpEmitThenCutStream(const Dest& stream) {
     u32 operands_length = stream.GetLength();
     code_.reserve(code_.size() + 1 + operands_length);
@@ -2065,11 +1900,6 @@ class Assembler {
     code_.push_back(y);
     code_.push_back(z);
   }
-  /**
-   * Declares a typed unordered access view.
-   *
-   * @param flags UAVFlags bits.
-   */
   void OpDclUnorderedAccessViewTyped(ResourceDimension dimension, u32 flags, u32 return_type_token,
                                      const Src& operand, u32 space = 0) {
     u32 operands_length = operand.GetLength(0b1111, false);
@@ -2080,11 +1910,6 @@ class Assembler {
     code_.push_back(return_type_token);
     code_.push_back(space);
   }
-  /**
-   * Declares a raw unordered access view.
-   *
-   * @param flags UAVFlags bits.
-   */
   void OpDclUnorderedAccessViewRaw(u32 flags, const Src& operand, u32 space = 0) {
     u32 operands_length = operand.GetLength(0b1111, false);
     code_.reserve(code_.size() + 2 + operands_length);
@@ -2115,7 +1940,6 @@ class Assembler {
   void OpStoreUAVTyped(const Dest& dest, const Src& address, u32 address_components,
                        const Src& value) {
     u32 dest_write_mask = dest.GetMask();
-    // Typed UAV writes do not support write masking.
     REX_ASSERT(dest_write_mask == 0b1111);
     u32 address_mask = (1 << address_components) - 1;
     u32 operands_length =
@@ -2128,13 +1952,6 @@ class Assembler {
     ++stat_.instruction_count;
     ++stat_.c_texture_store_instructions;
   }
-  /**
-   * Emits a raw load. FXC writes Load to any destination component with the xxxx source swizzle,
-   * and Load2, Load3 and Load4 with the xy, xyz and xyzw write masks and the xyxx, xyzx and xyzw
-   * swizzles.
-   *
-   * @param src SRV or UAV source.
-   */
   void OpLdRaw(const Dest& dest, const Src& byte_offset, const Src& src) {
     u32 dest_write_mask = dest.GetMask();
     REX_ASSERT(dest_write_mask == 0b0001 || dest_write_mask == 0b0010 ||
@@ -2287,7 +2104,6 @@ class Assembler {
   }
   void EmitAtomicOp(Opcode opcode, const Dest& dest, const Src& address, u32 address_components,
                     const Src& value) {
-    // Atomic operations require a 0 component memory destination.
     REX_ASSERT(dest.GetMask() == 0);
     u32 address_mask = (1 << address_components) - 1;
     u32 operands_length =
