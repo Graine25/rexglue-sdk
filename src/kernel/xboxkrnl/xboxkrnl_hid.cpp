@@ -18,15 +18,6 @@
 
 namespace rex::kernel::xboxkrnl {
 
-/**
- * Reports the keyboard as not connected. Titles check for 0xC000009D (translated to 0x48F
- * ERROR_DEVICE_NOT_CONNECTED) and 0x103 (translated to 0x10D2 ERROR_EMPTY).
- *
- * @param unk1 Always 0.
- * @param unk2 Pointer to unk3 + 2.
- * @param unk3 Pointer to a 20 byte buffer.
- * @return 0xC000009D.
- */
 u32 HidReadKeys_entry([[maybe_unused]] u32 unk1, [[maybe_unused]] u32 unk2,
                       [[maybe_unused]] u32 unk3) {
   return 0xC000009D;
@@ -36,12 +27,6 @@ u32 HidGetCapabilities_entry([[maybe_unused]] u32 unk1, [[maybe_unused]] u32 cap
   return X_STATUS_UNSUCCESSFUL;
 }
 
-/**
- * Writes 0 as the time of the last HID input.
- *
- * @param time_ptr Receives the time.
- * @return X_STATUS_SUCCESS.
- */
 u32 HidGetLastInputTime_entry(MappedU32 time_ptr) {
   if (time_ptr) {
     *time_ptr = 0;
