@@ -22,72 +22,56 @@
 
 namespace rex::codegen {
 
-/** How generated code reaches the memory an instruction accesses. */
 enum class MMIOAccess : u8 {
-  kPlain,   /**< A plain load or store with no check. */
-  kGPU,     /**< A direct call into the GPU. */
-  kAPU,     /**< A direct call into the APU. */
-  kGuarded, /**< A load or store that tests for a register block first. */
+  kPlain,
+  kGPU,
+  kAPU,
+  kGuarded,
 };
 
-/** Why an access has a report entry. */
 enum class MMIOReason : u8 {
-  kMatched,     /**< The effective address is a known register block address. */
-  kOffset,      /**< An unknown shifted value plus a register block constant. */
-  kBarrier,     /**< The base is unknown and eieio follows the access. */
-  kDeclared,    /**< The [mmio.gpu] or [mmio.apu] table lists the instruction. */
-  kUnserved,    /**< A known 0x7F address outside both blocks. */
-  kUnsupported, /**< A register block address reached by an instruction the builders do not route.
-                 */
+  kMatched,
+  kOffset,
+  kBarrier,
+  kDeclared,
+  kUnserved,
+  kUnsupported,
 };
 
-/** A load or store with a report entry. */
 struct MMIOSite {
-  u32 address; /**< Guest address of the instruction. */
+  u32 address;
   MMIOAccess access;
   MMIOReason reason;
-  u32 target; /**< The effective address when known, otherwise 0. */
+  u32 target;
   bool write;
 };
 
-/** A site with the function that holds it, as the report lists it. */
 struct MMIOReportSite {
-  u32 function; /**< Guest address of the function. */
+  u32 function;
   MMIOSite site;
 };
 
-/** Contiguous code of the function being classified. */
 struct MMIOCodeBlock {
-  u32 base;                  /**< Guest address of the first instruction. */
-  std::span<const u8> bytes; /**< Instruction words in image byte order. */
+  u32 base;
+  std::span<const u8> bytes;
 };
 
-/** Everything the analysis reads for one function. */
 struct MMIOFunctionInput {
-  std::span<const MMIOCodeBlock> blocks; /**< The first block starts at the function entry. */
+  std::span<const MMIOCodeBlock> blocks;
   std::span<const JumpTable> jump_tables;
-  std::span<const u32> hook_sites;   /**< Instruction addresses that carry a mid asm hook. */
-  std::span<const u32> hook_targets; /**< Addresses a mid asm hook may jump to. */
-  /** Loads and stores from the [mmio.gpu] and [mmio.apu] tables, or null. */
+  std::span<const u32> hook_sites;
+  std::span<const u32> hook_targets;
   const std::unordered_map<u32, MMIODeclaredAccess>* declared = nullptr;
 };
 
-/** Classification of every load and store in a function. */
 struct MMIOClassification {
-  std::vector<MMIOSite> sites; /**< In address order. */
+  std::vector<MMIOSite> sites;
 
-  /** Returns the access an instruction needs, or Plain when there is none. */
   MMIOAccess At(u32 address) const;
 };
 
-/** File name of the MMIO report in the codegen output directory. */
 inline constexpr std::string_view kMMIOReportFileName = "codegen.mmio.json";
 
-/**
- * Classifies the loads and stores of one function by the value each base register holds.
- *
- * @return Every site with a report entry, in address order.
- */
 MMIOClassification ClassifyMMIO(const MMIOFunctionInput& input);
 
 }  // namespace rex::codegen
