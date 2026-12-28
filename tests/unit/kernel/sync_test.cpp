@@ -49,7 +49,6 @@ u32 Poll(Caller& c) {
   return c.AllocQuad(0);
 }
 
-/** Waits until the predicate holds or 5 seconds pass, and returns the predicate. */
 template <typename Predicate>
 bool WaitUntil(Predicate predicate) {
   const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(5);
@@ -62,7 +61,6 @@ bool WaitUntil(Predicate predicate) {
   return true;
 }
 
-/** True when the thread published its id and sleeps in a wait on a sync object. */
 bool Asleep(const std::atomic<u32>& system_thread_id) {
   const u32 id = system_thread_id.load();
   return id != 0 && rex::test::IsThreadWaitingOnObject(id);
@@ -110,7 +108,6 @@ REX_TEST_CASE("read/write locks: an exclusive release wakes a waiting writer",
               "[kernel][read_write_locks]") {
   KernelFixture fixture;
   fixture.RunOnGuestThread([](Caller& c) {
-    // X_ERWLOCK: lock_count at 0, writers_waiting_count at 4.
     const u32 lock = c.Alloc(0x38);
     c.Kernel("ExInitializeReadWriteLock", {lock});
     c.Kernel("ExAcquireReadWriteLockExclusive", {lock});
@@ -144,7 +141,6 @@ REX_TEST_CASE("mutants: recursive ownership and release", "[kernel][mutants]") {
     }
     const u32 handle = c.Load32(handle_ptr);
     CHECK(c.Kernel("NtWaitForSingleObjectEx", {handle, 1, 0, Poll(c)}) == 0);
-    // PreviousCount receives the signal state before the release, 1 minus the holds.
     const u32 previous_ptr = c.Alloc(4);
     c.Store32(previous_ptr, 0xDEADBEEFu);
     CHECK(c.Kernel("NtReleaseMutant", {handle, previous_ptr}) == 0);
@@ -194,7 +190,6 @@ REX_TEST_CASE("timers: create set wait cancel", "[kernel][timers]") {
     CHECK(c.Kernel("NtWaitForSingleObjectEx", {handle, 1, 0, Poll(c)}) == kTimeout);
     CHECK(c.Kernel("NtSetTimerEx", {handle, c.AllocQuad(-100000), 0, 1, 0, 0, 0, 0}) == 0);
     CHECK(c.Kernel("NtWaitForSingleObjectEx", {handle, 1, 0, c.AllocQuad(-5000000)}) == 0);
-    // CurrentState is a BOOLEAN, and the bytes after it are untouched.
     const u32 state_ptr = c.Alloc(4);
     c.Store32(state_ptr, 0xAABBCCDDu);
     CHECK(c.Kernel("NtCancelTimer", {handle, state_ptr}) == 0);
@@ -850,7 +845,6 @@ REX_TEST_CASE("events: query reports type and state", "[kernel][events]") {
   });
 }
 
-// The results a console records for the same calls.
 REX_TEST_CASE("events: set, reset and pulse report the state before the call", "[kernel][events]") {
   KernelFixture fixture;
   fixture.RunOnGuestThread([](Caller& c) {
@@ -1261,7 +1255,6 @@ constexpr u32 kLockCount = 16;
 constexpr u32 kSynchronizationEvent = 1;
 constexpr i64 kFiveSeconds = -50000000;
 
-/** Spawns a thread that publishes its system thread id and then waits on the event forever. */
 u32 SpawnEventWaiter(Caller& c, u32 event, const std::shared_ptr<std::atomic<u32>>& id,
                      const std::function<void(Caller&)>& after) {
   return c.Spawn([event, id, after](Caller& t) {
