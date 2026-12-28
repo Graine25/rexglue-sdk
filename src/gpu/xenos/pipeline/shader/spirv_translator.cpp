@@ -33,7 +33,6 @@ namespace rex::gpu {
 
 namespace {
 
-/** Locations left by the position and 8 clip and cull distances. */
 constexpr u32 GetInterpolatorLocations(u32 components) {
   return components / 4 - 3;
 }
@@ -389,7 +388,6 @@ void SPIRVShaderTranslator::StartTranslation() {
       id_vector_temp_.clear();
       id_vector_temp_.push_back(builder_->makeArrayType(
           type_float4, builder_->makeUintConstant(float_constant_count), sizeof(f32) * 4));
-      // makeArrayType deduplicates by stride only, so apply the ArrayStride decoration.
       builder_->addDecoration(id_vector_temp_.back(), spv::Decoration::ArrayStride,
                               sizeof(f32) * 4);
       spv::Id type_float_constants =
@@ -410,7 +408,6 @@ void SPIRVShaderTranslator::StartTranslation() {
       }
     }
 
-    // std140 pads scalar array elements to 16 bytes, so use arrays of 4-component vectors.
     id_vector_temp_.clear();
     id_vector_temp_.push_back(
         builder_->makeArrayType(type_uint4, builder_->makeUintConstant(2), sizeof(u32) * 4));
@@ -437,7 +434,6 @@ void SPIRVShaderTranslator::StartTranslation() {
       main_interface_.push_back(uniform_bool_loop_constants_);
     }
 
-    // 32 x 6 uints packed in std140 as 4 component vectors.
     id_vector_temp_.clear();
     id_vector_temp_.push_back(builder_->makeArrayType(
         type_uint4, builder_->makeUintConstant(32 * 6 / 4), sizeof(u32) * 4));
@@ -458,7 +454,6 @@ void SPIRVShaderTranslator::StartTranslation() {
       main_interface_.push_back(uniform_fetch_constants_);
     }
 
-    // Shared memory uint[] SSBOs of 128 MB or larger packed in std430 without padding.
     id_vector_temp_.clear();
     id_vector_temp_.push_back(builder_->makeRuntimeArray(type_uint));
     builder_->addDecoration(id_vector_temp_.back(), spv::Decoration::ArrayStride, sizeof(u32));
@@ -550,8 +545,6 @@ void SPIRVShaderTranslator::StartTranslation() {
       var_main_rectangle_guest_vertex_index_ =
           builder_->createVariable(spv::NoPrecision, spv::StorageClass::Function, type_uint,
                                    "xe_var_rectangle_guest_vertex_index", const_uint_0_);
-      // BuiltIn and ArrayStride are valid only in Input and Output storage, so use local arrays.
-      // A nonzero stride gives each array type of its own, not one with an ArrayStride decoration.
       spv::Id type_rectangle_per_vertex_array =
           builder_->makeArrayType(type_float4, builder_->makeUintConstant(3), sizeof(f32) * 4);
       var_main_rectangle_per_vertex_ =
@@ -615,7 +608,6 @@ void SPIRVShaderTranslator::StartTranslation() {
   spv::Block& main_loop_pre_header = *builder_->getBuildPoint();
   main_loop_header_ = &builder_->makeNewBlock();
   spv::Block& main_loop_body = builder_->makeNewBlock();
-  // Blocks must appear before all blocks they dominate, so this block is added later.
   main_loop_continue_ = new spv::Block(builder_->getUniqueId(), *function_main_);
   main_loop_merge_ = new spv::Block(builder_->getUniqueId(), *function_main_);
   main_loop_exit_ = main_loop_merge_;
@@ -629,7 +621,6 @@ void SPIRVShaderTranslator::StartTranslation() {
   builder_->setBuildPoint(main_loop_header_);
   spv::Id main_loop_pc_current = spv::NoResult;
   if (has_main_switch) {
-    // OpPhi must be the first instruction in the block.
     id_vector_temp_.clear();
     id_vector_temp_.push_back(const_int_0_);
     id_vector_temp_.push_back(main_loop_pre_header.getId());
@@ -651,12 +642,10 @@ void SPIRVShaderTranslator::StartTranslation() {
     main_switch_op_ = std::make_unique<spv::Instruction>(spv::Op::OpSwitch);
     main_switch_op_->addIdOperand(main_loop_pc_current);
     main_switch_op_->addIdOperand(main_switch_merge_->getId());
-    // The default case, the merge here, must have the header as a predecessor.
     main_switch_merge_->addPredecessor(main_switch_header_);
     spv::Block* main_switch_case_0_block = new spv::Block(builder_->getUniqueId(), *function_main_);
     main_switch_op_->addImmediateOperand(0);
     main_switch_op_->addIdOperand(main_switch_case_0_block->getId());
-    // Every switch case must have the OpSelectionMerge and OpSwitch block as a predecessor.
     main_switch_case_0_block->addPredecessor(main_switch_header_);
     function_main_->addBlock(main_switch_case_0_block);
     builder_->setBuildPoint(main_switch_case_0_block);
@@ -682,8 +671,6 @@ std::vector<u8> SPIRVShaderTranslator::CompleteTranslation() {
     function_main_->addBlock(main_loop_continue_);
     builder_->setBuildPoint(main_loop_continue_);
     if (has_main_switch) {
-      // The builder drops blocks no flow reaches, such as guest code after an exece, when it writes
-      // the module, so an OpPhi naming them would make the module invalid.
       std::unordered_set<spv::Id> reachable_blocks;
       spv::inReadableOrder(
           function_main_->getEntryBlock(),
@@ -702,7 +689,6 @@ std::vector<u8> SPIRVShaderTranslator::CompleteTranslation() {
         }
       }
       main_switch_next_pc_phi_operands_.resize(reachable_operand_count);
-      // OpPhi must be first in the block, and program counter -1 selects no switch case.
       if (main_switch_next_pc_phi_operands_.empty()) {
         main_switch_next_pc_phi_operands_.push_back(builder_->makeIntConstant(-1));
       }
@@ -1078,7 +1064,6 @@ std::vector<u8> SPIRVShaderTranslator::CompleteTranslation() {
               input_output_interpolators_[interpolator_index]);
         }
 
-        // Every host vertex gets the first guest vertex for flat interpolators.
         interpolators_remaining = GetFlatInterpolatorCopyMask();
         while (rex::bit_scan_forward(interpolators_remaining, &interpolator_index)) {
           interpolators_remaining &= ~(UINT32_C(1) << interpolator_index);
@@ -1126,8 +1111,6 @@ std::vector<u8> SPIRVShaderTranslator::CompleteTranslation() {
                 position_synthetic, position_original),
             rectangle_position_ptr);
 
-        // From culling_first, the synthetic vertex is outside only if all 3 others are, as in the
-        // geometry shader, since cull distances written as clip distances do not extrapolate.
         auto write_rectangle_distance_member =
             [this, &select_rectangle_vertex_component, rectangle_host_vertex_is_synthetic,
              &load_rectangle_vertex_value, rectangle_vertex_indices](
@@ -1355,7 +1338,6 @@ void SPIRVShaderTranslator::ProcessLabel(u32 cf_index) {
   spv::Block* new_case = new spv::Block(builder_->getUniqueId(), function);
   main_switch_op_->addImmediateOperand(cf_index);
   main_switch_op_->addIdOperand(new_case->getId());
-  // Every switch case must have the OpSelectionMerge and OpSwitch block as a predecessor.
   new_case->addPredecessor(main_switch_header_);
   if (!builder_->getBuildPoint()->isTerminated()) {
     builder_->createBranch(false, new_case);
@@ -1572,7 +1554,6 @@ void SPIRVShaderTranslator::ProcessCallInstruction(const ParsedCallInstruction& 
   CreateCallStackVariables();
   spv::Id type_int = builder_->makeIntType(32);
   spv::Id type_bool = builder_->makeBoolType();
-  // The stack has 4 entries, and a call with none free is skipped.
   spv::Id depth = builder_->createLoad(var_main_call_depth_, spv::NoPrecision);
   spv::Id can_call =
       builder_->createBinOp(spv::Op::OpSLessThan, type_bool, depth, builder_->makeIntConstant(4));
@@ -1609,7 +1590,6 @@ void SPIRVShaderTranslator::ProcessReturnInstruction(const ParsedReturnInstructi
   CreateCallStackVariables();
   spv::Id type_int = builder_->makeIntType(32);
   spv::Id type_bool = builder_->makeBoolType();
-  // A return outside a call is skipped.
   spv::Id depth = builder_->createLoad(var_main_call_depth_, spv::NoPrecision);
   spv::Id in_call = builder_->createBinOp(spv::Op::OpSGreaterThan, type_bool, depth, const_int_0_);
   spv::Id depth_after = builder_->CreateBinBuiltinCall(
@@ -1672,7 +1652,6 @@ void SPIRVShaderTranslator::ProcessAllocInstruction(const ParsedAllocInstruction
   if (export_em || start_memexport) {
     CloseExecConditionals();
   }
-  // The export variables exist only with memory export support.
   if (!IsMemoryExportUsed()) {
     return;
   }
@@ -1973,7 +1952,6 @@ void SPIRVShaderTranslator::StartVertexOrTessEvalShaderInMain() {
           store_register_component(0, 2, load_patch_control_point_index(1));
           break;
         case Shader::HostVertexShaderType::kLineDomainPatchIndexed:
-          // r0.y holds the patch vertex order, 0.0 is identity.
           store_register_component(0, 0, load_tess_coord_component(0));
           store_register_component(0, 1, const_float_0);
           store_register_component(0, 2, load_patch_control_point_index(0));
@@ -2539,7 +2517,6 @@ void SPIRVShaderTranslator::CompleteVertexOrTessEvalShaderInMain() {
   const bool cull_distances_as_clip = shader_modification.vertex.cull_distances_as_clip != 0;
   const u32 output_per_vertex_member_culling_distance = GetOutputPerVertexMemberCullingDistance();
 
-  // The rectangle loop writes the copies of the first guest vertex after its last iteration.
   if (!IsSPIRVRectangleListVertexLoopEnabled()) {
     u32 interpolators_remaining = GetFlatInterpolatorCopyMask();
     u32 interpolator_index;
@@ -2621,7 +2598,6 @@ void SPIRVShaderTranslator::CompleteVertexOrTessEvalShaderInMain() {
     REX_ASSERT(output_per_vertex_member_clip_or_cull_distance != UINT32_MAX);
     spv::Id guest_position_formatted;
     {
-      // Vectors can be concatenated by createCompositeConstruct despite its assertion.
       std::unique_ptr<spv::Instruction> composite_construct_op = std::make_unique<spv::Instruction>(
           builder_->getUniqueId(), type_float4, spv::Op::OpCompositeConstruct);
       composite_construct_op->addIdOperand(position_xyz);
@@ -2799,7 +2775,6 @@ void SPIRVShaderTranslator::CompleteVertexOrTessEvalShaderInMain() {
 
     spv::Id position;
     {
-      // Vectors can be concatenated by createCompositeConstruct despite its assertion.
       std::unique_ptr<spv::Instruction> composite_construct_op = std::make_unique<spv::Instruction>(
           builder_->getUniqueId(), type_float4, spv::Op::OpCompositeConstruct);
       composite_construct_op->addIdOperand(point_position_xy);
@@ -2827,7 +2802,6 @@ void SPIRVShaderTranslator::CompleteVertexOrTessEvalShaderInMain() {
       u32 output_per_vertex_member_user_clip_distance =
           point_recalculate_cull_distances ? output_per_vertex_member_culling_distance
                                            : output_per_vertex_member_clip_distance_;
-      // User clip planes in cull mode have no clip mode ones before them.
       REX_ASSERT(!point_recalculate_cull_distances || !GetOutputCullingDistanceFirst());
       REX_ASSERT(output_per_vertex_member_user_clip_distance != UINT32_MAX);
 
@@ -2884,7 +2858,6 @@ void SPIRVShaderTranslator::CompleteVertexOrTessEvalShaderInMain() {
   } else {
     spv::Id position;
     {
-      // Vectors can be concatenated by createCompositeConstruct despite its assertion.
       std::unique_ptr<spv::Instruction> composite_construct_op = std::make_unique<spv::Instruction>(
           builder_->getUniqueId(), type_float4, spv::Op::OpCompositeConstruct);
       composite_construct_op->addIdOperand(position_xyz);
@@ -2895,14 +2868,11 @@ void SPIRVShaderTranslator::CompleteVertexOrTessEvalShaderInMain() {
     builder_->createStore(position, position_ptr);
   }
 
-  // PA_SU_SC_MODE_CNTL::persp_corr_dis: the position and the clip distances divided by |W|, for
-  // interpolation in screen space with the clipping unchanged.
   if (shader_modification.vertex.persp_corr_dis) {
     spv::Id output_position = builder_->createLoad(position_ptr, spv::NoPrecision);
     spv::Id output_w = builder_->createCompositeExtract(output_position, type_float, 3);
     spv::Id output_w_abs = builder_->CreateUnaryBuiltinCall(type_float, ext_inst_glsl_std_450_,
                                                             GLSLstd450FAbs, output_w);
-    // Zero, denormal, infinite and NaN W, as for a killed vertex, are kept.
     spv::Id output_w_scaled = builder_->createBinOp(
         spv::Op::OpLogicalAnd, type_bool,
         builder_->createBinOp(spv::Op::OpFOrdGreaterThanEqual, type_bool, output_w_abs,
@@ -2926,7 +2896,6 @@ void SPIRVShaderTranslator::CompleteVertexOrTessEvalShaderInMain() {
                                                                GLSLstd450FSign, output_w),
                               output_w);
     {
-      // Vectors can be concatenated by createCompositeConstruct despite its assertion.
       std::unique_ptr<spv::Instruction> composite_construct_op = std::make_unique<spv::Instruction>(
           builder_->getUniqueId(), type_float4, spv::Op::OpCompositeConstruct);
       composite_construct_op->addIdOperand(output_xyz_scaled);
@@ -2935,7 +2904,6 @@ void SPIRVShaderTranslator::CompleteVertexOrTessEvalShaderInMain() {
       builder_->getBuildPoint()->addInstruction(std::move(composite_construct_op));
     }
     builder_->createStore(output_position, position_ptr);
-    // Culling distances written as clip distances scale too, which keeps their clipping.
     const u32 clip_distance_count = shader_modification.GetVertexClipDistanceCount();
     for (u32 i = 0; i < clip_distance_count; ++i) {
       id_vector_temp_.clear();
@@ -3064,7 +3032,6 @@ void SPIRVShaderTranslator::StartFragmentShaderBeforeMain() {
 
   if (edram_fragment_shader_interlock_ || IsSampleRate() ||
       (alpha_to_coverage_possible && features_.sample_rate_shading)) {
-    // SampleMask depends on SampleRateShading in some SPIR-V revisions.
     builder_->addCapability(spv::Capability::SampleRateShading);
   }
   if (IsSampleRate()) {
@@ -3109,7 +3076,6 @@ void SPIRVShaderTranslator::StartFragmentShaderBeforeMain() {
         builder_->addDecoration(output_fragment_data_rt, spv::Decoration::Invariant);
         main_interface_.push_back(output_fragment_data_rt);
       }
-      // The second input of RT0's blend, at location 0 index 1, allows no other target.
       if (GetSPIRVShaderModification().pixel.rt0_dual_source != draw_state::RT0DualSource::kNone &&
           GetCurrentShader().GetWritesColorTargets() == 0b1) {
         output_fragment_data_rt0_blend_source_ =
@@ -3202,7 +3168,6 @@ void SPIRVShaderTranslator::StartFragmentShaderInMain() {
       spv::Id quad_needs_execution = builder_->createBinOp(spv::Op::OpINotEqual, type_bool,
                                                            main_fsi_sample_mask_, const_uint_0_);
       if (features_.interlock_quad_swaps) {
-        // Any pixel of the quad, through the horizontal then the vertical neighbor.
         builder_->addCapability(spv::Capability::GroupNonUniformQuad);
         spv::Id quad_pixels_executed =
             builder_->createTriOp(spv::Op::OpSelect, type_uint, quad_needs_execution,
@@ -3358,11 +3323,8 @@ void SPIRVShaderTranslator::StartFragmentShaderInMain() {
 
   if (param_gen_interpolator != UINT32_MAX) {
     Modification modification = GetSPIRVShaderModification();
-    // OpFNegate flips the sign bit of 0.0 only since SPIR-V 1.5 revision 2, so use OpBitwiseXor.
     spv::Id const_sign_bit = builder_->makeUintConstant(UINT32_C(1) << 31);
     REX_ASSERT(input_fragment_coordinates_ != spv::NoResult);
-    // A memory exporting shader gets the guest pixel's position, as each of its host pixels
-    // exports for it. Others keep the host pixel's place within the guest pixel.
     const bool param_gen_guest_pixel = IsMemoryExportUsed();
     auto param_gen_position = [&](int component, u32 scale) {
       id_vector_temp_.clear();
@@ -3779,7 +3741,6 @@ void SPIRVShaderTranslator::StoreResult(const InstructionResult& result, spv::Id
       break;
     case InstructionStorageTarget::kRegister: {
       REX_ASSERT(var_main_registers_ != spv::NoResult);
-      // Call GetStorageAddressingIndex first, as it uses id_vector_inner_temp_.
       spv::Id register_index =
           GetStorageAddressingIndex(result.storage_addressing_mode, result.storage_index);
       if (result.storage_addressing_mode != InstructionStorageAddressingMode::kAbsolute) {
@@ -3805,7 +3766,6 @@ void SPIRVShaderTranslator::StoreResult(const InstructionResult& result, spv::Id
     } break;
     case InstructionStorageTarget::kPosition: {
       REX_ASSERT(IsVertexShader());
-      // A vertex shader as compute has no position output.
       if (IsSPIRVComputeShader()) {
         break;
       }
@@ -3840,7 +3800,6 @@ void SPIRVShaderTranslator::StoreResult(const InstructionResult& result, spv::Id
       REX_ASSERT(GetCurrentShader().IsDepthWritten());
       target_pointer =
           edram_fragment_shader_interlock_ ? var_main_fragment_depth_ : output_fragment_depth_;
-      // Guest depth output is expected to be [0, 1].
       is_clamped = true;
     } break;
     case InstructionStorageTarget::kExportAddress: {
