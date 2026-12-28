@@ -76,7 +76,6 @@ XMPApp::XMPApp(const XAMKernelInterfaces& title)
 
 kernel::X_HRESULT XMPApp::XMPGetStatus(u32 state_ptr) {
   if (!CurrentTitle().threads.GetCallingThread()->IsMainThread()) {
-    // Titles poll this in a loop, the delay keeps them from starving other threads.
     CurrentTitle().threads.SleepCurrentThread(std::chrono::milliseconds(1));
   }
 
@@ -361,7 +360,6 @@ kernel::X_HRESULT XMPApp::DispatchMessageSync(u32 message, u32 buffer_ptr, u32 b
         playlist_name = memory::load_and_swap<std::u16string>(
             membase_.TranslateVirtual(args->playlist_name_ptr));
       }
-      // storage_ptr is a XamAlloc of storage_size bytes.
       REX_ASSERT(static_cast<u32>(args->storage_size) ==
                  4 + static_cast<u32>(args->song_count) * 128);
       return XMPCreateTitlePlaylist(args->songs_ptr, args->song_count, args->playlist_name_ptr,
@@ -473,7 +471,6 @@ kernel::X_HRESULT XMPApp::DispatchMessageSync(u32 message, u32 buffer_ptr, u32 b
     }
     case 0x0007002E: {
       REX_ASSERT(!buffer_length || buffer_length == 12);
-      // Size query for the XamAlloc whose result is passed to message 0x0007000D.
       struct {
         be_u32 xmp_client;
         be_u32 song_count;
