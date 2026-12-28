@@ -23,7 +23,6 @@
 
 namespace rex::ui {
 
-/** Serves the UI system and its control interface, and loads the driver module of ui.driver. */
 class UIModule final : public Module, public IModuleEvents {
  public:
   REX_MODULE_NAME(rex::modules::kUI)
@@ -38,7 +37,6 @@ class UIModule final : public Module, public IModuleEvents {
   std::span<const InterfaceType> GetServedInterfaces() const override;
   IInterface* QueryInterface(std::string_view name, u32 version) override;
 
-  /** Refuses the unload of the loaded driver. */
   Result<void> CheckModuleUnload(const ModuleName& name) override;
 
  private:
