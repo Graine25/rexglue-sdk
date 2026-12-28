@@ -17,7 +17,6 @@
 #include <rex/xenos/state.h>
 #include "gpu/xenos/draw_state.h"
 
-// The same core header configuration as gpu/xenos/host/vulkan/api.h, without the platform headers.
 #ifndef VK_NO_PROTOTYPES
 #define VK_NO_PROTOTYPES
 #endif
@@ -28,7 +27,6 @@
 
 namespace rex::gpu::vulkan {
 
-/** Host blend factor in a pipeline key. The order indexes the VkBlendFactor table. */
 // NOLINTNEXTLINE(performance-enum-size): packed key bit field, MSVC packs per type
 enum class PipelineBlendFactor : u32 {
   kZero,
@@ -48,36 +46,29 @@ enum class PipelineBlendFactor : u32 {
   kSrcAlphaSaturate,
 };
 
-/** Host factor of a guest color slot factor. Unknown values map to zero. */
 inline PipelineBlendFactor GetColorBlendFactor(xenos::BlendFactor factor) {
-  // 32 entries cover the 0x1F mask.
   static constexpr PipelineBlendFactor kMap[32] = {
-      /*  0 */ PipelineBlendFactor::kZero,
-      /*  1 */ PipelineBlendFactor::kOne,
-      /*  2 */ PipelineBlendFactor::kZero,
-      /*  3 */ PipelineBlendFactor::kZero,
-      /*  4 */ PipelineBlendFactor::kSrcColor,
-      /*  5 */ PipelineBlendFactor::kOneMinusSrcColor,
-      /*  6 */ PipelineBlendFactor::kSrcAlpha,
-      /*  7 */ PipelineBlendFactor::kOneMinusSrcAlpha,
-      /*  8 */ PipelineBlendFactor::kDstColor,
-      /*  9 */ PipelineBlendFactor::kOneMinusDstColor,
-      /* 10 */ PipelineBlendFactor::kDstAlpha,
-      /* 11 */ PipelineBlendFactor::kOneMinusDstAlpha,
-      /* 12 */ PipelineBlendFactor::kConstantColor,
-      /* 13 */ PipelineBlendFactor::kOneMinusConstantColor,
-      /* 14 */ PipelineBlendFactor::kConstantAlpha,
-      /* 15 */ PipelineBlendFactor::kOneMinusConstantAlpha,
-      /* 16 */ PipelineBlendFactor::kSrcAlphaSaturate,
+      PipelineBlendFactor::kZero,
+      PipelineBlendFactor::kOne,
+      PipelineBlendFactor::kZero,
+      PipelineBlendFactor::kZero,
+      PipelineBlendFactor::kSrcColor,
+      PipelineBlendFactor::kOneMinusSrcColor,
+      PipelineBlendFactor::kSrcAlpha,
+      PipelineBlendFactor::kOneMinusSrcAlpha,
+      PipelineBlendFactor::kDstColor,
+      PipelineBlendFactor::kOneMinusDstColor,
+      PipelineBlendFactor::kDstAlpha,
+      PipelineBlendFactor::kOneMinusDstAlpha,
+      PipelineBlendFactor::kConstantColor,
+      PipelineBlendFactor::kOneMinusConstantColor,
+      PipelineBlendFactor::kConstantAlpha,
+      PipelineBlendFactor::kOneMinusConstantAlpha,
+      PipelineBlendFactor::kSrcAlphaSaturate,
   };
   return kMap[static_cast<u32>(factor) & 0x1F];
 }
 
-/**
- * Host factor of a guest color slot factor. Without constant alpha color factors (portability
- * subset), constant alpha reads the constant color, which draw_state::GetHostBlendConstant fills
- * with the alpha where no target needs the color.
- */
 inline PipelineBlendFactor GetColorBlendFactor(xenos::BlendFactor factor,
                                                bool constant_alpha_color_factors) {
   PipelineBlendFactor host_factor = GetColorBlendFactor(factor);
@@ -92,38 +83,21 @@ inline PipelineBlendFactor GetColorBlendFactor(xenos::BlendFactor factor,
   return host_factor;
 }
 
-/**
- * Host factor of a guest alpha slot factor. Factors that read the same alpha map to one host
- * factor, so they share a pipeline. Unknown values map to zero.
- */
 inline PipelineBlendFactor GetAlphaBlendFactor(xenos::BlendFactor factor) {
   static constexpr PipelineBlendFactor kMap[32] = {
-      /*  0 */ PipelineBlendFactor::kZero,
-      /*  1 */ PipelineBlendFactor::kOne,
-      /*  2 */ PipelineBlendFactor::kZero,
-      /*  3 */ PipelineBlendFactor::kZero,
-      /*  4 */ PipelineBlendFactor::kSrcAlpha,
-      /*  5 */ PipelineBlendFactor::kOneMinusSrcAlpha,
-      /*  6 */ PipelineBlendFactor::kSrcAlpha,
-      /*  7 */ PipelineBlendFactor::kOneMinusSrcAlpha,
-      /*  8 */ PipelineBlendFactor::kDstAlpha,
-      /*  9 */ PipelineBlendFactor::kOneMinusDstAlpha,
-      /* 10 */ PipelineBlendFactor::kDstAlpha,
-      /* 11 */ PipelineBlendFactor::kOneMinusDstAlpha,
-      /* 12 */ PipelineBlendFactor::kConstantAlpha,
-      /* 13 */ PipelineBlendFactor::kOneMinusConstantAlpha,
-      /* 14 */ PipelineBlendFactor::kConstantAlpha,
-      /* 15 */ PipelineBlendFactor::kOneMinusConstantAlpha,
-      // The alpha factor of SRC_ALPHA_SATURATE is 1.
-      /* 16 */ PipelineBlendFactor::kOne,
+      PipelineBlendFactor::kZero,          PipelineBlendFactor::kOne,
+      PipelineBlendFactor::kZero,          PipelineBlendFactor::kZero,
+      PipelineBlendFactor::kSrcAlpha,      PipelineBlendFactor::kOneMinusSrcAlpha,
+      PipelineBlendFactor::kSrcAlpha,      PipelineBlendFactor::kOneMinusSrcAlpha,
+      PipelineBlendFactor::kDstAlpha,      PipelineBlendFactor::kOneMinusDstAlpha,
+      PipelineBlendFactor::kDstAlpha,      PipelineBlendFactor::kOneMinusDstAlpha,
+      PipelineBlendFactor::kConstantAlpha, PipelineBlendFactor::kOneMinusConstantAlpha,
+      PipelineBlendFactor::kConstantAlpha, PipelineBlendFactor::kOneMinusConstantAlpha,
+      PipelineBlendFactor::kOne,
   };
   return kMap[static_cast<u32>(factor) & 0x1F];
 }
 
-/**
- * Host factor reading the second fragment shader output (dual-source blending) in place of a
- * factor reading the source color or alpha. Other factors are unchanged.
- */
 constexpr VkBlendFactor GetDualSourceBlendFactor(VkBlendFactor factor) {
   switch (factor) {
     case VK_BLEND_FACTOR_SRC_COLOR:
@@ -139,13 +113,6 @@ constexpr VkBlendFactor GetDualSourceBlendFactor(VkBlendFactor factor) {
   }
 }
 
-/**
- * Changes the guest factors of a render target to the ones for the outputs of the fragment shader.
- *
- * @param attachment The blend with the guest factors.
- * @param rt0_dual_source draw_state::RT0DualSource::kNone for the other render targets.
- * @param is_alpha_2bit Whether the target is in draw_state::Alpha2BitOutputs::targets.
- */
 constexpr void SetFragmentShaderOutputFactors(VkPipelineColorBlendAttachmentState& attachment,
                                               draw_state::RT0DualSource rt0_dual_source,
                                               bool is_alpha_2bit,
