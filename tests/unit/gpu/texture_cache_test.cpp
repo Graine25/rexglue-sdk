@@ -55,7 +55,6 @@ rex::u32 TextureAddress(rex::u32 index) {
   return kFirstAddress + index * kAddressStride;
 }
 
-/** Sets fetch constants 0 to count - 1 to 64x64 textures kAddressStride apart. */
 void SetTextureFetches(rex::xenos::RegisterFile& registers, rex::u32 count) {
   for (rex::u32 i = 0; i < count; ++i) {
     SetTextureFetch(registers, i, MakeTextureFetch2D(TextureAddress(i), 64, 64));
@@ -69,13 +68,11 @@ rex::u32 TextureBytes(TestTextureCache& cache, const rex::xenos::RegisterFile& r
   return key.GetGuestLayout().base.level_data_extent_bytes;
 }
 
-/** A CPU write of exactly the range, as from a write fault. */
 void WriteFromCpu(TestSharedMemory& shared, rex::u32 address, rex::u32 length) {
   auto lock = shared.AcquireLock();
   shared.OnPhysicalWrite({address, length}, true);
 }
 
-/** Keeps the lines about textures that a draw binds to instructions of another dimension. */
 struct DimensionSink final : rex::log::ILogSink {
   void Write(const rex::log::Message& message) override {
     if (message.text.find("the dimension of the fetch constant") != std::string_view::npos) {
@@ -86,7 +83,6 @@ struct DimensionSink final : rex::log::ILogSink {
   std::vector<std::string> lines;
 };
 
-/** The sampler filters of a shader instruction. */
 struct TestSamplerBinding {
   rex::u32 fetch_constant = 0;
   rex::xenos::TextureFilter mag_filter = rex::xenos::TextureFilter::kUseFetchConst;
@@ -95,7 +91,6 @@ struct TestSamplerBinding {
   rex::xenos::AnisoFilter aniso_filter = rex::xenos::AnisoFilter::kUseFetchConst;
 };
 
-/** A 64x64 texture with 7 levels and linear filters in the fetch constant. */
 rex::xenos::TextureFetch MakeMipmappedLinearFetch() {
   rex::xenos::TextureFetch fetch = MakeTextureFetch2D(TextureAddress(0), 64, 64);
   fetch.mip_address = TextureAddress(1) >> 12;
@@ -106,7 +101,6 @@ rex::xenos::TextureFetch MakeMipmappedLinearFetch() {
   return fetch;
 }
 
-/** Keeps the lines of the unsupported format report. */
 struct UnsupportedFormatSink final : rex::log::ILogSink {
   void Write(const rex::log::Message& message) override {
     if (message.text.find("Unsupported texture formats") != std::string_view::npos ||
@@ -159,7 +153,6 @@ REX_TEST_CASE_METHOD(Fixture,
   TestSharedMemory shared(title);
   rex::xenos::RegisterFile registers;
   SetTextureFetches(registers, 4);
-  // 2D, stacked, 3D and 2D.
   rex::xenos::TextureFetch stacked = MakeTextureFetch2D(TextureAddress(1), 64, 64);
   stacked.stacked = 1;
   stacked.size_2d.stack_depth = 1;
@@ -173,7 +166,6 @@ REX_TEST_CASE_METHOD(Fixture,
   TestTextureCache cache(registers, settings, shared);
   DimensionSink sink;
   auto sink_guard = REX_LOGGER().AddSink(sink);
-  // The masks of the 1D, 2D, 3D or stacked and cube instructions.
   using Masks = std::array<rex::u32, 4>;
   const auto draw = [&](rex::u32 used, const Masks& masks) {
     cache.RequestTextures(used);
@@ -183,23 +175,18 @@ REX_TEST_CASE_METHOD(Fixture,
   };
 
   CHECK(draw(0b1111, Masks{0, 0b1001, 0b0110, 0}) == 0);
-  // A constant that no texture fetch of the draw binds.
   CHECK(draw(0b1110, Masks{0, 0b1000, 0b0110, 0b0001}) == 0);
 
-  // Two 2D textures fetched as cube maps give one line.
   CHECK(draw(0b1111, Masks{0, 0, 0b0110, 0b1001}) == 1);
   CHECK(sink.lines[0].find("a 2D texture (fetch constant 0) to a cube fetch") != std::string::npos);
   CHECK(draw(0b1111, Masks{0, 0, 0b0110, 0b1001}) == 1);
-  // The same dimensions again after the fetch constants are written.
   cache.TextureFetchConstantsWritten(0, 3);
   CHECK(draw(0b1111, Masks{0, 0, 0b0110, 0b1001}) == 1);
 
-  // The stacked and the 3D texture to 2D instructions.
   CHECK(draw(0b1111, Masks{0, 0b1111, 0, 0}) == 2);
   CHECK(sink.lines[1].find("a 3D or stacked texture (fetch constant 1) to a 2D fetch") !=
         std::string::npos);
 
-  // One constant with instructions of two dimensions, then a new texture in the constant.
   CHECK(draw(0b1111, Masks{0b1000, 0b1001, 0b0110, 0}) == 3);
   SetTextureFetch(registers, 0, stacked);
   cache.TextureFetchConstantWritten(0);
@@ -383,7 +370,6 @@ REX_TEST_CASE_METHOD(Fixture,
   cache.RequestTextures(1);
   CHECK(cache.IsActiveTextureBindingKeyUpToDate(0, unscaled));
 
-  // The guest key, swizzle and signs stay the same; only the texture changes.
   cache.MarkRangeAsResolved(TextureAddress(0), texture_bytes);
   cache.RequestTextures(1);
   TestTextureCache::ActiveTextureBindingKey scaled;
@@ -419,7 +405,6 @@ REX_TEST_CASE_METHOD(Fixture,
   REQUIRE(before.texture_uid != 0);
   CHECK(before.texture_signed_uid == 0);
 
-  // The recreated texture may reuse the destroyed one's address; the key must still go stale.
   cache.ClearCache();
   rex::u32 creates_before = cache.creates;
   cache.RequestTextures(1);
@@ -474,7 +459,6 @@ REX_TEST_CASE_METHOD(Fixture,
   CHECK(cache.BoundTexture(1) == nullptr);
   cache.fail_creation = false;
 
-  // Failed creation is retried only once some texture becomes outdated.
   cache.RequestTextures(0b11);
   CHECK(cache.creates == 2);
   CHECK(cache.BoundTexture(1) == nullptr);
@@ -521,16 +505,13 @@ REX_TEST_CASE_METHOD(Fixture, "A texture outside the cache reloads through its o
   TestTextureCache::TextureKey key;
   cache.GetTextureKeyFromFetchConstant(registers.GetTextureFetch(0), key, nullptr);
   REQUIRE(key.is_valid);
-  // Like the 3D as 2D wrapper: a copy of the bound texture's data the cache does not own.
   std::unique_ptr<TestTextureCache::Texture> wrapper = cache.CreateUntrackedTexture(key);
   REQUIRE(cache.LoadTextureData(*wrapper));
   CHECK(cache.loads == 2);
 
-  // Up to date: reloading on the cached path loads nothing.
   REQUIRE(cache.LoadTextureData(*wrapper));
   CHECK(cache.loads == 2);
 
-  // A write outdates the bound texture and the wrapper separately.
   WriteFromCpu(shared, TextureAddress(0), TextureBytes(cache, registers));
   cache.RequestTextures(1);
   CHECK(cache.loads == 3);
@@ -611,7 +592,6 @@ REX_TEST_CASE_METHOD(Fixture,
   fetch.size_1d.width = 63;
   CHECK_FALSE(is_valid(fetch));
 
-  // 8192 x 8192 x 64 texels of 16 bytes.
   fetch = texture_2d;
   fetch.format = rex::xenos::TextureFormat::k_32_32_32_32_FLOAT;
   fetch.stacked = 1;
@@ -694,17 +674,14 @@ REX_TEST_CASE_METHOD(Fixture,
   FakeTitleContext title(memory);
   TestSharedMemory shared(title);
   rex::xenos::RegisterFile registers;
-  // k_6_5_5 stores 5, 5 and 6 bits in R, G and B.
   rex::xenos::TextureFetch fetch = MakeTextureFetch2D(0x00100000, 64, 64);
   fetch.format = rex::xenos::TextureFormat::k_6_5_5;
   fetch.num_format = 1;
   SetTextureFetch(registers, 0, fetch);
   TestTextureCache cache(registers, settings, shared);
-  // A host format holding the guest components in reverse order.
   cache.host_format_swizzle = REXGPU_SWIZZLE(B, G, R, A);
 
   cache.RequestTextures(1);
-  // W reads R. Point sampled, the filters of MakeTextureFetch2D being point.
   CHECK(cache.GetActiveTextureConversionBits(0) ==
         (5u | (5u << 6) | (6u << 12) | (5u << 18) | (1u << 26)));
 }
@@ -734,7 +711,6 @@ REX_TEST_CASE_METHOD(Fixture, "Bindings tell point sampled fetch constants apart
   FakeTitleContext title(memory);
   TestSharedMemory shared(title);
   rex::xenos::RegisterFile registers;
-  // The point filters of MakeTextureFetch2D, and a linear one.
   rex::xenos::TextureFetch fetch = MakeTextureFetch2D(0x00100000, 64, 64);
   fetch.format = rex::xenos::TextureFormat::k_6_5_5;
   fetch.num_format = 1;
@@ -763,7 +739,6 @@ REX_TEST_CASE_METHOD(Fixture, "Gamma components load as linear before they are f
   fetch.sign_x = TextureSign::kGamma;
   fetch.sign_y = TextureSign::kGamma;
   fetch.sign_z = TextureSign::kUnsignedBiased;
-  // W, Z, Y, X.
   fetch.swizzle = 3 | (2 << 3) | (1 << 6) | (0 << 9);
   constexpr rex::u8 kSigns = (2 << 2) | (3 << 4) | (3 << 6);
 
@@ -779,10 +754,8 @@ REX_TEST_CASE_METHOD(Fixture, "Gamma components load as linear before they are f
   };
   check(TextureFormat::k_8_8_8_8, TextureFilter::kLinear, true);
   check(TextureFormat::k_4_4_4_4, TextureFilter::kLinear, true);
-  // Front buffers have no signs.
   cache.GetTextureKeyFromFetchConstant(fetch, key, nullptr);
   CHECK(key.linear_components == 0);
-  // Blocks are decompressed and converted when loading, filtered or point sampled.
   check(TextureFormat::k_DXT1, TextureFilter::kLinear, true);
   check(TextureFormat::k_DXT1, TextureFilter::kPoint, true);
 }
@@ -803,7 +776,6 @@ REX_TEST_CASE_METHOD(Fixture, "Integer fetches flag the gamma components that ar
   fetch.sign_y = TextureSign::kGamma;
   fetch.format = TextureFormat::k_2_10_10_10;
   SetTextureFetch(registers, 0, fetch);
-  // W reads the first channel of the 3 channel format with the sign of X.
   fetch.format = TextureFormat::k_10_11_11;
   fetch.base_address = 0x00200000 >> 12;
   fetch.sign_w = TextureSign::kUnsigned;
@@ -853,11 +825,9 @@ REX_TEST_CASE_METHOD(Fixture, "A stored component read with several signs is not
   check(TextureFormat::k_8_8, kWWWW, 0b0011, 0);
   check(TextureFormat::k_5_6_5, kXYZW, 0b0001, 0);
   check(TextureFormat::k_8_8_8_8, kXYZW, 0b1001, 0);
-  // Signed components are loaded apart.
   fetch.sign_y = TextureSign::kSigned;
   fetch.sign_z = TextureSign::kSigned;
   check(TextureFormat::k_8, kXYZW, 0b0001, (1 << 2) | (1 << 4));
-  // Z and W of the 2 channel format take the signs of X and Y.
   check(TextureFormat::k_DXN, kXYZW, 0b0001, (1 << 2) | (1 << 6));
   check(TextureFormat::k_DXN, kWWWW, 0b0001, 0b01010101);
   check(TextureFormat::k_16_16_FLOAT, kXYZW, 0b0001, 0);
@@ -905,10 +875,8 @@ REX_TEST_CASE_METHOD(Fixture, "Signed components next to linear ones have their 
   REQUIRE(cache.BoundSignedTexture(0) != nullptr);
   CHECK(cache.BoundTexture(0)->GetKey().linear_components == 0b0001);
   CHECK(cache.BoundSignedTexture(0)->GetKey().linear_components == 0);
-  // The signed version of the format is not separate in this cache.
   CHECK(cache.BoundSignedTexture(0)->GetKey().signed_separate == 0);
 
-  // Without the signed component, only the linear texture stays bound.
   fetch.sign_w = TextureSign::kUnsigned;
   SetTextureFetch(registers, 0, fetch);
   cache.TextureFetchConstantWritten(0);
@@ -943,7 +911,6 @@ REX_TEST_CASE_METHOD(Fixture, "Point sampled integer fetches read signed compone
   CHECK(cache.BoundTexture(0) != nullptr);
   CHECK(cache.BoundSignedTexture(0) == nullptr);
 
-  // A format with a separate signed texture loads only the unsigned one.
   cache.signed_separate = true;
   fetch.format = TextureFormat::k_5_6_5;
   SetTextureFetch(registers, 0, fetch);
@@ -956,7 +923,6 @@ REX_TEST_CASE_METHOD(Fixture, "Point sampled integer fetches read signed compone
   CHECK(cache.BoundTexture(0)->GetKey().format == TextureFormat::k_5_6_5);
   CHECK(cache.BoundSignedTexture(0) == nullptr);
 
-  // Components that are not signed or have more than 16 bits stay as they are.
   fetch.sign_y = TextureSign::kUnsigned;
   fetch.sign_w = TextureSign::kUnsignedBiased;
   SetTextureFetch(registers, 0, fetch);
@@ -1006,10 +972,8 @@ REX_TEST_CASE_METHOD(Fixture, "Signed components stay signed where a fetch may f
   fetch = point_fetch;
   fetch.num_format = 0;
   CHECK(signs_after(fetch, 0) == kSigned);
-  // A fetch instruction of the shader filters.
   CHECK(signs_after(point_fetch, 1) == kSigned);
   CHECK(signs_after(point_fetch, 0b10) == 0);
-  // A stack or a volume that the constant or an instruction blends.
   fetch = point_fetch;
   fetch.stacked = 1;
   CHECK(signs_after(fetch, 0) == 0);
@@ -1018,12 +982,10 @@ REX_TEST_CASE_METHOD(Fixture, "Signed components stay signed where a fetch may f
   fetch.vol_mag_filter = 0;
   fetch.vol_min_filter = 1;
   CHECK(signs_after(fetch, 0) == kSigned);
-  // A texture with linear gamma components has its own signed texture.
   fetch = point_fetch;
   fetch.format = TextureFormat::k_2_10_10_10;
   fetch.sign_x = TextureSign::kGamma;
   CHECK(signs_after(fetch, 0) == (1 << 2));
-  // A format whose unsigned texture does not hold the code. Z and W take the signs of X and Y.
   fetch = point_fetch;
   fetch.format = TextureFormat::k_32_32;
   CHECK(signs_after(fetch, 0) == 0b01010101);
@@ -1044,7 +1006,6 @@ REX_TEST_CASE_METHOD(
   fetch.num_format = 1;
   fetch.sign_x = TextureSign::kSigned;
   SetTextureFetch(registers, 0, fetch);
-  // Filtered by its constant, so no forced filtering matters.
   rex::xenos::TextureFetch ordinary = MakeTextureFetch2D(0x00200000, 64, 64);
   ordinary.num_format = 1;
   ordinary.mag_filter = rex::xenos::TextureFilter::kLinear;
@@ -1066,7 +1027,6 @@ REX_TEST_CASE_METHOD(
   CHECK(cache.binding_masks.size() == 2);
   cache.RequestTextures(0b11, 0b11);
   CHECK(cache.binding_masks.size() == 2);
-  // A change outside the used textures builds nothing.
   cache.RequestTextures(0b10, 0);
   CHECK(cache.binding_masks.size() == 2);
   cache.RequestTextures(0b11, 0);
@@ -1078,7 +1038,6 @@ REX_TEST_CASE_METHOD(
 
 REX_TEST_CASE("A base map sampler reads only level 0 with any filter", "[gpu]") {
   using rex::gpu::TextureCache;
-  // With anisotropy the mip filter of the host sampler is linear, so the range has no width.
   CHECK(TextureCache::GetSamplerMaxLOD(true, true) == 0.0f);
   CHECK(TextureCache::GetSamplerMaxLOD(true, false) == 0.25f);
   CHECK(TextureCache::GetSamplerMaxLOD(false, false) == FLT_MAX);
