@@ -238,6 +238,6 @@ inline void InitializeSEH() {
     return;                                   \
   } while (0)
 
-#endif  // REX_PLATFORM_WIN32
+#endif
 
 }  // namespace rex
