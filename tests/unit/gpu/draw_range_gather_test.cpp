@@ -30,7 +30,6 @@ using rex::xenos::FetchConstantType;
 using rex::xenos::VertexFetch;
 using Ranges = std::vector<std::pair<u32, u32>>;
 
-/** Vertex fetch constants by index, each of the vertex type with its index in the address. */
 struct Constants {
   std::array<VertexFetch, rex::xenos::kVertexFetchConstantCount> fetches{};
 
@@ -127,7 +126,6 @@ REX_TEST_CASE("Guest GPU addresses mirror physical memory every 512 MB", "[gpu]"
   CHECK(ToPhysicalAddress(0x1FFFFFFF) == 0x1FFFFFFF);
   CHECK(ToPhysicalAddress(0x20000000) == 0);
   CHECK(ToPhysicalAddress(0xA0001000) == 0x00001000);
-  // The tail writeback and XPS locked L2 ranges of the GPU, which the CPU reaches at 0x7F000000.
   CHECK(ToPhysicalAddress(0xC0000000) == 0);
   CHECK(ToPhysicalAddress(0xC0100000) == 0x00100000);
   CHECK(ToPhysicalAddress(0xFFFFFFFF) == 0x1FFFFFFF);
@@ -142,7 +140,6 @@ REX_TEST_CASE("Guest GPU addresses mirror physical memory every 512 MB", "[gpu]"
 
 REX_TEST_CASE("The vertex fetch gatherer masks the address to physical memory", "[gpu]") {
   Constants constants;
-  // 0xC0101000, in the XPS range, and 0xA0002000.
   constants.fetches[0].address = 0xC0101000u >> 2;
   constants.fetches[1].address = 0xA0002000u >> 2;
   const u32 bitmap[3] = {0b11, 0, 0};
@@ -170,7 +167,6 @@ REX_TEST_CASE("The vertex fetch gatherer appends to the ranges and marks indices
   CHECK(gathered[0] == u64{1} << 63);
   CHECK(gathered[1] == ((u64{1} << 0) | (u64{1} << 31)));
 
-  // With 64 in sync, only 63 and 95 are gathered.
   const u64 in_sync_64[2] = {0, 1};
   ranges.clear();
   GatherVertexFetchRanges(bitmap, in_sync_64, constants.Getter(), ranges, gathered);
