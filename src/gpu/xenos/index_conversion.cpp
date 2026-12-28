@@ -33,7 +33,6 @@ bool IsResetIndexUsed(const u16* source, u32 count, u16 reset_index_guest_endian
 void Get16BitResetIndexUsage(const u16* source, u32 count, u16 reset_index_guest_endian,
                              bool& is_reset_index_used_out,
                              bool& is_ffff_used_as_vertex_index_out) {
-  // No early outs, as an unused reset index is the common case.
   is_ffff_used_as_vertex_index_out = false;
   if (reset_index_guest_endian == UINT16_MAX) {
     is_reset_index_used_out = IsResetIndexUsed(source, count, reset_index_guest_endian);
@@ -84,7 +83,6 @@ void Get16BitResetIndexUsage(const u16* source, u32 count, u16 reset_index_guest
 
 bool IsResetIndexUsed(const u32* source, u32 count, u32 reset_index_guest_endian,
                       u32 low_bits_mask_guest_endian) {
-  // The Xenos only uses the low 24 bits of the index, so mask before comparing.
   while (count &&
          (reinterpret_cast<uintptr_t>(source) & (REXGPU_PRIMITIVE_PROCESSOR_SIMD_SIZE - 1))) {
     --count;
@@ -126,7 +124,6 @@ void ReplaceResetIndex16To16(u16* dest, const u16* source, u32 count,
     SIMDVectorU16 reset_index_guest_endian_simd = ReplicateU16(reset_index_guest_endian);
     while (count >= kSIMDVectorU16Elements) {
       count -= kSIMDVectorU16Elements;
-      // The comparison gives 0 or all ones, so the result is index | (index == reset_index).
       SIMDVectorU16 source_simd = LoadAlignedVectorU16(source);
       source += kSIMDVectorU16Elements;
       SIMDVectorU16 result_simd;
