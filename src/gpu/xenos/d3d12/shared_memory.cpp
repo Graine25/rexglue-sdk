@@ -144,7 +144,6 @@ void D3D12SharedMemory::Shutdown(bool from_destructor) {
 
   gpu::d3d12::objects::ReleaseAndNull(buffer_descriptor_heap_);
 
-  // First free the buffer to detach it from the heaps.
   gpu::d3d12::objects::ReleaseAndNull(buffer_);
 
   for (ID3D12Heap* heap : buffer_tiled_heaps_) {
@@ -152,7 +151,6 @@ void D3D12SharedMemory::Shutdown(bool from_destructor) {
   }
   buffer_tiled_heaps_.clear();
 
-  // The SharedMemory destructor calls ShutdownCommon.
   if (!from_destructor) {
     ShutdownCommon();
   }
@@ -169,7 +167,6 @@ void D3D12SharedMemory::CompletedSubmissionUpdated() {
 }
 
 void D3D12SharedMemory::BeginSubmission() {
-  // ExecuteCommandLists is a full UAV barrier.
   buffer_uav_writes_commit_needed_ = false;
 }
 
@@ -183,7 +180,6 @@ void D3D12SharedMemory::CommitUAVWritesAndTransitionBuffer(D3D12_RESOURCE_STATES
   }
   command_processor_.PushTransitionBarrier(buffer_, buffer_state_, new_state);
   buffer_state_ = new_state;
-  // A transition from UAV to any state commits the writes implicitly.
   buffer_uav_writes_commit_needed_ = false;
 }
 
