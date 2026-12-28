@@ -25,21 +25,17 @@
 
 namespace rex::test {
 
-/** The HLSL expressions that a call of a class function takes. */
 struct TextureClassArguments {
   std::string_view texture_index;
   std::array<std::string_view, 6> words;
   std::array<std::string_view, 2> coordinate;
   std::array<std::string_view, 2> offset;
   std::array<std::string_view, 2> pixel;
-  /** The horizontal gradient of x and of y, then the vertical one. */
   std::array<std::string_view, 4> gradients;
   std::string_view register_lod;
-  /** The `uint4` variable that takes the result. */
   std::string_view result;
 };
 
-/** Writes the call of `rexFetchClass<index>` with the parameters of `fetchTextureClass`. */
 inline std::string RenderTextureClassCall(u32 index, const gpu::TextureFetchForm& form) {
   std::string text = std::format("rexFetchClass{}(textureIndex", index);
   for (size_t word = 0; word < 6; ++word) {
@@ -66,11 +62,6 @@ inline std::string RenderTextureClassCall(u32 index, const gpu::TextureFetchForm
   return text + ");";
 }
 
-/**
- * Writes the functions `rexFetchClass0`, `rexFetchClass1` and the following ones of a list of
- * classes, and the function `fetchTextureClass` that selects one of them. It is not inlined, as the
- * function of a translated shader that holds them.
- */
 inline std::string RenderTextureClassFunctions(std::span<const gpu::TextureClassFunction> classes) {
   std::string text;
   std::string cases;
@@ -97,12 +88,6 @@ void fetchTextureClass(uint index, uint textureIndex, uint word0, uint word1, ui
          "    default:\n        break;\n    }\n}\n";
 }
 
-/**
- * Writes the block that calls `fetchTextureClass`. The function writes to scalar variables, because
- * SPIR-V takes no component of a vector as an out parameter.
- *
- * @param selector The HLSL expression of the index of the class.
- */
 inline std::string RenderTextureClassFetch(std::string_view selector,
                                            const TextureClassArguments& arguments) {
   std::string text =
