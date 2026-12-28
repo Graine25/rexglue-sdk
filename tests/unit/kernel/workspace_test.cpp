@@ -39,7 +39,6 @@ constexpr u32 kUnexpected = 0x8000FFFF;
 constexpr u32 kRange = 0x60000;
 constexpr u32 kBlock = 0x20000;
 
-/** Runs a body on a guest thread with a workspace heap of its own, of the given size. */
 void WithHeap(u32 size, const std::function<void(WorkspaceHeap&)>& body) {
   KernelFixture fixture;
   fixture.RunOnGuestThread([&](Caller& c) {
@@ -52,7 +51,6 @@ void WithHeap(u32 size, const std::function<void(WorkspaceHeap&)>& body) {
   });
 }
 
-/** Allocates without zeroing, or returns nothing when the heap is full. */
 std::optional<u32> Take(WorkspaceHeap& heap, u32 size) {
   const auto block = heap.Allocate(size, false);
   if (!block) {
@@ -221,8 +219,6 @@ REX_TEST_CASE(
     }
     const u32 first = c.Load32(out);
     CHECK(first >= 0xE0000000);
-    // The alignment applies to the physical address, which is 0x1000 below the offset in the
-    // 4 KB page heap.
     CHECK((first - 0xE0000000 + 0x1000) % 0x4000 == 0);
     c.Store32(first, 0xDEADBEEF);
     c.XAM("XamFree", {first});
