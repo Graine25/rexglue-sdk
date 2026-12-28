@@ -173,7 +173,6 @@ class FakeDriver final : public rex::Module, public rex::gpu::IXenosGraphicsDriv
   }
 };
 
-/** Registers the fake drivers, and fakes under the names of the Xenos modules. */
 class FakeGraphicsProvider final : public rex::Module {
  public:
   REX_MODULE_NAME(rex::ModuleName("fake_graphics"))
@@ -203,7 +202,6 @@ class GraphicsApp final : public rex::test::ObjectApp<rex::codegen::ToolApp> {
         driver_(std::move(driver)),
         with_ui_(with_ui),
         frame_limit_(std::move(frame_limit)) {
-    // The window opens through the fake UI, whose state another test may have left behind.
     static_cast<rex::test_ui::FakeUIData&>(rex::test_ui::g_ui) = rex::test_ui::FakeUIData{};
     g_fake.Reset();
     rex::test::ReleaseTestMemory();
