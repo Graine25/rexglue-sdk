@@ -1,12 +1,7 @@
 // Copyright (c) 2026 Rien Gupta <rgupta9@scu.edu>, BSD license in LICENSE
 
-// Loads texels of 8 to 64 bits with the conversions that the console does before it
-// filters. The shaders that include this define XE_CONVERT_GROUP, one of the groups below, to
-// compile the conversions of the kinds of that group only.
-
 #include "texture_load.hlsli"
 
-// TextureCache::LoadConvertGroup.
 #define XE_CONVERT_GROUP_BYTES 0
 #define XE_CONVERT_GROUP_WORDS 1
 #define XE_CONVERT_GROUP_FLOAT 2
@@ -14,7 +9,6 @@
 #define XE_CONVERT_GROUP_TO_8 4
 #define XE_CONVERT_GROUP_REORDER 5
 
-// LoadConvertKind in pipeline/texture/cache.cpp.
 #define XE_CONVERT_8 0u
 #define XE_CONVERT_2_10_10_10 1u
 #define XE_CONVERT_16 2u
@@ -22,12 +16,10 @@
 #define XE_CONVERT_16_MPEG 4u
 #define XE_CONVERT_16_FLOAT 5u
 #define XE_CONVERT_16_EXPAND 6u
-// 16 bits to 8 bits per component.
 #define XE_CONVERT_1_5_5_5_TO_8 7u
 #define XE_CONVERT_5_6_5_TO_8 8u
 #define XE_CONVERT_6_5_5_TO_8 9u
 #define XE_CONVERT_4_4_4_4_TO_8 10u
-// 16 bits with the components in another order, from the lowest one.
 #define XE_CONVERT_1_5_5_5_TO_ZYXW 11u
 #define XE_CONVERT_5_6_5_TO_ZYX 12u
 #define XE_CONVERT_6_5_5_TO_YZX 13u
@@ -43,13 +35,11 @@ bool XeConvertIsToFloat16() { return (xe_texture_load_conversion & (1u << 18u)) 
 uint XeConvert16(uint value, uint component) {
   if (XeConvertKind() == XE_CONVERT_16_MPEG) {
     if (XeTextureLoadIsGamma(component)) {
-      // The sign of each byte.
       uint bytes = ((value >> 15u) & 1u) * 0xFF00u + ((value >> 7u) & 1u) * 0xFFu;
       return XeFractionToUNorm16(min(bytes + (bytes >> 8u) + uint(bytes != 0u), 65536u));
     }
     return uint(clamp(int(value << 16u) >> 16, -256, 255)) & 0xFFFFu;
   }
-  // Fixed-point with 16 bits for the fraction.
   uint exponent = (value >> 10u) & 31u;
   if (exponent >= 30u) {
     value = (value & 0x8000u) | 0x7800u;
@@ -61,7 +51,6 @@ uint XeConvert16(uint value, uint component) {
 #elif XE_CONVERT_GROUP == XE_CONVERT_GROUP_FLOAT
 uint XeConvert16(uint value, uint component) {
   if (XeTextureLoadIsGamma(component)) {
-    // 10 bits are converted in texels of 64 bits.
     if (XeConvertBytesLog2() == 3u) {
       value = XeGammaToLinear10(value >> 6u) << 4u;
     } else {
@@ -69,7 +58,6 @@ uint XeConvert16(uint value, uint component) {
     }
   }
   if ((value & 0x7C00u) == 0x7C00u) {
-    // Not infinite, but higher than the host can have.
     value = (value & 0x8000u) | 0x7BFFu;
   }
   return value;
@@ -77,7 +65,6 @@ uint XeConvert16(uint value, uint component) {
 #elif XE_CONVERT_GROUP == XE_CONVERT_GROUP_WORDS
 uint XeConvert16(uint value, uint component) {
   if (XeTextureLoadIsGamma(component)) {
-    // 10 bits are converted in texels of 64 bits.
     if (XeConvertBytesLog2() == 3u) {
       value = XeLinearToUNorm16(XeGammaToLinear10(value >> 6u));
     } else {
@@ -95,7 +82,6 @@ uint XeConvert16(uint value, uint component) {
 #endif
 
 #if XE_CONVERT_GROUP != XE_CONVERT_GROUP_TO_8
-// A source dword from the dword of the texels it is in.
 uint XeConvertDword(uint value, uint dword_index) {
 #if XE_CONVERT_GROUP == XE_CONVERT_GROUP_BYTES
   uint bytes_log2 = XeConvertBytesLog2();
@@ -109,7 +95,6 @@ uint XeConvertDword(uint value, uint dword_index) {
   if (XeConvertKind() == XE_CONVERT_8) {
     return XeGammaBytesToLinear(value, bytes);
   }
-  // With a gamma component, the console takes all of them from the bytes.
   value = XeGammaBytesToLinear(value, bytes);
   return ((value & 0xFFu) << 2u) | ((value & 0xFF00u) << 4u) | ((value & 0xFF0000u) << 6u) |
          (value & 0xC0000000u);
@@ -171,7 +156,6 @@ uint XeConvertTo8(uint value) {
 
 XE_TEXTURE_LOAD_MAIN {
   uint bytes_log2 = XeConvertBytesLog2();
-  // TextureCache::LoadShaderInfo::guest_x_blocks_per_thread_log2.
 #if XE_CONVERT_GROUP == XE_CONVERT_GROUP_TO_8
   uint texels_log2 = 2u;
 #else
