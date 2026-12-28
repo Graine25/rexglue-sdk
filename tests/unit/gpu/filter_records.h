@@ -26,16 +26,13 @@
 
 namespace rex::test {
 
-/** One texture of T-FILTER.texels.txt, the stored 32 bit words of each texel row by row. */
 struct FilterTexture {
   u32 width = 0;
   u32 height = 0;
-  /** The stored 32 bit words of a texel, 1 or 2. */
   u32 texel_words = 1;
   std::vector<u32> texels;
 };
 
-/** The fetches of the T-FILTER record files by the word of their `kind` column. */
 enum class FilterFetchType : u8 {
   kTwoTexels,
   kRow,
@@ -45,18 +42,11 @@ enum class FilterFetchType : u8 {
   kCount,
 };
 
-/** True when the fetches of a `kind` word take unnormalized coordinates. */
 inline bool IsFilterFetchUnnormalized(u32 kind) {
   return kind != static_cast<u32>(FilterFetchType::kRow) &&
          kind != static_cast<u32>(FilterFetchType::kRandomNormalized);
 }
 
-/**
- * Reads the textures of the T-FILTER fixtures. The `sizes` header field holds the width and the
- * height of each texture, and `x2` after them for a texture of 64 bit texels. The records hold the
- * words of the texels of one texture after the other, a 64 bit texel as its first word then its
- * second. The `texture` column of a record file is an index into the result.
- */
 inline std::vector<FilterTexture> ReadFilterTextures() {
   const ConsoleRecords file = ReadConsoleRecords("T-FILTER.texels.txt");
   REQUIRE(file.columns == "texel");
@@ -96,12 +86,6 @@ inline std::vector<FilterTexture> ReadFilterTextures() {
   return textures;
 }
 
-/**
- * Reads the 8 by 8 texture of a T-FILTERSWZ or T-BORDERW fixture, the `texture` header field of
- * 64 hex words.
- *
- * @return The stored 32 bit word of each texel, row by row.
- */
 inline std::vector<u32> ReadFilterTexture8x8(const ConsoleRecords& records) {
   std::string_view text = GetHeaderField(records, "texture");
   std::vector<u32> texels;
