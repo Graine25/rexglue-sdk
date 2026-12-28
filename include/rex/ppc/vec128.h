@@ -127,7 +127,6 @@ struct alignas(16) Vec128S {
 
 using Vec128 = Vec128S;
 
-/** Returns a vector with the same value in all four u32 lanes. */
 static inline Vec128 vec128i(u32 src) {
   Vec128 v;
   for (auto i = 0; i < 4; ++i) {
@@ -136,14 +135,6 @@ static inline Vec128 vec128i(u32 src) {
   return v;
 }
 
-/**
- * Returns a vector with the given values in the four u32 lanes.
- *
- * @param x u32 lane 0.
- * @param y u32 lane 1.
- * @param z u32 lane 2.
- * @param w u32 lane 3.
- */
 static inline Vec128 vec128i(u32 x, u32 y, u32 z, u32 w) {
   Vec128 v;
   v.u32[0] = x;
@@ -153,7 +144,6 @@ static inline Vec128 vec128i(u32 x, u32 y, u32 z, u32 w) {
   return v;
 }
 
-/** Returns a vector with the same value in both 64 bit lanes. */
 static inline Vec128 vec128q(u64 src) {
   Vec128 v;
   for (auto i = 0; i < 2; ++i) {
@@ -162,12 +152,6 @@ static inline Vec128 vec128q(u64 src) {
   return v;
 }
 
-/**
- * Returns a vector with the given values in both 64 bit lanes.
- *
- * @param x 64 bit lane 0.
- * @param y 64 bit lane 1.
- */
 static inline Vec128 vec128q(u64 x, u64 y) {
   Vec128 v;
   v.u64[0] = x;
@@ -175,7 +159,6 @@ static inline Vec128 vec128q(u64 x, u64 y) {
   return v;
 }
 
-/** Returns a vector with the same value in both f64 lanes. */
 static inline Vec128 vec128d(f64 src) {
   Vec128 v;
   for (auto i = 0; i < 2; ++i) {
@@ -184,12 +167,6 @@ static inline Vec128 vec128d(f64 src) {
   return v;
 }
 
-/**
- * Returns a vector with the given values in the two f64 lanes.
- *
- * @param x f64 lane 0.
- * @param y f64 lane 1.
- */
 static inline Vec128 vec128d(f64 x, f64 y) {
   Vec128 v;
   v.f64[0] = x;
@@ -197,7 +174,6 @@ static inline Vec128 vec128d(f64 x, f64 y) {
   return v;
 }
 
-/** Returns a vector with the same value in all four f32 lanes. */
 static inline Vec128 vec128f(f32 src) {
   Vec128 v;
   for (auto i = 0; i < 4; ++i) {
@@ -206,14 +182,6 @@ static inline Vec128 vec128f(f32 src) {
   return v;
 }
 
-/**
- * Returns a vector with the given values in the four f32 lanes.
- *
- * @param x f32 lane 0.
- * @param y f32 lane 1.
- * @param z f32 lane 2.
- * @param w f32 lane 3.
- */
 static inline Vec128 vec128f(f32 x, f32 y, f32 z, f32 w) {
   Vec128 v;
   v.f32[0] = x;
@@ -223,7 +191,6 @@ static inline Vec128 vec128f(f32 x, f32 y, f32 z, f32 w) {
   return v;
 }
 
-/** Returns a vector with the same value in all eight u16 lanes. */
 static inline Vec128 vec128s(u16 src) {
   Vec128 v;
   for (auto i = 0; i < 8; ++i) {
@@ -232,19 +199,6 @@ static inline Vec128 vec128s(u16 src) {
   return v;
 }
 
-/**
- * Builds a vector from u16 values given in big endian order within each 32 bit lane.
- *
- * @param x0 High half of 32 bit lane 0.
- * @param x1 Low half of 32 bit lane 0.
- * @param y0 High half of 32 bit lane 1.
- * @param y1 Low half of 32 bit lane 1.
- * @param z0 High half of 32 bit lane 2.
- * @param z1 Low half of 32 bit lane 2.
- * @param w0 High half of 32 bit lane 3.
- * @param w1 Low half of 32 bit lane 3.
- * @return A vector with the given u16 values.
- */
 static inline Vec128 vec128s(u16 x0, u16 x1, u16 y0, u16 y1, u16 z0, u16 z1, u16 w0, u16 w1) {
   Vec128 v;
   v.u16[0] = x1;
@@ -258,7 +212,6 @@ static inline Vec128 vec128s(u16 x0, u16 x1, u16 y0, u16 y1, u16 z0, u16 z1, u16
   return v;
 }
 
-/** Returns a vector with the same value in all 16 u8 lanes. */
 static inline Vec128 vec128b(u8 src) {
   Vec128 v;
   for (auto i = 0; i < 16; ++i) {
@@ -267,27 +220,6 @@ static inline Vec128 vec128b(u8 src) {
   return v;
 }
 
-/**
- * Builds a vector from u8 values given in big endian order within each 32 bit lane.
- *
- * @param x0 Most significant byte (byte 0) of 32 bit lane 0.
- * @param x1 Byte 1 of 32 bit lane 0.
- * @param x2 Byte 2 of 32 bit lane 0.
- * @param x3 Least significant byte (byte 3) of 32 bit lane 0.
- * @param y0 Byte 0 of 32 bit lane 1.
- * @param y1 Byte 1 of 32 bit lane 1.
- * @param y2 Byte 2 of 32 bit lane 1.
- * @param y3 Byte 3 of 32 bit lane 1.
- * @param z0 Byte 0 of 32 bit lane 2.
- * @param z1 Byte 1 of 32 bit lane 2.
- * @param z2 Byte 2 of 32 bit lane 2.
- * @param z3 Byte 3 of 32 bit lane 2.
- * @param w0 Byte 0 of 32 bit lane 3.
- * @param w1 Byte 1 of 32 bit lane 3.
- * @param w2 Byte 2 of 32 bit lane 3.
- * @param w3 Byte 3 of 32 bit lane 3.
- * @return A vector with the given u8 values.
- */
 static inline Vec128 vec128b(u8 x0, u8 x1, u8 x2, u8 x3, u8 y0, u8 y1, u8 y2, u8 y3, u8 z0, u8 z1,
                              u8 z2, u8 z3, u8 w0, u8 w1, u8 w2, u8 w3) {
   Vec128 v;
