@@ -19,23 +19,12 @@
 
 namespace rex::gpu::d3d12 {
 
-/** Returns the vertex shader passing the guest indices or edge factors to the hull shader. */
 D3D12_SHADER_BYTECODE GetTessellationVertexShader(xenos::TessellationMode tessellation_mode);
 
-/**
- * Returns the hull shader of a domain.
- *
- * @return Null bytecode when the domain is not drawn with the mode.
- */
 D3D12_SHADER_BYTECODE GetTessellationHullShader(
     xenos::TessellationMode tessellation_mode,
     Shader::HostVertexShaderType host_vertex_shader_type);
 
-/**
- * Returns the patch list topology of GetTessellationInputControlPointCount.
- *
- * @return D3D_PRIMITIVE_TOPOLOGY_UNDEFINED when the domain is not drawn with the mode.
- */
 D3D_PRIMITIVE_TOPOLOGY GetTessellationPatchTopology(
     Shader::HostVertexShaderType host_vertex_shader_type,
     xenos::TessellationMode tessellation_mode);
