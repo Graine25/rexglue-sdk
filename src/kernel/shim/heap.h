@@ -25,36 +25,18 @@ class GuestAddressSpace;
 
 namespace rex::kernel::shim {
 
-/** The heap that serves the shim Rtl heap routines from guest memory. */
 class GuestHeap {
  public:
-  /**
-   * Creates the first heap segment.
-   *
-   * @param heap_size_bytes The size of the first segment.
-   * @param memory The guest memory the segment is carved from.
-   */
   bool Init(u32 heap_size_bytes, rex::kernel::GuestAddressSpace* memory);
 
   void Shutdown();
 
-  /**
-   * Allocates a block.
-   *
-   * @return The guest address of the block, or 0 when the heap is full.
-   */
   u32 Alloc(u32 size, bool zero = false);
 
   void Free(u32 guest_addr);
 
-  /** Returns the requested size of a block, or 0xFFFFFFFF when the address is not a block. */
   u32 GetSize(u32 guest_addr);
 
-  /**
-   * Resizes a block, moving it when it cannot grow in place.
-   *
-   * @return The guest address of the resized block, or 0 when the heap is full.
-   */
   u32 Realloc(u32 guest_addr, u32 new_size, bool zero_new = false);
 
  private:
@@ -72,12 +54,6 @@ class GuestHeap {
   rex::kernel::GuestAllocator::AllocatorStats GetStatsLocked() const;
 };
 
-/**
- * Initializes the global shim heap.
- *
- * @param heap_size_mb The size of the first segment in MiB.
- * @param memory The guest memory the heap is carved from.
- */
 bool InitHeap(u32 heap_size_mb, rex::kernel::GuestAddressSpace* memory);
 
 void ShutdownHeap();
