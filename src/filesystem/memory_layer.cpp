@@ -21,7 +21,6 @@
 
 namespace rex::filesystem {
 
-/** The bytes a memory volume may commit, shared by its files. */
 struct MemoryBudget {
   u64 capacity = 0;
   std::atomic<u64> used = 0;
@@ -163,7 +162,6 @@ class MemoryFile {
   std::mutex mutex_;
   u64 length_;
   bool fixed_length_;
-  /** Keyed by chunk index. A missing chunk reads as zero. */
   std::map<u64, std::unique_ptr<u8[]>> chunks_;
 };
 
