@@ -92,7 +92,6 @@ struct XenosOwner : rex::gpu::XenosSettings {
   ~XenosOwner() { REX_SETTINGS().Unregister(*this); }
 };
 
-/** The register the parameter generator writes the pixel position to. */
 constexpr u32 kParamGenRegister = 2;
 
 struct Options {
@@ -101,7 +100,6 @@ struct Options {
   u32 interpolator_mask = 0;
   u32 flat_interpolators = 0;
   rex::gpu::draw_state::Alpha2BitOutputs alpha_2bit;
-  /** Required with interpolators. */
   std::vector<rex::u8> vertex_shader;
   rex::gpu::MathAccuracy texture_fetch = rex::gpu::MathAccuracy::kExact;
   rex::gpu::MathAccuracy pixel_math = rex::gpu::MathAccuracy::kExact;
@@ -134,7 +132,6 @@ std::vector<std::vector<Float4>> Draw(WARPDevice& device, const std::vector<u32>
                     options.vertex_shader, nullptr, nullptr, blend_target);
 }
 
-/** The host address modes for the clamp modes, the border ones for every mode with a border. */
 constexpr D3D12_TEXTURE_ADDRESS_MODE kClampAddressModes[] = {
     D3D12_TEXTURE_ADDRESS_MODE_WRAP,   D3D12_TEXTURE_ADDRESS_MODE_MIRROR,
     D3D12_TEXTURE_ADDRESS_MODE_CLAMP,  D3D12_TEXTURE_ADDRESS_MODE_MIRROR_ONCE,
@@ -168,7 +165,6 @@ WARPTexture ToWARPTexture(const rex::test::texture_rules::TextureRuleTexture& so
   return texture;
 }
 
-/** Draws every group on the software device and checks its values. */
 void CheckGroups(WARPDevice& device,
                  const std::vector<rex::test::texture_rules::TextureRuleGroup<WARPDraw>>& groups) {
   for (const auto& group : groups) {
@@ -201,7 +197,6 @@ void CheckLikeInterpreter(WARPDevice& device, const std::vector<u32>& words,
   }
 }
 
-/** Values where the rules of the comparisons and the multiplication differ. */
 constexpr f32 kSpecialValues[] = {0.0f, -0.0f, 1.0f,    -1.5f,    2.0f,           FLT_MIN,
                                   kInf, -kInf, FLT_MAX, -FLT_MAX, FLT_MAX / 2.0f, kNaN};
 
@@ -219,7 +214,6 @@ std::vector<WARPDraw> SpecialDraws(u32 count) {
   return draws;
 }
 
-/** mad r0.xyz, r2.xyx, c1, c0, the coordinates from the pixel position, with steps of c1. */
 corpus::Instruction CoordinatesFromPosition() {
   corpus::Instruction instruction = corpus::Alu(Vector::kMad, 0, false, 0b0111,
                                                 {kParamGenRegister, true}, {1, false}, {0, false});
@@ -245,7 +239,6 @@ REX_TEST_CASE("DXBC cube doubles the major axis like the interpreter", "[gpu]") 
 
 REX_TEST_CASE("DXBC muls_prev2 multiplies when the interpreter does", "[gpu]") {
   REQUIRE_WARP(device);
-  // maxs ps, r1.w, r1.x, then muls_prev2 of r0.
   CheckLikeInterpreter(
       device,
       corpus::AssembleExecs(
@@ -259,7 +252,6 @@ REX_TEST_CASE("DXBC muls_prev2 multiplies when the interpreter does", "[gpu]") {
 
 REX_TEST_CASE("DXBC dst takes w of the second operand like the interpreter", "[gpu]") {
   REQUIRE_WARP(device);
-  // dst r2, r0, r1.
   const std::vector<u32> words = corpus::AssembleExecs(
       {LoadConstant(0, 0), LoadConstant(1, 1),
        corpus::Alu(Vector::kDst, 2, false, 0b1111, {0, true}, {1, true}, {0, true}),
@@ -324,7 +316,6 @@ REX_TEST_CASE("DXBC calls run the subroutine and return", "[gpu]") {
   draws[0].constants[0] = {1.0f, 2.0f, 3.0f, 4.0f};
   draws[0].constants[1] = {0.5f, 0.25f, -1.0f, 8.0f};
 
-  // A return outside a call is skipped. L5, called twice, adds c1 and calls L8, which doubles.
   constexpr u32 kPairs = 5;
   std::vector<u32> words(size_t{kPairs + 6} * 3);
   corpus::WriteExec(words, 0, false, kPairs, 1, 0);
@@ -353,7 +344,6 @@ REX_TEST_CASE("DXBC calls nest up to 4 deep", "[gpu]") {
   constexpr u32 kCall = std::to_underlying(ucode::ControlFlowOpcode::kCondCall) << 12;
   constexpr u32 kReturn = std::to_underlying(ucode::ControlFlowOpcode::kReturn) << 12;
   constexpr u32 kUnconditional = 1 << 13;
-  // L3 doubles r0 and calls itself. The 5th call is skipped, so 4 calls double it.
   constexpr u32 kPairs = 3;
   std::vector<u32> words(size_t{kPairs + 3} * 3);
   corpus::WriteExec(words, 0, false, kPairs, 1, 0);
@@ -413,7 +403,6 @@ namespace {
 
 constexpr f32 kUNorm8 = 1.0f / 255.0f;
 
-/** The records of a format and an RB_BLENDCONTROL in O-BLEND2BIT, by the pair. */
 std::map<std::pair<u32, u32>, std::vector<std::span<const u32>>> GetBlendCases(
     const rex::test::ConsoleRecords& records) {
   REQUIRE(records.columns == "format,control,source,dest,texel");
@@ -450,7 +439,6 @@ D3D12_BLEND GetBlend(rex::xenos::BlendFactor factor) {
   }
 }
 
-/** Of a texel of k_2_10_10_10 with one of the console. */
 u32 GetLargestColorDifference(u32 texel, u32 console) {
   u32 largest = 0;
   for (u32 shift = 0; shift < 30; shift += 10) {
@@ -553,7 +541,6 @@ REX_TEST_CASE("Direct3D 12 blends of a 2 bit alpha store the result of the conso
 
 namespace {
 
-/** Draws to a target with ROV and returns the dwords of the EDRAM after the draws. */
 std::vector<u32> DrawROV(WARPDevice& device, const std::vector<WARPDraw>& draws,
                          std::vector<u32> dest, ColorRenderTargetFormat format, u32 control) {
   rex::test::WARPEDRAM edram;
@@ -595,7 +582,6 @@ REX_TEST_CASE("DXBC ROV output of a 2 bit alpha is the one of the console (O-BLE
   REQUIRE_WARP(device);
   const rex::test::ConsoleRecords stores = rex::test::ReadConsoleRecords("O-STORE2BIT.txt");
   REQUIRE(stores.columns == "format,source,texel");
-  // The texel of every color without blending, by the format.
   std::map<u32, std::vector<u32>> texels;
   for (size_t i = 0; i < stores.count; ++i) {
     const std::span<const u32> record = stores.GetRecord(i);
@@ -661,7 +647,6 @@ REX_TEST_CASE("DXBC ignores the gradient exponent biases of the fetch constant",
     draw.fetch.mip_max_level = 6;
     draw.fetch.grad_exp_adjust_h = c.h;
     draw.fetch.grad_exp_adjust_v = c.v;
-    // 2 texels per pixel, in the register gradients too.
     draw.constants[0] = {0.25f, 0.25f, 0.0f, 0.0f};
     draw.constants[1] = {1.0f / 32.0f, 1.0f / 32.0f, 0.0f, 0.0f};
     draw.constants[2] = {1.0f / 32.0f, 0.0f, 0.0f, 0.0f};
@@ -733,7 +718,6 @@ REX_TEST_CASE("DXBC unnormalized coordinates address the texels of a locked mip"
 
 namespace {
 
-/** Translates a vertex shader with one interpolator for WARPDevice::Run. */
 std::vector<rex::u8> TranslateVertexShader(
     const std::vector<u32>& words, const rex::test::DXBCModificationEdit& edit,
     const rex::gpu::DXBCOptions& translator_options = rex::test::ConsoleDXBCOptions()) {
@@ -750,7 +734,6 @@ std::vector<rex::u8> TranslateVertexShader(
   return {prepared.Bytes().begin(), prepared.Bytes().end()};
 }
 
-/** Appends dest = c<first> + x * c<first + 1> + x * x * c<first + 2>, x and x * x in temps. */
 void AppendQuadratic(std::vector<corpus::Instruction>& instructions, u32 dest, u32 x, u32 x_squared,
                      u32 first_constant) {
   instructions.push_back(LoadConstant(dest, first_constant));
@@ -760,7 +743,6 @@ void AppendQuadratic(std::vector<corpus::Instruction>& instructions, u32 dest, u
                                      {first_constant + 2, false}, {dest, true}));
 }
 
-/** The constants of AppendQuadratic passing through a value at x of 0, 1 and 2. */
 std::array<Float4, 3> Quadratic(const std::array<Float4, 3>& values) {
   std::array<Float4, 3> constants;
   for (u32 i = 0; i < 4; ++i) {
@@ -775,14 +757,9 @@ std::array<Float4, 3> Quadratic(const std::array<Float4, 3>& values) {
 constexpr u32 kVSPosition = std::to_underlying(ucode::ExportRegister::kVSPosition);
 constexpr u32 kVSInterpolator0 = std::to_underlying(ucode::ExportRegister::kVSInterpolator0);
 
-/**
- * Runs instructions that write r6 in a vertex shader and returns r6 of each draw. The instructions
- * read constants from c3, and write no register below r6.
- */
 std::vector<Float4> RunInVertexShader(WARPDevice& device, std::span<const corpus::Instruction> body,
                                       std::vector<WARPDraw> draws,
                                       const rex::gpu::DXBCOptions& translator_options) {
-  // r3 = r2.xxxx, r4 its square and the position from them.
   corpus::Instruction splat =
       corpus::Alu(Vector::kMax, 3, false, 0b1111, {2, true}, {2, true}, {0, true});
   SetSwizzle(splat, 1, 0b01'10'11'00);
@@ -820,7 +797,6 @@ std::vector<Float4> RunInVertexShader(WARPDevice& device, std::span<const corpus
 
 REX_TEST_CASE("DXBC writes the vertex index before the base offset to r2.x", "[gpu]") {
   REQUIRE_WARP(device);
-  // r3 = r<n>.xxxx, r4 its square, the position from r2.x, the interpolator from r0.x or r2.x.
   const auto build = [](u32 interpolator_temp) {
     corpus::Instruction splat =
         corpus::Alu(Vector::kMax, 3, false, 0b1111, {2, true}, {2, true}, {0, true});
@@ -850,7 +826,6 @@ REX_TEST_CASE("DXBC writes the vertex index before the base offset to r2.x", "[g
         });
     const auto results = Draw(device, corpus::AssembleExecs({corpus::Export(kColor0, 0)}), draws, 1,
                               1, nullptr, options);
-    // The vertices 1 and 2 weigh a quarter each at the center.
     CHECK(std::abs(results[0][0][0] - 0.75f) < 1e-4f);
     CHECK(std::abs(results[1][0][0] - (temp ? 0.75f : 5.75f)) < 1e-4f);
   }
@@ -867,7 +842,6 @@ REX_TEST_CASE("DXBC rounds estimates to fewer mantissa bits with exact math only
        {Scalar::kExp, Scalar::kLogc, Scalar::kLog, Scalar::kRcpc, Scalar::kRcpf, Scalar::kRcp,
         Scalar::kRsqc, Scalar::kRsqf, Scalar::kRsq, Scalar::kSqrt}) {
     CAPTURE(std::to_underlying(opcode));
-    // r6 = the estimate of c3.
     const corpus::Instruction body[] = {corpus::Alu(Vector::kMax, 6, false, 0, {0, true}, {0, true},
                                                     {3, false}, opcode, 6, 0b1111)};
     const auto run = [&](rex::gpu::MathAccuracy vertex_math) {
@@ -884,7 +858,6 @@ REX_TEST_CASE("DXBC rounds estimates to fewer mantissa bits with exact math only
     bool is_fast_finer = false;
     for (size_t i = 0; i < draws.size(); ++i) {
       CAPTURE(kInputs[i], fast[i], exact[i]);
-      // 21 of the 23 mantissa bits.
       CHECK((exact[i] & 0b11) == 0);
       CHECK(std::max(fast[i], exact[i]) - std::min(fast[i], exact[i]) <= 2);
       is_fast_finer |= (fast[i] & 0b11) != 0;
@@ -895,7 +868,6 @@ REX_TEST_CASE("DXBC rounds estimates to fewer mantissa bits with exact math only
 
 REX_TEST_CASE("DXBC normalizes a zero vector to zeros with fast math", "[gpu]") {
   REQUIRE_WARP(device);
-  // r7 = dp3 of c3 with itself, r8 = its rsq, r6 = c3 * r8.x.
   corpus::Instruction scale =
       corpus::Alu(Vector::kMul, 6, false, 0b1111, {3, false}, {8, true}, {0, true});
   SetSwizzle(scale, 2, 0b01'10'11'00);
@@ -926,7 +898,6 @@ REX_TEST_CASE("DXBC normalizes a zero vector to zeros with fast math", "[gpu]") 
   SECTION("pixel shader") {
     std::vector<corpus::Instruction> instructions(std::begin(body), std::end(body));
     instructions.push_back(corpus::Export(kColor0, 6));
-    // The one constant of the shader is at the start of its packed constants.
     for (WARPDraw& draw : draws) {
       draw.constants[0] = draw.constants[3];
     }
@@ -943,7 +914,6 @@ REX_TEST_CASE("DXBC normalizes a zero vector to zeros with fast math", "[gpu]") 
 
 namespace {
 
-/** Runs a pixel shader of one ALU operation on c0 and c1 and returns x of each draw. */
 std::vector<u32> RunPixelOp(WARPDevice& device, const corpus::Instruction& operation,
                             const std::vector<WARPDraw>& draws, rex::gpu::MathAccuracy pixel_math) {
   Options options;
@@ -1015,7 +985,6 @@ REX_TEST_CASE("DXBC truncates texture coordinates to 1/64 of a host texel", "[gp
         for (u32 i = 64; i < (host_size - 1) * 64; i += 37) {
           WARPDraw draw;
           draw.fetch = MakeFetch(kSize, kSize);
-          // On either side of a step, and nearer to texel edges than the rounding offset.
           const std::array<f32, 2> texels = {(static_cast<f32>(i) - 1.0f / 16.0f) / 64.0f,
                                              (static_cast<f32>(i) + 15.0f / 16.0f) / 64.0f};
           draw.constants[0] = {texels[0] / static_cast<f32>(host_size),
@@ -1068,7 +1037,6 @@ REX_TEST_CASE("DXBC cube map fetches don't blend across the edges of their faces
   fetch.dimension = FetchOpDimension::kCube;
   Options options;
   for (bool use_computed_lod : {false, true}) {
-    // The console ignores the z offset of a cube map, so it selects the same face.
     for (const i32 offset_z : {0, 3}) {
       fetch.use_computed_lod = use_computed_lod;
       fetch.axis_offsets = {0, 0, offset_z};
@@ -1107,7 +1075,6 @@ REX_TEST_CASE("DXBC cube map fetches with an offset on one axis read the offset 
       FetchOptions fetch;
       fetch.dimension = FetchOpDimension::kCube;
       fetch.use_computed_lod = false;
-      // 1 texel.
       fetch.axis_offsets[axis] = 2;
       Options options;
       options.texture_fetch = texture_fetch;
@@ -1129,7 +1096,6 @@ REX_TEST_CASE("DXBC cube map fetches ignore the z offset as the console does (T-
 
 namespace {
 
-/** 1 plus the index of the texel that a clamp mode reads along an axis, or 0 for the border. */
 f32 ClampModeTexel(ClampMode mode, i32 texel, i32 size) {
   const auto modulo = [](i32 value, i32 divisor) {
     return ((value % divisor) + divisor) % divisor;
@@ -1157,7 +1123,6 @@ f32 ClampModeTexel(ClampMode mode, i32 texel, i32 size) {
   return static_cast<f32>(1 + std::clamp(texel, 0, size - 1));
 }
 
-/** The linear sample along an axis at a coordinate, after the coordinate clamp of the mode. */
 f32 ClampModeSample(ClampMode mode, f32 coordinate, i32 size, bool is_cube_face) {
   if (is_cube_face || mode == ClampMode::kClampToHalfway) {
     coordinate = std::clamp(coordinate, 0.0f, 1.0f);
@@ -1177,14 +1142,12 @@ REX_TEST_CASE("DXBC fetches take the edge, the border or the other side as the c
               "[gpu]") {
   REQUIRE_WARP(device);
   constexpr i32 kSize = 8;
-  // The modes with a border of the console are clamped and mirrored by the shader.
   for (const rex::gpu::MathAccuracy texture_fetch :
        {rex::gpu::MathAccuracy::kExact, rex::gpu::MathAccuracy::kFast}) {
     for (bool is_cube : {false, true}) {
       for (u32 mode = 0; mode < 8; ++mode) {
         const auto clamp_mode = static_cast<ClampMode>(mode);
         const bool is_fast = texture_fetch == rex::gpu::MathAccuracy::kFast;
-        // Without the rounding offset, a coordinate on a texel edge reads either texel.
         const f32 off_edge = is_fast ? 1.0f / 64.0f : 0.0f;
         Options options;
         options.texture_fetch = texture_fetch;
@@ -1224,10 +1187,8 @@ REX_TEST_CASE("DXBC fetches take the edge, the border or the other side as the c
             draws, 1, 1, &texture, options);
         for (size_t i = 0; i < draws.size(); ++i) {
           CAPTURE(is_fast, is_cube, mode, i);
-          // The exact shader adds 1.5 / 1024 of a texel.
           CHECK(std::abs(results[i][0][0] - expected[i]) <= 1.0f / 32.0f);
         }
-        // Point sampling takes the last texel in the halfway modes.
         if (is_cube) {
           continue;
         }
@@ -1281,7 +1242,6 @@ REX_TEST_CASE("DXBC fetches clamp each axis by its own clamp mode", "[gpu]") {
     u32 axis_count;
     bool is_stacked;
   };
-  // The layers of a stacked texture have their own test, so only X and Y of one are here.
   for (const Shape shape :
        {Shape{FetchOpDimension::k1D, 1, false}, Shape{FetchOpDimension::k2D, 2, false},
         Shape{FetchOpDimension::k3DOrStacked, 3, false},
@@ -1297,7 +1257,6 @@ REX_TEST_CASE("DXBC fetches clamp each axis by its own clamp mode", "[gpu]") {
         texture.depth_or_array_size = is_3d || shape.is_stacked ? kSize : is_cube ? 6 : 1;
         texture.is_3d = is_3d;
         texture.linear = true;
-        // The other axes wrap, so only the clamp mode of the tested one changes a result.
         D3D12_TEXTURE_ADDRESS_MODE address_modes[3] = {D3D12_TEXTURE_ADDRESS_MODE_WRAP,
                                                        D3D12_TEXTURE_ADDRESS_MODE_WRAP,
                                                        D3D12_TEXTURE_ADDRESS_MODE_WRAP};
@@ -1333,8 +1292,6 @@ REX_TEST_CASE("DXBC fetches clamp each axis by its own clamp mode", "[gpu]") {
           draw.fetch.clamp_x = axis == 0 ? clamp_mode : ClampMode::kRepeat;
           draw.fetch.clamp_y = axis == 1 ? clamp_mode : ClampMode::kRepeat;
           draw.fetch.clamp_z = axis == 2 ? clamp_mode : ClampMode::kRepeat;
-          // The other axes read the center of texel 2.
-          // The third coordinate of a stacked texture counts layers.
           Float4 coordinates = {2.5f / kSize, 2.5f / kSize, is_cube ? 2.0f : 2.5f / kSize, 0.0f};
           if (shape.is_stacked) {
             coordinates[2] = 2.5f;
@@ -1349,7 +1306,6 @@ REX_TEST_CASE("DXBC fetches clamp each axis by its own clamp mode", "[gpu]") {
           expected.push_back(ClampModeSample(clamp_mode, coordinate, kSize, is_cube));
         }
         const bool has_layers = shape.dimension == FetchOpDimension::k3DOrStacked;
-        // A fast fetch with a depth filter that is always linear loads no size of X and Y.
         for (const TextureFilter vol_filter :
              {TextureFilter::kUseFetchConst, TextureFilter::kLinear}) {
           if (!has_layers && vol_filter == TextureFilter::kLinear) {
@@ -1369,7 +1325,6 @@ REX_TEST_CASE("DXBC fetches clamp each axis by its own clamp mode", "[gpu]") {
               CAPTURE(static_cast<int>(shape.dimension), shape.is_stacked, axis, mode, i,
                       vol_filter == TextureFilter::kLinear,
                       texture_fetch == rex::gpu::MathAccuracy::kFast);
-              // The exact shader adds 1.5 / 1024 of a texel.
               CHECK(std::abs(results[i][0][axis] - expected[i]) <= 1.0f / 32.0f);
             }
           }
@@ -1405,7 +1360,6 @@ REX_TEST_CASE("The DXBC LOD of a cube map is the one of its coordinates within t
       draw.fetch.mip_max_level = 6;
       draw.constants[0] = {1.5f, 1.5f, static_cast<f32>(face), 0.0f};
       draw.constants[1] = {gradient, gradient * 0.5f, 0.0f, 0.0f};
-      // Register gradients are in face units, and the console ignores their z.
       draw.constants[2] = {gradient, 0.0f, gradient * 100.0f, 0.0f};
       draw.constants[3] = {0.0f, gradient * 0.5f, -100.0f, 0.0f};
       draws.push_back(draw);
@@ -1458,7 +1412,6 @@ REX_TEST_CASE("DXBC unnormalized register gradients of a cube map are in texels 
     draw.fetch = MakeFetch(kSize, kSize);
     draw.fetch.dimension = DataDimension::kCube;
     draw.fetch.mip_max_level = 6;
-    // Clamp to edge, under which the coordinates and the gradients count texels.
     draw.constants[0] = {1.5f * kSize, 1.5f * kSize, 2.0f, 0.0f};
     draw.constants[1] = {texels, 0.0f, 0.0f, 0.0f};
     draw.constants[2] = {0.0f, texels * 0.5f, 0.0f, 0.0f};
@@ -1507,18 +1460,14 @@ REX_TEST_CASE("DXBC cube map offsets start inside the face of scaled and unnorma
     bool resolution_scaled;
     ClampMode mode;
     f32 coordinate;
-    /** The offset in halves of a texel. */
     i32 offset;
     u32 texel;
   };
   constexpr Case kCases[] = {
       {false, false, ClampMode::kClampToEdge, 2.5f, -4, 6},
       {false, false, ClampMode::kClampToEdge, 0.25f, 4, 2},
-      // An unnormalized coordinate that counts texels is limited after the offset.
       {true, false, ClampMode::kClampToEdge, 17.0f, -4, 7},
-      // Under repeat it is a normalized coordinate.
       {true, false, ClampMode::kRepeat, 2.5f, -4, 6},
-      // The offset is in texels of the guest, one host texel here.
       {false, true, ClampMode::kClampToEdge, 2.5f, -4, kSize * kScale - 2},
   };
   for (const Case& c : kCases) {
@@ -1595,7 +1544,6 @@ REX_TEST_CASE("DXBC layers of stacked textures take the clamp mode and filters o
     return ((value % divisor) + divisor) % divisor;
   };
   const auto floor_64 = [&](i32 value) { return (value - modulo(value, 64)) / 64; };
-  // The border is black. Linear filtering takes it in the halfway modes too.
   const auto layer_value = [&](ClampMode mode, bool linear, i32 layers, i32 layer) {
     switch (mode) {
       case ClampMode::kRepeat:
@@ -1621,9 +1569,6 @@ REX_TEST_CASE("DXBC layers of stacked textures take the clamp mode and filters o
     }
     return static_cast<f32>(1 + std::clamp(layer, 0, layers - 1));
   };
-  // The value at a coordinate in 1/64 of a layer. Linear filtering clamps the coordinate in the
-  // halfway modes, folds it into the first half of the period in mirrored repeat, wraps the
-  // first layer in repeat, and cuts the weight toward zero to 1/32.
   const auto expected_value = [&](ClampMode mode, bool linear, i32 layers, i32 c64) {
     if (!linear) {
       return layer_value(mode, false, layers, floor_64(c64));
@@ -1696,7 +1641,6 @@ REX_TEST_CASE("DXBC layers of stacked textures take the clamp mode and filters o
       }
     }
   };
-  // Steps of 1/8 and 5/64 of a layer around the layers, exact in the normalized coordinate.
   constexpr i32 kLayers = 4;
   std::vector<Case> cases;
   for (u32 mode = 0; mode < 8; ++mode) {
@@ -1708,8 +1652,6 @@ REX_TEST_CASE("DXBC layers of stacked textures take the clamp mode and filters o
     }
   }
   run(kLayers, cases);
-  // Repeat and mirrored repeat take NaN and infinities as 0, with a layer count that is not a power
-  // of 2. The halfway modes clamp infinities.
   cases.clear();
   for (u32 mode = 0; mode < 2; ++mode) {
     for (u32 bits : {0x7FC00000u, 0xFFC00000u, 0x7F800000u, 0xFF800000u}) {
@@ -1975,7 +1917,6 @@ REX_TEST_CASE("DXBC converts fixed point fetches like the CPU model", "[gpu]") {
                   const u32 fixed_bits = rex::gpu::kTextureConversionPointSampledBit - 1;
                   const bool point_sampling_possible = mag_filter != TextureFilter::kLinear;
                   if (sign == Sign::kUnsignedBiased) {
-                    // The instruction takes no point filters, so the sample is not rounded.
                     value[i] = rex::gpu::DecodeTextureUnsignedBiased(
                         value[i], field,
                         (draw.texture_conversion_bits & rex::gpu::kTextureConversionFractionBit) !=
@@ -2050,7 +1991,6 @@ REX_TEST_CASE("DXBC fetches clamp only fractions to -1", "[gpu]") {
   texture.texel = [&](u32, u32 x, u32) {
     return Float4{kValues[x], kValues[x], kValues[x], kValues[x]};
   };
-  /** A fraction, an integer and a float, which has no conversion. */
   struct Class {
     Format format;
     u32 num_format;
@@ -2135,7 +2075,6 @@ REX_TEST_CASE("DXBC multiplies the integers of loaded gamma components by the fi
             guest.mip_filter = TextureFilter::kBaseMap;
             guest.mag_filter = guest.min_filter =
                 point_sampled ? TextureFilter::kPoint : TextureFilter::kLinear;
-            // The cache makes the loaded components unsigned and the others stay gamma.
             u32 signs = 0;
             for (u32 i = 0; i < 4; ++i) {
               signs |= std::to_underlying((mask >> i) & 1 ? Sign::kUnsigned : Sign::kGamma)
@@ -2156,7 +2095,6 @@ REX_TEST_CASE("DXBC multiplies the integers of loaded gamma components by the fi
                                   1;
               const bool point = mag_filter != TextureFilter::kLinear && point_sampled;
               value[i] = (static_cast<f32>(texel) + 0.25f * static_cast<f32>(i)) / 256.0f;
-              // A component the cache made unsigned reads its stored value.
               if (!((mask >> i) & 1)) {
                 value[i] = rex::gpu::ConvertTextureGamma(value[i], point);
               }
@@ -2213,7 +2151,6 @@ REX_TEST_CASE("DXBC subtracts the range from the integers of unsigned codes read
     for (u32 i = 0; i < 4; ++i) {
       stored_components += info.component_bits[i] != 0;
     }
-    // The code of a component at a texel, from the edges of the signed range and its neighbors.
     const auto code_of = [](u32 texel, u32 component, u32 width) {
       const u32 top = (UINT32_C(1) << width) - 1;
       const u32 half = UINT32_C(1) << (width - 1);
@@ -2234,7 +2171,6 @@ REX_TEST_CASE("DXBC subtracts the range from the integers of unsigned codes read
         guest.num_format = 1;
         guest.mip_filter = TextureFilter::kBaseMap;
         guest.mag_filter = guest.min_filter = TextureFilter::kPoint;
-        // The cache makes the flagged components unsigned.
         u32 signs = kSignedSigns;
         for (u32 i = 0; i < 4; ++i) {
           if ((mask >> i) & 1) {
@@ -2300,7 +2236,6 @@ REX_TEST_CASE("DXBC subtracts the range from the integers of unsigned codes read
 REX_TEST_CASE("DXBC adds the exponent bias of 32-bit float textures to the exponent field",
               "[gpu]") {
   REQUIRE_WARP(device);
-  // Component values by texel, with mantissas to keep when the exponent doesn't fit.
   constexpr u32 kTexels[][4] = {{0x3FC00000, 0xBFC00000, 0x00812345, 0x80812345},
                                 {0x7F412345, 0xFF412345, 0x7F7FFFFF, 0x00800000},
                                 {0x70412345, 0x10412345, 0x00000000, 0x80000000}};
@@ -2331,7 +2266,6 @@ REX_TEST_CASE("DXBC adds the exponent bias of 32-bit float textures to the expon
       u32 expected =
           rex::gpu::fetch::EmitTextureExponentBias(emitter, bits, static_cast<u32>(bias));
       if (!(expected & 0x7F800000)) {
-        // The export to the render target flushes denormals.
         expected &= 0x80000000;
       }
       CAPTURE(bias, bits);
@@ -2355,7 +2289,6 @@ REX_TEST_CASE("DXBC interpolates in screen space without perspective correction"
   instructions.push_back(corpus::Export(kVSInterpolator0, 6));
   const std::vector<u32> words = corpus::AssembleExecs(instructions);
 
-  // A triangle around the target, the W of each vertex scaling its clip space position.
   constexpr f32 kW[] = {1.0f, 4.0f, 0.5f};
   constexpr f32 kXY[][2] = {{-1.0f, 1.0f}, {3.0f, 1.0f}, {-1.0f, -3.0f}};
   const std::array<Float4, 3> colors = {Float4{0.0f, 1.0f, 0.25f, 8.0f},
@@ -2369,7 +2302,6 @@ REX_TEST_CASE("DXBC interpolates in screen space without perspective correction"
   std::ranges::copy(Quadratic(positions), draws[0].constants.begin());
   std::ranges::copy(Quadratic(colors), draws[0].constants.begin() + 3);
 
-  // The right half of the clip plane distance is negative, in clip space.
   for (bool clip : {false, true}) {
     for (bool disabled : {false, true}) {
       Options options;
@@ -2417,7 +2349,6 @@ REX_TEST_CASE("DXBC interpolates in screen space without perspective correction"
 
 REX_TEST_CASE("DXBC flat interpolators have the value of the first vertex", "[gpu]") {
   REQUIRE_WARP(device);
-  // Interpolators 0, 1, 4 of the guest, packed.
   Options options;
   options.interpolator_mask = 0b10011;
   options.vertex_shader = WARPDevice::CompileVertexShader(
@@ -2470,17 +2401,14 @@ REX_TEST_CASE("The DXBC pixel modification keeps flat interpolators apart from c
   CHECK_FALSE(modification.pixel.interpolators_flat);
   CHECK(modification.GetFlatInterpolators() == 0);
   CHECK(modification.GetCentroidInterpolators() == 0b0101);
-  // All of the others at the centroid.
   modification = make(0b1111, 0b0101, 0b1010);
   CHECK(modification.GetFlatInterpolators() == 0b1010);
   CHECK(modification.GetCentroidInterpolators() == 0b0101);
   CHECK(modification.pixel_rtv.interpolators_flat == 1);
   CHECK(modification.pixel_rtv.interpolators_smooth_centroid == 1);
-  // Only a part of them.
   modification = make(0b1111, 0b0001, 0b1010);
   CHECK(modification.GetFlatInterpolators() == 0b1010);
   CHECK(modification.GetCentroidInterpolators() == 0);
-  // One outside of the mask is neither.
   modification = make(0b0111, 0b0111, 0b1010);
   CHECK(modification.GetFlatInterpolators() == 0b0010);
   CHECK(modification.GetCentroidInterpolators() == 0b0101);
@@ -2521,7 +2449,6 @@ REX_TEST_CASE("The DXBC alpha test compares like the console", "[gpu]") {
     } else if (alpha == reference) {
       passes = (function & 0b010) != 0;
     } else {
-      // Of two negative numbers, the alpha is always the lesser one.
       const bool less = alpha < reference || (std::signbit(alpha) && std::signbit(reference));
       passes = (function & (less ? 0b001 : 0b100)) != 0;
     }
@@ -2542,14 +2469,12 @@ REX_TEST_CASE("DXBC alpha to mask covers the host samples in the order of the gu
       });
   REQUIRE(prepared.Translate());
   REQUIRE(prepared.IsValid());
-  // With offset 0, the threshold of guest sample n of 4 is (n + 1) / 4.
   constexpr f32 kAlphas[] = {0.2f, 0.3f, 0.6f, 0.8f, 1.0f};
   std::vector<WARPDraw> draws(std::size(kAlphas));
   for (size_t i = 0; i < draws.size(); ++i) {
     draws[i].constants[0] = {1.0f, 1.0f, 1.0f, kAlphas[i]};
     draws[i].alpha_to_mask = 1 << 8;
   }
-  // Guest sample 1 is at the bottom left and 2 at the top right, the other way around in D3D.
   constexpr u32 kHostSamples[] = {0, 2, 1, 3};
   for (u32 guest_sample = 0; guest_sample < 4; ++guest_sample) {
     const rex::test::WARPMultisample multisample = {4, u32{1} << kHostSamples[guest_sample]};
@@ -2565,7 +2490,6 @@ REX_TEST_CASE("DXBC alpha to mask covers the host samples in the order of the gu
 
 REX_TEST_CASE("DXBC ROV output wraps around the end of the EDRAM", "[gpu]") {
   REQUIRE_WARP(device);
-  // The rows of a tile with the window offset in its base can go past the last EDRAM tile.
   constexpr u32 kEDRAMDwords = rex::xenos::kEDRAMSizeBytes / sizeof(u32);
   std::vector<WARPDraw> draws(2);
   rex::test::WARPEDRAM edram;
@@ -2592,8 +2516,6 @@ REX_TEST_CASE("DXBC ROV output wraps around the end of the EDRAM", "[gpu]") {
                                    [](rex::gpu::DXBCShaderTranslator::Modification& modification) {
                                      modification.pixel.interpolator_mask = 0;
                                      modification.pixel.rov_depth_stencil_disabled = 1;
-                                     // The smallest ROV shader that writes a color. One format,
-                                     // one sample and no blending.
                                      modification.SetROVMSAASamples(rex::xenos::MSAASamples::k1X);
                                      modification.SetROVColorFormat(
                                          0, ColorRenderTargetFormat::k_8_8_8_8);
@@ -2613,7 +2535,6 @@ namespace {
 constexpr u32 kFetchMemoryAddress = 0x100;
 constexpr u32 kFetchMemoryDwords = 64;
 
-/** Random dwords in the memory of both the device and the interpreter. */
 void FillFetchMemory(WARPDevice& device, bool normal_floats, bool unordered = false) {
   // NOLINTNEXTLINE(bugprone-random-generator-seed): a fixed seed repeats a failure
   std::mt19937 random(7);
@@ -2621,7 +2542,6 @@ void FillFetchMemory(WARPDevice& device, bool normal_floats, bool unordered = fa
   for (u32& dword : memory) {
     dword = random();
     if (normal_floats) {
-      // An exponent that no bias takes out of range.
       dword = (dword & 0x807FFFFF) | (((dword >> 23) % 100 + 70) << 23);
     }
   }
@@ -2642,10 +2562,8 @@ WARPDraw VertexFetchDraw(f32 index, u32 size, u32 flags = 0) {
   return draw;
 }
 
-/** c0 to r0 and r1, then fetch constant 0 indexed by r0.x to r1, exported. */
 std::vector<u32> VertexFetchUcode(u32 format, u32 swizzle, u32 stride, u32 fields) {
   corpus::Instruction instruction = corpus::VertexFetchPosition(1, 0);
-  // The helper's fetch constant is the last one, VertexFetchDraw sets the first.
   instruction.words[0] &= ~(u32{0b1111111} << 20);
   instruction.words[1] = swizzle | (format << 16) | fields;
   instruction.words[2] = stride;
@@ -2677,7 +2595,6 @@ REX_TEST_CASE("DXBC converts vertex fetches like the interpreter", "[gpu]") {
         VertexFormat::k_32_32_32_32_FLOAT}) {
     FillFetchMemory(device, !rex::gpu::fetch::IsExponentBiasExact(format));
     const u32 format_bits = std::to_underlying(format);
-    // Unsigned and signed, normalized and integer.
     for (u32 fields : {0u, u32{1} << 12, u32{1} << 13, u32{3} << 12}) {
       check(format_bits, kSwizzleXYZW, fields);
     }
@@ -2685,10 +2602,8 @@ REX_TEST_CASE("DXBC converts vertex fetches like the interpreter", "[gpu]") {
       check(format_bits, kSwizzleXYZW,
             (u32{1} << 12) | ((static_cast<u32>(exp_adjust) & 0b111111) << 24));
     }
-    // W, 1, nothing and Z.
     check(format_bits, 0b010'111'101'011, 0);
   }
-  // Numbers without a name, as 8_8_8_8 and 16_16_FLOAT.
   FillFetchMemory(device, false);
   check(9, kSwizzleXYZW, 0);
   check(40, kSwizzleXYZW, 0);
@@ -2705,7 +2620,6 @@ REX_TEST_CASE("DXBC fetches every set of components with memory bound for memory
   for (bool unordered : {false, true}) {
     FillFetchMemory(device, true, unordered);
     for (u32 components = 1; components < 16; ++components) {
-      // 0 in place of the components left out.
       u32 swizzle = 0;
       for (u32 i = 0; i < 4; ++i) {
         swizzle |= (components & (1u << i) ? i : 4u) << (i * 3);
@@ -2729,7 +2643,6 @@ REX_TEST_CASE("DXBC limits vertex fetches to the buffer like the interpreter", "
   }
   constexpr u32 k32x4Float = std::to_underlying(rex::xenos::VertexFormat::k_32_32_32_32_FLOAT);
   CheckLikeInterpreter(device, VertexFetchUcode(k32x4Float, 0b011'010'001'000, 4, 0), draws);
-  // X and W only, which are not next to each other.
   CheckLikeInterpreter(device, VertexFetchUcode(k32x4Float, 0b011'111'111'000, 4, 0), draws);
 }
 
@@ -2737,14 +2650,9 @@ namespace {
 
 constexpr u32 kExportAddress = std::to_underlying(ucode::ExportRegister::kExportAddress);
 constexpr u32 kExportData0 = std::to_underlying(ucode::ExportRegister::kExportData0);
-/**
- * The constants of ExportUcode with zeros and with the stream, then those of an ExportCase. The
- * shader takes the constants it uses without gaps.
- */
 constexpr u32 kZeroConstant = 0;
 constexpr u32 kStreamConstant = 1;
 constexpr u32 kFirstExportConstant = 2;
-/** The dwords of the shared memory for each draw of CheckExports. */
 constexpr u32 kExportDwords = 4;
 
 struct ExportCase {
@@ -2756,7 +2664,6 @@ struct ExportCase {
   std::array<u32, kExportDwords> expected;
 };
 
-/** A pixel shader with the exports after mad eA, c0, c0, c1. */
 std::vector<u32> ExportUcode(const std::vector<corpus::Instruction>& exports) {
   std::vector<corpus::Instruction> instructions = {
       corpus::Alu(Vector::kMad, kExportAddress, true, 0b1111, {kZeroConstant, false},
@@ -2766,7 +2673,6 @@ std::vector<u32> ExportUcode(const std::vector<corpus::Instruction>& exports) {
   return corpus::AssembleExecs(instructions);
 }
 
-/** max eM0 with the vector mask, from a constant of the ExportCase. */
 corpus::Instruction ExportConstant(u32 constant, u32 vector_mask) {
   const corpus::Source source = {kFirstExportConstant + constant, false};
   return corpus::Alu(Vector::kMax, kExportData0, true, vector_mask, source, source, {0, true});
@@ -2779,7 +2685,6 @@ void CheckExports(WARPDevice& device, const std::vector<u32>& words,
   for (size_t i = 0; i < cases.size(); ++i) {
     const ExportCase& c = cases[i];
     std::ranges::copy(c.constants, draws[i].constants.begin() + kFirstExportConstant);
-    // One element at index 0.
     const u32 stream[4] = {(u32{1} << 30) | static_cast<u32>(i * kExportDwords), 0x4B000000,
                            (u32{0x4B0} << 20) | (std::to_underlying(c.format) << 8) |
                                (u32{c.is_signed} << 16) | (u32{c.is_integer} << 17) |
@@ -2798,10 +2703,6 @@ void CheckExports(WARPDevice& device, const std::vector<u32>& words,
   }
 }
 
-/**
- * A compute shader that replaces each dword of its raw buffer. emit converts r0.x in place and may
- * use r1.x and r2.x.
- */
 template <typename Emit>
 std::vector<rex::u8> BuildConversionShader(const Emit& emit) {
   namespace dxbc = rex::gpu::dxbc;
@@ -2821,7 +2722,6 @@ std::vector<rex::u8> BuildConversionShader(const Emit& emit) {
     words[blob_start + 1] =
         static_cast<u32>((words.size() - blob_start - dxbc::kBlobHeaderSizeDwords) * sizeof(u32));
   };
-  // Empty signatures: no parameters, which would start after the two dwords.
   for (const FourCC fourcc : {FourCC::kInputSignature, FourCC::kOutputSignature}) {
     begin_blob(fourcc);
     words.push_back(0);
@@ -2860,7 +2760,6 @@ std::vector<rex::u8> BuildConversionShader(const Emit& emit) {
   return bytes;
 }
 
-/** Converts the inputs of the cases on the device and compares. */
 template <typename Emit>
 void CheckDXBCConversion(WARPDevice& device, const rex::test::ConversionCases& cases,
                          const Emit& emit) {
@@ -2960,7 +2859,6 @@ REX_TEST_CASE("DXBC converts PWL gamma in both directions like the CPU", "[gpu]"
   {
     INFO("encode");
     CheckDXBCConversion(device, rex::test::LinearToPWLGammaCases(), [](auto& a) {
-      // The callers saturate the value.
       a.OpMov(dxbc::Dest::R(0, 0b0001), dxbc::Src::R(0, dxbc::Src::kXXXX), true);
       rex::gpu::DXBCShaderTranslator::PreSaturatedLinearToPWLGamma(a, 0, 0, 0, 0, 1, 0, 2, 0);
     });
@@ -3058,9 +2956,7 @@ REX_TEST_CASE("DXBC memory export fills the components that no write mask has", 
   };
   check({ExportConstant(0, 0b1001)}, first);
   check({ExportConstant(0, 0b0000)}, first);
-  // A later export keeps the components outside its masks.
   check({ExportConstant(0, 0b0001), ExportConstant(1, 0b0110)}, {1.0f, 22.0f, 23.0f, 4.0f});
-  // max eM0.x_z_ with maxs eM0._yz_ of w and x, and 1 in the component of both masks.
   const corpus::Source vector_source = {kFirstExportConstant, false};
   check({corpus::Alu(Vector::kMax, kExportData0, true, 0b0101, vector_source, vector_source,
                      {kFirstExportConstant + 1, false}, Scalar::kMaxs, 0, 0b0110)},
