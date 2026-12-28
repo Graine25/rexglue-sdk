@@ -35,7 +35,6 @@ class OverlayRegistry : public NonCopyable {
 
   bool IsAnyVisible() const;
   bool IsExclusiveVisible() const;
-  /** Returns a guard that removes what this call added. A failed call adds nothing. */
   [[nodiscard]] Result<ScopeGuard> Add(std::span<const OverlayConfig> table);
   void Show(std::string_view name, bool visible);
   void Toggle(std::string_view name);
@@ -59,7 +58,6 @@ class OverlayRegistry : public NonCopyable {
   const ModuleOverlayContext& context_;
   std::vector<Entry> entries_;
   MoveOnlyFunction<void()> on_change_;
-  /** Expires with the registry, for the guards Add returns. */
   std::shared_ptr<const bool> alive_ = std::make_shared<const bool>(true);
 };
 
