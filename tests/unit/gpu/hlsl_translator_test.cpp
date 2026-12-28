@@ -23,7 +23,6 @@ REX_TEST_CASE("The shader file names its type, its hash and the arithmetic mode"
   REQUIRE(vertex.ok);
   CHECK_HAS(vertex.text, "// vertex shader hash=0x");
   CHECK_HAS(vertex.text, "arithmetic=exact");
-  // A shader without a texture instruction takes no texture function.
   CHECK_HAS(vertex.text, "#include \"rexglue_shader_arithmetic.hlsli\"");
   const Emitted pixel = EmitExact(One(VectorOp(AluVectorOpcode::kAdd)), Pixel());
   REQUIRE(pixel.ok);
@@ -403,7 +402,6 @@ REX_TEST_CASE("A loop relative constant indexes with the loop counter", "[gpu][s
   alu.const_0_relative = true;
   const Emitted emitted = Emit(One(alu), fixture);
   REQUIRE(emitted.ok);
-  // Outside any loop the loop address is zero.
   CHECK_STATEMENT(emitted.text,
                   "v = asfloat(rexMulBits(asuint(rexReadConstantFile(0 + 11)), asuint(r1)));");
   CHECK_LACKS(emitted.text, "loopAddress");
@@ -493,7 +491,6 @@ REX_TEST_CASE("Dynamic register indexing is refused", "[gpu][shader][hlsl]") {
 
 namespace {
 
-/** An instruction that exports the position from a register, which makes the register live. */
 Alu ReadToPosition(u32 reg, u32 swizzle = kIdentitySwizzle) {
   Alu alu = VectorOp(AluVectorOpcode::kAdd, kExportPosition);
   alu.export_data = true;
@@ -521,12 +518,10 @@ REX_TEST_CASE("Only the registers the shader uses are declared", "[gpu][shader][
   CHECK_STATEMENT(emitted.text, "float4 r1 = 0.0;");
   CHECK_STATEMENT(emitted.text, "float4 r2 = 0.0;");
   CHECK_LACKS(emitted.text, "float4 r3");
-  // The predicate, the address register and the previous scalar are declared when used.
   CHECK_LACKS(emitted.text, "bool p0");
   CHECK_LACKS(emitted.text, "int a0");
   CHECK_LACKS(emitted.text, "float ps");
 
-  // Every register is declared when trimming is off.
   const Emitted full = Emit(Two(write, ReadToPosition(2)));
   REQUIRE(full.ok);
   CHECK_STATEMENT(full.text, "bool p0 = false;");
@@ -551,7 +546,6 @@ REX_TEST_CASE("An interpolator register nothing uses is not declared",
   REQUIRE(emitted.ok);
   CHECK_STATEMENT(emitted.text, "float4 r1 = iColor0;");
   CHECK_LACKS(emitted.text, "float4 r0 = iTexCoord2;");
-  // The input stays in the signature, which the paired vertex shader fixes.
   CHECK_HAS(emitted.text, "in float4 iTexCoord2 : TEXCOORD2");
 }
 
@@ -559,14 +553,12 @@ REX_TEST_CASE("Only the literals the shader uses are declared", "[gpu][shader][h
   Fixture fixture;
   fixture.floats = {{20, {0x3F800000, 0x40000000, 0x40400000, 0x7FC00000}}};
   fixture.ints = {{8992 + 7 * 4, {0x00000004}}};
-  // The NaN is read whole, so the literal is declared.
   Alu nan = VectorOp(AluVectorOpcode::kAdd, 2);
   nan.src1_register = 20;
   nan.src1_temp = false;
   const Emitted used = EmitTrimmed(Two(nan, ReadToPosition(2)), fixture);
   REQUIRE(used.ok);
   CHECK_HAS(used.text, "float4 c20 = asfloat(uint4(0x3F800000u");
-  // Nothing reads the loop constant, so it is not declared.
   CHECK_LACKS(used.text, "int4 i7");
   const Emitted unused =
       EmitTrimmed(Two(VectorOp(AluVectorOpcode::kAdd, 2), ReadToPosition(2)), fixture);
@@ -664,7 +656,6 @@ REX_TEST_CASE("One half that writes one value assigns it", "[gpu][shader][hlsl][
   CHECK_STATEMENT(vector.text, "r2.xyzw = asfloat(rexAddBits(asuint(r0), asuint(r1)));");
   CHECK_LACKS(vector.text, "float4 v;");
 
-  // A scalar result into a component other than x, with nothing reading the previous scalar.
   Alu scalar = ScalarOp(AluScalarOpcode::kAdds, 2, 0b0100);
   const Emitted one = EmitTrimmed(Two(scalar, ReadToPosition(2, AluSwizzle(kZ, kZ, kZ, kZ))));
   REQUIRE(one.ok);
@@ -672,7 +663,6 @@ REX_TEST_CASE("One half that writes one value assigns it", "[gpu][shader][hlsl][
   CHECK_LACKS(one.text, "float s;");
   CHECK_LACKS(one.text, "ps");
 
-  // The previous scalar is kept when a later instruction reads it.
   Alu reader = ScalarOp(AluScalarOpcode::kAddsPrev, 3, 0b0001);
   Program program;
   program.Add(Exec(0, 3, Sequence({false, false, false}), true));
@@ -732,7 +722,6 @@ REX_TEST_CASE("A fast pixel shader stores a product from its expression",
 REX_TEST_CASE("An operand that is a literal is written as the number",
               "[gpu][shader][hlsl][trim]") {
   Fixture fixture;
-  // 0.5, 0.25, 2.0 and -3.0.
   fixture.floats = {{20, {0x3F000000, 0x3E800000, 0x40000000, 0xC0400000}}};
   Alu whole = VectorOp(AluVectorOpcode::kMax, 2);
   whole.src1_register = 20;
@@ -742,7 +731,6 @@ REX_TEST_CASE("An operand that is a literal is written as the number",
   CHECK_STATEMENT(all.text, "float4 va = float4(0.5f, 0.25f, 2.0f, -3.0f);");
   CHECK_LACKS(all.text, "c20");
 
-  // A swizzle, a negate and an absolute value are applied to the number.
   Alu one = ScalarOp(AluScalarOpcode::kMaxs, 2, 0b0001);
   one.src3_register = 20;
   one.src3_temp = false;
@@ -803,7 +791,6 @@ REX_TEST_CASE("The predicate is declared only when something tests or sets it",
 
 REX_TEST_CASE("A folded literal is a 32 bit float in every helper", "[gpu][shader][hlsl][trim]") {
   Fixture fixture;
-  // 0.5, 0.25, 2.0 and -3.0 in register 20, and 2^-10 in register 21.
   fixture.floats = {{20, {0x3F000000, 0x3E800000, 0x40000000, 0xC0400000}},
                     {21, {0x3A800000, 0x3A800000, 0x3A800000, 0x3A800000}}};
   struct Case {
@@ -827,7 +814,6 @@ REX_TEST_CASE("A folded literal is a 32 bit float in every helper", "[gpu][shade
     CHECK_LACKS(emitted.text, "0.5,");
   }
 
-  // A scalar helper with the literal on the left and a register on the right.
   Alu scalar = ScalarOp(AluScalarOpcode::kMulsc0);
   scalar.src3_register = 21;
   scalar.src3_temp = false;
@@ -856,7 +842,6 @@ REX_TEST_CASE("An expression of two folded literals is computed in 32 bit floats
 
 REX_TEST_CASE("Awkward numbers keep their value and their suffix", "[gpu][shader][hlsl][trim]") {
   Fixture fixture;
-  // The smallest denormal, the largest float, the smallest normal float and 0.1.
   fixture.floats = {{20, {0x00000001, 0x7F7FFFFF, 0x00800000, 0x3DCCCCCD}}};
   Alu alu = VectorOp(AluVectorOpcode::kMul, 2);
   alu.src1_register = 20;
@@ -886,7 +871,6 @@ REX_TEST_CASE("An instruction read only by a removed instruction is removed too"
   CHECK_LACKS(emitted.text, "r3");
   CHECK_LACKS(emitted.text, "r4");
 
-  // Untrimmed, all of them stay.
   const Emitted full = Emit(program);
   REQUIRE(full.ok);
   CHECK_STATEMENT(full.text, "r4.xyzw = v;");
@@ -895,7 +879,6 @@ REX_TEST_CASE("An instruction read only by a removed instruction is removed too"
 REX_TEST_CASE("A chain of dead instructions longer than the round cap translates",
               "[gpu][shader][hlsl][trim]") {
   constexpr u32 kChain = 14;
-  // An exec holds a few instructions, so the chain is spread over several.
   constexpr u32 kPerExec = 4;
   constexpr u32 kTotal = kChain + 1;
   Program program;
@@ -912,7 +895,6 @@ REX_TEST_CASE("A chain of dead instructions longer than the round cap translates
   program.AddBody(ReadToPosition(0));
   const Emitted emitted = EmitTrimmed(program);
   REQUIRE(emitted.ok);
-  // Each round removes the end of the chain, so the head remains when the rounds run out.
   CHECK_STATEMENT(emitted.text, "r2.xyzw = asfloat(rexAddBits(asuint(r0), asuint(r1)));");
   CHECK_LACKS(emitted.text, "r15");
   CHECK_STATEMENT(emitted.text, "oPos.xyzw = asfloat(rexAddBits(asuint(r0), asuint(r1)));");
@@ -940,7 +922,6 @@ Alu ReadLiteral() {
   return alu;
 }
 
-/** A layout with a rule for component x and one for component y of register 7. */
 ShaderBindingLayout MakeLiteralLayout(const Program& program) {
   ShaderBindingLayout layout = MakeTestLayout();
   const u64 hash = GetShaderHashOf(program, MakeLiteralFixture());
