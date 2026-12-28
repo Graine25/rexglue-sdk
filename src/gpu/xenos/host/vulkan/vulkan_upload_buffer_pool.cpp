@@ -59,7 +59,6 @@ u8* VulkanUploadBufferPool::RequestPartial(u64 submission_index, size_t size, si
 
 std::unique_ptr<GraphicsUploadBufferPool::Page> VulkanUploadBufferPool::CreatePageImplementation() {
   if (memory_type_ == kMemoryTypeUnavailable) {
-    // Never retry creation once the memory type is unavailable.
     return nullptr;
   }
 
@@ -96,7 +95,6 @@ std::unique_ptr<GraphicsUploadBufferPool::Page> VulkanUploadBufferPool::CreatePa
     }
     allocation_size_ = memory_requirements.size;
     if (allocation_size_ > page_size_) {
-      // Occupy the allocation padding unless that needs more memory.
       buffer_create_info.size = allocation_size_;
       VkBuffer buffer_expanded;
       if (dfn.vkCreateBuffer(device, &buffer_create_info, nullptr, &buffer_expanded) ==
@@ -170,7 +168,6 @@ VulkanUploadBufferPool::VulkanPage::~VulkanPage() {
   const VulkanDevice::Functions& dfn = vulkan_device->GetFunctions();
   const VkDevice device = vulkan_device->GetDevice();
   dfn.vkDestroyBuffer(device, buffer, nullptr);
-  // Freeing the memory unmaps it implicitly.
   dfn.vkFreeMemory(device, memory, nullptr);
 }
 
