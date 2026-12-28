@@ -63,7 +63,6 @@ class PhysicalBlock {
 
 constexpr rex::u32 kReadWrite = rex::kernel::kMemoryProtectRead | rex::kernel::kMemoryProtectWrite;
 
-/** A read only 64 KiB block in the 0xA0000000 view, whose pages are whole host pages. */
 class ReadOnlyCachedBlock {
  public:
   static constexpr rex::u32 kSize = 0x10000;
@@ -156,7 +155,6 @@ REX_TEST_CASE("a copy to physical memory calls the listeners for a block watched
   CHECK(listener.calls.load() == 1);
   CHECK(listener.last.address == block.GetPhysical());
   CHECK(listener.last.length == ReadOnlyCachedBlock::kSize);
-  // The copy used up the watch.
   REQUIRE(context.CopyToPhysical(block.GetPhysical(), data).has_value());
   CHECK(listener.calls.load() == 1);
 }
@@ -171,7 +169,6 @@ REX_TEST_CASE("a protect to read write arms a block watched while read only",
   const rex::ScopeGuard handle = context.AddWriteListener(listener);
   context.WatchPhysicalWrites({block.GetPhysical(), ReadOnlyCachedBlock::kSize});
 
-  // The protect keeps the data valid, and the first write after it calls the listeners.
   REQUIRE(block.Heap().Protect(block.GetAddress(), ReadOnlyCachedBlock::kSize, kReadWrite));
   CHECK(listener.calls.load() == 0);
   CHECK(memory.HandleAccessViolation(memory.TranslateVirtual(block.GetAddress()), true) ==
