@@ -28,7 +28,6 @@ REX_TEST_CASE(
 
   CHECK(GetInterlockRenderPassCount(false) == 2);
   CHECK(GetInterlockRenderPassIndex(false, MSAASamples::k1X) == 0);
-  // 2x rasterizes at 4x on the interlock path.
   CHECK(GetInterlockRenderPassIndex(false, MSAASamples::k2X) == 1);
   CHECK(GetInterlockRenderPassIndex(false, MSAASamples::k4X) == 1);
 }
