@@ -44,9 +44,7 @@ constexpr u32 kRecursionCount = 20;
 constexpr u32 kOwningThread = 24;
 constexpr std::chrono::nanoseconds kLongSpin = std::chrono::milliseconds(200);
 constexpr int kContentionRounds = 2000;
-/** The time the contention tests may spend on rounds, well under the fixture timeout. */
 constexpr std::chrono::seconds kContentionBudget{8};
-/** The rounds a contention test must finish within its budget. */
 constexpr int kMinimumContentionRounds = 100;
 constexpr int kLeaveDelaySteps = 64;
 constexpr std::chrono::microseconds kHoldForOther{50};
@@ -55,7 +53,6 @@ u32 KThread(Caller& c) {
   return c.Load32(c.GetContext().r13.u32 + 0x100);
 }
 
-/** Sets the spin bound of guest waits for a scope and restores it after. */
 class SpinBoundScope {
  public:
   explicit SpinBoundScope(std::chrono::nanoseconds bound)
@@ -71,7 +68,6 @@ class SpinBoundScope {
   std::chrono::nanoseconds saved_;
 };
 
-/** Waits until the predicate holds or 5 seconds pass, and returns the predicate. */
 template <typename Predicate>
 bool WaitUntil(Predicate predicate) {
   const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(5);
@@ -92,7 +88,6 @@ Fields ReadFields(Caller& c, u32 section) {
           static_cast<i32>(c.Load32(section + kRecursionCount)), c.Load32(section + kOwningThread)};
 }
 
-/** Returns 1 when the host event behind the section is signaled, and 0 otherwise. */
 u32 HostEventState(Caller& c, u32 section) {
   auto event = c.GetRuntime().GetObjectTable().Resolve<rex::kernel::EventObject>(section);
   if (!event) {
