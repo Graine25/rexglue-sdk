@@ -19,7 +19,6 @@ namespace rex::codegen {
 
 namespace {
 
-/** Emits a D-form load that writes the effective address back to rA. */
 void EmitLoadWithUpdate(BuilderContext& ctx, const char* load_macro) {
   ctx.Println("\t{} = {} + {}.u32;", ctx.EA(), static_cast<i32>(ctx.insn.operands[1]),
               ctx.R(ctx.insn.operands[2]));
@@ -28,7 +27,6 @@ void EmitLoadWithUpdate(BuilderContext& ctx, const char* load_macro) {
   ctx.Println("\t{}.u32 = {};", ctx.R(ctx.insn.operands[2]), ctx.EA());
 }
 
-/** Emits an X-form load that writes the effective address back to rA. */
 void EmitLoadXFormWithUpdate(BuilderContext& ctx, const char* load_macro) {
   ctx.Println("\t{} = {}.u32 + {}.u32;", ctx.EA(), ctx.R(ctx.insn.operands[1]),
               ctx.R(ctx.insn.operands[2]));
@@ -37,7 +35,6 @@ void EmitLoadXFormWithUpdate(BuilderContext& ctx, const char* load_macro) {
   ctx.Println("\t{}.u32 = {};", ctx.R(ctx.insn.operands[1]), ctx.EA());
 }
 
-/** Emits a D-form store that writes the effective address back to rA. */
 void EmitStoreWithUpdate(BuilderContext& ctx, const char* store_macro, const char* field) {
   ctx.Println("\t{} = {} + {}.u32;", ctx.EA(), static_cast<i32>(ctx.insn.operands[1]),
               ctx.R(ctx.insn.operands[2]));
@@ -46,7 +43,6 @@ void EmitStoreWithUpdate(BuilderContext& ctx, const char* store_macro, const cha
   ctx.Println("\t{}.u32 = {};", ctx.R(ctx.insn.operands[2]), ctx.EA());
 }
 
-/** Emits an X-form store that writes the effective address back to rA. */
 void EmitStoreXFormWithUpdate(BuilderContext& ctx, const char* store_macro, const char* field) {
   ctx.Println("\t{} = {}.u32 + {}.u32;", ctx.EA(), ctx.R(ctx.insn.operands[1]),
               ctx.R(ctx.insn.operands[2]));
@@ -55,7 +51,6 @@ void EmitStoreXFormWithUpdate(BuilderContext& ctx, const char* store_macro, cons
   ctx.Println("\t{}.u32 = {};", ctx.R(ctx.insn.operands[1]), ctx.EA());
 }
 
-/** Emits lwarx or ldarx, which load the reservation and byte swap it into rD. */
 void EmitAtomicLoadReserve(BuilderContext& ctx, const char* ptr_type, const char* bswap_func,
                            const char* reserved_field) {
   ctx.Print("\t{} = ", ctx.EA());
@@ -68,7 +63,6 @@ void EmitAtomicLoadReserve(BuilderContext& ctx, const char* ptr_type, const char
               reserved_field);
 }
 
-/** Emits stwcx. or stdcx. as a compare and swap against the reservation that sets cr0. */
 void EmitAtomicStoreConditional(BuilderContext& ctx, const char* ptr_type, const char* bswap_func,
                                 const char* field) {
   ctx.Print("\t{} = ", ctx.EA());
@@ -85,7 +79,6 @@ void EmitAtomicStoreConditional(BuilderContext& ctx, const char* ptr_type, const
       field);
 }
 
-/** Emits a D-form sign extending load, `rD = sign_extend(LOAD(rA + d))`. */
 void EmitSignExtendLoadDForm(BuilderContext& ctx, const char* cast_type, const char* load_macro) {
   const u8 width = AccessWidth(load_macro);
   if (const auto held = ctx.FindStackWrite(width)) {
@@ -98,7 +91,6 @@ void EmitSignExtendLoadDForm(BuilderContext& ctx, const char* cast_type, const c
   ctx.Println("{}));", static_cast<i32>(ctx.insn.operands[1]));
 }
 
-/** Emits an X-form sign extending load, `rD = sign_extend(LOAD(rA + rB))`. */
 void EmitSignExtendLoadXForm(BuilderContext& ctx, const char* cast_type, const char* load_macro) {
   ctx.Print("\t{}.s64 = {}({}(", ctx.R(ctx.insn.operands[0]), cast_type, ctx.MMIOMacro(load_macro));
   if (ctx.insn.operands[1] != 0)
@@ -106,10 +98,6 @@ void EmitSignExtendLoadXForm(BuilderContext& ctx, const char* cast_type, const c
   ctx.Println("{}.u32));", ctx.R(ctx.insn.operands[2]));
 }
 
-/**
- * Emits the vector effective address `ea = (rA + rB) [& ~align_mask]`, where operand 1 is the
- * optional base. A null align_mask leaves the address unaligned.
- */
 void EmitVectorEA(BuilderContext& ctx, const char* align_mask = nullptr) {
   if (align_mask)
     ctx.Print("\t{} = (", ctx.EA());
@@ -123,7 +111,6 @@ void EmitVectorEA(BuilderContext& ctx, const char* align_mask = nullptr) {
     ctx.Println("{}.u32;", ctx.R(ctx.insn.operands[2]));
 }
 
-/** Emits the unaligned vector effective address into temp, `temp.u32 = rA + rB`. */
 void EmitVectorTempEA(BuilderContext& ctx) {
   ctx.Print("\t{}.u32 = ", ctx.Temp());
   if (ctx.insn.operands[1] != 0)
@@ -353,14 +340,12 @@ bool Build<PPC_INST_LFDX>(BuilderContext& ctx) {
 
 namespace {
 
-/** Emits the flush mode a single precision access needs. The exact form has no float operation. */
 void EmitSingleFlushMode(BuilderContext& ctx, Accuracy accuracy) {
   if (accuracy == Accuracy::kFast) {
     ctx.EmitSetFlushMode(false);
   }
 }
 
-/** Emits the load of the single word in a register variable into the FPR of operand 0. */
 void EmitSingleLoad(BuilderContext& ctx, std::string_view word) {
   if (ctx.GetConfig().accuracy.lfs == Accuracy::kFast) {
     ctx.Println("\t{}.f64 = f64({}.f32);", ctx.F(ctx.insn.operands[0]), word);
@@ -369,7 +354,6 @@ void EmitSingleLoad(BuilderContext& ctx, std::string_view word) {
   ctx.Println("\t{}.u64 = rex::ppc::SingleToDouble({}.u32);", ctx.F(ctx.insn.operands[0]), word);
 }
 
-/** Emits the single word of the FPR of operand 0 into a register variable. */
 void EmitSingleStore(BuilderContext& ctx, std::string_view word) {
   if (ctx.GetConfig().accuracy.stfs == Accuracy::kFast) {
     ctx.Println("\t{}.f32 = f32({}.f64);", word, ctx.F(ctx.insn.operands[0]));
@@ -696,7 +680,6 @@ bool Build<PPC_INST_STFSUX>(BuilderContext& ctx) {
 
 template <>
 bool Build<PPC_INST_LVX>(BuilderContext& ctx) {
-  // Endian swap reverses the whole vector, so builders account for it (dp3 sums yzw, not xyz)
   EmitVectorEA(ctx, "0xF");
   ctx.Println(
       "\tsimde_mm_store_si128((simde__m128i*){}.u8, "
