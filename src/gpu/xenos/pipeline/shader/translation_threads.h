@@ -24,15 +24,6 @@
 
 namespace rex::gpu {
 
-/**
- * Runs work(state, group) once for every group in [0, group_count), and returns when all are done.
- * Each worker thread calls make_state() once and passes the state it returns to all of its groups.
- * A group runs on one thread only, so the translations of one shader belong in one group.
- *
- * @param thread_count Clamped to [1, group_count]. One thread runs the groups in order on the
- *                     caller.
- * @param make_state Returns a std::unique_ptr to the state of one thread.
- */
 template <typename MakeState, typename Work>
 void RunTranslationGroups(size_t group_count, size_t thread_count, MakeState&& make_state,
                           Work&& work) {
@@ -65,7 +56,6 @@ void RunTranslationGroups(size_t group_count, size_t thread_count, MakeState&& m
   if (threads.empty()) {
     worker();
   }
-  // The join orders the work of the threads before the caller's later reads.
   for (const std::unique_ptr<platform::Thread>& thread : threads) {
     platform::Wait(thread.get(), false);
   }
