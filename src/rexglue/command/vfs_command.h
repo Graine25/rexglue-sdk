@@ -19,11 +19,6 @@ class App;
 
 namespace rexglue::cli {
 
-/**
- * Registers the vfs dump command, which extracts a container image.
- *
- * @param pending Receives the action when the command is chosen.
- */
 void RegisterVFS(CLI::App& parent, const CLIContext& ctx, DeferredAction& pending);
 
 }  // namespace rexglue::cli
