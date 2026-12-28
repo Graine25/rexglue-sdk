@@ -34,7 +34,6 @@ namespace xenos = rex::xenos;
 namespace draw_state = rex::gpu::draw_state;
 using CopyShader = draw_state::ResolveCopyShaderIndex;
 
-/** Names the protected dump rectangle type without making a cache. */
 struct DumpRectangleAccess : RenderTargetCache {
   using RenderTargetCache::ResolveCopyDumpRectangle;
 };
@@ -62,10 +61,6 @@ DirectResolveSource Source(xenos::MSAASamples msaa, bool is_64bpp, u64 tiles,
   return source;
 }
 
-/**
- * Builds the dump rectangle of one render target owning span-relative tiles [start, end), the way
- * RenderTargetCache::GetResolveCopyRectanglesToDump does.
- */
 bool MakeRectangle(u32 start, u32 end, u32 row_length, u32 pitch, DumpRectangle& rectangle_out) {
   u32 rows_start = start / pitch;
   u32 rows_end = (end + (pitch - 1)) / pitch;
@@ -172,7 +167,6 @@ TEST_CASE("Direct resolve takes only bitwise copies wholly owned by matching ren
                  {Source(xenos::MSAASamples::k1X, false, 47)},
                  color) == DirectResolveEligibility::kPartialOwnership);
 
-  // Every source must have the resolve's sample layout, even when the tiles add up.
   CHECK(classify(CopyShader::kFast32bpp1x2xMSAA, false, true,
                  {Source(xenos::MSAASamples::k1X, false, 30),
                   Source(xenos::MSAASamples::k2X, false, 18)},
@@ -202,7 +196,6 @@ TEST_CASE("Direct resolve takes only bitwise copies wholly owned by matching ren
 }
 
 TEST_CASE("Dump rectangle tile counts add up to the span", "[gpu]") {
-  // A 7 tile wide span of 5 rows on a 10 tile pitch, owned by up to three render targets.
   constexpr u32 kRowLength = 7, kRows = 5, kPitch = 10;
   u32 span_end = (kRows - 1) * kPitch + kRowLength;
   for (u32 split_0 = 0; split_0 <= span_end; ++split_0) {
@@ -295,7 +288,6 @@ TEST_CASE("Direct resolve threads write every pixel once from the sample the cop
     u32 offset_x_div_8, offset_y_div_8;
     u32 width_div_8, height_div_8;
     u32 pitch_tiles, base_tiles;
-    /** Span-relative tile where the second render target starts owning. */
     u32 split;
   };
   const Config configs[] = {
@@ -333,7 +325,6 @@ TEST_CASE("Direct resolve threads write every pixel once from the sample the cop
     std::vector<u32> writes(static_cast<size_t>(width) * height);
     u32 pixels_per_thread = GetEDRAMDumpShaderResolvePixelsPerThread(config.is_64bpp);
 
-    // Two render targets, the second with a different base and pitch.
     struct Owner {
       u32 start, end, base_tiles, pitch_tiles;
     };
@@ -363,7 +354,6 @@ TEST_CASE("Direct resolve threads write every pixel once from the sample the cop
                 thread_x, thread_y, dispatch_tile, edram_info.packed, coordinate_info.packed,
                 dest_coordinate_info.packed, config.height_div_8, owner.base_tiles,
                 owner.pitch_tiles, config.is_64bpp, config.msaa);
-            // Threads past the dispatch's tiles never write.
             bool in_dispatch =
                 thread_x * pixels_per_thread < dispatch.width_tiles * tile_pixels_x &&
                 thread_y < dispatch.height_tiles * tile_pixels_y;
@@ -376,7 +366,6 @@ TEST_CASE("Direct resolve threads write every pixel once from the sample the cop
               REQUIRE(x < width);
               REQUIRE(y < height);
               ++writes[static_cast<size_t>(y) * width + x];
-              // The sample the fast copy reads, from the pixel alone.
               u32 sample_x = ((x + config.offset_x_div_8 * 8) << msaa_x_log2) +
                              ((config.sample_select >> 1) & 1);
               u32 sample_y =
@@ -403,11 +392,8 @@ TEST_CASE("Direct resolve threads write every pixel once from the sample the cop
 }
 
 TEST_CASE("Direct resolve group counts cover a tile with whole runs", "[gpu]") {
-  // 80x16 pixels at 32bpp 1x: 10x16 threads.
   CHECK(GetDirectResolveGroupCount(1, 1, false, xenos::MSAASamples::k1X) == std::pair{2u, 2u});
-  // 40x8 pixels at 32bpp 4x: 5x8 threads.
   CHECK(GetDirectResolveGroupCount(1, 1, false, xenos::MSAASamples::k4X) == std::pair{1u, 1u});
-  // 40x16 pixels at 64bpp 1x: 10x16 threads.
   CHECK(GetDirectResolveGroupCount(3, 2, true, xenos::MSAASamples::k1X) == std::pair{4u, 4u});
   for (bool is_64bpp : {false, true}) {
     for (xenos::MSAASamples msaa :
@@ -428,7 +414,6 @@ TEST_CASE("Direct resolve swaps red and blue and endianness like the fast copy",
         0x88BBAA99);
   CHECK(SwapDirectResolveRedBlue32bpp(kPixel, static_cast<u32>(Format::k_8_8_8_8), false) ==
         kPixel);
-  // 2_10_10_10 swaps the 10-bit fields at bits 0 and 20.
   constexpr u32 kPacked = (2u << 30) | (0x3A5u << 20) | (0x0F0u << 10) | 0x15Au;
   for (Format format :
        {Format::k_2_10_10_10, Format::k_2_10_10_10_FLOAT, Format::k_2_10_10_10_AS_10_10_10_10,
