@@ -41,7 +41,6 @@ REX_TEST_CASE("Three-component textures read their first component as the fourth
     CAPTURE(static_cast<int>(format));
     CHECK(FillLackingComponents(format, rex::xenos::REXGPU_SWIZZLE_RGBB) == kRGBR);
   }
-  // 6_5_5 swaps green and blue on the host, and fills from red still.
   CHECK(FillLackingComponents(TextureFormat::k_6_5_5, REXGPU_SWIZZLE(R, B, G, G)) ==
         REXGPU_SWIZZLE(R, B, G, R));
 }
