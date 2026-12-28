@@ -113,11 +113,9 @@ Result<void> TitleContext::CopyToPhysical(u32 address, std::span<const std::byte
       kernel::BaseHeap* heap = memory.LookupHeap(view_address);
       if (heap != nullptr && heap->GetHeapType() == kernel::HeapType::kGuestPhysical) {
         auto* view = static_cast<kernel::PhysicalHeap*>(heap);
-        // A page watched while read only has no armed watch.
         if (!view->IsWriteWatchRequestedLocked(view_address, length)) {
           continue;
         }
-        // The views alias the same physical pages, so one copy notifies the listeners once.
         if (notified) {
           view->UnwatchLocked(view_address, length);
         } else {
