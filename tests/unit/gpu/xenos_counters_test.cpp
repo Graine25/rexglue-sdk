@@ -104,15 +104,12 @@ REX_TEST_CASE("GPU timing stops when most of the first results are untimed", "[g
   rex::gpu::RegisterXenosCounters();
   rex::gpu::GPUTimeCounters plausible;
   CHECK(plausible.Add(Totals{0.0, 32, 0}));
-  // Exactly half untimed is plausible.
   CHECK(plausible.Add(Totals{0.0, 0, 32}));
-  // Later results are not checked.
   CHECK(plausible.Add(Totals{0.0, 0, 64}));
 
   rex::gpu::GPUTimeCounters implausible;
   CHECK(implausible.Add(Totals{0.0, 10, 33}));
   CHECK_FALSE(implausible.Add(Totals{0.0, 21, 0}));
-  // It reports once.
   CHECK(implausible.Add(Totals{0.0, 0, 10}));
   rex::platform::ResetFrameCounters();
 }
@@ -150,11 +147,9 @@ REX_TEST_CASE("Submissions without a timestamp slot do not stop GPU timing", "[g
   }
   rex::platform::ResetFrameCounters();
   rex::gpu::GPUTimeCounters counters;
-  // 64 submissions found the ring full. They are counted but not checked.
   CHECK(counters.Add(Totals{0.0, 0, 64, 64}));
   CHECK(rex::platform::GetCounter(*untimed) == 64);
   CHECK(counters.Add(Totals{0.0, 40, 30, 30}));
-  // The check sees the results that came back.
   CHECK(counters.Add(Totals{0.0, 0, 24, 0}));
   CHECK(rex::platform::GetCounter(*untimed) == 118);
 
