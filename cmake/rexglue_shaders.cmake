@@ -1,8 +1,3 @@
-# rexglue_shaders.cmake
-#   rexglue_add_shaders(<name> FORMAT <DXBC|SPIRV> SHADERS <shader>...) - headers of GPU shaders
-# Run as a script it writes the depfile of a header with the files that the shader includes, as in
-#   cmake -DSOURCE=<shader> -DHEADER=<header> -DDEPFILE=<depfile> -P rexglue_shaders.cmake
-
 if (DEFINED CMAKE_SCRIPT_MODE_FILE)
   cmake_minimum_required(VERSION 3.25)
   set(PENDING "${SOURCE}")
@@ -91,7 +86,6 @@ function (_rexglue_add_shader_compiler out_var)
   set(variables CMAKE_MAKE_PROGRAM CMAKE_C_COMPILER_LAUNCHER CMAKE_CXX_COMPILER_LAUNCHER)
   if (NOT CMAKE_CROSSCOMPILING)
     list(APPEND variables CMAKE_C_COMPILER CMAKE_CXX_COMPILER)
-    # The flags of a macOS build name the architecture of the target.
     if (NOT APPLE)
       list(APPEND variables CMAKE_C_FLAGS CMAKE_CXX_FLAGS)
     endif ()
@@ -166,7 +160,6 @@ function (rexglue_add_shaders name)
     file(MAKE_DIRECTORY "${header_dir}")
 
     if (ARG_FORMAT STREQUAL "DXBC")
-      # fxc prints errors and warnings to stderr and only a line per written file to stdout.
       set(command
           "${compiler}"
           /nologo
