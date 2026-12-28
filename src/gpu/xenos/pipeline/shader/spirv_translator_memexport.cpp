@@ -58,7 +58,6 @@ void SPIRVShaderTranslator::ExportToMemory(u8 export_em) {
   spv::Id ea_vector =
       builder_->createUnaryOp(spv::Op::OpBitcast, type_uint4,
                               builder_->createLoad(var_main_memexport_address_, spv::NoPrecision));
-  // Z takes all 12 bits of 0x4B0, as draw_state::AddMemExportRanges does.
   id_vector_temp_.clear();
   for (u32 shift : xenos::kMemExportAddressCheckShifts) {
     id_vector_temp_.push_back(builder_->makeUintConstant(shift));
@@ -101,8 +100,6 @@ void SPIRVShaderTranslator::ExportToMemory(u8 export_em) {
       builder_->createBinOp(spv::Op::OpBitwiseAnd, type_uint, format_word,
                             builder_->makeUintConstant(static_cast<u32>(1) << 19)),
       const_uint_0_);
-  // The elements for formats of 1, 2 and more components. With the swap, the second of two
-  // components, and a single one, is W.
   std::array<EMIdArray, 3> em_swapped_variants;
   constexpr std::array<std::array<unsigned int, 4>, 3> kSwapSwizzles = {
       {{3, 1, 2, 3}, {0, 3, 2, 3}, {2, 1, 0, 3}}};
@@ -132,7 +129,6 @@ void SPIRVShaderTranslator::ExportToMemory(u8 export_em) {
                             builder_->makeUintConstant(static_cast<u32>(1) << 17)),
       const_uint_0_);
 
-  // A NaN converts as the infinity with its sign.
   auto replace_nan = [&](const EMIdArray& em) -> EMIdArray {
     EMIdArray em_replaced;
     for_each_em([&](u32 em_index) {
@@ -166,7 +162,6 @@ void SPIRVShaderTranslator::ExportToMemory(u8 export_em) {
   std::array<spv::Id, 4> const_float_vectors_minus_0_5 = make_float_constant_vectors(-0.5f);
   std::array<spv::Id, 4> const_float_vectors_0_5 = make_float_constant_vectors(0.5f);
 
-  // A float constant of count components, one per channel width.
   auto make_width_constant = [&](const std::array<u32, 4>& widths, unsigned int count,
                                  auto value_of_width) -> spv::Id {
     id_vector_temp_.clear();
@@ -178,7 +173,6 @@ void SPIRVShaderTranslator::ExportToMemory(u8 export_em) {
                : id_vector_temp_.front();
   };
 
-  // Integer channels saturate to the destination range rather than wrap, as in DXBC.
   auto saturate_integer = [&](spv::Id value, const std::array<u32, 4>& widths, unsigned int count,
                               bool is_signed) -> spv::Id {
     return builder_->CreateTriBuiltinCall(
@@ -256,7 +250,6 @@ void SPIRVShaderTranslator::ExportToMemory(u8 export_em) {
         });
       }
       if_norm.MakeEndIf();
-      // All phis come first in the merge block.
       for_each_em([&](u32 em_index) {
         em_signed[em_index] = if_norm.CreateMergePhi(em_norm[em_index], em_number[em_index]);
       });
@@ -658,7 +651,6 @@ void SPIRVShaderTranslator::ExportToMemory(u8 export_em) {
               const_int_0_, builder_->makeIntConstant(xenos::ucode::kMaxMemExportElementCount))));
 
   spv::Id const_uint_2 = builder_->makeUintConstant(2);
-  // The base is masked to physical memory, which the mirrors above 512 MB map to.
   spv::Id em0_address_bytes = builder_->createBinOp(
       spv::Op::OpIAdd, type_uint,
       builder_->createBinOp(
