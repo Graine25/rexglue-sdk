@@ -18,7 +18,6 @@
 
 namespace rex::xam {
 
-/** Converts a pad reading to the title's state struct, big endian. */
 inline rex::xam::X_INPUT_STATE ToXInputState(const rex::hid::IInputSystem::PadReading& reading) {
   rex::xam::X_INPUT_STATE out{};
   out.packet_number = reading.packet;
@@ -32,10 +31,6 @@ inline rex::xam::X_INPUT_STATE ToXInputState(const rex::hid::IInputSystem::PadRe
   return out;
 }
 
-/**
- * Converts pad capabilities to the title's struct. A keyboard, which has subtype zero, reports the
- * keyboard device type and nothing else.
- */
 inline rex::xam::X_INPUT_CAPABILITIES ToXInputCapabilities(const rex::hid::PadCapabilities& caps) {
   rex::xam::X_INPUT_CAPABILITIES out{};
   out.sub_type = caps.subtype;
@@ -57,7 +52,6 @@ inline rex::xam::X_INPUT_CAPABILITIES ToXInputCapabilities(const rex::hid::PadCa
   return out;
 }
 
-/** Converts a keystroke to the title's struct. */
 inline rex::xam::X_INPUT_KEYSTROKE ToXInputKeystroke(const rex::hid::PadKeystroke& keystroke) {
   rex::xam::X_INPUT_KEYSTROKE out{};
   out.virtual_key = keystroke.virtual_key;
@@ -68,18 +62,6 @@ inline rex::xam::X_INPUT_KEYSTROKE ToXInputKeystroke(const rex::hid::PadKeystrok
   return out;
 }
 
-/**
- * Takes the next keystroke the way XamInputGetKeystrokeEx does.
- *
- * @param input The input system.
- * @param user The user index the title passed. With the any user flag it receives the user that
- * produced the keystroke.
- * @param flags The query flags: kXInputFlagGamepad and kXInputFlagKeyboard select the devices,
- * kXInputFlagAnyUser takes the keystroke from any user.
- * @param out The keystroke struct, zeroed first.
- * @return X_ERROR_SUCCESS, X_ERROR_EMPTY when a requested device is connected and no keystroke
- * waits, else X_ERROR_DEVICE_NOT_CONNECTED.
- */
 inline rex::kernel::X_RESULT TakeInputKeystroke(rex::hid::IInputSystem& input, u32& user, u32 flags,
                                                 rex::xam::X_INPUT_KEYSTROKE& out) {
   out = {};
@@ -120,11 +102,6 @@ inline rex::kernel::X_RESULT TakeInputKeystroke(rex::hid::IInputSystem& input, u
   return rex::kernel::X_ERROR_DEVICE_NOT_CONNECTED;
 }
 
-/**
- * Reads the motor speeds the title asked for.
- *
- * @return The speeds in host order.
- */
 inline rex::hid::PadVibration ToPadVibration(const rex::xam::X_INPUT_VIBRATION& vibration) {
   rex::hid::PadVibration out;
   out.left_motor = vibration.left_motor_speed;
@@ -132,10 +109,6 @@ inline rex::hid::PadVibration ToPadVibration(const rex::xam::X_INPUT_VIBRATION& 
   return out;
 }
 
-/**
- * Returns the result code the title sees for a failed input call. A missing pad reads as not
- * connected, any other failure as a failed function.
- */
 inline kernel::X_RESULT ToInputResult(const Error& error) {
   return error.category == ErrorCategory::kNotFound ? kernel::X_ERROR_DEVICE_NOT_CONNECTED
                                                     : kernel::X_ERROR_FUNCTION_FAILED;
