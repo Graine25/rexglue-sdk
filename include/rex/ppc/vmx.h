@@ -496,13 +496,6 @@ template <bool Signed>
 
 namespace detail {
 
-/**
- * Reports whether a saturating result differs from the wrapped one in any lane.
- *
- * @param wrapped The result with modulo arithmetic.
- * @param saturated The result with the clamped arithmetic.
- * @return True when at least one lane differs.
- */
 inline bool AnyLaneDiffers(simde__m128i wrapped, simde__m128i saturated) {
   return simde_mm_movemask_epi8(simde_mm_cmpeq_epi8(wrapped, saturated)) != 0xFFFF;
 }
@@ -594,7 +587,6 @@ template <u32 SourceBits, bool SignedDest>
 
 namespace detail {
 
-/** The integer range a packed field accepts, with a flag for fields that never saturate. */
 struct PackRange {
   bool checked;
   f64 low;
@@ -609,7 +601,6 @@ inline constexpr PackRange kSigned20Range{true, -524287.0, 524287.0};
 inline constexpr PackRange kTwoBitRange{true, 0.0, 3.0};
 inline constexpr PackRange kFourBitRange{true, 0.0, 15.0};
 
-/** The integer range of each vector element, indexed by pack format. */
 inline constexpr std::array<std::array<PackRange, 4>, 7> kPackD3DRanges = {{
     {kByteRange, kByteRange, kByteRange, kByteRange},
     {kShortRange, kShortRange, kUnchecked, kUnchecked},
@@ -620,7 +611,6 @@ inline constexpr std::array<std::array<PackRange, 4>, 7> kPackD3DRanges = {{
     {kSigned20Range, kSigned20Range, kSigned20Range, kFourBitRange},
 }};
 
-/** The lowest or highest float of each host lane range, or 0 for a lane that never saturates. */
 template <u32 Type, bool High>
 inline constexpr std::array<f32, 4> kPackD3DBounds = [] {
   std::array<f32, 4> bounds{};
@@ -632,7 +622,6 @@ inline constexpr std::array<f32, 4> kPackD3DBounds = [] {
   return bounds;
 }();
 
-/** The all ones mask of each host lane that can saturate. */
 template <u32 Type>
 inline constexpr std::array<u32, 4> kPackD3DChecked = [] {
   std::array<u32, 4> mask{};
@@ -669,14 +658,12 @@ namespace rex::ppc::simd {
 
 namespace detail {
 
-/** The placement and NaN field of a vector element in the 64 bit packed result. */
 struct PackField {
   u8 shift;
   u8 width;
   u32 nan_field;
 };
 
-/** The lanes of a pack format in element order, with the number of lanes the format packs. */
 struct PackLayout {
   std::array<PackField, 4> lanes;
   u32 count;
@@ -693,14 +680,6 @@ inline constexpr std::array<PackLayout, 7> kPackLayouts = {{
     {{{{0, 20, 0x80000}, {20, 20, 0x80000}, {40, 20, 0x80000}, {60, 4, 0}}}, 4, false},
 }};
 
-/**
- * Converts the 3.0 + k form of a vector element to a field.
- *
- * @param bits The element bits.
- * @param range The integer range the field accepts.
- * @param saturated Receives 1 when the element lay outside the range.
- * @return The field, clamped to the range, or the NaN field for a NaN.
- */
 inline u64 PackInteger(u32 bits, const PackRange& range, const PackField& lane, u8& saturated) {
   const u64 mask = (u64{1} << lane.width) - 1;
   if ((bits & 0x7FFFFFFFu) > 0x7F800000u) {
@@ -718,13 +697,6 @@ inline u64 PackInteger(u32 bits, const PackRange& range, const PackField& lane, 
   return static_cast<u64>(k) & mask;
 }
 
-/**
- * Converts a vector element to a 16 bit float, truncating the mantissa, flushing a denormal result
- * to a signed zero and setting every mantissa bit for an overflow or a NaN.
- *
- * @param bits The element bits.
- * @return The float16 bits.
- */
 inline u64 PackHalf(u32 bits) {
   const u32 sign = (bits >> 16) & 0x8000u;
   const u32 magnitude = bits & 0x7FFFFFFFu;
@@ -738,13 +710,6 @@ inline u64 PackHalf(u32 bits) {
   return sign | (((exponent - 0x70u) << 10) + ((magnitude & 0x7FE000u) >> 13));
 }
 
-/**
- * Packs the four elements of a vector into the 64 bit result of a pack format.
- *
- * @tparam Type The pack format, 0 to 6.
- * @param saturated Receives 1 when an element lay outside the range of its field.
- * @return The packed result with the low word in the low 32 bits.
- */
 template <u32 Type>
 inline u64 PackElements(const VRegister& source, u8& saturated) {
   if constexpr (Type == 0) {
