@@ -425,7 +425,6 @@ dxc_directory = "tools"
   CHECK(shaders.out_directory_path == "generated/shaders");
   CHECK(shaders.targets == std::vector<std::string>{"dxil", "spirv"});
   CHECK(shaders.dxc_directory == "tools");
-  // The section is not a key of the shared layer.
   CHECK(manifest->shared.load_warnings.empty());
   CHECK(manifest->entrypoint.recompiler.load_warnings.empty());
 }
