@@ -34,13 +34,11 @@
 
 namespace rex::test {
 
-/** The fields of a fetch constant that place a 2D texture in memory. */
 struct ConsoleTexture {
   rex::xenos::TextureFormat format = rex::xenos::TextureFormat::k_8_8_8_8;
   rex::xenos::Endian endian = rex::xenos::Endian::kNone;
   u32 width = 1;
   u32 height = 1;
-  /** The texels of a row in memory, a multiple of 32. */
   u32 pitch = 32;
   u32 highest_level = 0;
   bool is_tiled = false;
@@ -53,18 +51,14 @@ struct ConsoleTexture {
   }
 };
 
-/** Where a mip level lies in the memory of level 0 or in the memory of the mip levels. */
 struct ConsoleLevel {
   bool is_in_base = true;
-  /** The offset of the rows in bytes. */
   size_t offset = 0;
   u32 row_pitch_bytes = 0;
-  /** The position of the level in its rows, in units. */
   u32 x = 0;
   u32 y = 0;
 };
 
-/** Finds a mip level of a texture. */
 inline ConsoleLevel FindConsoleLevel(const ConsoleTexture& texture,
                                      const rex::xenos::GuestTextureLayout& layout, u32 level) {
   ConsoleLevel place;
@@ -81,16 +75,12 @@ inline ConsoleLevel FindConsoleLevel(const ConsoleTexture& texture,
   return place;
 }
 
-/** The units of one mip level, row after row without padding. */
 struct ConsoleUnits {
-  /** The units of a row and the rows. */
   u32 width = 0;
   u32 height = 0;
   std::vector<u8> bytes;
 };
 
-/** The memory of a texture after the endian swap, which swaps the bytes of a dword for every size.
- */
 struct ConsoleMemory {
   std::vector<u8> base;
   std::vector<u8> mips;
@@ -103,14 +93,6 @@ struct ConsoleMemory {
   }
 };
 
-/**
- * Reads the units of a mip level.
- *
- * @param texture The texture.
- * @param memory Its memory.
- * @param level The mip level.
- * @return The units of the level, untiled.
- */
 inline ConsoleUnits ReadConsoleUnits(const ConsoleTexture& texture, const ConsoleMemory& memory,
                                      u32 level) {
   const rex::xenos::TextureViewFormat view = rex::xenos::GetTextureViewFormat(texture.format);
@@ -151,15 +133,6 @@ inline ConsoleUnits ReadConsoleUnits(const ConsoleTexture& texture, const Consol
   return units;
 }
 
-/**
- * Builds the view of a texture that the reference header reads.
- *
- * @param descriptor The descriptor index of the view.
- * @param texture The texture.
- * @param base The memory of level 0.
- * @param mips The memory of the mip levels.
- * @return The texture, with one subresource for each level.
- */
 inline HLSLTexture MakeConsoleView(u32 descriptor, const ConsoleTexture& texture,
                                    std::span<const u8> base, std::span<const u8> mips) {
   const rex::xenos::TextureViewFormat view = rex::xenos::GetTextureViewFormat(texture.format);
@@ -172,8 +145,6 @@ inline HLSLTexture MakeConsoleView(u32 descriptor, const ConsoleTexture& texture
   result.height = get_units(texture.height, view.unit_height);
   result.mip_count = texture.highest_level + 1;
   if (texture.highest_level != 0 && (view.unit_width > 1 || view.unit_height > 1)) {
-    // A level of a power of two holds every unit of the console level. The longest axis has a unit
-    // at the highest level.
     result.width = std::bit_ceil(result.width);
     result.height = std::bit_ceil(result.height);
     u32& longest = result.width >= result.height ? result.width : result.height;
@@ -200,22 +171,11 @@ inline HLSLTexture MakeConsoleView(u32 descriptor, const ConsoleTexture& texture
   return result;
 }
 
-/**
- * The value that llvmpipe reads for a normalized field of 5 or 6 bits, which it expands to 8 bits
- * by bit replication.
- *
- * @param value A value within half a step of the field's s / (2^bits - 1).
- * @param bits 5 or 6.
- */
 inline f32 ReplicateTo8Bits(f32 value, u32 bits) {
   const u32 stored = static_cast<u32>(std::lround(value * static_cast<f32>((1u << bits) - 1)));
   return static_cast<f32>(stored << (8 - bits) | stored >> (2 * bits - 8)) / 255.0f;
 }
 
-/**
- * The 8_8_8_8 texels of a level of DXT1 blocks, decoded with the block steps of the console, as the
- * texture load of the Direct3D 12 texture cache decodes them.
- */
 inline std::vector<u8> DecodeDXT1Level(const ConsoleUnits& blocks, u32 width, u32 height) {
   namespace fetch = rex::gpu::fetch;
   CPUCodeEmitter emitter;
@@ -236,23 +196,6 @@ inline std::vector<u8> DecodeDXT1Level(const ConsoleUnits& blocks, u32 width, u3
   return texels;
 }
 
-/**
- * Builds the float view that the host of the run-time texture caches binds for a 2D texture. The
- * host format and its component mapping follow the signs and the swizzle of the fetch constant. The
- * view holds level 0 to the highest mip limit, and the sampler holds the lowest. k_DXT1 is decoded
- * to 8_8_8_8 for both APIs.
- *
- * The formats are k_8_8_8_8 with unsigned, gamma, biased or signed components, k_5_6_5 with
- * unsigned ones, k_16_16_16_16_FLOAT, k_32_FLOAT and k_DXT1 with unsigned ones. A fetch constant
- * with signed and unsigned components fails the test.
- *
- * @param descriptor The descriptor index of the view in the float heaps.
- * @param texture The texture in memory.
- * @param base The memory of level 0.
- * @param mips The memory of the mip levels.
- * @param fetch The fetch constant of the texture, with the format and the size of `texture`.
- * @return The texture, with one subresource for each level.
- */
 inline HLSLTexture MakeConsoleHostView(u32 descriptor, const ConsoleTexture& texture,
                                        std::span<const u8> base, std::span<const u8> mips,
                                        const rex::xenos::TextureFetch& fetch) {
@@ -268,7 +211,6 @@ inline HLSLTexture MakeConsoleHostView(u32 descriptor, const ConsoleTexture& tex
   result.width = texture.width;
   result.height = texture.height;
   result.mip_count = texture.highest_level + 1;
-  // The swizzle of the format in the host format tables of the caches.
   u32 format_swizzle = rex::xenos::REXGPU_SWIZZLE_RGBA;
   switch (texture.format) {
     case TextureFormat::k_8_8_8_8:
@@ -312,10 +254,8 @@ inline HLSLTexture MakeConsoleHostView(u32 descriptor, const ConsoleTexture& tex
         u16 value;
         std::memcpy(&value, units.bytes.data() + i, sizeof(value));
         if (texture.format == TextureFormat::k_5_6_5) {
-          // Red and blue change places in the texture load.
           value = static_cast<u16>((value & 0x07E0) | (value & 0x001F) << 11 | value >> 11);
         } else if ((value & 0x7C00) == 0x7C00) {
-          // The texture load gives the highest finite value of the sign to exponent 31.
           value = static_cast<u16>((value & 0x8000) | 0x7BFF);
         }
         std::memcpy(units.bytes.data() + i, &value, sizeof(value));
@@ -326,14 +266,6 @@ inline HLSLTexture MakeConsoleHostView(u32 descriptor, const ConsoleTexture& tex
   return result;
 }
 
-/**
- * Builds the sampler of a fetch constant with the clamp, border color and filter rules of the
- * run-time texture caches, for a fetch instruction that sets no filter.
- *
- * @param descriptor The descriptor index of the sampler.
- * @param fetch The fetch constant.
- * @return The sampler.
- */
 inline HLSLSampler MakeConsoleSampler(u32 descriptor, const rex::xenos::TextureFetch& fetch) {
   using rex::xenos::AnisoFilter;
   using rex::xenos::ClampMode;
