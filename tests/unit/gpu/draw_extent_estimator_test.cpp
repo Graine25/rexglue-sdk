@@ -53,11 +53,9 @@ namespace xenos = rex::xenos;
 
 constexpr u32 kIndexBase = 0x100000;
 constexpr u32 kVertexBase = 0x200000;
-/** vf0, the fetch constant of ucode_corpus_detail::VertexFetchPosition. */
 constexpr u32 kVertexFetchConstant = 95;
 
 #ifdef REX_TEST_PERF_COUNTERS_BUILD
-/** Registers the Xenos counters first, as REX_PERF_ADD looks up its counter once. */
 class XenosCountersListener : public Catch::EventListenerBase {
  public:
   using Catch::EventListenerBase::EventListenerBase;
@@ -74,7 +72,6 @@ struct XenosOwner : rex::gpu::XenosSettings {
   ~XenosOwner() { REX_SETTINGS().Unregister(*this); }
 };
 
-/** vfetch r1 at the index in r0.x, exported as the position. */
 std::vector<u32> PositionUcode() {
   namespace detail = rex::test::ucode_corpus_detail;
   return detail::AssembleExecs(
@@ -82,7 +79,6 @@ std::vector<u32> PositionUcode() {
        detail::Export(std::to_underlying(xenos::ucode::ExportRegister::kVSPosition), 1)});
 }
 
-/** Forwards to a FakeTitleContext and counts the read-only spans taken. */
 class CountingPhysicalMemory final : public rex::IPhysicalMemory {
  public:
   explicit CountingPhysicalMemory(rex::IPhysicalMemory& memory) : memory_(memory) {}
@@ -113,7 +109,6 @@ class CountingPhysicalMemory final : public rex::IPhysicalMemory {
   rex::u64 reads_ = 0;
 };
 
-/** A vertex shader, vertex buffer and index buffer for EstimateVertexMaxY. */
 class ExtentDraw {
  public:
   explicit ExtentDraw(const std::vector<u32>& ucode)
@@ -131,7 +126,6 @@ class ExtentDraw {
     SetIndexBounds(0, 0xFFFFFF);
   }
 
-  /** Writes a vertex (0, y, 0, 1) per value and binds them to the fetch constant. */
   void SetVertexYs(const std::vector<f32>& ys) {
     auto* vertices = rex::test::GetTestMemory().TranslatePhysical<f32*>(kVertexBase);
     for (size_t i = 0; i < ys.size(); ++i) {
@@ -159,7 +153,6 @@ class ExtentDraw {
     Set(max);
   }
 
-  /** Enables the primitive reset index, or disables it with nullopt. */
   void SetResetIndex(std::optional<u32> reset_index) {
     xenos::reg::PA_SU_SC_MODE_CNTL mode{};
     mode.multi_prim_ib_ena = reset_index.has_value();
@@ -169,7 +162,6 @@ class ExtentDraw {
     Set(reset);
   }
 
-  /** Sets up a 32-bit indexed triangle list, with num_indices from the list if 0. */
   void SetIndices(const std::vector<u32>& indices, u32 num_indices = 0) {
     auto* guest = rex::test::GetTestMemory().TranslatePhysical<u32*>(kIndexBase);
     std::copy(indices.begin(), indices.end(), guest);
@@ -186,7 +178,6 @@ class ExtentDraw {
 
   u32 Estimate() { return estimator_.EstimateVertexMaxY(shader_); }
 
-  /** Returns the vertex shader runs of a DMA draw: one vfetch each, after one index buffer read. */
   rex::u64 CountExecutions(const std::vector<u32>& indices) {
     SetIndices(indices);
     const rex::u64 before = memory_.GetReads();
@@ -194,7 +185,6 @@ class ExtentDraw {
     return memory_.GetReads() - before - 1;
   }
 
-  /** Sets up the indices and returns the estimate. */
   u32 Draw(const std::vector<u32>& indices, u32 num_indices = 0) {
     SetIndices(indices, num_indices);
     return Estimate();
@@ -223,7 +213,6 @@ class ExtentDraw {
   rex::gpu::DrawExtentEstimator estimator_;
 };
 
-/** Triangle list indices of a side x side vertex grid, each inner vertex used 6 times. */
 std::vector<u32> GridIndices(u32 side) {
   std::vector<u32> indices;
   indices.reserve(size_t{side - 1} * (side - 1) * 6);
@@ -238,7 +227,6 @@ std::vector<u32> GridIndices(u32 side) {
   return indices;
 }
 
-/** Y of each vertex of a side x side grid, 4 per row. */
 std::vector<f32> GridYs(u32 side) {
   std::vector<f32> ys(size_t{side} * side);
   for (size_t i = 0; i < ys.size(); ++i) {
@@ -297,7 +285,6 @@ REX_TEST_CASE("Reset indices are skipped and indices past the DMA size read as 0
 
   const u32 with_0 = draw.Draw({1, 2, 3, 0});
   CHECK(with_0 > without_7);
-  // Leaves index 1 after the 3 words, so a read past them would not give vertex 0.
   CHECK(draw.Draw({1, 2, 3, 1}) == without_7);
   CHECK(draw.Draw({1, 2, 3}, 4) == with_0);
 }
@@ -336,11 +323,9 @@ REX_TEST_CASE("The CPU vertex shader runs once per distinct clamped index", "[gp
     indices[i] = static_cast<u32>((i * 7) % 100);
   }
   CHECK(draw.CountExecutions(indices) == 100);
-  // The bitmap is cleared after each draw.
   CHECK(draw.CountExecutions(indices) == 100);
 
 #ifdef REX_TEST_PERF_COUNTERS_BUILD
-  // Every index read is counted, and only the distinct ones run the shader.
   const auto vs_indices = rex::platform::FindCounter("extent_estimator_vs_indices");
   const auto vs_executions = rex::platform::FindCounter("extent_estimator_vs_executions");
   if (!vs_indices || !vs_executions) {
@@ -366,7 +351,6 @@ struct Vertex {
   f32 w = 1.0f;
 };
 
-/** The position, and r1 exported again as register 63 with a component mask when it is not 0. */
 std::vector<u32> RectangleUcode(u32 extra_export_mask = 0) {
   namespace detail = rex::test::ucode_corpus_detail;
   std::vector<detail::Instruction> instructions{
@@ -381,7 +365,6 @@ std::vector<u32> RectangleUcode(u32 extra_export_mask = 0) {
   return detail::AssembleExecs(instructions);
 }
 
-/** A position export and a memory export of the position. */
 std::vector<u32> MemExportRectangleUcode() {
   namespace detail = rex::test::ucode_corpus_detail;
   return detail::AssembleExecs(
@@ -390,7 +373,6 @@ std::vector<u32> MemExportRectangleUcode() {
        detail::Export(std::to_underlying(xenos::ucode::ExportRegister::kExportData0), 1)});
 }
 
-/** A position export after a texture fetch into another register. */
 std::vector<u32> TextureFetchRectangleUcode() {
   namespace detail = rex::test::ucode_corpus_detail;
   return detail::AssembleExecs(
@@ -398,7 +380,6 @@ std::vector<u32> TextureFetchRectangleUcode() {
        detail::Export(std::to_underlying(xenos::ucode::ExportRegister::kVSPosition), 1)});
 }
 
-/** A rectangle list in pixels with clipping disabled and no other state limiting it. */
 class RectangleDraw {
  public:
   explicit RectangleDraw(const std::vector<u32>& ucode = RectangleUcode())
@@ -429,7 +410,6 @@ class RectangleDraw {
     Set(max);
   }
 
-  /** Writes the vertices and draws them. */
   std::optional<rex::gpu::DrawExtentEstimator::PixelRectangle> Draw(
       const std::vector<Vertex>& vertices, bool resolution_scaled = false) {
     auto* guest = rex::test::GetTestMemory().TranslatePhysical<Vertex*>(kVertexBase);
@@ -486,7 +466,6 @@ class RectangleDraw {
   rex::gpu::DrawExtentEstimator estimator_;
 };
 
-/** The rectangle as left, top, right and bottom, all 0 without one. */
 std::array<u32, 4> Bounds(
     const std::optional<rex::gpu::DrawExtentEstimator::PixelRectangle>& rectangle) {
   if (!rectangle) {
@@ -496,7 +475,6 @@ std::array<u32, 4> Bounds(
           rectangle->y + rectangle->height};
 }
 
-/** The 3 corners of a rectangle, with the right angle at the first. */
 std::vector<Vertex> Corners(f32 left, f32 top, f32 right, f32 bottom) {
   return {{left, top}, {right, top}, {left, bottom}};
 }
@@ -523,10 +501,8 @@ REX_TEST_CASE("Without MSAA a covered pixel has its center inside by the top lef
   CHECK(Bounds(draw.Draw(Corners(0.5f, 0.5f, 64.5f, 32.5f))) == std::array<u32, 4>{0, 0, 64, 32});
   CHECK(Bounds(draw.Draw(Corners(0.75f, 0.75f, 64.75f, 32.75f))) ==
         std::array<u32, 4>{1, 1, 65, 33});
-  // The Direct3D 9 pixel center moves the vertices by half a pixel.
   draw.vtx_cntl.pix_center = xenos::PixelCenter::kD3DZero;
   CHECK(Bounds(draw.Draw(Corners(-0.5f, -0.5f, 63.5f, 31.5f))) == std::array<u32, 4>{0, 0, 64, 32});
-  // Without the setting the host does not move them.
   REQUIRE(draw.settings.half_pixel_offset.Set(false));
   CHECK(Bounds(draw.Draw(Corners(-0.5f, -0.5f, 63.5f, 31.5f))) == kNone);
 }
@@ -555,7 +531,6 @@ REX_TEST_CASE("The covered rectangle is limited by the window offset, scissor an
   CHECK(Bounds(draw.Draw(Corners(0.0f, 0.0f, 16.0f, 16.0f))) == std::array<u32, 4>{8, 4, 24, 20});
   draw.mode.vtx_window_offset_enable = 0;
 
-  // A 32x16 viewport and a rectangle in clip space past its right edge.
   draw.scissor_br.br_x = 1280;
   draw.scissor_br.br_y = 720;
   draw.clip.clip_disable = 0;
@@ -580,11 +555,9 @@ REX_TEST_CASE("A rectangle that clipping could cut gives no covered rectangle", 
     }
     return vertices;
   };
-  // With clipping disabled the depth must still be within 0 to 1.
   CHECK(Bounds(draw.Draw(with_z(1.0f))) == expected);
   CHECK(Bounds(draw.Draw(with_z(1.5f))) == kNone);
 
-  // Clipping enabled, with the whole viewport as the rectangle.
   draw.clip.clip_disable = 0;
   draw.vte.vport_x_scale_ena = 1;
   draw.vte.vport_x_offset_ena = 1;
@@ -613,14 +586,12 @@ REX_TEST_CASE("Only an axis aligned right angle with 3 usable positions is a rec
     return draw.Draw(vertices).has_value();
   };
   REQUIRE(covered(Corners(0.0f, 0.0f, 64.0f, 32.0f)));
-  // Skewed, rotated, degenerate and far thinner than long.
   CHECK(!covered({{0.0f, 0.0f}, {64.0f, 0.0f}, {8.0f, 32.0f}}));
   CHECK(!covered({{32.0f, 0.0f}, {64.0f, 32.0f}, {0.0f, 32.0f}}));
   CHECK(!covered({{0.0f, 0.0f}, {64.0f, 0.0f}, {0.0f, 0.0f}}));
   CHECK(!covered(Corners(0.0f, 0.0f, 1024.0f, 1.0f)));
   CHECK(!covered({{0.0f, 0.0f}, {kInfinity, 0.0f}, {0.0f, 32.0f}}));
   CHECK(!covered({{0.0f, 0.0f}, {64.0f, kNaN}, {0.0f, 32.0f}}));
-  // W must be positive and the same for all 3.
   CHECK(!covered({{0.0f, 0.0f, 0.0f, 2.0f}, {64.0f, 0.0f}, {0.0f, 32.0f}}));
   CHECK(!covered(
       {{0.0f, 0.0f, 0.0f, -1.0f}, {64.0f, 0.0f, 0.0f, -1.0f}, {0.0f, 32.0f, 0.0f, -1.0f}}));
@@ -650,7 +621,6 @@ REX_TEST_CASE("Only one auto or DMA indexed rectangle gives a covered rectangle"
 
 REX_TEST_CASE("A killed vertex or a point size gives no covered rectangle", "[gpu]") {
   auto vertices = Corners(1.0f, 1.0f, 64.0f, 32.0f);
-  // The kill export takes Z of the position.
   {
     RectangleDraw kill(RectangleUcode(0b0100));
     CHECK(kill.Draw(vertices));
