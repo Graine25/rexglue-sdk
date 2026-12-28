@@ -4,9 +4,6 @@
 
 #include "hlsl_glsl.hlsli"
 
-// XE_SAMPLES is 1, 2 or 4.
-
-// RenderTargetCache::HostDepthStoreConstants.
 #ifdef XESL_LANGUAGE_GLSL
 layout(push_constant) uniform HostDepthStoreConstants {
 #else
@@ -16,8 +13,6 @@ cbuffer HostDepthStoreConstants : register(b0) {
   uint xe_host_depth_store_render_target;
 };
 
-// Pixel (0, 0) of the render target is at 0 in the buffer. The halves of a tile are not swapped as
-// in the EDRAM, as only transfers to depth read it.
 XE_DEST_VECTORS(uint4, xe_host_depth_store_dest, 0);
 #if XE_SAMPLES > 1
 XE_TEXTURE_2DMS(xe_host_depth_store_source, 1, 0);
@@ -41,7 +36,6 @@ bool XeHostDepthStoreIs2XSupported() {
   return ((xe_host_depth_store_render_target >> 16u) & 1u) != 0u;
 }
 
-// The index in the buffer of 4 samples from a position in samples.
 uint XeHostDepthStoreDest(uint2 position, uint2 scale) {
   uint pitch_tiles = XeHostDepthStorePitchTiles();
   uint2 tile_size = uint2(80u, 16u) * scale;
@@ -67,7 +61,6 @@ void main() {
 [numthreads(8, 8, 1)] void main(uint3 xe_thread_id : SV_DispatchThreadID) {
   uint2 thread = xe_thread_id.xy;
 #endif
-  // A thread stores 8 samples of a row. The rectangle has a height of whole groups.
   uint2 scale = XeHostDepthStoreScale();
   XE_BRANCH if ((thread.x >> (XE_SAMPLES >> 2u)) >= XeHostDepthStoreWidthDiv8() * scale.x) {
     return;
@@ -76,7 +69,6 @@ void main() {
 #if XE_SAMPLES == 4
   int2 source = int2(origin + uint2(thread.x << 2u, thread.y >> 1u));
   uint dest = XeHostDepthStoreDest((uint2(source) << 1u) | (thread & 1u), scale);
-  // Bit 0 of the sample is the column and bit 1 the row.
   int left = int((thread.y & 1u) << 1u);
   int right = left + 1;
   XE_AT(xe_host_depth_store_dest, dest) =
@@ -90,7 +82,6 @@ void main() {
   int2 source = int2(origin + uint2(thread.x << 3u, thread.y >> 1u));
   uint row = thread.y & 1u;
   uint dest = XeHostDepthStoreDest((uint2(source) << uint2(0u, 1u)) + uint2(0u, row), scale);
-  // The top is sample 1 of 2 or sample 0 of 4 on the host, and the bottom 0 of 2 or 3 of 4.
   int index = XeHostDepthStoreIs2XSupported() ? (row != 0u ? 0 : 1) : (row != 0u ? 3 : 0);
 #else
   int2 source = int2(origin + (thread << uint2(3u, 0u)));
