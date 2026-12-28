@@ -36,7 +36,6 @@ namespace {
 
 using namespace std::chrono_literals;
 
-/** The color of the rectangle the tests present over the whole window. */
 constexpr ImU32 kFrameColor = IM_COL32(32, 192, 64, 255);
 
 class FakeAppInfo final : public rex::IAppInfo {
@@ -50,7 +49,6 @@ class IgnoredEvents final : public rex::ui::IUIEventListener {
   void OnInputEvent(rex::InputEvent&) override {}
 };
 
-/** An overlay frame of one rectangle in kFrameColor over the whole window. */
 struct ColorFrame {
   ColorFrame(rex::u32 width, rex::u32 height) {
     const ImVec2 size(static_cast<float>(width), static_cast<float>(height));
@@ -81,7 +79,6 @@ struct ColorFrame {
   ImDrawData data;
 };
 
-/** The SDL3 UI driver and the Vulkan graphics driver, loaded from their modules. */
 struct WindowFixture {
   WindowFixture() {
     group.Serve(static_cast<rex::IAppInfo&>(info), rex::IAppInfo::kInterface);
@@ -102,11 +99,6 @@ struct WindowFixture {
     ui_group.Shutdown();
   }
 
-  /**
-   * Opens a window on the video driver of the platform and gives it to the graphics driver.
-   *
-   * @return False when the host has no display or no Vulkan device.
-   */
   bool OpenWindow() {
     SDL_ResetHint(SDL_HINT_VIDEO_DRIVER);
     REQUIRE(
@@ -141,11 +133,6 @@ struct WindowFixture {
     return true;
   }
 
-  /**
-   * Presents the color frame for a time while serving the window events.
-   *
-   * @return The number of presents BeginPresent allowed.
-   */
   int Present(std::chrono::milliseconds duration) const {
     ColorFrame frame(width, height);
     IgnoredEvents events;
