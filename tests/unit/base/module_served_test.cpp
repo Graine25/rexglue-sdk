@@ -26,7 +26,6 @@
 
 namespace {
 
-/** The interfaces the kernel module serves for a title, which answer only while one is serving. */
 bool IsPerTitle(const rex::InterfaceType& type) {
   static const rex::InterfaceType kPerTitle[] = {
       rex::kernel::IObjectTable::kInterface, rex::kernel::IThreadRegistry::kInterface,
