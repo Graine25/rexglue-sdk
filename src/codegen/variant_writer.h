@@ -22,29 +22,19 @@
 
 namespace rex::codegen {
 
-/** What the shared files of a project with variants are written from. */
 struct SharedFiles {
-  std::filesystem::path out_dir; /**< The folder that holds the shared files and the trees. */
-  std::string project;           /**< The project name. */
+  std::filesystem::path out_dir;
+  std::string project;
   TemplateRegistry* registry = nullptr;
-  std::vector<VariantInfo> variants; /**< One for each variant, in manifest order. */
+  std::vector<VariantInfo> variants;
 };
 
-/** The files that a run wrote, found unchanged and removed. */
 struct WrittenFiles {
   std::vector<std::string> written;
   std::vector<std::string> unchanged;
   std::vector<std::string> deleted;
 };
 
-/**
- * Writes the shared precompiled header, rex_variants.h, the init header, the variants source and
- * sources.cmake. Logs each named function that a variant lacks and another has.
- *
- * @param files The trees and where the shared files go.
- * @param written Receives the files of the run.
- * @return Ok, or the failure.
- */
 [[nodiscard]] Result<void> WriteSharedFiles(const SharedFiles& files, WrittenFiles& written);
 
 }  // namespace rex::codegen
