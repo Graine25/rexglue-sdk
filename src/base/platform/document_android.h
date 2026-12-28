@@ -20,24 +20,13 @@
 
 namespace rex::platform::detail {
 
-/**
- * Opens a document of the Android file picker.
- *
- * @param uri The content URI.
- * @param mode The access mode of ContentResolver.openFileDescriptor, such as r, rw or wt.
- * @return A file descriptor the caller closes, or -1 when the app has no access, the document is
- *         gone or it cannot be read at offsets.
- */
 [[nodiscard]] int OpenDocument(const std::filesystem::path& uri, const char* mode);
 
-/** Returns the display name and size of a document, as GetHostFileInfo does. */
 [[nodiscard]] Result<HostFileInfo> GetDocumentInfo(const std::filesystem::path& uri);
 
-/** Reads a range of a document, as ReadHostFile does. */
 [[nodiscard]] Result<std::vector<u8>> ReadDocument(const std::filesystem::path& uri, u64 offset,
                                                    u64 length);
 
-/** Replaces the contents of a document. */
 [[nodiscard]] Result<void> WriteDocument(const std::filesystem::path& uri,
                                          std::span<const u8> data);
 
