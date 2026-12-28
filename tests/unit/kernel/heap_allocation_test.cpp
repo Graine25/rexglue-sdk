@@ -63,7 +63,6 @@ struct CompetingCall {
   }
 };
 
-/** A view allocation started from a write listener, at an address known in advance. */
 struct HeldAllocation {
   CompetingCall call;
   rex::kernel::BaseHeap* view = nullptr;
@@ -71,7 +70,6 @@ struct HeldAllocation {
   bool committed_in_window = false;
 };
 
-/** Starts the allocation, waits for its pages, then gives it a window to return. */
 std::pair<u32, u32> StartAllocationFromInvalidation(void* context, u32 physical_address_start,
                                                     u32 length, bool) {
   auto& held = *static_cast<HeldAllocation*>(context);
@@ -139,7 +137,6 @@ std::pair<u32, u32> CountInvalidation(void* context, u32 physical_address_start,
   return {physical_address_start, length};
 }
 
-/** A 64 KiB range in the 0xA0000000 view, whose pages are whole host pages on every host. */
 class CachedViewRange {
  public:
   CachedViewRange() {
@@ -164,7 +161,6 @@ class CachedViewRange {
   u32 Physical() const { return view_->GetPhysicalAddress(address_); }
   const Invalidations& Seen() const { return invalidations_; }
 
-  /** Releases the range with the callback still registered. */
   bool Release() {
     const bool released = view_->Release(address_);
     if (released) {
@@ -190,7 +186,6 @@ rex::kernel::HeapAllocation QueryRegion(rex::kernel::BaseHeap& heap, u32 address
 
 REX_TEST_CASE("Heap allocation rounds size up to page size", "[kernel][heap]") {
   auto& memory = GetTestMemory();
-  // 0x10000000 is served by the v00000000 heap with 4KB pages.
   auto* heap = MutableHeap(memory.LookupHeap(0x10000000));
   REQUIRE(heap != nullptr);
 
@@ -294,7 +289,6 @@ REX_TEST_CASE("Bottom-up allocation starts after reserved first 64KB", "[kernel]
       rex::kernel::kMemoryProtectRead | rex::kernel::kMemoryProtectWrite, false, &addr);
   REQUIRE(result);
 
-  // The first 64KB (0x10000) is reserved, so allocations start at 0x10000 or later.
   CHECK(addr >= 0x10000);
 
   heap->Release(addr, nullptr);
@@ -317,7 +311,6 @@ REX_TEST_CASE("Top-down allocation returns high addresses", "[kernel][heap]") {
               rex::kernel::kMemoryProtectRead | rex::kernel::kMemoryProtectWrite, true, &addr_top);
 
   CHECK(addr_top > addr_bottom);
-  // The heap ends near 0x40000000.
   CHECK(addr_top > 0x1F000000);
 
   heap->Release(addr_bottom, nullptr);
@@ -576,7 +569,6 @@ REX_TEST_CASE("Decommit partial region", "[kernel][heap]") {
 
 REX_TEST_CASE("Decommit and recommit cycle on 64KB heap (real usage pattern)", "[kernel][heap]") {
   auto& memory = GetTestMemory();
-  // 0x50000000 is served by the v40000000 heap with 64KB pages.
   auto* heap = MutableHeap(memory.LookupHeap(0x50000000));
   REQUIRE(heap != nullptr);
 
@@ -586,7 +578,6 @@ REX_TEST_CASE("Decommit and recommit cycle on 64KB heap (real usage pattern)", "
       rex::kernel::kMemoryProtectRead | rex::kernel::kMemoryProtectWrite, false, &addr);
   REQUIRE(result);
 
-  // Decommit with type 0x4000 as NtFreeVirtualMemory does.
   bool decommit = heap->Decommit(addr, 65536);
   REQUIRE(decommit);
 
@@ -594,7 +585,6 @@ REX_TEST_CASE("Decommit and recommit cycle on 64KB heap (real usage pattern)", "
   REQUIRE(heap->QueryRegionInfo(addr, &info));
   CHECK(info.state == rex::kernel::kMemoryAllocationReserve);
 
-  // Recommit with type 0x60001000 as NtAllocateVirtualMemory does.
   bool recommit =
       heap->AllocFixed(addr, 65536, 65536, rex::kernel::kMemoryAllocationCommit,
                        rex::kernel::kMemoryProtectRead | rex::kernel::kMemoryProtectWrite);
@@ -654,7 +644,6 @@ REX_TEST_CASE("Decommit on 64KB heap uses 64KB granularity", "[kernel][heap]") {
 REX_TEST_CASE("TranslatePhysical masks to 29 bits", "[kernel][translation]") {
   auto& memory = GetTestMemory();
 
-  // Physical addresses are masked with 0x1FFFFFFF, which is 29 bits.
   u8* ptr_low = memory.TranslatePhysical(0x00001000);
   u8* ptr_high = memory.TranslatePhysical(0xA0001000);
 
@@ -684,8 +673,6 @@ REX_TEST_CASE("Physical heap vC0000000 (16MB pages, uncached)", "[kernel][physic
   auto& memory = GetTestMemory();
   auto* heap = MutableHeap(memory.LookupHeap(0xC0000000));
   REQUIRE(heap != nullptr);
-
-  // The first 16MB is preallocated for GPU writeback.
 
   u32 addr = 0;
   bool result =
@@ -728,7 +715,6 @@ REX_TEST_CASE("A physical view allocation made from a release callback stays com
   rex::kernel::PhysicalHeap& view = WriteCombinedView();
   rex::kernel::BaseHeap& parent = *memory.GetPhysicalHeap();
   const u32 released = AllocViewRange(view);
-  // Allocation runs top down, so the next one takes the range freed here.
   const u32 expected = AllocViewRange(view);
   REQUIRE(view.Release(expected));
 
@@ -747,7 +733,6 @@ REX_TEST_CASE("A physical view allocation made from a release callback stays com
 
   REQUIRE(release_result);
   REQUIRE(held.committed_in_window);
-  // The new pages go to the write listeners, which wait for the watch lock the release holds.
   CHECK_FALSE(held.call.finished_in_window);
   REQUIRE(held.call.Finish());
   CHECK(allocated == expected);
@@ -878,7 +863,6 @@ REX_TEST_CASE("A protect to write-combine without read does not invalidate a wat
   });
 
   view.EnableAccessCallbacks(view.GetPhysicalAddress(address), kViewRangeSize, true, false);
-  // The host pages get no access, so no CPU write can reach them.
   REQUIRE(view.Protect(address, kViewRangeSize, rex::kernel::kMemoryProtectWriteCombine));
   CHECK(invalidations.count == 0);
 }
@@ -1045,7 +1029,6 @@ REX_TEST_CASE("A physical view commit in the 0xE0000000 view invalidates its pag
   REQUIRE(allocated);
   const rex::ScopeGuard cleanup([&] { view.Release(address); });
 
-  // Host pages larger than 4 KiB widen the range.
   const u32 physical = view.GetPhysicalAddress(address);
   CHECK(invalidations.count == 1);
   CHECK(invalidations.start <= physical);
@@ -1054,7 +1037,6 @@ REX_TEST_CASE("A physical view commit in the 0xE0000000 view invalidates its pag
 
 namespace {
 
-/** Allocates in the 0xA0000000 view and counts the invalidations the allocation runs. */
 Invalidations CountAllocInvalidations(u32* out_address, u32* out_physical) {
   auto& memory = GetTestMemory();
   auto* view = static_cast<rex::kernel::PhysicalHeap*>(memory.LookupHeap(0xA0000000));
@@ -1101,7 +1083,6 @@ REX_TEST_CASE("A fixed commit over a decommitted page invalidates only that page
                                           rex::kernel::kMemoryAllocationCommit, kViewReadWrite);
   memory.UnregisterPhysicalMemoryInvalidationCallback(handle);
   REQUIRE(committed);
-  // The first page stayed committed, so its GPU data stays valid.
   CHECK(invalidations.count == 1);
   CHECK(invalidations.start == view->GetPhysicalAddress(address) + kViewRangeSize);
   CHECK(invalidations.length == kViewRangeSize);
@@ -1111,7 +1092,6 @@ REX_TEST_CASE("A protect to read write keeps the other watched host pages of its
               "[kernel][physical]") {
   CachedViewRange range;
   range.View().EnableAccessCallbacks(range.Physical(), kViewRangeSize, true, false);
-  // One byte invalidates its host page only, but the protect sets the whole 64 KiB page.
   REQUIRE(range.View().Protect(range.Address(), 1, kViewReadWrite));
   CHECK(range.Seen().count == 1);
 
@@ -1136,7 +1116,6 @@ REX_TEST_CASE("A protect to read write arms a physical range watched while read 
               "[kernel][physical]") {
   CachedViewRange range;
   REQUIRE(range.View().Protect(range.Address(), kViewRangeSize, rex::kernel::kMemoryProtectRead));
-  // A read only page is not armed.
   range.View().EnableAccessCallbacks(range.Physical(), kViewRangeSize, true, false);
   REQUIRE(range.View().Protect(range.Address(), kViewRangeSize, kViewReadWrite));
   CHECK(range.Seen().count == 0);
