@@ -19,29 +19,18 @@
 
 namespace rex::gpu {
 
-/**
- * Divides the queries of a heap into one contiguous range per submission and reuses a range after
- * its submission completes. Needs no device and is not thread safe.
- */
 class GPUZoneRing {
  public:
   struct Range {
     u64 submission = 0;
-    u64 connection = 0; /**< The profiler connection that has the zones of the submission. */
+    u64 connection = 0;
     u32 first = 0;
     u32 capacity = 0;
     u32 used = 0;
   };
 
-  /** @param query_count The queries of the heap. */
   explicit GPUZoneRing(u32 query_count = 0) : query_count_(query_count) {}
 
-  /**
-   * Opens the range of a submission. The submissions come in ascending order.
-   *
-   * @param capacity The queries the submission needs, at least 1.
-   * @return False when the free queries do not suffice. The submission then has no range.
-   */
   bool Open(u64 submission, u64 connection, u32 capacity) {
     REX_ASSERT(!open_ && capacity != 0);
     u32 first = 0;
@@ -71,20 +60,17 @@ class GPUZoneRing {
 
   bool IsOpen() const { return open_; }
 
-  /** Returns the open range. */
   const Range& GetOpen() const {
     REX_ASSERT(open_);
     return ranges_.back();
   }
 
-  /** Takes the next query of the open range. */
   u32 Take() {
     REX_ASSERT(open_ && ranges_.back().used < ranges_.back().capacity);
     Range& range = ranges_.back();
     return range.first + range.used++;
   }
 
-  /** Closes the open range and frees the queries it did not take. */
   void Close() {
     REX_ASSERT(open_);
     open_ = false;
@@ -94,12 +80,6 @@ class GPUZoneRing {
     }
   }
 
-  /**
-   * Removes the oldest closed range of the completed submissions and frees its queries.
-   *
-   * @param completed The last completed submission.
-   * @return The range, or empty when no range has completed.
-   */
   std::optional<Range> PopCompleted(u64 completed) {
     if (ranges_.empty() || ranges_.front().submission > completed ||
         (open_ && ranges_.size() == 1)) {
