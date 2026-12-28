@@ -136,4 +136,4 @@ void ExceptionHandler::Uninstall(Handler fn, void* data) {
 
 }  // namespace rex::platform
 
-#endif  // REX_PLATFORM_WIN32
+#endif
