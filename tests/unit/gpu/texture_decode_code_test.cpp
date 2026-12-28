@@ -40,13 +40,11 @@ using rex::xenos::TextureFormat;
 namespace fetch = rex::gpu::fetch;
 using Decoder = fetch::TexelDecodeCodeEmitter<CPUCodeEmitter>;
 
-/** The texel count along x of the texture that a record is fetched from. */
 constexpr u32 kWidth = 64;
 
 constexpr u32 kOne = 0x3F800000;
 constexpr u32 kMinusOne = 0xBF800000;
 
-/** The result of the fetch of a record by the steps, from the fields of its fetch constant. */
 std::array<u32, 4> Fetch(CPUCodeEmitter& e, const TexelFetchRecord& record) {
   const auto read = [&e, &record](const fetch::TextureFetchField& field) {
     return fetch::EmitTextureFetchField(e, record.fetch[field.word], field);
@@ -71,21 +69,14 @@ std::array<u32, 4> Fetch(CPUCodeEmitter& e, const TexelFetchRecord& record) {
   return decoder.Finish(decoded, read(fetch::kTextureExponentBiasField), swizzle);
 }
 
-/** What a fixture was scored on. */
 struct Score {
   size_t records = 0;
   size_t components = 0;
-  /** The records of each format. */
   std::array<size_t, 64> by_format = {};
-  /** The records with each sign mode in component x, in fraction and in integer number mode. */
   std::array<std::array<size_t, 4>, 2> by_mode = {};
   size_t border_records = 0;
 };
 
-/**
- * Scores every component that a fixture holds, on an emitter of each rule for the highest bit of
- * 0.
- */
 Score ScoreRecords(std::string_view name, std::string_view issue) {
   const std::vector<TexelFetchRecord> records = rex::test::ReadTexelFetchRecords(name, issue);
   CPUCodeEmitter msb_emitter(false);
@@ -128,7 +119,6 @@ size_t CountFormats(const Score& score) {
   return count;
 }
 
-/** The decode of the first component of a texel of one word under one sign and number mode. */
 u32 DecodeX(TextureFormat format, u32 word, u32 sign, u32 number_mode, u32 texel_x = 0) {
   CPUCodeEmitter e;
   TexelFetchRecord record;
@@ -400,12 +390,10 @@ REX_TEST_CASE("The swizzle steps pick a component, 0 for selector 4 and 1 for se
 
 REX_TEST_CASE("A border tap of a point fetch reads the border color with the exponent bias",
               "[gpu]") {
-  // A full byte of the border color gives the byte of 1 in the float, and another byte gives 0.
   constexpr u32 kTopByteOfOne = 0x3F000000;
   constexpr u32 kFour = 0x40800000;
   CPUCodeEmitter e;
   TexelFetchRecord record;
-  // Clamp mode 6 along x, and a texel outside the texture.
   record.fetch[0] = 6 << 10;
   record.fetch[1] = static_cast<u32>(TextureFormat::k_32_FLOAT);
   record.fetch[3] = rex::test::kIdentitySwizzleWord;
