@@ -42,15 +42,6 @@ log::OncePerKey<16> bodyless_once;
 log::OncePerKey<1> unregistered_once;
 }  // namespace
 
-/**
- * Opens a named object and returns a handle to it.
- *
- * @param obj_attributes_ptr The object attributes holding the name.
- * @param object_type_ptr ExEventObjectType, ExSemaphoreObjectType or ExTimerObjectType.
- * @param unk Unused.
- * @param handle_ptr Receives the handle.
- * @return The status.
- */
 u32 ObOpenObjectByName_entry(MappedVoid obj_attributes_ptr,
                              [[maybe_unused]] MappedVoid object_type_ptr, [[maybe_unused]] u32 unk,
                              MappedU32 handle_ptr) {
@@ -161,12 +152,6 @@ u32 ObReferenceObjectByName_entry(MappedString name, [[maybe_unused]] u32 attrib
   return status;
 }
 
-/**
- * Adds a pointer reference to the object at a guest address.
- *
- * @param object_ptr The guest address of the object body. An address with no registered object
- *        changes nothing.
- */
 void ObReferenceObject_entry(u32 object_ptr) {
   auto& table = kernel::GetCurrent().GetObjectTable();
   auto object = table.GetByAddress(object_ptr);
@@ -232,14 +217,6 @@ u32 ObDeleteSymbolicLink_entry(GuestPtrT<X_ANSI_STRING> path_ptr) {
   return X_STATUS_SUCCESS;
 }
 
-/**
- * Duplicates a handle. The handle -2 is the current thread pseudo handle.
- *
- * @param handle The source handle.
- * @param new_handle_ptr Receives the new handle.
- * @param options 1 closes the source handle.
- * @return The status.
- */
 u32 NtDuplicateObject_entry(u32 handle, MappedU32 new_handle_ptr, u32 options) {
   auto& table = kernel::GetCurrent().GetObjectTable();
   auto duplicated = table.Duplicate(handle);
