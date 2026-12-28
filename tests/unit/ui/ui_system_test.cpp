@@ -1085,7 +1085,6 @@ REX_TEST_CASE("RunSynchronous inside a setting change function returns without r
 
 namespace {
 
-/** Loads rexui from its PreInit, which runs after the one of rexui. */
 class EarlyUIModule final : public rex::Module {
  public:
   REX_MODULE_NAME(rex::ModuleName("early_ui"))
