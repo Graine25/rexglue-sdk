@@ -138,7 +138,6 @@ REX_TEST_CASE("The C++ header gives the host view of each texture format", "[rex
         rex::xenos::GetTextureViewFormat(static_cast<TextureFormat>(format));
     CHECK(view.unit_width == 1 << row.unit_shift_x);
     CHECK(view.unit_height == 1 << row.unit_shift_y);
-    // Every field that the fetch reads lies inside the view element.
     for (const rex::gpu::fetch::TextureFormatChannel& channel : row.components) {
       CHECK(channel.word * 32 + channel.offset + channel.width <= view.view_bytes * 8);
     }
@@ -291,8 +290,6 @@ REX_TEST_CASE("A layout without rows for the fetch constants gets no word macro 
 REX_TEST_CASE("The slot count of the fetch constants is the rows that hold six dwords each",
               "[rexglue][shadergen]") {
   rex::xenos::ShaderBindingLayout layout = rex::xenos::MakeReferenceLayout();
-  // More rows than the reference table holds would reach into the entries after the fetch
-  // constants.
   std::erase_if(layout.shared_constants,
                 [](const rex::xenos::SharedConstant& constant) { return constant.offset > 320; });
   rex::xenos::SharedConstant& rows = layout.shared_constants.back();
