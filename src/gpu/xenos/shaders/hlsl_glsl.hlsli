@@ -1,13 +1,5 @@
 // Copyright (c) 2026 Rien Gupta <rgupta9@scu.edu>, BSD license in LICENSE
 
-// Lets one include build as HLSL and as GLSL.
-
-// The includes are written in HLSL. Types and functions the languages name differently are
-// #defined for GLSL. XE_*_BUFFER declare a buffer and XE_LOAD* and XE_STORE* take dword indices.
-// XE_*_VECTORS declare a buffer of vectors and XE_AT takes the index of one. XE_TEXTURE_* declare a
-// texture and XE_FETCH_* take the position of a texel. XE_SELECT, XE_EQUAL and XE_GREATER_EQUAL
-// take vectors.
-
 #ifdef XESL_LANGUAGE_GLSL
 
 #define uint2 uvec2
@@ -86,7 +78,6 @@ uint XeFloat2ToHalf(float2 floats) { return packHalf2x16(floats); }
 
 #else
 
-// fxc reports a variable as uninitialized after an early return.
 #pragma warning(disable : 4000)
 
 #define XE_BRANCH [branch]
@@ -130,7 +121,6 @@ uint XeFloat2ToHalf(float2 floats) {
 
 #endif
 
-// Swaps the bytes of each dword like xenos::Endian for elements of up to 32 bits.
 uint4 XeEndianSwap32(uint4 value, uint endian) {
   if (endian == 1u || endian == 2u) {
     value = ((value & 0x00FF00FFu) << 8u) | ((value & 0xFF00FF00u) >> 8u);
@@ -141,7 +131,6 @@ uint4 XeEndianSwap32(uint4 value, uint endian) {
   return value;
 }
 
-// The same for elements of 64 bits, where k8in64 swaps the dwords too.
 uint4 XeEndianSwap64(uint4 value, uint endian) {
   if (endian == 4u) {
     value = value.yxwz;
@@ -150,7 +139,6 @@ uint4 XeEndianSwap64(uint4 value, uint endian) {
   return XeEndianSwap32(value, endian);
 }
 
-// The same for elements of 128 bits, where k8in128 reverses the dwords too.
 uint4 XeEndianSwap128(uint4 value, uint endian) {
   if (endian == 5u) {
     value = value.wzyx;
@@ -159,8 +147,6 @@ uint4 XeEndianSwap128(uint4 value, uint endian) {
   return XeEndianSwap64(value, endian);
 }
 
-// Byte offset of a block in a tiled 2D texture, like xenos::GetTiledOffset2D. The pitch is a
-// multiple of 32 blocks.
 uint XeTiledOffset2D(uint2 position, uint pitch_div_32, uint bytes_per_block_log2) {
   uint macro_tile = ((position.x >> 5u) + (position.y >> 5u) * pitch_div_32)
                     << (bytes_per_block_log2 + 7u);
@@ -171,8 +157,6 @@ uint XeTiledOffset2D(uint2 position, uint pitch_div_32, uint bytes_per_block_log
          (((((position.y & 8u) >> 2u) + (position.x >> 3u)) & 3u) << 6u) + (offset & 63u);
 }
 
-// Byte offset of a block in a tiled 3D texture, like xenos::GetTiledOffset3D. The pitch and the
-// height are multiples of 32 blocks.
 uint XeTiledOffset3D(uint3 position, uint pitch_div_32, uint height_div_32,
                      uint bytes_per_block_log2) {
   uint macro_outer =
@@ -192,9 +176,6 @@ uint XeTiledOffset3D(uint3 position, uint pitch_div_32, uint height_div_32,
   return (address << 3u) + (offset2 & 63u);
 }
 
-// Bytes from an even run of blocks in a tiled texture to the odd one after it. A run is 8 bytes of
-// blocks of 8 bits and 16 bytes of others. Scaled, each run becomes scale.x * scale.y host runs
-// that go down first.
 uint XeTiledNextRun(uint x, uint bytes_per_block_log2, uint2 scale) {
   uint columns = bytes_per_block_log2 >= 2u ? 32u : 64u;
   XE_BRANCH if (scale.x > 1u) {
