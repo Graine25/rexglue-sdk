@@ -36,8 +36,6 @@ REX_TEST_CASE("A conditional exec tests its bool constant", "[gpu][shader][hlsl]
   REQUIRE(emitted.ok);
   CHECK_STATEMENT(emitted.text, "if (BOOL_BIT(5))");
   CHECK_STATEMENT(emitted.text, "if (!BOOL_BIT(130))");
-  // An exec that ends the shader ends it inside its condition. The shader goes on past this end,
-  // so the end finishes the shader itself.
   CHECK(InOrder(emitted.text, {"if (BOOL_BIT(5))", "{", "r2.xyzw = v;",
                                "oPos.xy += g_HalfPixelOffset * oPos.w;", "return;", "}"}));
   CHECK_LACKS(emitted.text, "switch (pc)");
@@ -50,7 +48,6 @@ REX_TEST_CASE("A predicated exec tests the predicate", "[gpu][shader][hlsl]") {
   const Emitted emitted = Emit(program);
   REQUIRE(emitted.ok);
   CHECK(InOrder(emitted.text, {"if (p0)", "{", "r2.xyzw = v;", "}"}));
-  // The last end of the program falls out of the body into the epilogue.
   CHECK_LACKS(emitted.text, "return;");
   CHECK_LACKS(emitted.text, "break;");
 }
@@ -79,7 +76,6 @@ REX_TEST_CASE("A conditional jump over code becomes an if on the opposite test",
   CHECK_LACKS(emitted.text, "switch (pc)");
   CHECK_LACKS(emitted.text, "pc");
 
-  // A jump on the predicate, taken when the predicate is clear.
   Program predicated;
   predicated.Add(Jump(2, false, true, 0, false));
   predicated.Add(Exec(0, 1, Sequence({false})));
@@ -127,7 +123,6 @@ REX_TEST_CASE("A then block that ends in a jump over an else block gets an else"
 
 REX_TEST_CASE("An exit jump retargeted at an enclosing merge point is structured",
               "[gpu][shader][hlsl]") {
-  // The inner then block jumps to the merge point of the outer diamond.
   Program program;
   program.Add(Jump(7, false, false, 1, true));
   program.Add(Exec(0, 1, Sequence({false})));
@@ -151,7 +146,6 @@ REX_TEST_CASE("An exit jump retargeted at an enclosing merge point is structured
 }
 
 REX_TEST_CASE("Nested diamonds are structured", "[gpu][shader][hlsl]") {
-  // A diamond in the then block and another in the else block of an outer diamond.
   Program program;
   program.Add(Jump(6, false, false, 1, true));
   program.Add(Jump(4, false, false, 2, true));
@@ -257,7 +251,6 @@ REX_TEST_CASE("A jump backwards has no structured form and runs in the program c
 REX_TEST_CASE("An exec of the program counter loop keeps its declarations in a scope of its own",
               "[gpu][shader][hlsl]") {
   Fixture fixture;
-  // Two control flow pairs come before the vertex fetch.
   fixture.elements = {{ShaderUsage::kTexCoord, 1, 2}};
   ShaderBindingLayout layout = MakeTestLayout();
   for (auto& input : layout.vertex_inputs) {
@@ -300,13 +293,11 @@ REX_TEST_CASE("A jump over code that is not an if has no structured form", "[gpu
   CHECK_HAS(emitted.text, "case 3:");
   CHECK_HAS(emitted.text, "pc = 3u;");
   CHECK_HAS(emitted.text, "continue;");
-  // An end in the program counter loop leaves the loop.
   CHECK_HAS(emitted.text, "break;");
 }
 
 REX_TEST_CASE("A loop is a for over the count of its loop constant", "[gpu][shader][hlsl]") {
   Fixture fixture;
-  // Count 4, start 2, step 3, in the bytes of the loop constant from the lowest up.
   fixture.ints = {{8992 + 7 * 4, {0x00030204}}};
   Program program;
   program.Add(LoopStart(7, 3));
@@ -321,7 +312,6 @@ REX_TEST_CASE("A loop is a for over the count of its loop constant", "[gpu][shad
   CHECK(InOrder(emitted.text,
                 {"for (uint loopIndex1 = 0u; loopIndex1 < (uint(i7.x) & 0xFFu); ++loopIndex1)", "{",
                  "r2.xyzw = v;", "}", "r3.xyzw = v;"}));
-  // Nothing in the body reads the loop address, so the loop declares none.
   CHECK_LACKS(emitted.text, "loopAddress");
   CHECK_LACKS(emitted.text, "loopCount");
   CHECK_LACKS(emitted.text, "switch (pc)");
@@ -408,7 +398,6 @@ REX_TEST_CASE("A predicated break leaves the loop after the body", "[gpu][shader
 REX_TEST_CASE("A loop inside an if and an if inside a loop are structured", "[gpu][shader][hlsl]") {
   Fixture fixture;
   fixture.ints = {{8992 + 7 * 4, {0x00000004}}};
-  // A loop in the then block of an if.
   Program loop_in_if;
   loop_in_if.Add(Jump(5, false, false, 1, true));
   loop_in_if.Add(LoopStart(7, 4));
@@ -425,7 +414,6 @@ REX_TEST_CASE("A loop inside an if and an if inside a loop are structured", "[gp
                  "for (uint loopIndex1 = 0u; loopIndex1 < (uint(i7.x) & 0xFFu); ++loopIndex1)", "{",
                  "r2.xyzw = v;", "}", "}", "r3.xyzw = v;"}));
 
-  // An if in the body of a loop.
   Program if_in_loop;
   if_in_loop.Add(LoopStart(7, 5));
   if_in_loop.Add(Jump(3, false, false, 1, true));
@@ -466,7 +454,6 @@ REX_TEST_CASE("An end inside a loop finishes the shader itself", "[gpu][shader][
 REX_TEST_CASE("Loops with an address that does not follow the loop run in the program counter loop",
               "[gpu][shader][hlsl]") {
   Fixture fixture;
-  // Count 4, start 2, step 3, in the bytes of the loop constant from the lowest up.
   fixture.ints = {{8992 + 7 * 4, {0x00030204}}};
   Program program;
   program.Add(LoopStart(7, 4));
@@ -481,7 +468,6 @@ REX_TEST_CASE("Loops with an address that does not follow the loop run in the pr
   CHECK_HAS(emitted.text, "uint4 loopCount = 0;");
   CHECK_HAS(emitted.text, "int4 i7 = int4(4, 2, 3, 0);");
   CHECK_HAS(emitted.text, "int4 loopConstant = i7;");
-  // The count is tested before the push. A skipped loop leaves the stacks as they are.
   CHECK(InOrder(emitted.text, {"uint count = uint(loopConstant.x) & 0xFFu;", "if (count == 0u)",
                                "pc = 4u;", "continue;", "loopCount = uint4(count, loopCount.xyz);",
                                "loopAddress = int4(loopConstant.y & 0xFF, loopAddress.xyz);"}));
