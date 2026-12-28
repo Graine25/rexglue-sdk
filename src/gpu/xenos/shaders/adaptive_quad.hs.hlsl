@@ -9,15 +9,11 @@ struct XeQuadFactors {
   float inside[2] : SV_InsideTessFactor;
 };
 
-// The factors of a patch are those of the edges from point 0 to 1, 1 to 2, 2 to 3 and 3 to 0. The
-// first edge of the host is the one from U0V1 to U0V0, from point 3 to 0.
 XeQuadFactors XePatchConstant(InputPatch<XeAdaptiveControlPoint, 4> xe_input_patch) {
   XeQuadFactors factors = (XeQuadFactors)0;
   [unroll] for (uint i = 0u; i < 4u; ++i) {
-    // Clamped in the vertex shader.
     factors.edges[i] = xe_input_patch[(i + 3u) & 3u].tessellation_factor;
   }
-  // The lower factor of the edges along U, then along V.
   factors.inside[0u] = min(factors.edges[1u], factors.edges[3u]);
   factors.inside[1u] = min(factors.edges[0u], factors.edges[2u]);
   return factors;
