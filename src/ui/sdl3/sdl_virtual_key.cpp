@@ -5,7 +5,6 @@
 namespace rex::ui::sdl3 {
 
 VirtualKey TranslateSDLScancode(SDL_Scancode scancode) {
-  // Contiguous ranges in both encodings.
   if (scancode >= SDL_SCANCODE_A && scancode <= SDL_SCANCODE_Z) {
     return static_cast<VirtualKey>(static_cast<u32>(VirtualKey::kA) + (scancode - SDL_SCANCODE_A));
   }
@@ -22,7 +21,6 @@ VirtualKey TranslateSDLScancode(SDL_Scancode scancode) {
                                    (scancode - SDL_SCANCODE_F13));
   }
   if (scancode >= SDL_SCANCODE_KP_1 && scancode <= SDL_SCANCODE_KP_9) {
-    // SDL numpad order is 1..9,0 and VK order is 0..9.
     return static_cast<VirtualKey>(static_cast<u32>(VirtualKey::kNumpad0) + 1 +
                                    (scancode - SDL_SCANCODE_KP_1));
   }
