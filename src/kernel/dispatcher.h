@@ -38,24 +38,12 @@ namespace rex::kernel {
 struct X_KPCR;
 class ThreadState;
 
-/** Marks the calling thread as running an ISR. */
 void EnterInterrupt();
 
-/**
- * Marks the end of an ISR on the calling thread.
- *
- * @return True when the outermost ISR ended.
- */
 bool LeaveInterrupt();
 
 class Dispatcher final : public IOverlappedDispatcher, public IDPCQueue {
  public:
-  /**
-   * Creates the dispatcher.
-   *
-   * @param runtime The runtime that owns the memory, object table and thread registry the
-   * dispatcher uses.
-   */
   explicit Dispatcher(TitleRuntime& runtime);
   ~Dispatcher() override;
 
@@ -74,41 +62,22 @@ class Dispatcher final : public IOverlappedDispatcher, public IDPCQueue {
 
   bool HasQueuedDPCs();
 
-  /** Runs work on the dispatch thread. */
   void Post(rex::MoveOnlyFunction<void()> work);
 
-  /** Drains the DPC queue on the dispatch thread, standing in for the clock interrupt. */
   void PostDrain();
 
   bool IsDispatchThread() const;
 
-  /** Reports whether the dispatch thread runs. */
   bool IsRunning() const;
 
-  /**
-   * @return A pin on the thread, empty when it is not running.
-   */
   ThreadPin FindThread() const;
 
-  /**
-   * Registers a KTIMER expiry that Stop disarms.
-   *
-   * @return False when the dispatcher is stopped, and the caller disarms the expiry.
-   */
   bool TrackTimerExpiry(std::weak_ptr<rex::platform::TimerQueueWaitItem> expiry);
 
-  /** Allocates the DPC stack and starts the dispatch thread unless it runs. */
   void Start();
 
-  /** Asks the dispatch thread to stop at its next wait or kernel call and returns at once. */
   void RequestStop();
 
-  /**
-   * Disarms the KTIMER expiries, stops the dispatch thread, waits for it and closes its handle.
-   * The DPC stack stays allocated until the dispatcher is destroyed.
-   *
-   * @param timeout The time between reports of a running dispatch thread.
-   */
   void Stop(std::chrono::milliseconds timeout);
 
  private:
@@ -135,7 +104,6 @@ class Dispatcher final : public IOverlappedDispatcher, public IDPCQueue {
   u32 dpc_stack_base_ = 0;
   u32 dpc_stack_top_ = 0;
   std::atomic<bool> draining_{false};
-  /** The number of DPCs in the queue, changed under dpc_mutex_ and read without it. */
   std::atomic<u32> queued_dpcs_{0};
   rex::platform::RankedMutex dpc_mutex_{rex::platform::lock_rank::kDPC};
   rex::platform::RankedMutex dispatch_mutex_{rex::platform::LockRank::kLeaf};
