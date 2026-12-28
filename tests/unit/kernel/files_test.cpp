@@ -472,7 +472,6 @@ REX_TEST_CASE("io completion: set remove and timeout", "[kernel][files]") {
     CHECK(c.Load32(key) == 11);
     CHECK(c.Load32(context) == 22);
     CHECK(c.Load32(status_block + 4) == 33);
-    // A relative timeout is negative and waits its whole length on an empty port.
     const auto start = std::chrono::steady_clock::now();
     CHECK(c.Kernel("NtRemoveIoCompletion",
                    {port, key, context, status_block, c.AllocQuad(-500000)}) ==
@@ -1293,7 +1292,6 @@ u32 OpenCachePartition(Caller& c) {
   return CreateFileHandle(c, "\\Device\\Harddisk0\\Cache0", 0xC0000000, 0, 1, 0x28);
 }
 
-/** Builds a zeroed parameter block for StfsCreateDevice over a raw partition handle. */
 u32 AllocSTFSParameters(Caller& c, std::string_view name, u32 partition) {
   const u32 block = c.Alloc(kSTFSParametersSize);
   const u32 ansi = AllocAnsi(c, name);
@@ -2169,12 +2167,10 @@ REX_TEST_CASE(
     }
     const u32 handle = c.Load32(handle_ptr);
     const u32 info = c.Alloc(40);
-    // As on the console, basic information can be set but not queried.
     CHECK(c.Kernel("NtQueryInformationFile", {handle, status_block, info, 40, kBasicInformation}) ==
           rex::kernel::X_STATUS_INVALID_PARAMETER);
     CHECK(c.Kernel("NtQueryInformationFile", {handle, status_block, info, 36, kBasicInformation}) ==
           rex::kernel::X_STATUS_INFO_LENGTH_MISMATCH);
-    // The directory bit can't be set on a file.
     c.Store32(info + 0x20, 0x10);
     CHECK(c.Kernel("NtSetInformationFile", {handle, status_block, info, 40, kBasicInformation}) ==
           rex::kernel::X_STATUS_INVALID_PARAMETER);
@@ -2203,7 +2199,6 @@ REX_TEST_CASE("files: setting basic information keeps the attributes", "[kernel]
     REQUIRE(c.Kernel("NtQueryInformationFile",
                      {handle, status_block, open_info, 56, kNetworkOpenInformation}) == 0);
     const u32 attributes = c.Load32(open_info + kAttributesOffset);
-    // Read only, hidden and system: as on the console, the file keeps none of them.
     const u32 info = c.Alloc(40);
     c.Store32(info + 0x20, 0x07);
     c.Store32(status_block + 4, 0xCDCDCDCD);
