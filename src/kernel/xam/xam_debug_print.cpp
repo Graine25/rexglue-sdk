@@ -23,10 +23,8 @@
 
 namespace {
 
-/** The highest level RtlDebugPrint writes, the initial value of XDebugOutLevel. */
 constexpr u32 kDebugOutLevel = 2;
 
-/** The bytes of text RtlDebugPrint formats, the terminator included. */
 constexpr size_t kDebugPrintBufferSize = 260;
 
 constexpr std::array<std::string_view, kDebugOutLevel + 1> kLevelNames = {"!!!", "ERR", "WRN"};
