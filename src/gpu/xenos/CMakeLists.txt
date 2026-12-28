@@ -1,5 +1,3 @@
-# rexgpu-xenos-base, the shared Xenos code, and the null, Vulkan and D3D12 driver modules
-
 set(REXGPU_XENOS_BASE_SOURCES
     sampler_info.cpp
     xenos_graphics_driver_base.cpp
@@ -16,7 +14,6 @@ set(REXGPU_XENOS_BASE_SOURCES
     host/xenos_presentation.cpp
 )
 
-# SPIR-V shader translation
 set(REXGPU_XENOS_SPIRV_SOURCES
     pipeline/shader/spirv_builder.cpp
     pipeline/shader/spirv.cpp
@@ -28,7 +25,6 @@ set(REXGPU_XENOS_SPIRV_SOURCES
     pipeline/render_target/edram_dump_shader.cpp
 )
 
-# Vulkan driver
 set(REXGPU_XENOS_VULKAN_SOURCES
     vulkan/vulkan_xenos_graphics_driver.cpp
     vulkan/vulkan_xenos_provider.cpp
@@ -44,7 +40,6 @@ set(REXGPU_XENOS_VULKAN_SOURCES
     vulkan/texture_cache.cpp
 )
 
-# D3D12 driver
 if (REXGLUE_GPU_D3D12)
   set(REXGPU_XENOS_DXBC_THIRDPARTY_SOURCES ${REXGLUE_ROOT}/thirdparty/dxbc/DXBCChecksum.cpp)
 
@@ -116,7 +111,6 @@ if (REXGLUE_GPU_D3D12)
   )
 endif ()
 
-# Shaders of both drivers, then those of one of them
 set(REXGPU_XENOS_SHADERS
     host/shaders/guest_output_bilinear.ps=kGuestOutputBilinearPS
     host/shaders/guest_output_bilinear_dither.ps=kGuestOutputBilinearDitherPS
