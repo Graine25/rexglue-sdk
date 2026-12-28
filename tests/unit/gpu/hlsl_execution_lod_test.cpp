@@ -66,16 +66,9 @@ using shader_test::Program;
 using shader_test::Sequence;
 using shader_test::TexFetchFields;
 
-/** The constants of the vertex stage. */
 constexpr u32 kConstantCount = 256;
-/** The constants of one vertex of kFetchShader. */
 constexpr u32 kConstantsPerFetch = 6;
 
-/**
- * One vertex for each fetch. Its six constants hold the fetch constant and the coordinates, the
- * texture, the marks, the register LOD and the LOD bias, the filters, the gradients, and the third
- * coordinate with its gradients and its filters.
- */
 constexpr const char* kFetchShader = R"(
 #include "rexglue_shader.hlsli"
 #include "stage_constants.hlsli"
@@ -148,10 +141,6 @@ void main(
 }
 )";
 
-/**
- * One vertex for each record of three constants. The first word selects the function, 0 for
- * rexGetGradients, 2 and 3 for the dimension of rexGetComputedLOD.
- */
 constexpr const char* kLevelShader = R"(
 #include "rexglue_shader.hlsli"
 #include "stage_constants.hlsli"
@@ -180,7 +169,6 @@ void main(
 }
 )";
 
-/** One triangle that covers the render target. */
 constexpr const char* kTriangleShader = R"(
 void main(uint id : SV_VertexID, out float4 oPos : SV_Position)
 {
@@ -188,13 +176,6 @@ void main(uint id : SV_VertexID, out float4 oPos : SV_Position)
 }
 )";
 
-/**
- * Reads the quad of every pixel. The coordinates are the hash of the pixel position plus the start
- * in constant 0, so an odd start gives a quad whose first position is odd. The result holds the
- * count of components that differ from the hash at the position of each corner, the count of
- * gradients that differ from the ones of these corners, and the bits of coordinate x in two
- * halves.
- */
 constexpr const char* kQuadShader = R"(
 #include "rexglue_shader.hlsli"
 #include "stage_constants.hlsli"
@@ -249,7 +230,6 @@ void main(float4 iPos : SV_Position, out float4 oC0 : SV_Target0)
 }
 )";
 
-/** Coordinate x of a pixel of kQuadShader. */
 u32 GetQuadBits(u32 x, u32 y) {
   constexpr std::array<u32, 8> kPatterns = {0x7F800001, 0xFFC12345, 0x7F800000, 0xFF800000,
                                             0x00000001, 0x807FFFFF, 0x00000000, 0x80000000};
@@ -260,14 +240,12 @@ u32 GetQuadBits(u32 x, u32 y) {
   return (hash & 3) == 0 ? kPatterns[(hash >> 2) & 7] : hash;
 }
 
-/** The reference layout with one interpolator. */
 ShaderBindingLayout MakeLayout() {
   ShaderBindingLayout layout = shader_test::MakeTestLayout();
   layout.interpolators = {{ShaderUsage::kTexCoord, 0, false}};
   return layout;
 }
 
-/** Adds one draw for each group of records that fits the constants of the vertex stage. */
 void AddDraws(HLSLRun& run, std::span<const Bits4> constants, u32 constants_per_record) {
   const size_t constants_per_draw =
       size_t{kConstantCount / constants_per_record} * constants_per_record;
@@ -281,7 +259,6 @@ void AddDraws(HLSLRun& run, std::span<const Bits4> constants, u32 constants_per_
   }
 }
 
-/** The bits of the first interpolator of every vertex. */
 std::vector<Bits4> GetFirstInterpolators(std::span<const std::vector<Float4>> vertices) {
   std::vector<Bits4> results;
   results.reserve(vertices.size());
@@ -291,7 +268,6 @@ std::vector<Bits4> GetFirstInterpolators(std::span<const std::vector<Float4>> ve
   return results;
 }
 
-/** Checks the result of every record. */
 void CheckResults(std::string_view name, std::span<const Bits4> results,
                   std::span<const Bits4> expected) {
   REQUIRE(results.size() == expected.size());
@@ -315,7 +291,6 @@ void CheckResults(std::string_view name, std::span<const Bits4> results,
   CHECK(matched == expected.size());
 }
 
-/** A view of the stored words of each mip level. */
 HLSLTexture MakeTexture(u32 descriptor, u32 width, u32 height, u32 element_words,
                         std::span<const std::vector<u32>> levels) {
   HLSLTexture texture;
@@ -333,7 +308,6 @@ HLSLTexture MakeTexture(u32 descriptor, u32 width, u32 height, u32 element_words
   return texture;
 }
 
-/** The constants of one fetch of kFetchShader. */
 void AddFetch(const LODFetch& item, std::vector<Bits4>& constants) {
   const u32 marks =
       static_cast<u32>(item.is_unnormalized) | static_cast<u32>(item.has_computed_lod) << 1 |
@@ -350,9 +324,7 @@ void AddFetch(const LODFetch& item, std::vector<Bits4>& constants) {
                        item.volume_filters[0] | item.volume_filters[1] << 2});
 }
 
-/** The fetches of the fixtures, which one run of kFetchShader takes. */
 struct FetchBatch {
-  /** The end of the fetches of a fixture in `fetches`. */
   struct Fixture {
     std::string_view name;
     size_t end = 0;
@@ -362,7 +334,6 @@ struct FetchBatch {
   std::vector<Fixture> fixtures;
   std::vector<LODFetch> fetches;
 
-  /** Adds the fetches of a fixture, whose textures start at a descriptor. */
   void Add(std::string_view name, std::span<const LODFetch> items, u32 first_descriptor) {
     for (LODFetch item : items) {
       item.texture += first_descriptor;
@@ -372,7 +343,6 @@ struct FetchBatch {
   }
 };
 
-/** The fetches of a T-BLEND fixture as fetches of textures with one mip level. */
 std::vector<LODFetch> GetBlendFetches(const ConsoleRecords& records) {
   constexpr u32 kLast = rex::test::kBlendTextureSize - 1;
   constexpr u32 kIdentitySwizzle = 0xD10;
@@ -399,11 +369,6 @@ std::vector<LODFetch> GetBlendFetches(const ConsoleRecords& records) {
   return fetches;
 }
 
-/**
- * Adds the views of the textures of a T-BLEND fixture.
- *
- * @return The descriptor of texture 0 of the fixture.
- */
 u32 AddBlendTextures(const ConsoleRecords& records, std::vector<HLSLTexture>& views) {
   constexpr u32 kSize = rex::test::kBlendTextureSize;
   const std::vector<std::vector<u32>> textures = rex::test::ReadBlendTextures(records);
@@ -425,11 +390,6 @@ u32 AddBlendTextures(const ConsoleRecords& records, std::vector<HLSLTexture>& vi
   return first_descriptor;
 }
 
-/**
- * A fetch of a 1D texture. Clamp mode 6 along y shows that the height has no part in the result.
- *
- * @param x The float32 bits of the coordinate.
- */
 LODFetch Make1DFetch(u32 texture, rex::xenos::TextureFormat format, u32 width, u32 clamp_mode,
                      u32 x, bool is_unnormalized, bool is_linear) {
   constexpr u32 kIdentitySwizzle = 0xD10;
@@ -444,7 +404,6 @@ LODFetch Make1DFetch(u32 texture, rex::xenos::TextureFormat format, u32 width, u
   return item;
 }
 
-/** Adds the fetches of a T-UNNORM fixture, each along the one axis of a 32_FLOAT texture. */
 void AddUnnormalizedFetches(FetchBatch& batch, std::string_view name, bool is_linear) {
   const ConsoleRecords records = ReadConsoleRecords(name);
   REQUIRE(records.columns == "unnorm,mode,x,size,first,step,value");
@@ -470,10 +429,6 @@ void AddUnnormalizedFetches(FetchBatch& batch, std::string_view name, bool is_li
   batch.Add(name, fetches, 0);
 }
 
-/**
- * Adds the fetches of T-DXT1D. A linear fetch at the center of a texel has the result of the point
- * fetch.
- */
 void AddBlockFetches(FetchBatch& batch, bool is_linear) {
   const ConsoleRecords records = ReadConsoleRecords("T-DXT1D.txt");
   REQUIRE(records.columns == "format,width,texel_x,x,y,z,w");
@@ -505,7 +460,6 @@ void AddBlockFetches(FetchBatch& batch, bool is_linear) {
   batch.Add(is_linear ? "T-DXT1D linear" : "T-DXT1D", fetches, 0);
 }
 
-/** Adds the textures and the fetches of T-LOD and of T-LODCHAIN. */
 void AddLODFetches(FetchBatch& batch) {
   for (const LODTexture& texture : rex::test::ReadLODTextures("T-LOD")) {
     batch.textures.push_back(MakeTexture(static_cast<u32>(batch.textures.size()), texture.width,
@@ -523,7 +477,6 @@ void AddLODFetches(FetchBatch& batch) {
   batch.Add("T-LODCHAIN", rex::test::ReadLODFetches("T-LODCHAIN.txt"), first_descriptor);
 }
 
-/** Checks the result of every fetch of a batch, by fixture. */
 void CheckFixtures(const FetchBatch& batch, std::span<const Bits4> results) {
   REQUIRE(results.size() == batch.fetches.size());
   std::vector<Bits4> expected;
@@ -540,7 +493,6 @@ void CheckFixtures(const FetchBatch& batch, std::span<const Bits4> results) {
   }
 }
 
-/** Runs a batch in one run and returns the result of each fetch. */
 std::vector<Bits4> RunBatch(FetchBatch& batch) {
   const ShaderBindingLayout layout = MakeLayout();
   HLSLDevice device(layout);
@@ -563,12 +515,10 @@ std::vector<Bits4> RunBatch(FetchBatch& batch) {
   return GetFirstInterpolators(device.RunVertices(run));
 }
 
-/** Runs a batch in one run and checks every fixture of it. */
 void CheckBatch(FetchBatch& batch) {
   CheckFixtures(batch, RunBatch(batch));
 }
 
-/** Adds the 2D fetches of a T-FILTER fixture, whose textures start at a descriptor. */
 void AddFilterFetches(FetchBatch& batch, std::string_view name, rex::xenos::TextureFormat format,
                       rex::xenos::TextureFormat wide_format,
                       std::span<const rex::test::FilterTexture> textures, u32 first_descriptor) {
@@ -595,7 +545,6 @@ void AddFilterFetches(FetchBatch& batch, std::string_view name, rex::xenos::Text
   batch.Add(name, fetches, first_descriptor);
 }
 
-/** The fetch constant of a texture with layers or of a cube map. */
 std::array<u32, 6> MakeLayerConstant(rex::xenos::TextureFormat format, DataDimension dimension,
                                      std::array<u32, 3> sizes, std::array<u32, 3> clamp_modes) {
   constexpr u32 kIdentitySwizzle = 0xD10;
@@ -610,11 +559,6 @@ std::array<u32, 6> MakeLayerConstant(rex::xenos::TextureFormat format, DataDimen
           static_cast<u32>(dimension) << 9};
 }
 
-/**
- * A view of the stored words of a texture with layers or of a cube map.
- *
- * @param levels The words of each mip level, layer by layer.
- */
 HLSLTexture MakeLayerTexture(u32 descriptor, DataDimension dimension, std::array<u32, 3> sizes,
                              u32 element_words, std::span<const std::vector<u32>> levels) {
   HLSLTexture texture = MakeTexture(descriptor, sizes[0], sizes[1], element_words, levels);
@@ -636,12 +580,10 @@ HLSLTexture MakeLayerTexture(u32 descriptor, DataDimension dimension, std::array
   return texture;
 }
 
-/** The descriptor of the next texture of a batch. */
 u32 GetNextDescriptor(const FetchBatch& batch) {
   return batch.textures.empty() ? 0 : batch.textures.back().descriptor_index + 1;
 }
 
-/** Adds the views of T-LAYERS.textures and returns the descriptor of the first one. */
 u32 AddLayerTextures(FetchBatch& batch) {
   constexpr u32 kTexelsPerLayer = 64;
   const ConsoleRecords textures = ReadConsoleRecords("T-LAYERS.textures.txt");
@@ -664,7 +606,6 @@ u32 AddLayerTextures(FetchBatch& batch) {
   return first_descriptor;
 }
 
-/** Adds the fetches of a T-LAYERS fixture. */
 void AddLayerFetches(FetchBatch& batch, std::string_view name, u32 first_descriptor) {
   const ConsoleRecords textures = ReadConsoleRecords("T-LAYERS.textures.txt");
   const ConsoleRecords records = ReadConsoleRecords(name);
@@ -691,10 +632,8 @@ void AddLayerFetches(FetchBatch& batch, std::string_view name, u32 first_descrip
   batch.Add(name, fetches, first_descriptor);
 }
 
-/** Adds the fetches of T-UNNORM along the depth of a 3D texture or the layers of a stacked one. */
 void AddUnnormalizedLayerFetches(FetchBatch& batch, std::string_view name, DataDimension dimension,
                                  bool is_linear) {
-  // The step of the texels along z in the 3D textures of the capture.
   constexpr u32 kLayerStep = 1024;
   constexpr u32 kHalf = std::bit_cast<u32>(0.5f);
   const ConsoleRecords records = ReadConsoleRecords(name);
@@ -730,10 +669,6 @@ void AddUnnormalizedLayerFetches(FetchBatch& batch, std::string_view name, DataD
   batch.Add(name, fetches, 0);
 }
 
-/**
- * Adds the textures and the fetches of T-BORDERSIZE. The view of a texture holds the border, and
- * its level 0 is large enough for the border of the smallest level.
- */
 void AddBorderSizeFetches(FetchBatch& batch) {
   std::map<std::array<u32, 5>, u32> textures;
   std::vector<LODFetch> fetches;
@@ -794,7 +729,6 @@ void AddBorderSizeFetches(FetchBatch& batch) {
   batch.Add("T-BORDERSIZE", fetches, 0);
 }
 
-/** Adds the cube map of T-CUBEEDGE with a face size and an offset, and returns its descriptor. */
 u32 AddCubeTexture(FetchBatch& batch, u32 size, u32 offset) {
   constexpr u32 kFaceCount = 6;
   std::vector<u32> words;
@@ -811,7 +745,6 @@ u32 AddCubeTexture(FetchBatch& batch, u32 size, u32 offset) {
   return descriptor;
 }
 
-/** A fetch of a cube map of 8_8_8_8. */
 LODFetch MakeCubeFetch(u32 texture, u32 size, std::array<u32, 2> clamp_modes, bool is_linear,
                        std::array<u32, 3> coordinate) {
   LODFetch item;
@@ -825,7 +758,6 @@ LODFetch MakeCubeFetch(u32 texture, u32 size, std::array<u32, 2> clamp_modes, bo
   return item;
 }
 
-/** Adds the fetches of T-CUBEEDGE and of T-CUBEFACE. */
 void AddCubeFetches(FetchBatch& batch) {
   const ConsoleRecords edges = ReadConsoleRecords("T-CUBEEDGE.txt");
   REQUIRE(edges.columns == "linear,face,s,t,size,offset,mode_x,mode_y,x,y,z,w");
@@ -845,7 +777,6 @@ void AddCubeFetches(FetchBatch& batch) {
   }
   batch.Add("T-CUBEEDGE", fetches, 0);
 
-  // The fixture holds component x alone. The swizzle gives it in every component.
   constexpr u32 kSwizzleX = 0;
   const ConsoleRecords faces = ReadConsoleRecords("T-CUBEFACE.txt");
   REQUIRE(faces.columns == "linear,s,t,z,x");
@@ -861,10 +792,6 @@ void AddCubeFetches(FetchBatch& batch) {
   batch.Add("T-CUBEFACE", fetches, 0);
 }
 
-/**
- * Adds the fetches of T-CUBEOFFSET, offsets past the edges of the faces of a cube map, whose x
- * offset is in a range of half texels.
- */
 void AddCubeOffsetFetches(FetchBatch& batch, i32 first_offset_x = -16, i32 last_offset_x = 15) {
   constexpr u32 kSize = 4;
   constexpr u32 kFaceCount = 6;
@@ -890,7 +817,6 @@ void AddCubeOffsetFetches(FetchBatch& batch, i32 first_offset_x = -16, i32 last_
     const u32 filter = record[0];
     LODFetch& item = fetches.emplace_back(MakeCubeFetch(
         texture, kSize, {record[1], record[2]}, filter != 0, {record[6], record[7], record[8]}));
-    // Mip levels 0 and 1, the second one at a mip address.
     item.constant[4] = 1 << 6;
     item.constant[5] |= 1 << 12;
     item.filters = {filter, filter, filter, 0};
@@ -903,7 +829,6 @@ void AddCubeOffsetFetches(FetchBatch& batch, i32 first_offset_x = -16, i32 last_
   batch.Add("T-CUBEOFFSET", fetches, 0);
 }
 
-/** Adds the point fetches of T-CUBEOFFSETZ, whose instructions hold a z offset. */
 void AddCubeZOffsetFetches(FetchBatch& batch) {
   constexpr u32 kSize = rex::test::kCubeZOffsetSize;
   const u32 texture = AddCubeTexture(batch, kSize, rex::test::kCubeZOffsetValue);
@@ -917,10 +842,6 @@ void AddCubeZOffsetFetches(FetchBatch& batch) {
   batch.Add("T-CUBEOFFSETZ", fetches, 0);
 }
 
-/**
- * Adds the fetches and the getCompTexLOD of T-CUBEREGGRAD. getCompTexLOD gives the level in
- * component x.
- */
 void AddCubeGradientFetches(FetchBatch& batch) {
   constexpr u32 kSize = rex::test::kCubeGradientSize;
   const std::vector<std::vector<u32>> levels = rex::test::ReadCubeGradientLevels();
@@ -947,7 +868,6 @@ void AddCubeGradientFetches(FetchBatch& batch) {
   batch.Add("T-CUBEREGGRAD", fetches, 0);
 }
 
-/** Adds the getWeights of cube maps of T-WEIGHTCUBE. */
 void AddCubeWeights(FetchBatch& batch) {
   const ConsoleRecords records = ReadConsoleRecords("T-WEIGHTCUBE.txt");
   REQUIRE(records.columns == "size,linear,mode,s,t,wx,wy,wz");
@@ -962,7 +882,6 @@ void AddCubeWeights(FetchBatch& batch) {
   batch.Add("T-WEIGHTCUBE", weights, 0);
 }
 
-/** Adds the getWeights of T-WEIGHTOFFSET on the 2D texture and on the stacked texture. */
 void AddOffsetWeights(FetchBatch& batch) {
   const ConsoleRecords records = ReadConsoleRecords("T-WEIGHTOFFSET.txt");
   REQUIRE(records.columns ==
@@ -986,7 +905,6 @@ void AddOffsetWeights(FetchBatch& batch) {
   batch.Add("T-WEIGHTOFFSET", weights, 0);
 }
 
-/** Adds the getWeights of T-GETWEIGHTS on the stacked texture. */
 void AddLayerWeights(FetchBatch& batch) {
   const ConsoleRecords records = ReadConsoleRecords("T-GETWEIGHTS.txt");
   std::vector<LODFetch> weights;
@@ -1009,13 +927,11 @@ void AddLayerWeights(FetchBatch& batch) {
   batch.Add("T-GETWEIGHTS stack", weights, 0);
 }
 
-/** Adds the getWeights of T-GETWEIGHTS on the 1D or on the 2D texture. */
 void AddWeightFetches(FetchBatch& batch, bool is_1d) {
   const ConsoleRecords records = ReadConsoleRecords("T-GETWEIGHTS.txt");
   std::vector<LODFetch> weights;
   for (size_t i = 0; i < records.count; ++i) {
     const std::span<const u32> record = records.GetRecord(i);
-    // The 1D texture has no height, and the stack has layers.
     if ((record[1] == 0) != is_1d || record[2] != 0) {
       continue;
     }
@@ -1034,7 +950,6 @@ void AddWeightFetches(FetchBatch& batch, bool is_1d) {
   batch.Add(is_1d ? "T-GETWEIGHTS 1D" : "T-GETWEIGHTS 2D", weights, 0);
 }
 
-/** Adds the getCompTexLOD of the 2D textures of T-LOD.computed, T-LODSMALL or T-LOD-PIXEL. */
 void AddComputedLevels(FetchBatch& batch, std::string_view name) {
   const ConsoleRecords records = ReadConsoleRecords(name);
   REQUIRE(records.columns == "width,height,depth,h_x,h_y,h_z,v_x,v_y,v_z,level");
@@ -1055,10 +970,6 @@ void AddComputedLevels(FetchBatch& batch, std::string_view name) {
   batch.Add(name, fetches, 0);
 }
 
-/**
- * The texture instruction of a fetch, without its registers. A tfetch1D holds its filters in the
- * instruction and the other fetches hold them in the fetch constant.
- */
 TexFetchFields GetInstruction(const LODFetch& item) {
   using rex::xenos::ucode::FetchOpcode;
   TexFetchFields fields;
@@ -1066,7 +977,6 @@ TexFetchFields GetInstruction(const LODFetch& item) {
                                    : item.is_computed_level ? FetchOpcode::kGetTextureComputedLOD
                                                             : FetchOpcode::kTextureFetch);
   const u32 dimension = (item.constant[5] >> 9) & 3;
-  // The instruction of a stacked texture is the one of a 3D texture.
   fields.dimension = item.is_3d && dimension == 1 ? 2 : dimension;
   fields.unnormalized = item.is_unnormalized;
   fields.computed_lod = item.has_computed_lod;
@@ -1085,7 +995,6 @@ TexFetchFields GetInstruction(const LODFetch& item) {
   return fields;
 }
 
-/** The fetch constant of a fetch, with other filters than the ones the instruction holds. */
 std::array<u32, 6> GetFetchConstant(const LODFetch& item, const TexFetchFields& instruction) {
   std::array<u32, 6> constant = item.constant;
   std::array<u32, 4> filters = item.filters;
@@ -1099,14 +1008,8 @@ std::array<u32, 6> GetFetchConstant(const LODFetch& item, const TexFetchFields& 
   return constant;
 }
 
-/** The fetches of one shader. */
 constexpr u32 kFetchesPerShader = 8;
 
-/**
- * A pixel shader with eight texture fetches, each under the predicate. Constants 0 to 3 hold the
- * coordinate, the two gradients and the LOD, and the constants 4 and 5 hold 0 in the component of
- * the fetch that a pixel runs.
- */
 Program MakeFetchProgram(std::span<const std::array<u32, 3>> instructions) {
   using rex::xenos::ucode::FetchOpcode;
   Program program;
@@ -1138,10 +1041,6 @@ Program MakeFetchProgram(std::span<const std::array<u32, 3>> instructions) {
   return program;
 }
 
-/**
- * Checks the fetches of a batch in translated pixel shaders. Each instruction of the batch is one
- * fetch of a shader.
- */
 void CheckTranslatedBatch(FetchBatch& batch) {
   std::map<std::array<u32, 3>, std::vector<size_t>> by_instruction;
   for (size_t i = 0; i < batch.fetches.size(); ++i) {
@@ -1189,22 +1088,16 @@ void CheckTranslatedBatch(FetchBatch& batch) {
   CheckFixtures(batch, results);
 }
 
-/** The part of the T-LOD fetches one translated shader takes, by instruction. */
 enum class LODGroup : u8 {
-  /** Fetches with no LOD bias and no offset. */
   kPlain,
-  /** getWeights and getCompTexLOD. */
   kWeightsAndLevels,
-  /** Fetches with a LOD bias of 2 levels or more in either direction. */
   kLargeBias,
   kSmallPositiveBias,
   kSmallNegativeBias,
-  /** Fetches with an offset below 0 in x or y. */
   kNegativeOffset,
   kPositiveOffset,
 };
 
-/** @return The one group of a fetch of the fixtures with mip levels. */
 LODGroup GetLODGroup(const LODFetch& item) {
   constexpr i32 kLargeBias = 32;
   const i32 bias = static_cast<i32>(item.lod_bias);
@@ -1223,11 +1116,6 @@ LODGroup GetLODGroup(const LODFetch& item) {
   return item.offset[0] != 0 || item.offset[1] != 0 ? LODGroup::kPositiveOffset : LODGroup::kPlain;
 }
 
-/**
- * Checks the 2D fetches, getWeights and getCompTexLOD of one group in a translated shader.
- *
- * @param fetch_count The fetches of the group in the fixtures.
- */
 void CheckTranslatedLODGroup(LODGroup group, size_t fetch_count) {
   FetchBatch all;
   AddLODFetches(all);
@@ -1252,7 +1140,6 @@ void CheckTranslatedLODGroup(LODGroup group, size_t fetch_count) {
   CheckTranslatedBatch(batch);
 }
 
-/** The first part of the shader of CheckClassFunctions, after the class functions. */
 constexpr const char* kClassShaderStart = R"(
 void main(
     uint id : SV_VertexID,
@@ -1277,7 +1164,6 @@ void main(
     uint4 result = uint4(0u, 0u, 0u, 0u);
 )";
 
-/** The last part of the shader of CheckClassFunctions, after the switch over the functions. */
 constexpr const char* kClassShaderEnd = R"(
     oPos = float4(0.0, 0.0, 0.0, 1.0);
     o0 = asfloat(result);
@@ -1287,10 +1173,8 @@ constexpr const char* kClassShaderEnd = R"(
 }
 )";
 
-/** The bit of the index of the class function in the marks of a fetch. */
 constexpr u32 kClassIndexShift = 8;
 
-/** The arguments of a class function in the shader of CheckClassFunctions. */
 constexpr rex::test::TextureClassArguments kVertexClassArguments = {
     "third.x",
     {"first.x", "first.y", "first.z", "first.w", "second.x", "second.y"},
@@ -1301,7 +1185,6 @@ constexpr rex::test::TextureClassArguments kVertexClassArguments = {
     "third.z",
     "result"};
 
-/** The instruction of a fetch with the gradients of registers. */
 rex::gpu::TextureFetchForm GetFetchForm(const LODFetch& item) {
   return {item.is_unnormalized,
           item.offset[0] != 0 || item.offset[1] != 0,
@@ -1312,7 +1195,6 @@ rex::gpu::TextureFetchForm GetFetchForm(const LODFetch& item) {
           item.lod_bias};
 }
 
-/** The numbers that are equal for two fetches of one class function. */
 std::array<u32, 15> GetClassKey(const LODFetch& item) {
   std::array<u32, 15> key = {};
   for (size_t word = 0; word < item.constant.size(); ++word) {
@@ -1327,7 +1209,6 @@ std::array<u32, 15> GetClassKey(const LODFetch& item) {
   return key;
 }
 
-/** Runs the class functions of one shader and the general function for the fetches of each. */
 void CheckClassShader(HLSLDevice& device, HLSLCompiler& compiler,
                       std::span<const HLSLTexture> textures,
                       std::span<const rex::gpu::TextureClassFunction> classes,
@@ -1372,14 +1253,6 @@ void CheckClassShader(HLSLDevice& device, HLSLCompiler& compiler,
   CHECK(std::set<Bits4>(expected.begin(), expected.end()).size() > 1);
 }
 
-/**
- * Checks that the class functions of the fetches of a batch give the bits of the general function.
- * Fetches without a class function are left out.
- *
- * @param fetch_count The fetches of the batch with a class function.
- * @param part The part of the classes to check, below `part_count`.
- * @param part_count The parts that the test cases of the batch split its classes into.
- */
 void CheckClassFunctions(const FetchBatch& batch, size_t fetch_count, size_t part = 0,
                          size_t part_count = 1) {
   constexpr size_t kFunctionsPerShader = 16;
@@ -1413,7 +1286,6 @@ void CheckClassFunctions(const FetchBatch& batch, size_t fetch_count, size_t par
   }
 }
 
-/** Adds the texture of a T-FILTERSWZ or a T-BORDERW fixture and returns a fetch of it. */
 LODFetch AddTexture8x8(FetchBatch& batch, const ConsoleRecords& records, u32 clamp_mode) {
   const std::vector<u32> texels = rex::test::ReadFilterTexture8x8(records);
   LODFetch item;
@@ -1430,7 +1302,6 @@ LODFetch AddTexture8x8(FetchBatch& batch, const ConsoleRecords& records, u32 cla
   return item;
 }
 
-/** Adds the fetches of T-FILTERSWZ and the bilinear ones of T-BORDERW. */
 void AddSwizzleAndBorderFetches(FetchBatch& batch) {
   std::vector<LODFetch> fetches;
   const ConsoleRecords swizzles = ReadConsoleRecords("T-FILTERSWZ.txt");
@@ -1459,7 +1330,6 @@ void AddSwizzleAndBorderFetches(FetchBatch& batch) {
   batch.Add("T-BORDERW", fetches, 0);
 }
 
-/** Adds the 8_8_8_8 fetches of T-GAMMAFILT, each at four texels of its own. */
 void AddGammaFetches(FetchBatch& batch) {
   constexpr u32 kFormat = static_cast<u32>(rex::xenos::TextureFormat::k_8_8_8_8);
   const ConsoleRecords records = ReadConsoleRecords("T-GAMMAFILT.txt");
@@ -1507,7 +1377,6 @@ REX_TEST_CASE(
     "T-LOD a 2D fetch of the reference header equals the console at the mip levels, for "
     "anisotropic taps and for the formats, the sign modes and the borders of T-BLEND and T-MIX",
     "[gpu][hlsl][dxc]") {
-  // One run takes every fixture. The device compiles the shader again for each run.
   FetchBatch batch;
   AddLODFetches(batch);
   for (const char* issue : {"T-BLEND8", "T-BLEND16", "T-BLEND32", "T-BLENDPACK", "T-BLENDFLOAT",
@@ -1558,7 +1427,6 @@ REX_TEST_CASE(
     "A fetch of the reference header reads the layers and the faces of a mip level, and two equal "
     "layers give the texel of one",
     "[gpu][hlsl][dxc]") {
-  // Layer k of level n holds the texel k + 16 n. A 3D texture has half the layers in each level.
   constexpr u32 kSize = 8;
   constexpr u32 kLevelCount = 3;
   FetchBatch batch;
@@ -1580,7 +1448,6 @@ REX_TEST_CASE(
         item.texture = descriptor;
         item.constant = MakeLayerConstant(rex::xenos::TextureFormat::k_8_8_8_8, dimension,
                                           {kSize, kSize, depth}, {2, 2, 2});
-        // The integer number mode and the highest mip level.
         item.constant[3] |= 1;
         item.constant[4] = (kLevelCount - 1) << 6;
         item.is_3d = true;
@@ -1605,7 +1472,6 @@ REX_TEST_CASE(
     expected.push_back(item.result);
   }
 
-  // The same block or texel in both layers of formats with other data paths.
   struct Format {
     rex::xenos::TextureFormat format;
     std::array<u32, 4> words;
@@ -1642,7 +1508,6 @@ REX_TEST_CASE(
     batch.Add("equal layers", pair, 0);
   }
 
-  // One run takes both groups of fetches. The device compiles the shader again for each run.
   const std::vector<Bits4> results = RunBatch(batch);
   REQUIRE(results.size() == level_fetch_count + 2 * kFormats.size());
   CheckResults("levels", std::span(results).first(level_fetch_count), expected);
@@ -1656,7 +1521,6 @@ REX_TEST_CASE(
 REX_TEST_CASE(
     "The gradients of a coordinate that counts texels give the level of the normalized gradients",
     "[gpu][hlsl][dxc]") {
-  // Weight w of getWeights is the weight of the second mip level.
   constexpr u32 kSize = 32;
   std::vector<Bits4> constants;
   for (const f32 gradient : {0.03125f, 0.04f, 0.05f, 0.07f, 0.1f, 0.15f, 0.22f, 0.4f}) {
@@ -1702,7 +1566,6 @@ REX_TEST_CASE(
   layout.accuracy.textures = rex::xenos::Accuracy::kFast;
   layout.exact_texture_rules.push_back({{}, {1}, false});
 
-  // Registers 0 to 2 hold the coordinate and the gradients, all in texels.
   TexFetchFields horizontal;
   horizontal.opcode = static_cast<u32>(FetchOpcode::kSetTextureGradientsHorz);
   horizontal.source = 1;
@@ -1739,8 +1602,6 @@ REX_TEST_CASE(
       rex::test::TranslateHLSL(program, fixture, layout), ShaderContainerType::kVertex);
   HLSLRun run;
   run.vertex_shader = shader;
-  // A 2D texture of 32 by 32 texels with six mip levels, clamped to its edges, with a linear mip
-  // filter.
   const std::array<u32, 6> words = {2 << 10 | 2 << 13, 1 << 12, (kSize - 1) | (kSize - 1) << 13,
                                     1 << 23,           5 << 6,  1 << 9};
   rex::test::HLSLSharedConstants shared(layout);
@@ -1818,7 +1679,6 @@ REX_TEST_CASE(
   const std::vector<u8> vertex_shader =
       compiler.Compile(kTriangleShader, ShaderContainerType::kVertex);
   const std::vector<u8> pixel_shader = compiler.Compile(kQuadShader, ShaderContainerType::kPixel);
-  // Even and odd first positions along each axis.
   for (u32 start = 0; start < 8; ++start) {
     const std::array<u32, 2> first = {start & 1, (start >> 1) & 1};
     const u32 is_cube = start >> 2;
@@ -2054,14 +1914,12 @@ REX_TEST_CASE("T-BORDERSIZE the fetches of a border of a translated shader equal
 
 namespace {
 
-/** Checks that an instruction returns 0 for a fetch constant of another dimension than its own. */
 void CheckOtherDimensions(rex::xenos::ucode::FetchOpcode opcode) {
   constexpr u32 kSize = 8;
   constexpr u32 kOne = std::bit_cast<u32>(1.0f);
   HLSLStageRunner runner(true);
   const std::vector<u32> words(size_t{kSize} * kSize, 0xFFFFFFFF);
   runner.SetTextures({MakeTexture(0, kSize, kSize, 1, {&words, 1})});
-  // Dimension 2 of an instruction reads a stacked and a 3D texture.
   std::vector<std::array<u32, 3>> instructions;
   std::vector<HLSLStageDraw> draws;
   std::vector<bool> has_texel;
@@ -2076,7 +1934,6 @@ void CheckOtherDimensions(rex::xenos::ucode::FetchOpcode opcode) {
     instructions.push_back(shader_test::Encode(fields));
     for (u32 constant_dimension = 0; constant_dimension < 4; ++constant_dimension) {
       const bool is_match = dimension == constant_dimension;
-      // The texture is a 2D one.
       if ((is_match && dimension != 1) || (dimension == 2 && constant_dimension == 1)) {
         continue;
       }
@@ -2092,7 +1949,6 @@ void CheckOtherDimensions(rex::xenos::ucode::FetchOpcode opcode) {
       draw.fetch_constant = MakeLayerConstant(rex::xenos::TextureFormat::k_8_8_8_8,
                                               static_cast<DataDimension>(constant_dimension),
                                               {kSize, kSize, 1}, {2, 2, 2});
-      // Linear filters.
       draw.fetch_constant[3] |= 1 << 19 | 1 << 21;
       has_texel.push_back(is_match);
     }
@@ -2139,7 +1995,6 @@ REX_TEST_CASE(
   const ShaderBindingLayout layout = MakeLayout();
   HLSLDevice device(layout);
   HLSLCompiler compiler(layout);
-  // The perspective gives each quad other gradients.
   const std::vector<u8> vertex_shader = compiler.Compile(R"(
 void main(uint id : SV_VertexID, out float4 oPos : SV_Position, out float4 oTexCoord0 : TEXCOORD0)
 {
@@ -2151,8 +2006,6 @@ void main(uint id : SV_VertexID, out float4 oPos : SV_Position, out float4 oTexC
 )",
                                                          ShaderContainerType::kVertex);
 
-  // Registers 1 to 4 hold the gradients, the fetch with these gradients as register gradients, the
-  // fetch with the gradients of the quad, and the computed LOD.
   TexFetchFields gradients;
   gradients.opcode = static_cast<u32>(FetchOpcode::kGetTextureGradients);
   gradients.destination = 1;
@@ -2210,7 +2063,6 @@ void main(uint id : SV_VertexID, out float4 oPos : SV_Position, out float4 oTexC
   const std::vector<u8> pixel_shader = compiler.Compile(
       rex::test::TranslateHLSL(program, fixture, layout), ShaderContainerType::kPixel);
 
-  // Every byte of a mip level holds kLevelStep times the number of the level.
   std::vector<std::vector<u32>> levels;
   for (u32 i = 0; i < kLevelCount; ++i) {
     const size_t size = kTextureSize >> i;
@@ -2353,7 +2205,6 @@ REX_TEST_CASE("T-LOD the class functions of the fetches equal the general functi
 
 namespace {
 
-/** Checks one of three parts of the classes of T-BORDERSIZE and T-GAMMAFILT. */
 void CheckBorderSizeAndGammaClasses(size_t part) {
   FetchBatch batch;
   AddBorderSizeFetches(batch);
