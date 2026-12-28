@@ -19,40 +19,13 @@
 
 namespace rex::gpu::alu {
 
-/**
- * Emits the results of rcp, rsq, sqrt, exp and log for the operands whose result the console gives
- * exactly, and takes the host result for the others. The console result of those is within three
- * steps of the true result for rcp and exp and two steps for rsq and sqrt. For log it is within one
- * step or 2^-22, whichever is larger. The operation takes one operand and is the same in both
- * shader stages.
- *
- * In every operation a NaN operand gives its own bits, and a denormal operand is a zero of its
- * sign. The infinity rules of the c and f forms apply to the results.
- *
- * The emitter provides, for 32-bit unsigned values and bools:
- * - Value Constant(u32);
- * - Value Int(IntOp, Value, Value);
- * - Value Compare(IntCompare, Value, Value), a bool;
- * - Value Select(Value condition, Value if_true, Value if_false).
- *
- * Each function takes the float32 bits of the operand and of the host result for the flushed
- * operand, and returns the float32 bits of the result.
- *
- * @tparam Emitter The emitter of a shader translator, or one that calculates on the CPU.
- */
 template <typename Emitter>
 class EstimateCodeEmitter {
  public:
   using Value = Emitter::Value;
 
-  /**
-   * Creates the steps for an emitter.
-   *
-   * @param emitter Receives the steps. It outlives this object.
-   */
   explicit EstimateCodeEmitter(Emitter& emitter) : e_(emitter) {}
 
-  /** A zero gives an infinity of its sign, and an operand of 2^126 or above gives +0. */
   Value Reciprocal(Value a, Value host) {
     const Value magnitude = With(IntOp::kAnd, a, kMagnitudeMask);
     const Value is_large = CompareWith(IntCompare::kGreater, magnitude, UINT32_C(0x7E7FFFFF));
@@ -64,7 +37,6 @@ class EstimateCodeEmitter {
     return KeepNaN(a, magnitude, result);
   }
 
-  /** A zero gives an infinity of its sign, a negative operand the generated NaN. */
   Value ReciprocalSquareRoot(Value a, Value host) {
     const Value magnitude = With(IntOp::kAnd, a, kMagnitudeMask);
     const Value is_infinity = CompareWith(IntCompare::kEqual, magnitude, kInfinity);
@@ -75,7 +47,6 @@ class EstimateCodeEmitter {
     return KeepNaN(a, magnitude, result);
   }
 
-  /** A zero gives a zero of its sign, a negative operand the generated NaN. */
   Value SquareRoot(Value a, Value host) {
     const Value magnitude = With(IntOp::kAnd, a, kMagnitudeMask);
     const Value is_infinity = CompareWith(IntCompare::kEqual, magnitude, kInfinity);
@@ -86,7 +57,6 @@ class EstimateCodeEmitter {
     return KeepNaN(a, magnitude, result);
   }
 
-  /** A zero gives the negative infinity, a negative operand the generated NaN and 1.0 gives +0. */
   Value Logarithm(Value a, Value host) {
     const Value magnitude = With(IntOp::kAnd, a, kMagnitudeMask);
     const Value is_one = CompareWith(IntCompare::kEqual, a, kOne);
@@ -99,10 +69,8 @@ class EstimateCodeEmitter {
     return KeepNaN(a, magnitude, result);
   }
 
-  /** A whole operand gives its power of two, 128 or above an infinity and below -126 gives +0. */
   Value Exponent(Value a, Value host) {
     const Value magnitude = With(IntOp::kAnd, a, kMagnitudeMask);
-    // The whole part of the magnitude, which equals the magnitude when no bit is shifted out.
     const Value exponent = With(IntOp::kShiftRight, magnitude, 23);
     const Value integer_exponent = e_.Constant(150);
     const Value fraction_bits = e_.Int(IntOp::kSubtract, integer_exponent, exponent);
@@ -156,7 +124,6 @@ class EstimateCodeEmitter {
     return With(IntOp::kOr, sign, kInfinity);
   }
 
-  /** The generated NaN for an operand below -0. */
   Value ReplaceNegative(Value a, Value result) {
     const Value is_negative = CompareWith(IntCompare::kGreater, a, kSign);
     return SelectConstant(is_negative, kGeneratedNaN, result);
