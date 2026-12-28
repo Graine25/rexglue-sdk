@@ -40,7 +40,6 @@ bool HoldsOutside(const Node& node, u32 layer) {
   });
 }
 
-/** Follows a node from the layer it was opened on to the write layer after a copy. */
 class LayeredStream final : public NodeStream {
  public:
   LayeredStream(Node& target, Access access, std::unique_ptr<NodeStream> inner, u32 generation)
