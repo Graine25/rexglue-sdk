@@ -37,7 +37,6 @@ class DeferredCommandBuffer {
   void Reset();
   void Execute(VkCommandBuffer command_buffer);
 
-  /** Debug utils labels, which Execute drops when the instance lacks VK_EXT_debug_utils. */
   void CmdVkBeginDebugUtilsLabel(std::string_view label) {
     WriteDebugUtilsLabel(Command::kVkBeginDebugUtilsLabel, label);
   }
@@ -46,7 +45,6 @@ class DeferredCommandBuffer {
     WriteDebugUtilsLabel(Command::kVkInsertDebugUtilsLabel, label);
   }
 
-  // render_pass_begin->pNext must be null.
   void CmdVkBeginRenderPass(const VkRenderPassBeginInfo* render_pass_begin,
                             VkSubpassContents contents) {
     REX_ASSERT(render_pass_begin->pNext == nullptr);
@@ -277,7 +275,6 @@ class DeferredCommandBuffer {
 
   void CmdVkEndRenderPass() { WriteCommand(Command::kVkEndRenderPass, 0); }
 
-  // Requires VK_KHR_dynamic_rendering or Vulkan 1.3.
   void CmdVkBeginRendering(const VkRenderingInfo* rendering_info);
   void CmdVkEndRendering() { WriteCommand(Command::kVkEndRendering, 0); }
 
@@ -289,7 +286,6 @@ class DeferredCommandBuffer {
     args.query_count = query_count;
   }
 
-  // pNext of all barriers must be null.
   void CmdVkPipelineBarrier(VkPipelineStageFlags src_stage_mask,
                             VkPipelineStageFlags dst_stage_mask, VkDependencyFlags dependency_flags,
                             u32 memory_barrier_count, const VkMemoryBarrier* memory_barriers,
@@ -325,7 +321,6 @@ class DeferredCommandBuffer {
     args.depth_bias_slope_factor = depth_bias_slope_factor;
   }
 
-  /** VK_EXT_depth_bias_control, needs vkCmdSetDepthBias2EXT. */
   void CmdVkSetDepthBias2EXT(f32 depth_bias_constant_factor, f32 depth_bias_clamp,
                              f32 depth_bias_slope_factor,
                              VkDepthBiasRepresentationEXT depth_bias_representation,
@@ -381,7 +376,6 @@ class DeferredCommandBuffer {
   }
 
 #ifdef REXGLUE_ENABLE_PROFILING
-  /** Returns the profiler zones of the recorded commands. */
   auto& GetProfileZones() { return profile_zones_; }
 #endif
 
@@ -425,7 +419,6 @@ class DeferredCommandBuffer {
 #endif
   };
 
-  /** A label's length, followed by its characters and a terminating zero. */
   struct ArgsDebugUtilsLabel {
     u32 length;
   };
@@ -452,7 +445,6 @@ class DeferredCommandBuffer {
     VkRect2D render_area;
     u32 clear_value_count;
     VkSubpassContents contents;
-    // Followed by aligned optional VkClearValue[].
     static_assert(alignof(VkClearValue) <= alignof(uintmax_t));
   };
 
@@ -464,7 +456,6 @@ class DeferredCommandBuffer {
     u32 color_attachment_count;
     bool has_depth_attachment;
     bool has_stencil_attachment;
-    // Followed by a VkRenderingAttachmentInfo per color, then depth and stencil if present.
     static_assert(alignof(VkRenderingAttachmentInfo) <= alignof(uintmax_t));
   };
 
@@ -480,7 +471,6 @@ class DeferredCommandBuffer {
     u32 first_set;
     u32 descriptor_set_count;
     u32 dynamic_offset_count;
-    // Followed by aligned VkDescriptorSet[], optional uint32_t[].
     static_assert(alignof(VkDescriptorSet) <= alignof(uintmax_t));
   };
 
@@ -498,7 +488,6 @@ class DeferredCommandBuffer {
   struct ArgsVkBindVertexBuffers {
     u32 first_binding;
     u32 binding_count;
-    // Followed by aligned VkBuffer[], VkDeviceSize[].
     static_assert(alignof(VkBuffer) <= alignof(uintmax_t));
     static_assert(alignof(VkDeviceSize) <= alignof(uintmax_t));
   };
@@ -506,7 +495,6 @@ class DeferredCommandBuffer {
   struct ArgsVkClearAttachments {
     u32 attachment_count;
     u32 rect_count;
-    // Followed by aligned VkClearAttachment[], VkClearRect[].
     static_assert(alignof(VkClearAttachment) <= alignof(uintmax_t));
     static_assert(alignof(VkClearRect) <= alignof(uintmax_t));
   };
@@ -516,7 +504,6 @@ class DeferredCommandBuffer {
     VkImageLayout image_layout;
     VkClearColorValue color;
     u32 range_count;
-    // Followed by aligned VkImageSubresourceRange[].
     static_assert(alignof(VkImageSubresourceRange) <= alignof(uintmax_t));
   };
 
@@ -524,7 +511,6 @@ class DeferredCommandBuffer {
     VkBuffer src_buffer;
     VkBuffer dst_buffer;
     u32 region_count;
-    // Followed by aligned VkBufferCopy[].
     static_assert(alignof(VkBufferCopy) <= alignof(uintmax_t));
   };
 
@@ -533,7 +519,6 @@ class DeferredCommandBuffer {
     VkImage dst_image;
     VkImageLayout dst_image_layout;
     u32 region_count;
-    // Followed by aligned VkBufferImageCopy[].
     static_assert(alignof(VkBufferImageCopy) <= alignof(uintmax_t));
   };
 
@@ -586,7 +571,6 @@ class DeferredCommandBuffer {
     u32 memory_barrier_count;
     u32 buffer_memory_barrier_count;
     u32 image_memory_barrier_count;
-    // Followed by aligned optional memory, buffer memory and image memory barrier arrays.
     static_assert(alignof(VkMemoryBarrier) <= alignof(uintmax_t));
     static_assert(alignof(VkBufferMemoryBarrier) <= alignof(uintmax_t));
     static_assert(alignof(VkImageMemoryBarrier) <= alignof(uintmax_t));
@@ -597,7 +581,6 @@ class DeferredCommandBuffer {
     VkShaderStageFlags stage_flags;
     u32 offset;
     u32 size;
-    // Followed by `size` bytes of values.
   };
 
   struct ArgsVkSetBlendConstants {
@@ -621,7 +604,6 @@ class DeferredCommandBuffer {
   struct ArgsVkSetScissor {
     u32 first_scissor;
     u32 scissor_count;
-    // Followed by aligned VkRect2D[].
     static_assert(alignof(VkRect2D) <= alignof(uintmax_t));
   };
 
@@ -633,7 +615,6 @@ class DeferredCommandBuffer {
   struct ArgsVkSetViewport {
     u32 first_viewport;
     u32 viewport_count;
-    // Followed by aligned VkViewport[].
     static_assert(alignof(VkViewport) <= alignof(uintmax_t));
   };
 
@@ -641,7 +622,6 @@ class DeferredCommandBuffer {
 
   const VulkanCommandProcessor& command_processor_;
 
-  /** uintmax_t elements give uint64_t and pointer alignment to all structures. */
   Stream command_stream_;
 #ifdef REXGLUE_ENABLE_PROFILING
   ProfileZones profile_zones_{command_stream_};
