@@ -16,7 +16,6 @@
 
 namespace rex::codegen {
 
-/** Renders a template from parsed JSON, avoiding a second serialization. */
 std::string RenderWithJSON(TemplateRegistry& registry, const std::string& id,
                            const nlohmann::json& data);
 
