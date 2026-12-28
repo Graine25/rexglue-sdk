@@ -111,7 +111,6 @@ void CheckNoFailures() {
 
 }  // namespace
 
-/** A tool app that can host extra driver providers and pick the audio and UI drivers. */
 class FixtureApp final : public rex::test::ObjectApp<codegen::ToolApp> {
  public:
   FixtureApp(std::string_view app_name, std::filesystem::path app_root,
@@ -307,8 +306,7 @@ KernelFixture::KernelFixture(const std::function<void(const std::filesystem::pat
     : impl_(std::make_unique<Impl>(populate, std::move(providers), std::move(audio_driver),
                                    std::move(ui_driver))) {
   auto* dispatcher = &kernel::GetFunctionDispatcher(GetRuntime());
-  REQUIRE(dispatcher->InitializeFunctionTable(kCodeBase, kCodeSize, kCodeBase, kImageSize,
-                                              /*is_entrypoint=*/true));
+  REQUIRE(dispatcher->InitializeFunctionTable(kCodeBase, kCodeSize, kCodeBase, kImageSize, true));
   Caller::start_thunk = dispatcher->AllocateThunk(&TestStart, 0);
   REQUIRE(Caller::start_thunk != 0);
   kernel::StartDPCQueue(GetRuntime());
