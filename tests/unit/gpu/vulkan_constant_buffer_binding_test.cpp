@@ -18,14 +18,12 @@ using rex::u64;
 
 namespace {
 
-/** Stands in for VkBuffer. */
 using FakeBuffer = u64;
 using Bindings = rex::gpu::vulkan::DynamicConstantBindings<FakeBuffer, 5>;
 
 constexpr FakeBuffer kPageA = 0xA000;
 constexpr FakeBuffer kPageB = 0xB000;
 
-/** Updates all 5 bindings from page A at offsets 0, 256, 512... and marks the set written. */
 void WriteAll(Bindings& bindings) {
   for (u32 i = 0; i < 5; ++i) {
     bindings.Update(i, kPageA, 64, i * 256);
@@ -41,7 +39,6 @@ REX_TEST_CASE("The first constant buffer update after Invalidate rewrites the se
   CHECK(bindings.Update(0, kPageA, 64, 0).rewrite);
   WriteAll(bindings);
   bindings.Invalidate();
-  // The same inputs as the written set.
   const Bindings::UpdateResult result = bindings.Update(1, kPageA, 64, 256);
   CHECK(result.rewrite);
   CHECK_FALSE(result.offset_changed);
