@@ -49,7 +49,6 @@ std::vector<u8> ToBytes(const std::vector<u32>& words) {
   return bytes;
 }
 
-/** A SPIR-V module with the header, the capabilities given and a logical memory model. */
 std::vector<u8> MakeModule(u32 bound, const std::vector<u32>& capabilities) {
   std::vector<u32> words = {0x07230203, 0x00010000, 0, bound, 0};
   for (u32 capability : capabilities) {
@@ -62,7 +61,6 @@ std::vector<u8> MakeModule(u32 bound, const std::vector<u32>& capabilities) {
   return ToBytes(words);
 }
 
-/** A longer module that names `count` ids, which differs from its neighbors in one name only. */
 std::vector<u8> MakeNamedModule(u32 variant, u32 count) {
   std::vector<u32> words = {0x07230203, 0x00010000, 0, count + 1, 0};
   words.push_back((2u << 16) | 17u);
@@ -128,7 +126,6 @@ bool Equal(std::span<const u8> view, const std::vector<u8>& bytes) {
   return std::equal(view.begin(), view.end(), bytes.begin(), bytes.end());
 }
 
-/** Compresses bytes into one frame with a checksum. */
 std::vector<u8> MakeFrame(const std::vector<u8>& content) {
   ZSTD_CCtx* context = ZSTD_createCCtx();
   ZSTD_CCtx_setParameter(context, ZSTD_c_checksumFlag, 1);
@@ -153,10 +150,6 @@ std::vector<u8> Encode(const std::vector<u8>& module) {
   return encoded;
 }
 
-/**
- * Checks that a load failed with a format error that holds the name of the target and, when given,
- * the reason.
- */
 void CheckRefused(const rex::Result<rex::xenos::ShaderObjects>& loaded, const char* target,
                   const char* reason = nullptr) {
   REQUIRE_FALSE(loaded);
@@ -200,7 +193,6 @@ REX_TEST_CASE("The cache sorts the entries by hash and aligns the decoded object
       static_cast<u32>(MakeModule(2, {kCapabilityShader, kCapabilityGeometry}).size());
   const u32 module_30 = static_cast<u32>(MakeModule(3, {kCapabilityShader}).size());
 
-  // The DXIL objects are 4, 1 and 6 bytes in hash order, each starting at a multiple of 4.
   CHECK(Mentions(text, std::format("{{0x0000000000000010, rex::xenos::ShaderType::kVertex, 0, "
                                    "4, 0, {}, 32769, 0, 0, 0, 0}},",
                                    module_10)));
@@ -474,7 +466,6 @@ REX_TEST_CASE("A SPIR-V stream that does not match its entries is refused with t
 
 namespace {
 
-/** A vertex shader with one object and two pixel shaders with two, of sizes not multiples of 4. */
 std::vector<CompiledShader> MakeVariantShaders() {
   std::vector<CompiledShader> shaders = MakeShaders();
   shaders[0].dxil_no_alpha_test = {7, 8, 9};
@@ -513,7 +504,6 @@ REX_TEST_CASE("Shaders with one and two objects read back through both forms of 
     CHECK((entry->dxil_no_alpha_test_size != 0) == has_two);
     CHECK((entry->spirv_no_alpha_test_size != 0) == has_two);
   }
-  // In hash order the DXIL objects are 4, then 1 and 5, then 6 and 3 bytes.
   CHECK(files.entries[1].dxil_no_alpha_test_offset == 8);
   CHECK(files.entries[2].dxil_offset == 16);
   CHECK(files.entries[2].dxil_no_alpha_test_offset == 24);
