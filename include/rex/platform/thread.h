@@ -253,16 +253,10 @@ class REX_API Thread : public WaitHandle {
 
 namespace detail {
 
-/** Counts a host thread in the registry. The creating thread calls it before the OS thread starts.
- */
 REX_API void AddThread();
 
-/** Removes a host thread from the registry. The thread calls it before its exit signal. */
 REX_API void RemoveThread();
 
-/**
- * Counts the live registered threads.
- */
 REX_API u64 GetThreadCount();
 
 }  // namespace detail
