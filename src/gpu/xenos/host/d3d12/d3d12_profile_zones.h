@@ -27,4 +27,4 @@ using D3D12ProfileZones = GPUProfileZones<D3D12ProfileTimestamps>;
 
 }  // namespace rex::gpu::d3d12
 
-#endif  // REXGLUE_ENABLE_PROFILING
+#endif
