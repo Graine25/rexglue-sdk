@@ -83,7 +83,6 @@ int CountRunningGuestThreads(rex::kernel::TitleRuntime& title) {
   return running;
 }
 
-/** Records each title event and what the module sees in it. */
 class EventModule final : public rex::Module, public rex::kernel::ITitleEvents {
  public:
   explicit EventModule(std::string name) : name_(std::move(name)) {}
@@ -156,7 +155,6 @@ class EventModule final : public rex::Module, public rex::kernel::ITitleEvents {
 
 std::thread::id g_swap_thread;
 
-/** Ends two frames through VdSwap. */
 void EntrySwapsTwice(PPCContext& ctx, rex::u8* base) {
   auto& runtime = *REX_RUNTIME();
   rex::test::Caller c(ctx, base, runtime);
@@ -184,7 +182,6 @@ void EntrySwapsTwice(PPCContext& ctx, rex::u8* base) {
 
 const PPCFuncMapping kSwappingEntry[] = {{rex::test::kTitleEntry, EntrySwapsTwice}, {0, nullptr}};
 
-/** Records each title frame it receives. */
 class FrameModule final : public rex::Module, public rex::gpu::IFrameEvents {
  public:
   REX_MODULE_NAME(rex::ModuleName("frame_events"))
@@ -199,7 +196,6 @@ class FrameModule final : public rex::Module, public rex::gpu::IFrameEvents {
   std::vector<std::thread::id> threads;
 };
 
-/** Overrides only the unload of TitleEvents. */
 class UnloadOnlyModule final : public rex::Module, public rex::kernel::TitleEvents {
  public:
   REX_MODULE_NAME(rex::ModuleName("unload_only"))
@@ -221,7 +217,6 @@ class LaunchApp final : public rex::test::ObjectApp<rex::app::App> {
 
   rex::test::BodyFailure failure;
 
-  /** Modules the app registers after the driver provider. */
   std::vector<rex::IModule*> modules;
 
   rex::Result<void> Start() { return Init(rex::CLIArgList::Parse(std::vector<std::string>{})); }
@@ -277,7 +272,6 @@ class LaunchApp final : public rex::test::ObjectApp<rex::app::App> {
 
 struct Fixture {
   Fixture() {
-    // The window opens through the fake UI, whose state another test may have left behind.
     static_cast<rex::test_ui::FakeUIData&>(rex::test_ui::g_ui) = rex::test_ui::FakeUIData{};
     rex::test::ReleaseTestMemory();
     g_counts.Reset();
