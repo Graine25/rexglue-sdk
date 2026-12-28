@@ -219,7 +219,6 @@ Result<void> CodegenFromConfig(const std::string& config_path, const CLIContext&
   const std::string current_version = REXGLUE_VERSION_FLOOR;
   EmitProjectHeader(manifest_path, summary);
 
-  // The shaders build first, so the files they depend on reach the depfile of this run.
   const fs::path manifest_dir = manifest_path.parent_path();
   std::vector<fs::path> shader_inputs;
   std::optional<fs::path> cache_source;
@@ -230,7 +229,6 @@ Result<void> CodegenFromConfig(const std::string& config_path, const CLIContext&
       if (!tool) {
         return Err<std::string>(tool.error());
       }
-      // Two builds of one dxc version differ in size or time, and the stamp must tell them apart.
       std::error_code error;
       const auto size = fs::file_size(tool->executable, error);
       const auto time = fs::last_write_time(tool->executable, error).time_since_epoch().count();
@@ -328,7 +326,6 @@ void RegisterCodegen(CLI::App& parent, const CLIContext& ctx, DeferredAction& pe
 
   sub->callback([args, &ctx, &pending]() {
     pending = [args, &ctx]() -> Result<void> {
-      // The arguments of main are in the code page of the host.
       std::string path = PathToGenericUTF8(fs::path(args->config_path));
       if (path.empty()) {
         auto discovered = DiscoverManifestInCwd();
