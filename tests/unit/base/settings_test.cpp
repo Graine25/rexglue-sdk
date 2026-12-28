@@ -179,10 +179,6 @@ std::vector<std::string> StartAndCaptureLog(HarnessApp& app) {
   return lines;
 }
 
-// UTF-8 for "日本 é", spelled as bytes so the test does not depend on the source character set.
-// On Windows, path::string() of 日本 throws under a Western ANSI code page, and path(std::string)
-// reads the UTF-8 bytes as ANSI characters (é becomes "Ã©"). Under a UTF-8 ANSI code page (65001)
-// both conversions are exact, so these cases only show the defect under other code pages.
 constexpr std::string_view kUtf8Name = "\xE6\x97\xA5\xE6\x9C\xAC \xC3\xA9";
 
 }  // namespace
@@ -350,7 +346,6 @@ REX_TEST_CASE("settings: a path setting keeps UTF-8 text", "[base][settings]") {
     CHECK(paths.root.Get() == rex::string::to_path(text));
     CHECK(paths.root.GetText() == text);
     CHECK(paths.log_root.Get() == rex::string::to_path(text + "/logs"));
-    // operator/ joins with the native separator, which the text form writes as '/'.
     REQUIRE(paths.root.Set(SettingLayer::kFile, rex::string::to_path(text) / "b"));
     CHECK(paths.root.GetText() == text + "/b");
   });
@@ -758,7 +753,6 @@ void CountOrderViolation(rex::platform::LockRank, rex::platform::LockRank) {
   ++g_order_violations;
 }
 
-/** Counts lock order violations while it lives, so a debug report does not assert. */
 class OrderViolationCount {
  public:
   OrderViolationCount() : previous_(rex::platform::SetLockOrderHandler(&CountOrderViolation)) {
@@ -768,7 +762,6 @@ class OrderViolationCount {
   OrderViolationCount(const OrderViolationCount&) = delete;
   OrderViolationCount& operator=(const OrderViolationCount&) = delete;
 
-  /** Returns the violations a debug build reports for a count of refusals. */
   static int Expected(int refusals) {
 #ifdef REXGLUE_LOCK_RANK_CHECKS
     return refusals;
@@ -884,7 +877,6 @@ REX_TEST_CASE(
     writer.join();
     REQUIRE(refused == 0);
     std::lock_guard lock(seen_mutex);
-    // The calls run in write order, and when any ran, the last one carries the last value written.
     REQUIRE(std::ranges::is_sorted(seen, std::less_equal<>{}));
     REQUIRE((seen.empty() || seen.back() == kLast));
   });
@@ -1050,7 +1042,6 @@ REX_TEST_CASE("settings: a second writer returns only after every watch saw its 
 
 namespace {
 
-/** Holds each call of a change function until the test releases it. */
 class CallStepper {
  public:
   void Arm() {
@@ -1058,7 +1049,6 @@ class CallStepper {
     armed_ = true;
   }
 
-  /** Called at the start of each call. Holds the call while the stepper is armed. */
   void Enter() {
     std::unique_lock lock(mutex_);
     if (!armed_) {
@@ -1070,7 +1060,6 @@ class CallStepper {
     changed_.wait(lock, [&] { return released_ >= index || !armed_; });
   }
 
-  /** Waits until a call is held or the condition holds. True when a call is held. */
   template <typename Done>
   bool WaitHeldOr(Done done) {
     std::unique_lock lock(mutex_);
@@ -1078,7 +1067,6 @@ class CallStepper {
     return started_ > released_ && !done();
   }
 
-  /** Returns the thread of the call held last. */
   std::thread::id HeldRunner() {
     std::lock_guard lock(mutex_);
     return held_runner_;
@@ -1090,13 +1078,11 @@ class CallStepper {
     changed_.notify_all();
   }
 
-  /** Wakes WaitHeldOr after its condition changes. */
   void Wake() {
     std::lock_guard lock(mutex_);
     changed_.notify_all();
   }
 
-  /** Stops holding calls and lets every held call go. */
   void Open() {
     std::lock_guard lock(mutex_);
     armed_ = false;
@@ -1112,27 +1098,17 @@ class CallStepper {
   std::thread::id held_runner_;
 };
 
-/** Waits for a flag without blocking, so the thread that sets it is not preempted by a wake. */
 void SpinUntil(const std::atomic<bool>& flag) {
   while (!flag.load()) {
     std::this_thread::yield();
   }
 }
 
-/**
- * One try of a second write behind a writer that never stops. The second writer reaches the group
- * watch while a call of the first writer is held. When it takes its ticket before that call ends,
- * the next call is its own, and it returns after that call with no further call released.
- *
- * @return False when the second writer reached the watch only after the held call ended, so the
- * try shows nothing.
- */
 bool WriteBehindWriterOnce() {
   AudioOwner audio;
   REQUIRE(REX_SETTINGS().Register(audio));
   CallStepper stepper;
   std::atomic<bool> arrived{false};
-  // Added before the group watch, so the second writer calls it just before it reaches the group.
   auto first = audio.count.Bind([&](const rex::i32& value) {
     if (value == 100) {
       arrived = true;
@@ -1156,7 +1132,6 @@ bool WriteBehindWriterOnce() {
   REQUIRE(stepper.WaitHeldOr([] { return false; }));
   const bool own_call = stepper.HeldRunner() == second.get_id();
   if (own_call) {
-    // The call in progress and its own call: the second write returns with nothing more released.
     stepper.Release();
     second.join();
   }
@@ -1170,13 +1145,6 @@ bool WriteBehindWriterOnce() {
   return own_call;
 }
 
-/**
- * One try of a removal behind a writer that never stops. The removal starts while a call is held.
- * When it is stored before that call ends, Remove returns after that call and no call starts again.
- *
- * @return False when the removal was stored only after the held call ended, so the try shows
- * nothing.
- */
 bool RemoveBehindWriterOnce() {
   AudioOwner audio;
   REQUIRE(REX_SETTINGS().Register(audio));
@@ -1208,7 +1176,6 @@ bool RemoveBehindWriterOnce() {
   });
   SpinUntil(removing);
   stepper.Release();
-  // Only the call in progress: once the removal is stored, no call starts, so Remove returns.
   const bool one_call = !stepper.WaitHeldOr([&] { return removed.load(); });
   while (stepper.WaitHeldOr([&] { return removed.load(); })) {
     stepper.Release();
@@ -1222,7 +1189,6 @@ bool RemoveBehindWriterOnce() {
   return one_call;
 }
 
-/** Tries before a test that needs one try to show its case fails. */
 constexpr int kTries = 20;
 
 }  // namespace
@@ -1652,8 +1618,6 @@ REX_TEST_CASE("settings: thread model costs", "[base][settings][benchmark]") {
     BENCHMARK("Get of a string") {
       return audio.mode.Get();
     };
-    // The slow watch spins to a deadline, since a sleep can take a whole timer tick on Windows. It
-    // counts its calls by the thread that makes them.
     const std::thread::id bench_thread = std::this_thread::get_id();
     std::atomic<int> bench_calls{0};
     std::atomic<int> writer_calls{0};
@@ -1662,8 +1626,6 @@ REX_TEST_CASE("settings: thread model costs", "[base][settings][benchmark]") {
       ++active;
       const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(1);
       while (std::chrono::steady_clock::now() < deadline) {}
-      // Counted before it stops being active, so a reader that reads active and then the count
-      // sees the call in one of them.
       ++(std::this_thread::get_id() == bench_thread ? bench_calls : writer_calls);
       --active;
     });
@@ -1678,8 +1640,6 @@ REX_TEST_CASE("settings: thread model costs", "[base][settings][benchmark]") {
       }
     });
     looping.wait();
-    // Starts while a slow call of the writer is in progress, so at least one is in progress during
-    // the case: it ends during the case or is still active after it.
     while (active.load() == 0) {
       std::this_thread::yield();
     }
