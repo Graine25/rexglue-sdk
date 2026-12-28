@@ -69,7 +69,7 @@ function (rexglue_recomp_flags flags_var optimization debug_info)
   endif ()
 
   if (optimization STREQUAL "")
-    # The build type flags apply.
+
   else ()
     list(APPEND flags -${optimization})
   endif ()
@@ -92,8 +92,6 @@ endfunction ()
 # optimization level.
 function (rexglue_recomp_options options_var optimized_var)
   _rexglue_recomp_configs(recomp_configs)
-  # Guest SEH scopes emit __try/__except, which traps hardware faults only under asynchronous EH.
-  # clang++ takes that flag in the GNU form.
   set(options "")
   if (WIN32)
     list(APPEND options -fasync-exceptions)
