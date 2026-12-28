@@ -15,7 +15,6 @@
 
 namespace shader_test {
 
-/** Returns the reference layout with exact vertex math and every texture slot exact. */
 inline rex::xenos::ShaderBindingLayout MakeTestLayout() {
   rex::xenos::ShaderBindingLayout layout = rex::xenos::MakeReferenceLayout();
   layout.accuracy.vertex_math = rex::xenos::Accuracy::kExact;
