@@ -66,4 +66,4 @@ void Fiber::Destroy() {
 
 }  // namespace rex::platform
 
-#endif  // REX_PLATFORM_WIN32
+#endif
