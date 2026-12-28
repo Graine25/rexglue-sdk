@@ -158,8 +158,6 @@ struct LoopRequest {
   rex::u8 loop_subframe_skip;
 };
 
-// Loop points as a title passes them. Each row keeps its fields apart, and the rows cover a loop
-// count of 0 and 255, both ends of each subframe field and a loop end at the 26 bit limit.
 constexpr std::array<LoopRequest, 3> kLoopRequests = {{
     {111095, 907281, 255, 0, 1},
     {0x0123456, 0x2ABCDEF, 0, 3, 7},
@@ -180,8 +178,6 @@ void StoreBigEndian(GuestBytes& bytes, std::size_t offset, rex::u32 value) {
   bytes[offset + 3] = static_cast<rex::u8>(value);
 }
 
-// The 12 byte request at the start of a buffer whose other bytes are never zero, so a read that
-// strays past the request picks up values no row uses.
 GuestBytes RequestBytes(const LoopRequest& request) {
   GuestBytes bytes{};
   for (std::size_t i = 0; i < bytes.size(); ++i) {
@@ -195,8 +191,6 @@ GuestBytes RequestBytes(const LoopRequest& request) {
   return bytes;
 }
 
-// A context whose every field holds a value a store of loop data would not write. The loop subframe
-// fields are set to 1 and 5, which no row uses.
 GuestBytes ContextBytes() {
   GuestBytes bytes{};
   for (std::size_t i = 0; i < bytes.size(); ++i) {
@@ -207,10 +201,6 @@ GuestBytes ContextBytes() {
   return bytes;
 }
 
-// The context bytes with only the five loop fields replaced, packed by hand from the hardware
-// layout: loop_count in bits 12-19 of dword 0, loop_subframe_end in bits 12-13 and
-// loop_subframe_skip in bits 17-19 of dword 1, loop_start and loop_end in bits 0-25 of dwords 3
-// and 4.
 GuestBytes ExpectedContextBytes(const LoopRequest& request) {
   GuestBytes bytes = ContextBytes();
   const rex::u32 dword0 = LoadBigEndian(bytes, 0);
@@ -300,7 +290,6 @@ void WriteBits(rex::u8* buf, rex::u32 bit_offset, rex::u32 value, rex::u32 width
   }
 }
 
-// Smallest frame the mono decoder accepts, zero except its length field and more frames bit.
 constexpr rex::u32 kSilentFrameBits = 31;
 
 void WriteSilentFrames(rex::u8* packet, rex::u32 count) {
@@ -328,36 +317,25 @@ REX_TEST_CASE("XMAContext::Work advances past an XMA1 frame whose 15-bit header 
   auto* pkt0 = memory->TranslateVirtual<rex::u8*>(in_addr);
   auto* pkt1 = pkt0 + rex::kernel::XMAContext::kBytesPerPacket;
 
-  // XMA1 packets (metadata == 0):
-  // Packet 0: first_frame_offset = 32 (header offset field = 0), skip_count = 0.
-  // Place two frames in packet 0 so frame_count == 2 and the 3rd frame starts at bit 16376
-  // (8 bits remaining < kBitsPerFrameHeader=15, so its 15-bit header spans into packet 1).
-  pkt0[0] = 0x08;  // XMA1 seq=0, offset=0
+  pkt0[0] = 0x08;
   pkt0[1] = 0x00;
-  pkt0[2] = 0x00;  // metadata = 0 (XMA1)
-  pkt0[3] = 0x00;  // skip_count = 0
+  pkt0[2] = 0x00;
+  pkt0[3] = 0x00;
 
-  // Frame 0: offset 32, size 8172 bits -> ends at 8204, trailing more-frames bit = 1.
   WriteBits(pkt0, 32, 8172, 15);
   WriteBits(pkt0, 32 + 8172 - 1, 1, 1);
 
-  // Frame 1: offset 8204, size 8172 bits -> ends at 16376 (8 bits left in packet 0), more = 1.
   WriteBits(pkt0, 8204, 8172, 15);
   WriteBits(pkt0, 8204 + 8172 - 1, 1, 1);
 
-  // Frame 2 (split header): starts at bit 16376 in pkt0, size = 128 bits (8 bits in pkt0, 120 in
-  // pkt1). Top 8 bits of 15-bit value 128 (0b0000000_10000000) -> 0b00000001 at pkt0[2047];
-  // bottom 7 bits (0b0000000) at pkt1 bits 32..38.
   WriteBits(pkt0, 16376, 128 >> 7, 8);
 
-  // Packet 1: first_frame_offset = 32 + 120 = 152 (offset field = 120), metadata = 0 (XMA1).
   const rex::u32 pkt1_off = 120;
   pkt1[0] = static_cast<rex::u8>(0x18 | ((pkt1_off >> 13) & 0x03));
   pkt1[1] = static_cast<rex::u8>((pkt1_off >> 5) & 0xFF);
-  pkt1[2] = static_cast<rex::u8>((pkt1_off & 0x1F) << 3);  // metadata = 0 (XMA1)
+  pkt1[2] = static_cast<rex::u8>((pkt1_off & 0x1F) << 3);
   pkt1[3] = 0x00;
   WriteBits(pkt1, 32, 128 & 0x7F, 7);
-  // End-of-stream marker at packet 1's first_frame_offset (152): 0x7FFF.
   WriteBits(pkt1, 32 + pkt1_off, 0x7FFF, 15);
 
   auto ctx = std::make_unique<rex::kernel::XMAContext>();
@@ -368,14 +346,14 @@ REX_TEST_CASE("XMAContext::Work advances past an XMA1 frame whose 15-bit header 
   init.input_buffer_0_ptr = in_phys;
   init.input_buffer_0_packet_count = 2;
   init.input_buffer_0_valid = 1;
-  init.input_buffer_read_offset = 16376;  // right on the split-header frame in packet 0
+  init.input_buffer_read_offset = 16376;
   init.output_buffer_ptr = out_phys;
   init.output_buffer_block_count = 8;
   init.output_buffer_read_offset = 0;
   init.output_buffer_write_offset = 0;
   init.output_buffer_valid = 1;
   init.subframe_decode_count = 1;
-  init.sample_rate = 3;  // 48 kHz
+  init.sample_rate = 3;
   init.is_stereo = 0;
   init.Store(memory->TranslateVirtual(ctx_addr));
 
@@ -383,8 +361,6 @@ REX_TEST_CASE("XMAContext::Work advances past an XMA1 frame whose 15-bit header 
   REQUIRE(ctx->Work());
 
   const rex::kernel::XMA_CONTEXT_DATA after(memory->TranslateVirtual(ctx_addr));
-  // Must have advanced out of packet 0 into packet 1 and consumed buffer 0 (hitting packet 1's
-  // 0x7FFF end marker and swapping input buffers) rather than wrapping back into packet 0.
   CHECK(after.input_buffer_0_valid == 0);
   CHECK(after.current_buffer == 1);
   CHECK(after.error_status == 0);
@@ -405,26 +381,22 @@ REX_TEST_CASE("XMAContext::Work visits a trailing XMA1 split-header frame after 
   auto* pkt0 = memory->TranslateVirtual<rex::u8*>(in_addr);
   auto* pkt1 = pkt0 + rex::kernel::XMAContext::kBytesPerPacket;
 
-  pkt0[0] = 0x08;  // XMA1 seq=0, offset=0
+  pkt0[0] = 0x08;
   pkt0[1] = 0x00;
-  pkt0[2] = 0x00;  // metadata = 0 (XMA1)
+  pkt0[2] = 0x00;
   pkt0[3] = 0x00;
 
-  // Frame 0: offset 32, size 8172 -> ends at 8204, more = 1.
   WriteBits(pkt0, 32, 8172, 15);
   WriteBits(pkt0, 32 + 8172 - 1, 1, 1);
 
-  // Frame 1: offset 8204, size 8172 -> ends at 16376 (8 bits remaining), more = 1.
   WriteBits(pkt0, 8204, 8172, 15);
   WriteBits(pkt0, 8204 + 8172 - 1, 1, 1);
 
-  // Frame 2 (split header at bit 16376): 0x7FFF split across pkt0 (8 bits) and pkt1 (7 bits),
-  // which causes Decode() to set error_status = 4 when reached.
   WriteBits(pkt0, 16376, 0xFF, 8);
   pkt1[0] = 0x18;
   pkt1[1] = 0x00;
   pkt1[2] = 0x00;
-  pkt1[3] = 0xFF;  // skip packet 1 if Frame 1 wrongly jumped straight past Frame 2
+  pkt1[3] = 0xFF;
   WriteBits(pkt1, 32, 0x7F, 7);
 
   auto ctx = std::make_unique<rex::kernel::XMAContext>();
@@ -436,7 +408,7 @@ REX_TEST_CASE("XMAContext::Work visits a trailing XMA1 split-header frame after 
     init.input_buffer_0_ptr = in_phys;
     init.input_buffer_0_packet_count = 2;
     init.input_buffer_0_valid = 1;
-    init.input_buffer_read_offset = 8204;  // Frame 1 (immediately preceding the split-header frame)
+    init.input_buffer_read_offset = 8204;
     init.output_buffer_ptr = out_phys;
     init.output_buffer_block_count = 8;
     init.output_buffer_read_offset = 0;
@@ -454,12 +426,10 @@ REX_TEST_CASE("XMAContext::Work visits a trailing XMA1 split-header frame after 
     return rex::kernel::XMA_CONTEXT_DATA(memory->TranslateVirtual(ctx_addr));
   };
 
-  // With Frame 1's more-frames bit = 1, Decode() must advance to Frame 2 at bit 16376.
   const rex::kernel::XMA_CONTEXT_DATA visited = run_from_frame1();
   CHECK(visited.input_buffer_read_offset == 16376);
   CHECK(visited.error_status == 4);
 
-  // With Frame 1's more-frames bit = 0, trailing bits are padding, not a split-header frame.
   WriteBits(pkt0, 8204 + 8172 - 1, 0, 1);
   const rex::kernel::XMA_CONTEXT_DATA skipped_padding = run_from_frame1();
   CHECK(skipped_padding.input_buffer_0_valid == 0);
@@ -483,19 +453,18 @@ REX_TEST_CASE("XMAInitializeContext preserves non-zero input_buffer_read_offset"
     const rex::u32 in_buf = AllocPhysicalZero(memory, 2048 * 4);
     const rex::u32 out_buf = AllocPhysicalZero(memory, 2048);
 
-    // XMA_CONTEXT_INIT: 56 bytes big-endian (see xboxkrnl_audio_xma.cpp).
     const rex::u32 init_addr = c.Alloc(56);
-    c.Store32(init_addr + 0, in_buf);           // input_buffer_0_ptr
-    c.Store32(init_addr + 4, 4);                // input_buffer_0_packet_count
-    c.Store32(init_addr + 8, 0);                // input_buffer_1_ptr
-    c.Store32(init_addr + 12, 0);               // input_buffer_1_packet_count
-    c.Store32(init_addr + 16, kStream2Offset);  // input_buffer_read_offset
-    c.Store32(init_addr + 20, out_buf);         // output_buffer_ptr
-    c.Store32(init_addr + 24, 8);               // output_buffer_block_count
-    c.Store32(init_addr + 28, 0);               // work_buffer_ptr
-    c.Store32(init_addr + 32, 1);               // subframe_decode_count
-    c.Store32(init_addr + 36, 1);               // channel_count
-    c.Store32(init_addr + 40, 3);               // sample_rate (48 kHz)
+    c.Store32(init_addr + 0, in_buf);
+    c.Store32(init_addr + 4, 4);
+    c.Store32(init_addr + 8, 0);
+    c.Store32(init_addr + 12, 0);
+    c.Store32(init_addr + 16, kStream2Offset);
+    c.Store32(init_addr + 20, out_buf);
+    c.Store32(init_addr + 24, 8);
+    c.Store32(init_addr + 28, 0);
+    c.Store32(init_addr + 32, 1);
+    c.Store32(init_addr + 36, 1);
+    c.Store32(init_addr + 40, 3);
 
     REQUIRE(c.Kernel("XMAInitializeContext", {ctx_addr, init_addr}) == 0);
 
@@ -572,7 +541,6 @@ REX_TEST_CASE("XMAContext::Work keeps output_buffer_valid set when zero blocks a
   REQUIRE(in_phys != UINT32_MAX);
   REQUIRE(out_phys != UINT32_MAX);
 
-  // A packet with skip_count 0xFF holds no decodable frame.
   auto* pkt = memory->TranslateVirtual<rex::u8*>(in_addr);
   pkt[3] = 0xFF;
 
