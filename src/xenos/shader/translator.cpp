@@ -26,21 +26,6 @@ namespace rex::gpu {
 
 using namespace xenos::ucode;
 
-/**
- * Gathers bindings, register and constant usage and memory export state, and formats the ucode
- * disassembly when disassemble is set or dump_path is not empty.
- *
- * Xenos microcode follows the Adreno A2XX ISA with a slightly different format, so freedreno
- * behavior cannot be assumed to match.
- *
- * Any `alloc`, not only `alloc export`, flushes the previous memory export. Hardware yields and
- * serializes at end exports, which is not modeled. Each eM# write is propagated as potentially
- * written before every successor in the control flow graph.
- *
- * @param ucode_disasm_buffer Scratch storage, written only when disassembling.
- * @param dump_path Directory the microcode is dumped to, or empty to skip the dump.
- * @param disassemble Formats the ucode disassembly; forced on when dump_path is set.
- */
 void Shader::AnalyzeUcode(string::StringBuffer& ucode_disasm_buffer, const std::string& dump_path,
                           bool disassemble) {
   if (is_ucode_analyzed_) {
@@ -61,12 +46,10 @@ void Shader::AnalyzeUcode(string::StringBuffer& ucode_disasm_buffer, const std::
       switch (cf.GetOpcode()) {
         case ControlFlowOpcode::kCondCall:
           label_addresses_.insert(cf.cond_call.GetAddress());
-          // The return comes back to the instruction after the call.
           label_addresses_.insert(i * 2 + j + 1);
           uses_subroutines_ = true;
           break;
         case ControlFlowOpcode::kReturn:
-          // A return outside a call goes on here.
           label_addresses_.insert(i * 2 + j + 1);
           uses_subroutines_ = true;
           break;
@@ -212,7 +195,6 @@ void Shader::AnalyzeUcode(string::StringBuffer& ucode_disasm_buffer, const std::
   constant_register_map_.float_count =
       ConstantRegisterMap::HasOutOfRangeFloatConstant(constant_register_map_.float_bitmap);
   for (int i = 0; i < 4; ++i) {
-    // Each bit is 1 vec4 of 4 floats.
     constant_register_map_.float_count += rex::BitCount(constant_register_map_.float_bitmap[i]);
   }
 
@@ -255,7 +237,6 @@ void Shader::AnalyzeUcode(string::StringBuffer& ucode_disasm_buffer, const std::
                                         successor_cf_ab);
           const ControlFlowInstruction& successor_cf = successor_cf_ab[successor_cf_index & 1];
 
-          // Control flow past the last instruction ends the shader.
           auto push_successor = [&](u32 cf_index) {
             if (cf_index < cf_index_count) {
               successor_stack.push_back(cf_index);
@@ -342,7 +323,6 @@ bool Shader::AreExecsInUcode() const {
     ControlFlowInstruction cf_ab[2];
     UnpackControlFlowInstructions(ucode_dwords_.data() + size_t{i} * 3, cf_ab);
     for (const ControlFlowInstruction& cf : cf_ab) {
-      // All execs have the address and the count in the same bits.
       if (IsControlFlowOpcodeExec(cf.GetOpcode()) &&
           cf.exec.GetAddress() + cf.exec.GetCount() > instruction_bound) {
         return false;
@@ -397,14 +377,12 @@ void Shader::GatherVertexFetchInformation(const VertexFetchInstruction& op,
 
   GatherFetchResultInformation(fetch_instr.result);
 
-  // Mini fetches inherit the operands from full fetches.
   if (!fetch_instr.is_mini_fetch) {
     for (size_t i = 0; i < fetch_instr.operand_count; ++i) {
       GatherOperandInformation(fetch_instr.operands[i]);
     }
   }
 
-  // A vfetch_full with no used results sets addressing for the next vfetch_mini, so gather first.
   if (!fetch_instr.result.GetUsedResultComponents()) {
     return;
   }
@@ -421,7 +399,6 @@ void Shader::GatherVertexFetchInformation(const VertexFetchInstruction& op,
     }
   }
   if (!attrib) {
-    // A shader not yet bound to a vertex declaration has stride 0, and the binding records it.
     VertexBinding vertex_binding;
     vertex_binding.binding_index = static_cast<int>(vertex_bindings_.size());
     vertex_binding.fetch_constant = op.GetFetchConstantIndex();
@@ -485,16 +462,6 @@ void Shader::GatherTextureFetchInformation(const TextureFetchInstruction& op,
   texture_bindings_.emplace_back(binding);
 }
 
-/**
- * Gathers the disassembly, operands, results and kill state of an ALU instruction.
- *
- * Used memexport stream constants are stored because the CPU code needs addresses and sizes. eA is
- * expected to be written by `mad eA, r#, const0100, c#`, and export goes to vector_dest for both
- * vector and scalar operations so there is one check.
- *
- * @param exec_cf_index Control flow index of the containing exec.
- * @param ucode_disasm Buffer receiving the disassembly, or null to skip the disassembly.
- */
 void Shader::GatherALUInstructionInformation(const AluInstruction& op, u32 exec_cf_index,
                                              string::StringBuffer* ucode_disasm) {
   ParsedALUInstruction instr;
@@ -523,8 +490,6 @@ void Shader::GatherALUInstructionInformation(const AluInstruction& op, u32 exec_
     u32 memexport_stream_constant = instr.GetMemExportStreamConstant();
     if (memexport_stream_constant != UINT32_MAX) {
       memexport_stream_constants_.insert(memexport_stream_constant);
-      // The multiplier is expected to be const0100; record which constant components reach the
-      // eA markers so the CPU can check them.
       const InstructionOperand* multiplier = nullptr;
       for (u32 i : {1u, 0u}) {
         const InstructionOperand& operand = instr.vector_operands[i];
@@ -570,7 +535,6 @@ void Shader::GatherOperandInformation(const InstructionOperand& operand) {
       break;
     case InstructionStorageSource::kConstantFloat:
       if (operand.storage_addressing_mode == InstructionStorageAddressingMode::kAbsolute) {
-        // Gathered before translation so it can pack indices unless dynamically indexed.
         constant_register_map_.float_bitmap[operand.storage_index >> 6] |=
             static_cast<u64>(1) << (operand.storage_index & 63);
       } else {
@@ -675,7 +639,6 @@ bool ShaderTranslator::TranslateAnalyzedShader(Shader::Translation& translation)
 
   register_count_ = shader.GetRegisterStaticAddressBound();
   if (shader.HasRegisterDynamicAddressing()) {
-    // Registers at the end of r# space may be dynamic, so use the SQ_PROGRAM_CNTL count.
     register_count_ = std::max(register_count_, GetModificationRegisterCount());
   }
 
@@ -714,7 +677,6 @@ bool ShaderTranslator::TranslateAnalyzedShader(Shader::Translation& translation)
 
   PostTranslation();
 
-  // PostTranslation may change is_valid_, so reload it.
   return translation.is_valid_;
 }
 
@@ -1006,7 +968,6 @@ static void ParseFetchInstructionResult(u32 dest, u32 swizzle, bool is_relative,
         result.original_write_mask &= ~(UINT32_C(1) << i);
         break;
       default:
-        // k0 or the invalid swizzle 6.
         REX_ASSERT(component_swizzle == xenos::ucode::FetchDestinationSwizzle::k0);
         component_source = SwizzleSource::k0;
         break;
@@ -1028,8 +989,6 @@ bool ParseVertexFetchInstruction(const VertexFetchInstruction& op,
 
   instr.attributes.data_format = xenos::GetVertexFormatReadAs(op.GetDataFormat());
   instr.attributes.has_data_format = op.GetDataFormat() != xenos::VertexFormat::kUndefined;
-  // The packed formats with 3 components repeat X in W. Other components that a format lacks are
-  // not written.
   if (instr.attributes.data_format == xenos::VertexFormat::k_10_11_11 ||
       instr.attributes.data_format == xenos::VertexFormat::k_11_11_10) {
     std::ranges::replace(instr.result.components, SwizzleSource::kW, SwizzleSource::kX);
@@ -1184,7 +1143,6 @@ u32 ParsedTextureFetchInstruction::GetNonZeroResultComponents() const {
       break;
     case FetchOpcode::kGetTextureBorderColorFrac:
     case FetchOpcode::kGetTextureComputedLOD:
-      // XNA does not accept MipFilter for getCompTexLOD, so the MipFilter is not checked.
       components = 0b0001;
       break;
     case FetchOpcode::kGetTextureWeights:
@@ -1244,10 +1202,8 @@ static void ParseAluInstructionOperand(const AluInstruction& op, u32 i, u32 swiz
   out_op.component_count = swizzle_component_count;
   u32 swizzle = op.GetSrcSwizzle(i);
   if (swizzle_component_count == 1) {
-    // Scalar `a` (W).
     out_op.components[0] = GetSwizzledALUSourceComponent(swizzle, 3);
   } else if (swizzle_component_count == 2) {
-    // Scalar left `a` (W) and right `b` (X).
     out_op.components[0] = GetSwizzledALUSourceComponent(swizzle, 3);
     out_op.components[1] = GetSwizzledALUSourceComponent(swizzle, 0);
   } else if (swizzle_component_count == 3) {
@@ -1259,13 +1215,6 @@ static void ParseAluInstructionOperand(const AluInstruction& op, u32 i, u32 swiz
   }
 }
 
-/**
- * Reports whether the vector operation is the default nop.
- *
- * When the vector and scalar operations are both nop, an export is marked as such rather than as
- * `mov r0._, r0 + retain_prev r0._`. The round trip is exact only for the o0 or oC0 target, since
- * the XNA assembler forces o0 or oC0 when the total write mask is empty.
- */
 bool ParsedALUInstruction::IsVectorOpDefaultNop() const {
   if (vector_opcode != xenos::ucode::AluVectorOpcode::kMax ||
       vector_and_constant_result.original_write_mask || vector_and_constant_result.is_clamped ||
@@ -1306,7 +1255,6 @@ void ParseAluInstruction(const AluInstruction& op, xenos::ShaderType shader_type
   u32 storage_index_export = 0;
   if (is_export) {
     storage_target = InstructionStorageTarget::kNone;
-    // Both vector and scalar operation export to vector_dest.
     ExportRegister export_register = static_cast<ExportRegister>(op.GetVectorDest());
     if (export_register == ExportRegister::kExportAddress) {
       storage_target = InstructionStorageTarget::kExportAddress;
@@ -1415,7 +1363,6 @@ void ParseAluInstruction(const AluInstruction& op, xenos::ShaderType shader_type
       bool src3_negate = op.IsSrcNegated(3);
       u32 src3_swizzle = op.GetSrcSwizzle(3);
 
-      // Left constant operand (`a`, W swizzle).
       InstructionOperand& const_op = instr.scalar_operands[0];
       const_op.is_negated = src3_negate;
       const_op.is_absolute_value = op.HasAbsConstants();
@@ -1434,7 +1381,6 @@ void ParseAluInstruction(const AluInstruction& op, xenos::ShaderType shader_type
       const_op.component_count = 1;
       const_op.components[0] = GetSwizzledALUSourceComponent(src3_swizzle, 3);
 
-      // Right temporary register operand (`b`, X swizzle).
       InstructionOperand& temp_op = instr.scalar_operands[1];
       temp_op.is_negated = src3_negate;
       temp_op.is_absolute_value = op.HasAbsConstants();
@@ -1458,7 +1404,6 @@ bool ParsedALUInstruction::IsScalarOpDefaultNop() const {
       return false;
     }
   }
-  // For exports with both nop, the vector operation is kept to mark the destination as an export.
   return true;
 }
 
@@ -1500,7 +1445,6 @@ void ParsedALUInstruction::SelectScalarOperands(xenos::ShaderType shader_type) {
   } else if (scalar_operand_count == 1 && scalar_operands[0].component_count == 2 &&
              vector_opcode == xenos::ucode::AluVectorOpcode::kMad &&
              shader_type == xenos::ShaderType::kVertex) {
-    // The third operand of mad is source 3 with every slot of its swizzle.
     scalar_operands[0].components[1] = vector_operands[2].components[2];
   }
 }
