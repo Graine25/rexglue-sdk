@@ -101,13 +101,11 @@ u32 NtQueryInformationFile_entry(u32 file_handle, GuestPtrT<X_IO_STATUS_BLOCK> i
     }
     case XFileXctdCompressionInformation: {
       REX_KERNEL_STUB("NtQueryInformationFile(XFileXctdCompressionInformation)");
-      // XCTD files begin with 0x0FF512ED. Disc layouts tag them in the GDF directory entry too.
       status = X_STATUS_INVALID_PARAMETER;
       out_length = 0;
       break;
     };
     case XFileNetworkOpenInformation: {
-      // The size can change outside NtSetInformationFile, as NtWriteFile can extend the file.
       file->file->Refresh();
 
       const filesystem::FileStat entry = file->file->GetInfo();
@@ -193,8 +191,6 @@ u32 NtSetInformationFile_entry(u32 file_handle, GuestPtrT<X_IO_STATUS_BLOCK> io_
   switch (info_class) {
     case XFileBasicInformation: {
       auto info = info_ptr.As<X_FILE_BASIC_INFORMATION*>();
-      // As on the console, a file keeps none of the attributes it is given, and refuses the
-      // directory bit.
       constexpr u32 kDirectoryAttribute =
           std::to_underlying(filesystem::FileAttributes::kDirectory);
       if ((info->attributes & kDirectoryAttribute) &&
