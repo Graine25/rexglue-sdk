@@ -23,7 +23,6 @@
 
 namespace rex::hid {
 
-/** Serves the input system and loads the driver modules that hid.drivers lists. */
 class InputModule final : public Module, public IModuleEvents {
  public:
   REX_MODULE_NAME(rex::modules::kInput)
@@ -38,9 +37,7 @@ class InputModule final : public Module, public IModuleEvents {
   std::span<const InterfaceType> GetServedInterfaces() const override;
   IInterface* QueryInterface(std::string_view name, u32 version) override;
 
-  /** Adds a driver that arrives after the drivers the system holds. */
   Result<void> OnModuleLoad(const ModuleName& name) override;
-  /** Releases the driver that leaves. */
   void OnModuleUnload(const ModuleName& name) override;
 
  private:
