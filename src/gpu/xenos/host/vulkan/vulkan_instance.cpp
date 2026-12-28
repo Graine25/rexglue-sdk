@@ -102,7 +102,6 @@ std::unique_ptr<VulkanInstance> VulkanInstance::Create(const bool with_surface,
                "Failed to get Vulkan global function pointers via "
                "vkGetInstanceProcAddr");
   }
-  // Available since Vulkan 1.1, so null means a Vulkan 1.0 instance.
   ifn.vkEnumerateInstanceVersion = reinterpret_cast<PFN_vkEnumerateInstanceVersion>(
       ifn.vkGetInstanceProcAddr(nullptr, "vkEnumerateInstanceVersion"));
 
@@ -110,7 +109,6 @@ std::unique_ptr<VulkanInstance> VulkanInstance::Create(const bool with_surface,
     ifn.vkEnumerateInstanceVersion(&vulkan_instance->api_version_);
   }
 
-  // Name pointers from requested_extensions are used in the enabled extensions vector.
   std::unordered_map<std::string, bool*> requested_extensions;
   if (vulkan_instance->api_version_ >= VK_MAKE_API_VERSION(0, 1, 1, 0)) {
     vulkan_instance->extensions_.ext_1_1_KHR_get_physical_device_properties2 = true;
@@ -191,11 +189,9 @@ std::unique_ptr<VulkanInstance> VulkanInstance::Create(const bool with_surface,
     }
   }
 
-  // Truncating to this size discards layer provided extensions when layers are absent.
   const size_t enabled_implementation_extension_count = enabled_extensions.size();
   std::vector<bool*> enabled_layer_extension_enablement_bools;
 
-  // Name pointers from requested_layers are used in the enabled layer vector.
   std::unordered_map<std::string, bool*> requested_layers;
   bool layer_khronos_validation = false;
   if (try_enable_validation) {
@@ -206,7 +202,6 @@ std::unique_ptr<VulkanInstance> VulkanInstance::Create(const bool with_surface,
 
   if (!requested_layers.empty()) {
     std::vector<VkLayerProperties> available_layers;
-    // The available layers may change at any time, hence the retry loop.
     while (true) {
       available_layers.clear();
       u32 available_layer_count = 0;
@@ -242,7 +237,6 @@ std::unique_ptr<VulkanInstance> VulkanInstance::Create(const bool with_surface,
         }
 
         bool got_layer_extensions = true;
-        // Layer extension lists may differ between calls, hence the retry loop.
         while (true) {
           u32 supported_layer_extension_count = 0;
           const VkResult get_supported_layer_extension_count_result =
@@ -312,7 +306,6 @@ std::unique_ptr<VulkanInstance> VulkanInstance::Create(const bool with_surface,
   instance_create_info.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
   instance_create_info.pNext = nullptr;
   instance_create_info.flags = 0;
-  // Portability subset features need VK_KHR_get_physical_device_properties2.
   if (vulkan_instance->extensions_.ext_KHR_portability_enumeration &&
       vulkan_instance->extensions_.ext_1_1_KHR_get_physical_device_properties2) {
     instance_create_info.flags |= VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR;
@@ -351,7 +344,6 @@ std::unique_ptr<VulkanInstance> VulkanInstance::Create(const bool with_surface,
 
 #include "gpu/xenos/host/vulkan/functions/instance_1_0.inc"
 
-  // Promoted functions load by their core names when the instance supports that core version.
 #define REX_VK_FUNCTION_PROMOTED(extension_name, core_name) \
   functions_loaded &=                                       \
       (ifn.core_name = reinterpret_cast<PFN_##core_name>(   \
@@ -361,7 +353,6 @@ std::unique_ptr<VulkanInstance> VulkanInstance::Create(const bool with_surface,
   }
 #undef REX_VK_FUNCTION_PROMOTED
 
-  // Below that core version they load by their extension names.
 #define REX_VK_FUNCTION_PROMOTED(extension_name, core_name) \
   functions_loaded &=                                       \
       (ifn.core_name = reinterpret_cast<PFN_##core_name>(   \
@@ -449,7 +440,6 @@ std::unique_ptr<VulkanInstance> VulkanInstance::Create(const bool with_surface,
       debug_utils_messenger_create_info.messageSeverity |=
           VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT;
     }
-    // messageSeverity must not be 0.
     if (debug_utils_messenger_create_info.messageSeverity) {
       debug_utils_messenger_create_info.messageType =
           VK_DEBUG_UTILS_MESSAGE_TYPE_GENERAL_BIT_EXT |
@@ -548,7 +538,6 @@ VkBool32 VulkanInstance::DebugUtilsMessengerCallback(
   for (u32 object_index = 0; object_index < callback_data->objectCount; ++object_index) {
     begin_annotation();
     const VkDebugUtilsObjectNameInfoEXT& object_info = callback_data->pObjects[object_index];
-    // Lowercase hexadecimal handle digits match the default Vulkan debug utils messenger.
     log_str << "object " << object_index << ": "
             << vk::to_string(static_cast<vk::ObjectType>(object_info.objectType)) << " 0x"
             << std::hex << object_info.objectHandle << std::dec;
