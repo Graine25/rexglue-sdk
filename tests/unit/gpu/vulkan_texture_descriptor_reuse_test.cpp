@@ -20,7 +20,6 @@ using rex::gpu::vulkan::KeptTextureDescriptors;
 
 namespace {
 
-/** Stands in for VkDescriptorImageInfo. */
 struct FakeImageInfo {
   const void* sampler;
   // NOLINTNEXTLINE(readability-identifier-naming): the VkDescriptorImageInfo field name
@@ -31,7 +30,6 @@ struct FakeImageInfo {
 
 int objects[8];
 
-/** 2 textures, then 2 samplers. */
 std::array<FakeImageInfo, 4> MakeInfos() {
   return {{
       {nullptr, &objects[0], 1},
@@ -56,7 +54,6 @@ REX_TEST_CASE("A kept texture set matches identical infos", "[gpu][vulkan]") {
   kept.Keep(2, 2, infos.data());
   const auto same = MakeInfos();
   CHECK(kept.Matches(2, 2, same.data()));
-  // The kept infos are a copy.
   infos[0].imageView = &objects[7];
   CHECK(kept.Matches(2, 2, same.data()));
 }
@@ -99,7 +96,6 @@ REX_TEST_CASE("A shorter kept texture set matches on its own counts", "[gpu][vul
   KeptTextureDescriptors<FakeImageInfo> kept;
   const auto infos = MakeInfos();
   kept.Keep(2, 2, infos.data());
-  // One texture and one sampler.
   const std::array<FakeImageInfo, 2> shorter{
       {{nullptr, &objects[6], 1}, {&objects[2], nullptr, 0}}};
   kept.Keep(1, 1, shorter.data());
