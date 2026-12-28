@@ -9,7 +9,6 @@
  *              See LICENSE file in the project root for full license text.
  */
 
-// For spv::HasResultAndType.
 #define SPV_ENABLE_UTILITY_CODE
 
 #include "rex_test.h"
@@ -41,18 +40,15 @@ using rex::gpu::SPIRVShaderTranslator;
 using HostType = Shader::HostVertexShaderType;
 using Modification = SPIRVShaderTranslator::Modification;
 
-/** A SPIR-V instruction: its opcode and the words after the opcode word. */
 struct Instruction {
   spv::Op op = spv::Op::OpNop;
   std::vector<u32> operands;
 };
 
-/** The result IDs and the stores of a module, with the gl_PerVertex output. */
 struct Module {
   std::map<u32, Instruction> results;
   std::vector<std::pair<u32, u32>> stores;
   u32 per_vertex = 0;
-  /** GLSL.std.450 instructions by number. */
   std::map<u32, u32> glsl_counts;
 
   u32 GLSLCount(u32 instruction) const {
@@ -71,7 +67,6 @@ struct Module {
                                                                  : UINT32_MAX;
   }
 
-  /** Constant indices of an access chain into gl_PerVertex, empty for other pointers. */
   std::vector<u32> PerVertexIndices(u32 pointer) const {
     const Instruction* chain = Find(pointer);
     std::vector<u32> indices;
@@ -84,7 +79,6 @@ struct Module {
     return indices;
   }
 
-  /** Values stored to gl_PerVertex with the indices, in order. */
   std::vector<u32> Stores(const std::vector<u32>& indices) const {
     std::vector<u32> values;
     for (const auto& [pointer, value] : stores) {
@@ -159,7 +153,6 @@ Module Translate(const VertexOptions& vertex) {
   return Parse(rex::test::TranslateSPIRV(rex::test::BuildVertexUcode(4, 2), options));
 }
 
-/** The divisor of a position written as (xyz / divisor, sign or W), or 0. */
 u32 PositionDivisor(const Module& module, u32 position) {
   const Instruction* construct = module.Find(position);
   if (!construct || construct->op != spv::Op::OpCompositeConstruct ||
@@ -176,7 +169,6 @@ u32 PositionDivisor(const Module& module, u32 position) {
       smear->operands[2] != smear->operands[3] || smear->operands[2] != smear->operands[4]) {
     return 0;
   }
-  // Selects |W| or 1.
   const Instruction* divisor = module.Find(smear->operands[2]);
   return divisor && divisor->op == spv::Op::OpSelect ? smear->operands[2] : 0;
 }
@@ -205,7 +197,6 @@ REX_TEST_CASE("persp_corr_dis changes draws with interpolators", "[gpu]") {
   CHECK(PerspectiveCorrectionDisabled(true, 0b1));
   CHECK(PerspectiveCorrectionDisabled(true, 0x8000));
   CHECK_FALSE(PerspectiveCorrectionDisabled(false, 0b1));
-  // Without interpolators only the rounding of the position would change.
   CHECK_FALSE(PerspectiveCorrectionDisabled(true, 0));
 }
 
@@ -217,7 +208,6 @@ REX_TEST_CASE("persp_corr_dis divides the position and the clip distances by |W|
   REQUIRE(module.per_vertex != 0);
   CHECK(module.GLSLCount(GLSLstd450FSign) == 1);
 
-  // The guest export and the converted position are written, then read back and written divided.
   const std::vector<u32> positions = module.Stores({0});
   REQUIRE(positions.size() == 3);
   const u32 divisor = PositionDivisor(module, positions[2]);
@@ -227,7 +217,6 @@ REX_TEST_CASE("persp_corr_dis divides the position and the clip distances by |W|
   REQUIRE(w_scaled != nullptr);
   CHECK(w_scaled->op == spv::Op::OpLogicalAnd);
 
-  // 4 user clip planes, each written, then divided by the same divisor.
   for (u32 i = 0; i < 4; ++i) {
     CAPTURE(i);
     const std::vector<u32> distances = module.Stores({1, i});
@@ -259,7 +248,6 @@ REX_TEST_CASE("persp_corr_dis leaves the cull distances", "[gpu]") {
   options.persp_corr_dis = true;
   const Module module = Translate(options);
   REQUIRE(module.Stores({0}).size() == 3);
-  // Without clip distances, the cull distances are the second member.
   for (u32 i = 0; i < 2; ++i) {
     CAPTURE(i);
     const std::vector<u32> distances = module.Stores({1, i});
@@ -278,7 +266,6 @@ REX_TEST_CASE("persp_corr_dis divides the position of expanded and domain vertic
     options.persp_corr_dis = true;
     const Module module = Translate(options);
     CHECK(module.GLSLCount(GLSLstd450FSign) == 1);
-    // Every guest vertex of a rectangle is divided before the host vertex picks or extends them.
     bool divided = false;
     for (const u32 position : module.Stores({0})) {
       divided |= PositionDivisor(module, position) != 0;
