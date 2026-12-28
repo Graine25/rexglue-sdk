@@ -25,10 +25,6 @@
 
 namespace rex::hid::sdl3 {
 
-/**
- * Pads through the SDL3 gamepad API. On Windows PadIdentity::xinput_slot is SDL's player index,
- * which SDL sets to the XInput slot for XInput pads.
- */
 class SDL3InputDriver final : public Module, public IInputDriver, public SettingOwner {
  public:
   REX_MODULE_NAME(rex::modules::kInputSDL3)
