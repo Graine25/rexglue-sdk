@@ -68,13 +68,11 @@ std::string ComputeInputFingerprint(std::span<const std::filesystem::path> input
   }
 
   for (const auto& path : input_files) {
-    // Hash content, not mtime, so the stamp survives a checkout, a copy or a touch.
     std::error_code ec;
     std::string digest = "<missing>";
     if (std::filesystem::exists(path, ec)) {
       digest = rex::HashFile(path);
       if (digest.empty()) {
-        // A constant would report a locked input as unchanged and skip the module forever.
         REXCG_WARN("Could not read {} for fingerprinting", PathToGenericUTF8(path));
         digest = std::format("<unreadable:{}:{}>", std::filesystem::file_size(path, ec),
                              std::filesystem::last_write_time(path, ec).time_since_epoch().count());
