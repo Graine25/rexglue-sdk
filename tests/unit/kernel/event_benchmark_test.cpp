@@ -26,7 +26,6 @@ constexpr u32 kNotificationEvent = 0;
 constexpr u32 kSynchronizationEvent = 1;
 constexpr u32 kTimeout = rex::kernel::X_STATUS_TIMEOUT;
 
-/** An export that does nothing, for the baseline of the call path. */
 REX_FUNC(NoOp) {}
 
 }  // namespace
