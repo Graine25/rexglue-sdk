@@ -28,7 +28,6 @@ void Print(std::string_view text) {
   std::fwrite(text.data(), 1, text.size(), stdout);
 }
 
-/** The options of the command line, whose paths are in the code page of the host, in UTF-8. */
 ShaderRunOptions ToUTF8Options(ShaderRunOptions options) {
   const auto convert = [](std::string& text) {
     text = PathToGenericUTF8(std::filesystem::path(text));
@@ -44,7 +43,6 @@ ShaderRunOptions ToUTF8Options(ShaderRunOptions options) {
   return options;
 }
 
-/** Runs a verb with the modules started, which reading a XEX needs. */
 rex::Result<void> RunWithModules(rex::codegen::ToolApp& tools, ShaderRunMode mode,
                                  const ShaderRunOptions& options) {
   REX_TRY_VOID(tools.Start());
