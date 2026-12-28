@@ -9,11 +9,6 @@
  * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
  */
 
-/**
- * Register addresses are in dwords. AMD documentation and open source drivers use byte
- * addresses, so multiply by 4 and convert to hexadecimal when looking up a register there.
- */
-
 REXGPU_REGISTER(0x0048, kDword, BIF_PERFCOUNTER0_SELECT)
 REXGPU_REGISTER(0x0049, kDword, BIF_PERFCOUNTER0_HI)
 REXGPU_REGISTER(0x004A, kDword, BIF_PERFCOUNTER0_LOW)
@@ -39,8 +34,8 @@ REXGPU_REGISTER(0x039A, kDword, RBBM_PERFCOUNTER1_HI)
 
 REXGPU_REGISTER(0x045E, kDword, CALLBACK_ACK)
 
-REXGPU_REGISTER(0x0578, kDword, SCRATCH_REG0)  /**< interrupt sync */
-REXGPU_REGISTER(0x0579, kDword, SCRATCH_REG1)  /**< present interval */
+REXGPU_REGISTER(0x0578, kDword, SCRATCH_REG0)
+REXGPU_REGISTER(0x0579, kDword, SCRATCH_REG1)
 REXGPU_REGISTER(0x057A, kDword, SCRATCH_REG2)
 REXGPU_REGISTER(0x057B, kDword, SCRATCH_REG3)
 REXGPU_REGISTER(0x057C, kDword, CALLBACK_ADDRESS)
@@ -76,9 +71,7 @@ REXGPU_REGISTER(0x0A2F, kDword, COHER_SIZE_HOST)
 REXGPU_REGISTER(0x0A30, kDword, COHER_BASE_HOST)
 REXGPU_REGISTER(0x0A31, kDword, COHER_STATUS_HOST)
 
-/** Visibility query status for queries 0x00 to 0x1F (big endian), bit set when visible. */
 REXGPU_REGISTER(0x0C44, kDword, PA_SC_VIZ_QUERY_STATUS_0)
-/** Visibility query status for queries 0x20 to 0x3F (big endian), bit set when visible. */
 REXGPU_REGISTER(0x0C45, kDword, PA_SC_VIZ_QUERY_STATUS_1)
 
 REXGPU_REGISTER(0x0C48, kDword, VGT_PERFCOUNTER0_SELECT)
@@ -143,7 +136,7 @@ REXGPU_REGISTER(0x0DD4, kDword, SX_PERFCOUNTER0_SELECT)
 REXGPU_REGISTER(0x0DD8, kDword, SX_PERFCOUNTER0_LOW)
 REXGPU_REGISTER(0x0DD9, kDword, SX_PERFCOUNTER0_HI)
 
-REXGPU_REGISTER(0x0E00, kDword, UNKNOWN_0E00)  /**< Set with WAIT_UNTIL = WAIT_3D_IDLECLEAN */
+REXGPU_REGISTER(0x0E00, kDword, UNKNOWN_0E00)
 
 REXGPU_REGISTER(0x0E05, kDword, TCR_PERFCOUNTER0_SELECT)
 REXGPU_REGISTER(0x0E06, kDword, TCR_PERFCOUNTER0_HI)
@@ -180,9 +173,9 @@ REXGPU_REGISTER(0x0E3D, kDword, TP3_PERFCOUNTER1_SELECT)
 REXGPU_REGISTER(0x0E3E, kDword, TP3_PERFCOUNTER1_HI)
 REXGPU_REGISTER(0x0E3F, kDword, TP3_PERFCOUNTER1_LOW)
 
-REXGPU_REGISTER(0x0E40, kDword, UNKNOWN_0E40)  /**< Set with WAIT_UNTIL = WAIT_3D_IDLECLEAN */
+REXGPU_REGISTER(0x0E40, kDword, UNKNOWN_0E40)
 
-REXGPU_REGISTER(0x0E42, kDword, UNKNOWN_0E42)  /**< Set during GPU initialization by D3D */
+REXGPU_REGISTER(0x0E42, kDword, UNKNOWN_0E42)
 
 REXGPU_REGISTER(0x0E48, kDword, VC_PERFCOUNTER0_SELECT)
 REXGPU_REGISTER(0x0E49, kDword, VC_PERFCOUNTER0_HI)
@@ -273,63 +266,14 @@ REXGPU_REGISTER(0x1844, kDword, D1GRPH_PRIMARY_SURFACE_ADDRESS)
 
 REXGPU_REGISTER(0x1852, kDword, D1GRPH_FLIP_CONTROL)
 
-/**
- * Read / write mode in bit 0, 0 for the 256 entry table and 1 for PWL.
- *
- * Default is 0x00000000.
- */
 REXGPU_REGISTER(0x1921, kDword, DC_LUT_RW_MODE)
-/**
- * Read / write index. For the 256 entry table bits 0:7 are the index, with no lower or upper 10
- * bits selection. The index increases monotonically. Direct3D 9 writes an index that overflows
- * by 1 (0x100 for the 256 entry table, 0x80 for the 128 entry PWL gamma ramp) after setting all
- * the values. The index is 8 bit and for PWL bit 7 is unused.
- *
- * Default is 0x00000000.
- */
 REXGPU_REGISTER(0x1922, kDword, DC_LUT_RW_INDEX)
-/**
- * Sequential 10 bit R, G, B host read / write for the 256 entry table. After reset or writing
- * DC_LUT_RW_INDEX the first access is red, the second green and the third blue, after which the
- * LUT index increases by 1. Bits 0:5 are hardwired to 0.
- *
- * Default is 0x00000000.
- */
 REXGPU_REGISTER(0x1923, kDword, DC_LUT_SEQ_COLOR)
-/**
- * Read / write, 0:15 base and 16:31 delta. Bits 0:5 of both are hardwired to 0. The LUT index
- * increases by 1 when the register is accessed, though 3 writes are done for each entry. The
- * command processor treats them as R, G, B like DC_LUT_SEQ_COLOR.
- *
- * Default is 0x00000000.
- */
 REXGPU_REGISTER(0x1924, kDword, DC_LUT_PWL_DATA)
-/**
- * Read / write, 0:9 blue, 10:19 green and 20:29 red. The LUT index increases by 1 when the
- * register is accessed.
- *
- * Default is 0x00000000.
- */
 REXGPU_REGISTER(0x1925, kDword, DC_LUT_30_COLOR)
 
-/**
- * Only LUT pipe 1 exists, so 3 bits are set. Direct3D 9 sets 0b111 before writing the gamma
- * ramp.
- * - Bit 0 is the blue write enable mask.
- * - Bit 1 is the green write enable mask.
- * - Bit 2 is the red write enable mask.
- *
- * Default is 0x00000007.
- */
 REXGPU_REGISTER(0x1927, kDword, DC_LUT_WRITE_EN_MASK)
 
-/**
- * One set of parameters for all channels. 0x00000000 selects the 256 entry
- * unsigned fixed point table and 0x00000003 the data increment of 8 for the 128 entry PWL gamma
- * ramp of a 10bpc framebuffer. Direct3D 9 sets it during setup and during every swap.
- *
- * Default is 0x00000000.
- */
 REXGPU_REGISTER(0x1930, kDword, DC_LUTA_CONTROL)
 
 REXGPU_REGISTER(0x1961, kDword, AVIVO_D1MODE_VIEWPORT_SIZE)
@@ -389,9 +333,9 @@ REXGPU_REGISTER(0x2182, kDword, SQ_INTERPOLATOR_CNTL)
 REXGPU_REGISTER(0x2183, kDword, SQ_WRAPPING_0)
 REXGPU_REGISTER(0x2184, kDword, SQ_WRAPPING_1)
 
-REXGPU_REGISTER(0x21F9, kDword, VGT_EVENT_INITIATOR)  /**< Set by the command processor */
-REXGPU_REGISTER(0x21FA, kDword, VGT_DMA_BASE)  /**< Set by the command processor */
-REXGPU_REGISTER(0x21FB, kDword, VGT_DMA_SIZE)  /**< Set by the command processor */
+REXGPU_REGISTER(0x21F9, kDword, VGT_EVENT_INITIATOR)
+REXGPU_REGISTER(0x21FA, kDword, VGT_DMA_BASE)
+REXGPU_REGISTER(0x21FB, kDword, VGT_DMA_SIZE)
 REXGPU_REGISTER(0x21FC, kDword, VGT_DRAW_INITIATOR)
 REXGPU_REGISTER(0x21FD, kDword, VGT_IMMED_DATA)
 
@@ -469,9 +413,6 @@ REXGPU_REGISTER(0x2323, kDword, RB_COPY_SURFACE_SLICE)
 REXGPU_REGISTER(0x2324, kDword, RB_SAMPLE_COUNT_CTL)
 REXGPU_REGISTER(0x2325, kDword, RB_SAMPLE_COUNT_ADDR)
 
-/**
- * Scales and offsets are 32 bit floats. The slope scale (FRONT_BACK/SCALE) is in subpixels.
- */
 REXGPU_REGISTER(0x2380, kFloat, PA_SU_POLY_OFFSET_FRONT_SCALE)
 REXGPU_REGISTER(0x2381, kFloat, PA_SU_POLY_OFFSET_FRONT_OFFSET)
 REXGPU_REGISTER(0x2382, kFloat, PA_SU_POLY_OFFSET_BACK_SCALE)
