@@ -21,65 +21,23 @@
 
 namespace rex::codegen {
 
-/**
- * True when a file name in a generated folder is one that codegen writes. The sweep removes it
- * when a run no longer emits it.
- *
- * @param filename The base name of the file.
- * @param project_name The project name that prefixes the generated files.
- */
 bool IsGeneratedOutputName(std::string_view filename, std::string_view project_name);
 
-/**
- * Writes the files that changed, then removes the generated files of the folder that the run did
- * not emit.
- *
- * @param output_path The folder.
- * @param project_name The project name that prefixes the generated files.
- * @param writes The base name and the content of each file the run emits.
- * @param written Receives the base names of the files written.
- * @param unchanged Receives the base names of the files whose content matched.
- * @param deleted Receives the base names of the files removed.
- * @param kept The base names of files that another step writes and the sweep leaves alone.
- * @return True when every file was written.
- */
 bool FlushOutputs(const std::filesystem::path& output_path, std::string_view project_name,
                   const std::vector<std::pair<std::string, std::string>>& writes,
                   std::vector<std::string>& written, std::vector<std::string>& unchanged,
                   std::vector<std::string>& deleted, std::span<const std::string> kept = {});
 
-/**
- * Generates the source files of a recompiled title from a CodegenContext and writes them to disk.
- */
 class CodegenWriter {
  public:
-  /**
-   * @param ctx Context to generate from, must outlive the writer
-   */
   CodegenWriter(CodegenContext& ctx);
 
-  /**
-   * Runs the output pipeline of validate, generate, flush and sweep.
-   *
-   * @param force Rewrite outputs whose content is unchanged
-   * @param threads Threads that generate the function bodies, 0 for the hardware thread count
-   * @return True when every output was written
-   */
   bool Write(bool force, u32 threads = 0);
 
-  /**
-   * Returns the basenames of stale outputs removed by the sweep that follows the flush.
-   * Populated only after Write() completes, empty otherwise.
-   */
   const std::vector<std::string>& GetDeletedFiles() const { return deleted_files_; }
 
-  /**
-   * Returns the basenames of files written to disk by FlushPendingWrites() during Write().
-   * Populated only after Write() completes, empty otherwise.
-   */
   const std::vector<std::string>& GetWrittenFiles() const { return written_files_; }
 
-  /** Returns the basenames whose on disk content matched, so nothing was written. */
   const std::vector<std::string>& GetUnchangedFiles() const { return unchanged_files_; }
 
  private:
