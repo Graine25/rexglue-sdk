@@ -31,11 +31,6 @@ constexpr u32 kHeaderSize = sizeof(PoolBlockHeader);
 constexpr u32 kTitleDescriptor = 0;
 constexpr u32 kSystemDescriptor = 1;
 
-/**
- * Marks a free list link, the console sets bit 0 of every link. The guest sees the link values
- * block | 1, with 1 at both ends of a list. The console links through the link field address and
- * the descriptor list head, which changes no count and no block address.
- */
 constexpr u32 kLinkTag = 1;
 
 bool IsTitleThreadCalling(GuestAddressSpace& memory) {
@@ -60,8 +55,6 @@ bool IsTitleThreadCalling(GuestAddressSpace& memory) {
 
 }  // namespace
 
-// calloc gives lazily zeroed pages, so the 1 MiB table costs nothing until a page is used, and it
-// does not go through HostAlloc.
 KernelPool::KernelPool(GuestAddressSpace& memory)
     : memory_(memory), small_pages_(static_cast<u8*>(std::calloc(kPageCount, 1)), &std::free) {
   descriptors_[kTitleDescriptor].title = true;
