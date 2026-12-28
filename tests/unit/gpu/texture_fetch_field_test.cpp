@@ -34,13 +34,11 @@ using rex::test::CPUCodeEmitter;
 using rex::xenos::TextureFetch;
 namespace fetch = rex::gpu::fetch;
 
-/** Reads one field of a fetch constant with the steps. */
 u32 ReadField(CPUCodeEmitter& e, std::span<const u32, 6> words,
               const fetch::TextureFetchField& field) {
   return fetch::EmitTextureFetchField(e, words[field.word], field);
 }
 
-/** Counts the OpBitFieldUExtract instructions whose offset and count are those of the field. */
 u32 CountExtracts(const std::vector<u32>& words, const fetch::TextureFetchField& field) {
   std::map<u32, u32> constants;
   u32 count = 0;
@@ -134,8 +132,6 @@ REX_TEST_CASE("The fetch constant field steps read every field of a texture fetc
 REX_TEST_CASE("The translators read the fields of a fetch constant at the positions of the table",
               "[gpu]") {
   std::vector<u32> ucode = rex::test::BuildPixelUcode(1, 0);
-  // One control flow pair, then the tfetch. Make its coordinates unnormalized and set its
-  // dimension.
   ucode[3] |= u32{1} << 25;
   ucode[3 + 2] = (ucode[3 + 2] & ~(u32{0b11} << 14)) |
                  (std::to_underlying(rex::xenos::FetchOpDimension::k3DOrStacked) << 14);
