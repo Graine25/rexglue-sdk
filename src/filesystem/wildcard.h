@@ -17,21 +17,10 @@
 
 namespace rex::filesystem {
 
-/**
- * Matches names against an NT file name expression.
- *
- * A star is any run and a question mark is one character. The DOS star `<` is any run up to the
- * final dot, the DOS question mark `>` is one character or nothing before a dot or the end, and the
- * DOS dot `"` is a dot or the end. The pattern `*.*` matches every name.
- */
 class WildcardMatcher {
  public:
-  /**
-   * @param pattern The pattern, empty to match every name.
-   */
   explicit WildcardMatcher(std::string_view pattern = {});
 
-  /** Reports whether a name matches, ignoring ASCII case. */
   [[nodiscard]] bool Match(std::string_view name) const;
 
  private:
