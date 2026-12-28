@@ -1,19 +1,3 @@
-# Install steps that give a file the time of the install when its content changes.
-#
-# file(INSTALL) gives each installed file the time of its source. A header edited before a project
-# built against the previous install, and installed after, keeps a time older than the project's
-# objects, so the project does not compile it again. The same holds for a library that a project
-# links and for the files of the package that its configure reads.
-#
-# rexglue_install_times_begin runs before the rules that install the entries and
-# rexglue_install_times_end after them. The entries are paths below the install prefix.
-#   REPLACE  folders whose installed files that the install no longer writes are removed
-#   KEEP     folders or files whose installed files that the install does not write stay
-#
-# begin moves each existing entry to a folder or file with the suffix .rexold, which keeps its file
-# times. end puts back each file of that copy whose content equals the new file, so it keeps its
-# time. A new file and a file with other content get the time of the install.
-
 # rexglue_install_try_move(<from> <to> <out_var>) sets out_var to an empty string, or to the error.
 function (rexglue_install_try_move from to out_var)
   file(RENAME "${from}" "${to}" RESULT _result)
@@ -48,8 +32,6 @@ function (rexglue_install_hold root)
     set(_path "${root}/${_entry}")
     set(_old "${_path}.rexold")
     if (EXISTS "${_old}")
-      # An earlier install stopped before it finished. Its copy holds the times of the last
-      # complete install.
       file(REMOVE_RECURSE "${_path}")
     elseif (EXISTS "${_path}")
       rexglue_install_try_move("${_path}" "${_old}" _error)
