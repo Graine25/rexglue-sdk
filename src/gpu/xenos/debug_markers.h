@@ -23,7 +23,6 @@
 
 namespace rex::gpu::debug_markers {
 
-/** The name of a guest primitive type, or its number when it has none here. */
 inline std::string PrimitiveTypeName(xenos::PrimitiveType type) {
   switch (type) {
     case xenos::PrimitiveType::kPointList:
@@ -55,11 +54,6 @@ inline std::string PrimitiveTypeName(xenos::PrimitiveType type) {
   }
 }
 
-/**
- * The label of a draw: its guest primitive type, host vertex count, how its indices reach the host,
- * the tessellation mode when tessellated, and the ucode hashes of its shaders (0 without a pixel
- * shader).
- */
 inline std::string DrawLabel(xenos::PrimitiveType guest_type,
                              const PrimitiveProcessor::ProcessingResult& processing,
                              u64 vertex_shader_hash, u64 pixel_shader_hash) {
@@ -93,12 +87,10 @@ inline std::string DrawLabel(xenos::PrimitiveType guest_type,
                      pixel_shader_hash);
 }
 
-/** The label of a resolve: whether it copies depth or color, and its RB_COPY_DEST_BASE. */
 inline std::string ResolveLabel(bool depth, u32 dest_base) {
   return std::format("Resolve: {} to 0x{:08X}", depth ? "depth" : "color", dest_base);
 }
 
-/** The label of the resolve the copy registers describe. */
 inline std::string ResolveLabel(const xenos::RegisterFile& regs) {
   return ResolveLabel(
       regs.Get<xenos::reg::RB_COPY_CONTROL>().copy_src_select >= xenos::kMaxColorRenderTargets,
