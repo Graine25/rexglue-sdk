@@ -39,7 +39,6 @@ using rex::gpu::vulkan::BuildPrimitiveCullCondition;
 
 namespace {
 
-/** Builder that can evaluate a bool expression of constants and logical ops. */
 class EvaluatingBuilder : public SPIRVBuilder {
  public:
   EvaluatingBuilder() : SPIRVBuilder(spv::Spv_1_0, 0, nullptr) { makeEntryPoint("main"); }
@@ -62,7 +61,6 @@ class EvaluatingBuilder : public SPIRVBuilder {
   }
 };
 
-/** negative[distance][vertex] is whether that cull distance is negative at that vertex. */
 bool IsCulled(const std::vector<std::vector<bool>>& negative, u32 distance_first = 0) {
   EvaluatingBuilder builder;
   spv::Id condition =
@@ -80,26 +78,19 @@ REX_TEST_CASE(
     "A Vulkan geometry shader primitive is culled when any one cull distance is negative at every "
     "vertex",
     "[gpu]") {
-  // Outside plane 0, inside plane 1.
   CHECK(IsCulled({{true, true, true}, {false, false, false}}));
-  // Inside plane 0, outside plane 1.
   CHECK(IsCulled({{false, false, false}, {true, true, true}}));
   CHECK(IsCulled({{true, true, true}, {true, true, true}}));
-  // Each distance is negative at only some vertices.
   CHECK_FALSE(IsCulled({{true, true, false}, {false, true, true}}));
   CHECK_FALSE(IsCulled({{false, false, false}, {false, false, false}}));
-  // Distance 0 is skipped, as for point lists that recalculate their user cull distances.
   CHECK_FALSE(IsCulled({{true, true, true}, {false, false, true}}, 1));
-  // Rectangle with 2 user cull planes and the vertex kill distance: outside user plane 1 only.
   CHECK(IsCulled({{false, true, false}, {true, true, true}, {false, false, false}}));
-  // Single distance: negative at every vertex, and not.
   CHECK(IsCulled({{true, true, true, true}}));
   CHECK_FALSE(IsCulled({{true, false, true, true}}));
 }
 
 REX_TEST_CASE("Vulkan point list geometry shaders recalculate user plane distances by ps_ucp_mode",
               "[gpu]") {
-  // Cull mode with the vertex kill distance after the 3 user planes.
   auto counts = GetGeometryShaderDistanceCounts(true, 3, true, true, 3, false);
   CHECK(counts.clip_distance_count == 0);
   CHECK(counts.user_cull_distance_count == 3);
@@ -109,7 +100,6 @@ REX_TEST_CASE("Vulkan point list geometry shaders recalculate user plane distanc
   CHECK_FALSE(GetGeometryShaderDistanceCounts(true, 3, true, true, 2, false)
                   .point_recalculate_cull_distances);
 
-  // Clip mode: only the vertex kill distance is a cull distance.
   counts = GetGeometryShaderDistanceCounts(true, 2, false, true, 2, false);
   CHECK(counts.clip_distance_count == 2);
   CHECK(counts.user_cull_distance_count == 0);
@@ -119,10 +109,8 @@ REX_TEST_CASE("Vulkan point list geometry shaders recalculate user plane distanc
   CHECK_FALSE(GetGeometryShaderDistanceCounts(true, 2, false, true, 1, false)
                   .point_recalculate_clip_distances);
 
-  // No vertex kill distance.
   CHECK(GetGeometryShaderDistanceCounts(true, 2, false, false, 0, false).cull_distance_count == 0);
 
-  // Rectangle lists in clip mode never recalculate.
   counts = GetGeometryShaderDistanceCounts(false, 2, false, true, 3, false);
   CHECK(counts.clip_distance_count == 2);
   CHECK(counts.cull_distance_count == 1);
@@ -131,7 +119,6 @@ REX_TEST_CASE("Vulkan point list geometry shaders recalculate user plane distanc
 }
 
 REX_TEST_CASE("Vulkan geometry shader cull distances match the vertex shader layout", "[gpu]") {
-  // Rectangle list, 2 user planes in cull mode and the vertex kill distance after them.
   auto counts = GetGeometryShaderDistanceCounts(false, 2, true, true, 0, false);
   CHECK(counts.clip_distance_count == 0);
   CHECK(counts.user_cull_distance_count == 2);
@@ -157,7 +144,6 @@ REX_TEST_CASE("Vulkan geometry shader cull distances match the vertex shader lay
               CHECK(counts.input_cull_distance_count == modification.GetVertexCullDistanceCount());
               CHECK(counts.clip_distance_count == modification.GetVertexClippingDistanceCount());
               CHECK(counts.cull_distance_count == modification.GetVertexCullingDistanceCount());
-              // The vertex shader writes the kill distance after the user cull distances.
               CHECK(counts.user_cull_distance_count == (cull ? plane_count : 0));
               CHECK(counts.input_cull_distance_first == (as_clip ? counts.clip_distance_count : 0));
             }
@@ -170,7 +156,6 @@ REX_TEST_CASE("Vulkan geometry shader cull distances match the vertex shader lay
 
 REX_TEST_CASE("Vulkan geometry shaders read cull distances written as clip distances after them",
               "[gpu]") {
-  // Rectangle list, 2 user planes in cull mode and the vertex kill distance, as clip distances.
   auto counts = GetGeometryShaderDistanceCounts(false, 2, true, true, 0, true);
   CHECK(counts.clip_distance_count == 0);
   CHECK(counts.cull_distance_count == 3);
@@ -178,7 +163,6 @@ REX_TEST_CASE("Vulkan geometry shaders read cull distances written as clip dista
   CHECK(counts.input_cull_distance_count == 0);
   CHECK(counts.input_cull_distance_first == 0);
 
-  // 2 user planes in clip mode, then the vertex kill distance at clip distance 2.
   counts = GetGeometryShaderDistanceCounts(false, 2, false, true, 0, true);
   CHECK(counts.clip_distance_count == 2);
   CHECK(counts.cull_distance_count == 1);
@@ -186,7 +170,6 @@ REX_TEST_CASE("Vulkan geometry shaders read cull distances written as clip dista
   CHECK(counts.input_cull_distance_count == 0);
   CHECK(counts.input_cull_distance_first == 2);
 
-  // Point list with ps_ucp_mode 3 recalculates the user cull planes, then reads the kill one.
   counts = GetGeometryShaderDistanceCounts(true, 3, true, true, 3, true);
   CHECK(counts.point_recalculate_cull_distances);
   CHECK(counts.input_clip_distance_count == 4);
@@ -197,48 +180,39 @@ REX_TEST_CASE(
     "Vulkan vertex kill and cull-only user clip planes use clip distances without cull distances",
     "[gpu]") {
   constexpr u32 kPlanes = 0b101;
-  // Arguments: planes, cull only, kill written, vtx_kill_or, host clip, host cull.
 
-  // Host with both: the culling distances stay cull distances.
   auto modes = GetVertexDistanceModes(kPlanes, true, true, false, true, true);
   CHECK(modes.user_clip_planes == kPlanes);
   CHECK(modes.user_clip_plane_cull);
   CHECK(modes.vertex_kill_and);
   CHECK_FALSE(modes.cull_distances_as_clip);
 
-  // Clip distances only (MoltenVK): the culling distances are written as clip distances.
   modes = GetVertexDistanceModes(kPlanes, true, true, false, true, false);
   CHECK(modes.user_clip_planes == kPlanes);
   CHECK(modes.user_clip_plane_cull);
   CHECK(modes.vertex_kill_and);
   CHECK(modes.cull_distances_as_clip);
-  // Only the vertex kill distance culls.
   modes = GetVertexDistanceModes(kPlanes, false, true, false, true, false);
   CHECK_FALSE(modes.user_clip_plane_cull);
   CHECK(modes.vertex_kill_and);
   CHECK(modes.cull_distances_as_clip);
-  // Only clip mode planes: nothing culls, so no distance is written as a clip distance.
   modes = GetVertexDistanceModes(kPlanes, false, false, false, true, false);
   CHECK_FALSE(modes.user_clip_plane_cull);
   CHECK_FALSE(modes.vertex_kill_and);
   CHECK_FALSE(modes.cull_distances_as_clip);
-  // Vertex kill with OR keeps the NaN position.
   modes = GetVertexDistanceModes(0, false, true, true, true, false);
   CHECK_FALSE(modes.vertex_kill_and);
   CHECK_FALSE(modes.cull_distances_as_clip);
-  // No user clip planes, clip_disable included.
   modes = GetVertexDistanceModes(0, true, false, false, true, false);
   CHECK(modes.user_clip_planes == 0);
   CHECK_FALSE(modes.cull_distances_as_clip);
 
-  // Cull distances only: user planes always cull, nothing is written as a clip distance.
   modes = GetVertexDistanceModes(kPlanes, false, true, false, false, true);
   CHECK(modes.user_clip_planes == kPlanes);
   CHECK(modes.user_clip_plane_cull);
   CHECK(modes.vertex_kill_and);
   CHECK_FALSE(modes.cull_distances_as_clip);
 
-  // Neither: user planes are dropped and vertex kill keeps the NaN position.
   modes = GetVertexDistanceModes(kPlanes, true, true, false, false, false);
   CHECK(modes.user_clip_planes == 0);
   CHECK_FALSE(modes.user_clip_plane_cull);
@@ -254,7 +228,6 @@ REX_TEST_CASE(
   constexpr f32 kInside = SPIRVShaderTranslator::kCullAsClipDistanceInside;
   CHECK(kOutside < 0.0f);
   CHECK(kInside > 0.0f);
-  // Linear interpolation over a triangle, as clipping or a per-pixel test sees it.
   auto interpolate = [](const f32(&d)[3], f32 b1, f32 b2) {
     return d[0] * (1.0f - b1 - b2) + d[1] * b1 + d[2] * b2;
   };
@@ -280,10 +253,8 @@ REX_TEST_CASE(
         if (outside_mask == 0b111) {
           CHECK(distance < 0.0f);
         } else if (inside_weight >= 1.0f / 1048576.0f) {
-          // Anything off the outside vertices and the edges between them is drawn.
           CHECK(distance >= 0.0f);
         } else {
-          // On an outside vertex or an edge between two, the known difference from culling.
           CHECK(distance < 0.0f);
         }
       }
@@ -293,7 +264,6 @@ REX_TEST_CASE(
 
 namespace {
 
-/** Whether a Function storage variable has an ArrayStride decorated type, invalid in Vulkan. */
 bool HasFunctionVariableWithArrayStride(const std::vector<u32>& words) {
   std::vector<u32> strided, function_pointees;
   for (size_t i = 5; i < words.size();) {
@@ -325,8 +295,6 @@ bool HasFunctionVariableWithArrayStride(const std::vector<u32>& words) {
 
 REX_TEST_CASE("Vulkan rectangle vertex shader local arrays have no ArrayStride decorated type",
               "[gpu]") {
-  // 3 distances make gl_ClipDistance float[3], the size of the per-vertex local distance arrays,
-  // and float4[3] is also an ArrayStride decorated constant type.
   for (bool cull : {false, true}) {
     CAPTURE(cull);
     rex::test::SPIRVTranslateOptions options;
@@ -345,7 +313,6 @@ REX_TEST_CASE("Vulkan rectangle vertex shader local arrays have no ArrayStride d
 
 namespace {
 
-/** OpCapability operands and the BuiltIn values of OpMemberDecorate in a SPIR-V module. */
 std::pair<std::vector<u32>, std::vector<u32>> GetCapabilitiesAndMemberBuiltIns(
     const std::vector<u32>& words) {
   std::vector<u32> capabilities, built_ins;
@@ -391,7 +358,6 @@ bool HasFloatConstant(const std::vector<u32>& words, f32 value) {
   return false;
 }
 
-/** A vertex shader exporting the position and the kill flag. */
 std::vector<u32> BuildVertexKillUcode() {
   namespace detail = rex::test::ucode_corpus_detail;
   using rex::xenos::ucode::ExportRegister;
@@ -438,7 +404,6 @@ REX_TEST_CASE("Vulkan vertex shaders write cull distances as clip distances with
     }
   }
 
-  // Without the bit, the same shader uses cull distances.
   rex::test::SPIRVTranslateOptions options;
   options.type = rex::xenos::ShaderType::kVertex;
   options.edit_modification = [&](SPIRVShaderTranslator::Modification& modification) {
