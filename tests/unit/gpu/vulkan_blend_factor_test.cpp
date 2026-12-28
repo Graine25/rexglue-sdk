@@ -62,7 +62,6 @@ REX_TEST_CASE("The Vulkan color blend factor map matches the guest factors", "[g
 
 namespace {
 
-/** What a blend factor reads in an alpha slot. */
 enum class AlphaRead : rex::u8 {
   kZero,
   kOne,
@@ -189,7 +188,6 @@ REX_TEST_CASE("Without constant alpha color factors the Vulkan map reads the con
 
 namespace {
 
-/** Color channel value of a constant or fixed factor, or a negative value for other factors. */
 float ConstantFactorValue(PipelineBlendFactor factor, const std::array<float, 4>& constant,
                           u32 channel) {
   switch (factor) {
@@ -241,7 +239,6 @@ REX_TEST_CASE("Vulkan constant alpha color factors read the guest alpha without 
       blend.alpha_srcblend = BlendFactor::kOne;
       blend.alpha_destblend = BlendFactor::kZero;
       (*regs)[reg::RB_BLENDCONTROL::kRTRegisterIndices[0]] = blend.value;
-      // Mixing constant color and constant alpha has no exact fallback.
       if (reads_constant_color(src) || reads_constant_color(dst)) {
         if (src == BlendFactor::kConstantAlpha || src == BlendFactor::kOneMinusConstantAlpha ||
             dst == BlendFactor::kConstantAlpha || dst == BlendFactor::kOneMinusConstantAlpha) {
@@ -253,7 +250,6 @@ REX_TEST_CASE("Vulkan constant alpha color factors read the guest alpha without 
         std::array<float, 4> host_constant{};
         rex::gpu::draw_state::GetHostBlendConstant(*regs, 0xF, kRT0Bound, feature,
                                                    host_constant.data());
-        // The alpha slot always reads the guest alpha.
         CHECK(host_constant[3] == guest_constant[3]);
         for (BlendFactor factor : {src, dst}) {
           for (u32 channel = 0; channel < 3; ++channel) {
