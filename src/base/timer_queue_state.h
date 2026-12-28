@@ -15,7 +15,6 @@
 
 namespace rex::platform::detail {
 
-/** Reports whether the queue exists, from the first timer until ShutdownTimerQueue. */
 REX_API bool IsTimerQueueRunning();
 
 }  // namespace rex::platform::detail
