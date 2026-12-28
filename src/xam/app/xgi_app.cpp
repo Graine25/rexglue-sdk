@@ -530,7 +530,6 @@ kernel::X_HRESULT XGIApp::DispatchMessageSync(u32 message, u32 buffer_ptr, u32 b
       return kernel::X_E_SUCCESS;
     }
     case 0x000B0036: {
-      // The message carries no buffer.
       REX_XAM_STUB("XInvalidateGamerTileCache");
       return kernel::X_E_FAIL;
     }
