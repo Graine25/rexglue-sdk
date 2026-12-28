@@ -1,4 +1,3 @@
-# ReXGlue SDK Recompilation Toolkit
 cmake_minimum_required(VERSION 3.25)
 
 if (APPLE)
@@ -11,10 +10,6 @@ else ()
   set(REXGLUE_LANGUAGES C CXX)
 endif ()
 
-# Selects the GCC install whose libstdc++ clang compiles and links against. Without it clang uses
-# the newest GCC it finds, so the library release depends on the machine. The flag goes into the
-# compiler flags before project() so that the third party subprojects, the try_compile checks and
-# the link line all get it.
 set(REXGLUE_GCC_INSTALL_DIR
     ""
     CACHE PATH "Linux: GCC install directory for clang, such as /usr/lib/gcc/x86_64-linux-gnu/13"
@@ -33,12 +28,7 @@ project(
   LANGUAGES ${REXGLUE_LANGUAGES}
   DESCRIPTION "Xbox 360 Recompilation SDK"
 )
-# Floor only. Bump MAJOR.MINOR for API changes. Patch is derived from git tags
-# in cmake/rex_version.cmake. See docs/RELEASING.md.
 
-# Build Options
-# Group targets into folders in IDEs. A consumer that adds the SDK as a subdirectory keeps its own
-# setting.
 if (PROJECT_IS_TOP_LEVEL)
   set_property(GLOBAL PROPERTY USE_FOLDERS ON)
 endif ()
@@ -58,12 +48,9 @@ else ()
   set(REXGLUE_GPU_D3D12 OFF)
 endif ()
 
-# Root of the SDK source tree
 set(REXGLUE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}")
 
-# SDK install support
 include(GNUInstallDirs)
-# A relative install prefix is relative to the same folder for both, so the result does not change.
 cmake_path(
   ABSOLUTE_PATH CMAKE_INSTALL_FULL_BINDIR BASE_DIRECTORY "${CMAKE_BINARY_DIR}" OUTPUT_VARIABLE
   REXGLUE_BINDIR_ABSOLUTE
@@ -82,7 +69,6 @@ include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/rexglue_metadata.cmake)
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/rexglue_init_audit.cmake)
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/rexglue_stdlib.cmake)
 
-# The C++ standard library the SDK libraries are built against. The package records it.
 set(REXGLUE_STDLIB "")
 set(REXGLUE_LIBSTDCXX_RELEASE "")
 if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
@@ -92,19 +78,14 @@ endif ()
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/rexglue_physical_offset.cmake)
 
 if (UNIX AND NOT APPLE)
-  # Keep installed binaries self-contained by resolving shared libs relative
-  # to the install prefix (for example, bin -> ../lib).
   set(CMAKE_BUILD_RPATH_USE_ORIGIN ON)
   list(APPEND CMAKE_INSTALL_RPATH "$ORIGIN" "$ORIGIN/${REXGLUE_LIBDIR_FROM_BINDIR}")
   set(CMAKE_INSTALL_RPATH_USE_LINK_PATH ON)
 elseif (APPLE)
-  # Use loader-relative install names on macOS so installed binaries remain
-  # self-contained within the install prefix.
   list(APPEND CMAKE_INSTALL_RPATH "@loader_path" "@loader_path/${REXGLUE_LIBDIR_FROM_BINDIR}")
   set(CMAKE_INSTALL_RPATH_USE_LINK_PATH ON)
 endif ()
 
-# Enforce a Clang toolchain (LLVM Clang or Apple's Clang)
 if (NOT CMAKE_CXX_COMPILER_ID MATCHES "^(Apple)?Clang$")
   message(FATAL_ERROR "ReXGlue requires the Clang compiler (LLVM Clang or AppleClang). "
                       "Please set CMAKE_CXX_COMPILER to clang++"
@@ -132,12 +113,10 @@ elseif (CMAKE_CXX_COMPILER_ID STREQUAL "AppleClang")
   endif ()
 endif ()
 
-# Require a 64 bit architecture
 if (NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
   message(FATAL_ERROR "ReXGlue only supports 64-bit architectures (x86_64 or ARM64)")
 endif ()
 
-# Set C++23 standard
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -154,11 +133,9 @@ function (rex_config_postfix target)
 endfunction ()
 
 if (NOT WIN32)
-  # Position-independent code for all targets
   set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 endif ()
 
-# Global compile options
 add_compile_options(
   -fno-strict-aliasing
   -ffp-model=strict
@@ -174,7 +151,6 @@ add_compile_options(${REXGLUE_CPU_FLAGS})
 rexglue_link_flags(REXGLUE_LINK_FLAGS)
 add_link_options(${REXGLUE_LINK_FLAGS})
 
-# Platform detection (supports AMD64 and ARM64)
 set(REX_TARGET_PROCESSOR "${CMAKE_SYSTEM_PROCESSOR}")
 if (APPLE AND CMAKE_OSX_ARCHITECTURES)
   list(LENGTH CMAKE_OSX_ARCHITECTURES REX_OSX_ARCH_COUNT)
@@ -218,7 +194,6 @@ else ()
   message(FATAL_ERROR "Unsupported platform. ReXGlue supports Windows, Linux, and macOS only.")
 endif ()
 
-# Build config as compile definition (multi-config generators don't know config at configure time)
 add_compile_definitions(REXGLUE_BUILD_CONFIG="$<CONFIG>")
 
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/rex_pch.cmake)
@@ -237,10 +212,8 @@ rex_resolve_version(
   "${CMAKE_CURRENT_SOURCE_DIR}"
 )
 
-# Strip the -id trailer (if any) for the numeric-only version.
 string(REGEX REPLACE "-.*$" "" REXGLUE_NUMERIC_VERSION "${REXGLUE_FULL_VERSION}")
 
-# Parse up to 4 numeric components for consumers that want integer access.
 string(REGEX MATCH "^([0-9]+)\\.([0-9]+)(\\.([0-9]+))?(\\.([0-9]+))?" _
              "${REXGLUE_NUMERIC_VERSION}"
 )
@@ -263,22 +236,18 @@ set(REXGLUE_FLOOR_VERSION
 
 rex_version_channel(REXGLUE_VERSION_CHANNEL VERSION "${REXGLUE_FULL_VERSION}")
 
-# Generate version header. Must run after REX_PLATFORM is set. Modules report the build identity,
-# the full version, and the loader logs it.
 set(REXGLUE_BUILD_IDENTITY "${REXGLUE_FULL_VERSION}")
 configure_file(
   ${CMAKE_CURRENT_SOURCE_DIR}/include/rex/version.h.in
   ${CMAKE_CURRENT_BINARY_DIR}/include/rex/version.h @ONLY
 )
 
-# The timestamp is set in one source of rexbase, so a reconfigure recompiles that file only.
 string(TIMESTAMP REXGLUE_BUILD_TIMESTAMP "%Y%m%d_%H%M")
 configure_file(
   ${CMAKE_CURRENT_SOURCE_DIR}/src/base/build_stamp.cpp.in
   ${CMAKE_CURRENT_BINARY_DIR}/generated/base/build_stamp.cpp @ONLY
 )
 
-# Output directories (multi-config appends /<Config>/ automatically)
 set(REX_OUTPUT_DIR "${REXGLUE_ROOT}/out/${REX_PLATFORM}")
 if (REXGLUE_ENABLE_TSAN)
   string(APPEND REX_OUTPUT_DIR "-tsan")
@@ -287,13 +256,11 @@ set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${REX_OUTPUT_DIR}")
 set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${REX_OUTPUT_DIR}")
 set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${REX_OUTPUT_DIR}")
 
-# Sanitizer support for debugging memory corruption and undefined behavior
 if (REXGLUE_ENABLE_SANITIZERS)
   message(
     STATUS
       "Enabling UndefinedBehaviorSanitizer (UBSan only - ASan conflicts with custom memory mapping)"
   )
-  # ASan does not work with the custom mmap at 0x100000000, so only UBSan is used
   add_compile_options(-fsanitize=undefined -fno-sanitize=vptr -fno-omit-frame-pointer -g)
   add_link_options(-fsanitize=undefined -fno-sanitize=vptr)
 endif ()
@@ -303,16 +270,13 @@ if (REXGLUE_BUILD_TESTS)
   list(APPEND CMAKE_MODULE_PATH "${REXGLUE_ROOT}/thirdparty/catch2/extras")
 endif ()
 
-# Third party dependencies (vendored sources only)
 add_subdirectory(thirdparty)
 
-# ThreadSanitizer covers SDK targets only, vendored shared libraries do not link its runtime
 if (REXGLUE_ENABLE_TSAN)
   add_compile_options(-fsanitize=thread -fno-omit-frame-pointer -g)
   add_link_options(-fsanitize=thread)
 endif ()
 
-# Enable warnings after thirdparty
 add_compile_options(
   -Wall -Wextra -Wshadow -Wshadow-field -Wshadow-field-in-constructor-modified -Werror
 )
@@ -336,8 +300,6 @@ add_subdirectory(src/rexglue)
 rexglue_group_object_libraries()
 include(cmake/rexglue_sdk.cmake)
 
-# Add tests subdirectory if tests are enabled. EXCLUDE_FROM_ALL keeps the test targets out of the
-# default target and out of install, and the rexglue_tests target builds them.
 if (REXGLUE_BUILD_TESTS)
   enable_testing()
   add_subdirectory(tests EXCLUDE_FROM_ALL)
@@ -346,7 +308,6 @@ endif ()
 include(cmake/rexglue_link_audit.cmake)
 include(cmake/rexglue_third_party.cmake)
 
-# Print configuration summary
 message(STATUS "===========================================")
 message(STATUS "ReXGlue Configuration Summary:")
 message(STATUS "  Version: ${REXGLUE_FULL_VERSION} (${REXGLUE_VERSION_CHANNEL})")
@@ -362,11 +323,9 @@ message(STATUS "===========================================")
 
 include(cmake/rexglue_export_targets.cmake)
 
-# SDK install/export rules (skipped when consumed as a subdirectory)
 if (PROJECT_IS_TOP_LEVEL)
   include(cmake/rexglue_install.cmake)
 else ()
-  # When consumed via add_subdirectory(), provide the same interface as find_package().
   include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/rexglue_target.cmake)
   include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/rexglue_module.cmake)
   include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/rexglue_metadata.cmake)
