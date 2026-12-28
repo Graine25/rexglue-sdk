@@ -12,12 +12,6 @@
 
 #include "ppc-dis.c"  // NOLINT(bugprone-suspicious-include): struct powerpc_operand and its extractors exist only inside the vendored file
 
-/**
- * Reports whether every operand extractor of a table entry accepts an instruction word.
- *
- * @param dialect The PPC_OPCODE_* bits being decoded for.
- * @return 1 when no extractor flags the word invalid, otherwise 0.
- */
 int AreOperandsValid(const struct powerpc_opcode* entry, unsigned long code, int dialect) {
   int invalid = 0;
   const unsigned char* opindex;
@@ -29,12 +23,6 @@ int AreOperandsValid(const struct powerpc_opcode* entry, unsigned long code, int
   return invalid == 0;
 }
 
-/**
- * Fills the operands of a table entry from an instruction word, one value per operand position.
- * Positions with no operand or a fake operand are 0.
- *
- * @param operands The 8 operands of a decoded instruction.
- */
 void ExtractOperands(const struct powerpc_opcode* entry, unsigned long code, int dialect,
                      uint32_t* operands) {
   unsigned position;
