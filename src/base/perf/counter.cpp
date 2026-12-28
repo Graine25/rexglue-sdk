@@ -104,7 +104,6 @@ InfoRows& RunInfoRows() {
   return rows;
 }
 
-// Settings that went back to their default lose their row. Unregistered ones keep theirs.
 void ListSettings(CSVLog& csv) {
   for (SettingBase* setting : REX_SETTINGS().Enumerate()) {
     const std::string text = setting->GetText();
@@ -375,7 +374,6 @@ void CountRunFrame(u64 now_ns) {
     return;
   REXLOG_INFO("perf: run limit reached after {} frames and {:.1f} s", g_run_limit.GetFrames(),
               g_run_limit.GetElapsedSeconds());
-  // The limit frame is the last CSV row. Shutdown frames are not measured.
   CloseCSV();
   if (const RunLimitHandler handler = g_run_limit_handler.load(std::memory_order_acquire)) {
     handler();
