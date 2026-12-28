@@ -45,14 +45,12 @@ using rex::xenos::ShaderBindingLayout;
 using rex::xenos::ShaderContainerType;
 using rex::xenos::ShaderUsage;
 
-/** The reference layout with two interpolators, for shaders a test writes as HLSL. */
 ShaderBindingLayout MakeShortLayout() {
   ShaderBindingLayout layout = rex::xenos::MakeReferenceLayout();
   layout.interpolators = {{ShaderUsage::kTexCoord, 0, false}, {ShaderUsage::kTexCoord, 1, false}};
   return layout;
 }
 
-/** The reference layout with the arithmetic in which a mov is a select. */
 ShaderBindingLayout MakeExactLayout() {
   ShaderBindingLayout layout = shader_test::MakeTestLayout();
   layout.accuracy.pixel_math = rex::xenos::Accuracy::kExact;
@@ -66,15 +64,12 @@ std::vector<u8> ToBytes(const std::vector<T>& values) {
   return bytes;
 }
 
-/** The clip space position of the center of pixel x in a target of one row. */
 Float4 GetPixelCenter(u32 x, u32 width) {
   return {(2.0f * (static_cast<f32>(x) + 0.5f)) / static_cast<f32>(width) - 1.0f, 0.0f, 0.0f, 1.0f};
 }
 
-/** The width of the render target of a pixel run, one pixel for each record. */
 constexpr u32 kTargetWidth = 32;
 
-/** One position for each pixel of the first row, as the elements of a float4 vertex input. */
 std::vector<u8> MakePixelPositions(size_t count) {
   REQUIRE(count <= kTargetWidth);
   std::vector<Float4> positions(count);
@@ -84,10 +79,6 @@ std::vector<u8> MakePixelPositions(size_t count) {
   return ToBytes(positions);
 }
 
-/**
- * A vertex shader that passes its position and its first texture coordinate on. The inputs have the
- * locations of the reference layout.
- */
 constexpr const char* kPassVertexShader = R"(
 void main(
     [[vk::location(0)]] in float4 iPosition0 : POSITION0,
@@ -111,10 +102,6 @@ void CheckBits(const Bits4& expected, const Float4& actual, size_t record) {
   }
 }
 
-/**
- * True for a signaling NaN and a denormal. A host float operation may change these, so a path that
- * runs one checks no bits for them.
- */
 bool IsHostOperationDependent(u32 bits) {
   const u32 exponent = bits & 0x7F800000;
   const u32 mantissa = bits & 0x007FFFFF;
@@ -122,19 +109,10 @@ bool IsHostOperationDependent(u32 bits) {
   return is_signaling || (exponent == 0 && mantissa != 0);
 }
 
-/**
- * True for a signaling NaN, a denormal and -0. A host rasterizer may change these between the
- * vertex stage and the pixel stage.
- */
 bool IsRasterizerDependent(u32 bits) {
   return IsHostOperationDependent(bits) || bits == 0x80000000;
 }
 
-/**
- * Checks the bits of every component for which `is_dependent` is false.
- *
- * @return The number of components checked.
- */
 template <typename Predicate>
 u32 CheckOtherBits(const Bits4& expected, const Float4& actual, size_t record,
                    Predicate is_dependent) {
@@ -152,7 +130,6 @@ u32 CheckOtherBits(const Bits4& expected, const Float4& actual, size_t record,
   return checked;
 }
 
-/** A shared block that passes every pixel, limits no vertex index and draws points of a pixel. */
 std::vector<u8> MakeSharedConstants(const ShaderBindingLayout& layout) {
   HLSLSharedConstants shared(layout);
   shared.Set("g_AlphaTestFunction", u32{7});
@@ -626,7 +603,6 @@ using shader_test::VtxFetchFields;
 
 constexpr u32 kExportPosition = 62;
 
-/** mov of a float constant or a register into an export. */
 Alu MakeExportMov(u32 destination, u32 source, bool is_register) {
   Alu alu;
   alu.vector_opcode = shader_test::AluVectorOpcode::kMax;
