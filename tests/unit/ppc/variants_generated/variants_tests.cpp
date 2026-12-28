@@ -66,7 +66,6 @@ RecompiledModule& ModuleOf(std::string_view variant) {
   return *GetRecompiledModules().front();
 }
 
-/** Loads one variant, binds a host thread to the runtime and runs a body on it. */
 template <typename Body>
 void RunOnVariant(std::string_view variant, Body&& body) {
   rex::test::TempFolder folder("rex_variants_");
@@ -181,7 +180,6 @@ REX_TEST_CASE("A guest global with a named address reads the selected variant's 
 
 namespace {
 
-/** Loads the executable of a variant from a game folder. Load selects the tree by its digest. */
 template <typename Body>
 void RunTitle(std::string_view variant, Body&& body) {
   rex::test::TempFolder folder("rex_variants_title_");
