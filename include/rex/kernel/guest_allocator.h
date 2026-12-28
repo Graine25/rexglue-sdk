@@ -46,7 +46,6 @@ enum class GuestPool : u8 {
  * user.
  */
 class REX_KERNEL_API GuestAllocator : public NonCopyable {
-  /** Limits construction to Create. */
   struct Key {};
 
  public:
@@ -176,7 +175,6 @@ class ITitleWorkspace {
  * request and rounded to 16 bytes, so a freed block can be taken again by a request of its size.
  */
 class REX_KERNEL_API WorkspaceHeap : public ITitleWorkspace, public NonCopyable {
-  /** Limits construction to Create. */
   struct Key {};
 
  public:
@@ -222,7 +220,6 @@ class REX_KERNEL_API WorkspaceHeap : public ITitleWorkspace, public NonCopyable 
   void Free(u32 address) override;
 
  private:
-  /** The free ranges and live blocks of the workspace, kept in host memory. */
   struct FreeList;
 
   GuestAddressSpace& memory_;
