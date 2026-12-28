@@ -90,7 +90,6 @@ struct XMA_CONTEXT_INIT {
 REX_STATIC_ASSERT_SIZE(XMA_CONTEXT_INIT, 56);
 
 u32 XMAInitializeContext_entry(MappedVoid context_ptr, GuestPtrT<XMA_CONTEXT_INIT> context_init) {
-  // Input buffers may be null.
   u32 input_buffer_0_guest_ptr = context_init->input_buffer_0_ptr;
   u32 input_buffer_0_physical_address = 0;
   if (input_buffer_0_guest_ptr) {
@@ -123,7 +122,6 @@ u32 XMAInitializeContext_entry(MappedVoid context_ptr, GuestPtrT<XMA_CONTEXT_INI
                  output_buffer_guest_ptr);
   }
 
-  // The clear runs first to keep the input read offset the title passes.
   StoreXMAContextIndexedRegister(kernel::GetCurrent(), 0x1A80, context_ptr.GetGuestAddress());
 
   std::memset(context_ptr, 0, sizeof(XMA_CONTEXT_DATA));
