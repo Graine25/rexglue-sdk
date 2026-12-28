@@ -559,11 +559,6 @@ static const std::unordered_map<int, Builder>& GetDispatchTable() {
   return kTable;
 }
 
-/**
- * Emits the code for an instruction. An opcode with no builder emits REX_UNIMPLEMENTED.
- *
- * @return True when the instruction was handled.
- */
 bool DispatchInstruction(int id, BuilderContext& ctx) {
   const auto& table = GetDispatchTable();
   auto it = table.find(id);
