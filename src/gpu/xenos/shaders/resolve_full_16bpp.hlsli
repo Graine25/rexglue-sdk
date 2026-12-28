@@ -35,7 +35,6 @@ uint XePackUNorm16(float4 color) {
   uint4(function(colors.pixel_0), function(colors.pixel_1), function(colors.pixel_2), \
         function(colors.pixel_3))
 
-// A thread copies 4 pixels.
 XE_RESOLVE_MAIN {
   uint2 pixel = uint2(XE_RESOLVE_THREAD.x << 2u, XE_RESOLVE_THREAD.y);
   XE_BRANCH if (pixel.x >= XeResolveWidthDiv8() << 3u) {
@@ -64,7 +63,6 @@ XE_RESOLVE_MAIN {
       pixels = XE_RESOLVE_PACK(XePackUNorm16);
       break;
     default: {
-      // 16_FLOAT.
       uint2 halves = uint2(XeFloat2ToHalf(float2(colors.pixel_0.x, colors.pixel_1.x)),
                            XeFloat2ToHalf(float2(colors.pixel_2.x, colors.pixel_3.x)));
       pixels = uint4(halves.x & 0xFFFFu, halves.x >> 16u, halves.y & 0xFFFFu, halves.y >> 16u);
