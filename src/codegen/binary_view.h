@@ -26,61 +26,36 @@ class GuestModule;
 
 namespace rex::codegen {
 
-/** View of a section inside the data a BinaryView owns. */
 struct SectionView {
-  std::string_view name; /**< Section name from the image, such as `.text`. */
-  u32 base_address;      /**< Guest address of the first byte of the section. */
-  u32 size;              /**< Section size in bytes. */
-  const u8* data;        /**< Host pointer to the section bytes, `size` bytes long. */
-  /** True for sections the image marks executable, which the scanners treat as code. */
+  std::string_view name;
+  u32 base_address;
+  u32 size;
+  const u8* data;
   bool executable;
 
-  /** Reports whether an address is inside the section. */
   bool Contains(u32 addr) const { return addr >= base_address && addr < base_address + size; }
 
-  /**
-   * @return Pointer to the byte at addr, or null when addr is outside the section
-   */
   const u8* Translate(u32 addr) const {
     if (!Contains(addr))
       return nullptr;
     return data + (addr - base_address);
   }
 
-  /** Returns the guest address 1 past the section. */
   u32 GetEnd() const { return base_address + size; }
 };
 
 struct ImportSymbol {
-  u32 address;      /**< Thunk address, the bl target */
-  std::string name; /**< Name in libname\@ordinal format */
+  u32 address;
+  std::string name;
 };
 
-/** Binary view that owns all section data. */
 class BinaryView : public rex::MoveOnly {
  public:
-  /** Copies all data from a GuestModule. */
   static BinaryView FromModule(const kernel::GuestModule& module);
 
-  /**
-   * @return Pointer to the byte at addr, or null when no section contains addr
-   */
   const u8* Translate(u32 addr) const;
-  /**
-   * Reports whether an address is in an executable section.
-   *
-   * @return True when a section contains addr and is executable
-   */
   bool IsExecutable(u32 addr) const;
-  /**
-   * Finds the section containing an address.
-   *
-   * @return The section, or null when none contains addr
-   */
   const SectionView* FindSection(u32 addr) const;
-  /**
-   * @return The first section with that name, or null when none matches
-   */
   const SectionView* FindSectionByName(std::string_view name) const;
   std::span<const SectionView> GetSections() const { return sections_; }
 
@@ -92,16 +67,8 @@ class BinaryView : public rex::MoveOnly {
   u32 GetExportTableAddress() const { return export_table_addr_; }
   std::array<u8, 0x14> GetSectionDigest() const { return section_digest_; }
 
-  /**
-   * Returns the start of the import thunk table, or 0 when absent.
-   * Everything from this address to the end of .text is import and export tables, not code.
-   */
   u32 GetImportThunkTableStart() const { return import_thunk_table_start_; }
 
-  /**
-   * Reports whether an address is in the import thunk and export table range, which is not code.
-   * The range lies within the .text section only.
-   */
   bool IsInImportExportRange(u32 addr) const {
     return import_thunk_table_start_ != 0 && addr >= import_thunk_table_start_ &&
            addr < import_export_range_end_;
