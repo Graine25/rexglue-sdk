@@ -39,7 +39,6 @@ namespace xam {
 using namespace rex::kernel;
 
 u32 XamContentGetLicenseMask_entry(MappedU32 mask_ptr, MappedVoid overlapped_ptr) {
-  // Bits of the licenses applicable to the title, combined with OR.
   *mask_ptr = GetXAMSettings().license_mask->Get();
 
   if (overlapped_ptr) {
@@ -158,7 +157,6 @@ u32 CreateAndMountContent(MappedString root_name, MappedVoid content_data_ptr,
     kernel::X_RESULT result = kernel::X_ERROR_INVALID_PARAMETER;
     DispositionState disposition = DispositionState::kUnknown;
     switch (flags & 0xF) {
-      // CREATE_NEW
       case 1:
         if (content_manager->HasContent(xuid, content_data)) {
           result = kernel::X_ERROR_ALREADY_EXISTS;
@@ -166,9 +164,7 @@ u32 CreateAndMountContent(MappedString root_name, MappedVoid content_data_ptr,
           disposition = DispositionState::kCreate;
         }
         break;
-      // CREATE_ALWAYS
       case 2:
-        // Titles may reuse a root name without closing it, so close the mount first.
         if (content_manager->CloseContent(root_name)) {
           REXXAM_DEBUG("XamContentCreate: closed the open {} before recreating it", root_name);
         }
@@ -179,7 +175,6 @@ u32 CreateAndMountContent(MappedString root_name, MappedVoid content_data_ptr,
         }
         disposition = DispositionState::kCreate;
         break;
-      // OPEN_EXISTING
       case 3:
         if (!content_manager->HasContent(xuid, content_data)) {
           result = kernel::X_ERROR_PATH_NOT_FOUND;
@@ -187,7 +182,6 @@ u32 CreateAndMountContent(MappedString root_name, MappedVoid content_data_ptr,
           disposition = DispositionState::kOpen;
         }
         break;
-      // OPEN_ALWAYS
       case 4:
         if (!content_manager->HasContent(xuid, content_data)) {
           disposition = DispositionState::kCreate;
@@ -195,7 +189,6 @@ u32 CreateAndMountContent(MappedString root_name, MappedVoid content_data_ptr,
           disposition = DispositionState::kOpen;
         }
         break;
-      // TRUNCATE_EXISTING
       case 5:
         if (!content_manager->HasContent(xuid, content_data)) {
           result = kernel::X_ERROR_PATH_NOT_FOUND;
@@ -403,7 +396,6 @@ u32 XamContentSetThumbnail_entry([[maybe_unused]] u32 user_index, MappedVoid con
   u64 xuid = CurrentXAM().GetUserProfile().GetXUID();
   kernel::XCONTENT_AGGREGATE_DATA content_data = *content_data_ptr.As<kernel::XCONTENT_DATA*>();
 
-  // Buffer is PNG data.
   auto buffer =
       std::vector<u8>(static_cast<u8*>(buffer_ptr), static_cast<u8*>(buffer_ptr) + buffer_size);
   auto result = kernel::ToXResult(
@@ -436,7 +428,6 @@ u32 XamContentDelete_entry([[maybe_unused]] u32 user_index, MappedVoid content_d
 }
 
 u32 XamContentDeleteInternal_entry(MappedVoid content_data_ptr, MappedVoid overlapped_ptr) {
-  // Internal variants wrap the public call with 0xFE as the user index.
   u64 xuid = CurrentXAM().GetUserProfile().GetXUID();
   kernel::XCONTENT_AGGREGATE_DATA content_data =
       *content_data_ptr.As<kernel::XCONTENT_AGGREGATE_DATA*>();
