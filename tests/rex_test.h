@@ -21,7 +21,6 @@
 
 namespace Catch {
 
-/** Prints a byte vector as its count and the hex bytes. */
 template <>
 struct StringMaker<std::vector<unsigned char>> {
   static std::string convert(const std::vector<unsigned char>& bytes) {
@@ -37,7 +36,6 @@ struct StringMaker<std::vector<unsigned char>> {
 
 namespace rex::test {
 
-/** True when the test binary is built with ThreadSanitizer. */
 #if defined(__has_feature)
 #if __has_feature(thread_sanitizer)
 inline constexpr bool kThreadSanitizer = true;
@@ -48,17 +46,6 @@ inline constexpr bool kThreadSanitizer = false;
 inline constexpr bool kThreadSanitizer = false;
 #endif
 
-/**
- * Registers an event listener through a noexcept function.
- *
- * @tparam ListenerType Listener class derived from Catch::EventListenerBase.
- * @param name Name Catch reports for the listener.
- * @return The registrar, held by a namespace scope variable.
- *
- * @code
- * const auto g_registrar = rex::testing::RegisterListener<MyListener>("MyListener"_catch_sr);
- * @endcode
- */
 template <typename ListenerType>
 Catch::ListenerRegistrar<ListenerType> RegisterListener(Catch::StringRef name) noexcept {
   return Catch::ListenerRegistrar<ListenerType>(name);
@@ -66,18 +53,6 @@ Catch::ListenerRegistrar<ListenerType> RegisterListener(Catch::StringRef name) n
 
 }  // namespace rex::test
 
-/**
- * Defines a test function and registers it through a noexcept function. REX_TEST_CASE expands
- * to it.
- *
- * @param Name Unique name of the test function.
- * @param Register Unique name of the registration function.
- * @param ... Test name and optional tags.
- *
- * @code
- * REX_TEST_CASE_IMPL(rex_test_1, rex_test_register_1, "Adds two numbers", "[math]") {}
- * @endcode
- */
 #define REX_TEST_CASE_IMPL(Name, Register, ...)                                        \
   static void Name();                                                                  \
   CATCH_INTERNAL_START_WARNINGS_SUPPRESSION                                            \
@@ -93,19 +68,6 @@ Catch::ListenerRegistrar<ListenerType> RegisterListener(Catch::StringRef name) n
   CATCH_INTERNAL_STOP_WARNINGS_SUPPRESSION                                             \
   static void Name()
 
-/**
- * Defines a test method on a class derived from the fixture and registers it through a noexcept
- * function. REX_TEST_CASE_METHOD expands to it.
- *
- * @param Name Unique name of the derived class.
- * @param Register Unique name of the registration function.
- * @param Fixture Class the test derives from.
- * @param ... Test name and optional tags.
- *
- * @code
- * REX_TEST_CASE_METHOD_IMPL(rex_test_1, rex_test_register_1, Fixture, "Starts", "[app]") {}
- * @endcode
- */
 #define REX_TEST_CASE_METHOD_IMPL(Name, Register, Fixture, ...)                             \
   CATCH_INTERNAL_START_WARNINGS_SUPPRESSION                                                 \
   CATCH_INTERNAL_SUPPRESS_GLOBALS_WARNINGS                                                  \
@@ -123,33 +85,10 @@ Catch::ListenerRegistrar<ListenerType> RegisterListener(Catch::StringRef name) n
   CATCH_INTERNAL_STOP_WARNINGS_SUPPRESSION                                                  \
   void Name::test()
 
-/**
- * Registers a test case.
- *
- * @param ... Test name and optional tags, as TEST_CASE takes them.
- *
- * @code
- * REX_TEST_CASE("Adds two numbers", "[math]") {
- *   CHECK(1 + 1 == 2);
- * }
- * @endcode
- */
 #define REX_TEST_CASE(...)                                  \
   REX_TEST_CASE_IMPL(INTERNAL_CATCH_UNIQUE_NAME(rex_test_), \
                      INTERNAL_CATCH_UNIQUE_NAME(rex_test_register_), __VA_ARGS__)
 
-/**
- * Registers a test case that runs as a member of a fresh fixture object.
- *
- * @param Fixture Class the test derives from.
- * @param ... Test name and optional tags, as TEST_CASE_METHOD takes them.
- *
- * @code
- * REX_TEST_CASE_METHOD(Fixture, "Starts with an empty queue", "[app]") {
- *   CHECK(queue.empty());
- * }
- * @endcode
- */
 #define REX_TEST_CASE_METHOD(Fixture, ...)                         \
   REX_TEST_CASE_METHOD_IMPL(INTERNAL_CATCH_UNIQUE_NAME(rex_test_), \
                             INTERNAL_CATCH_UNIQUE_NAME(rex_test_register_), Fixture, __VA_ARGS__)
