@@ -53,7 +53,6 @@ constexpr u8 kLatin1Division = 0xF7;
 constexpr u8 kCaseBit = 0x20;
 constexpr u8 kUnmappableChar = '?';
 constexpr u32 kMaxStringBytes = 0xFFFF;
-/** The pool tag value that the console Rtl string routines pass to ExAllocatePoolWithTag. */
 constexpr u32 kStringTag = 0x67727453;
 constexpr u32 kDosNewHeaderOffset = 0x3C;
 constexpr u32 kMaxNtHeaderOffset = 0x10000000;
@@ -64,7 +63,6 @@ u32 RtlCompareMemory_entry(MappedVoid source1, MappedVoid source2, u32 length) {
   u8* p1 = source1;
   u8* p2 = source2;
 
-  // Counts the matching bytes at every position, so memcmp does not apply.
   u32 c = 0;
   for (u32 n = 0; n < length; n++, p1++, p2++) {
     if (*p1 == *p2) {
@@ -92,7 +90,6 @@ u32 RtlCompareMemoryUlong_entry(MappedVoid source, u32 length, u32 pattern) {
 }
 
 void RtlFillMemoryUlong_entry(MappedVoid destination, u32 length, u32 pattern) {
-  // length must be a multiple of 4.
   std::fill_n(destination.As<be_u32*>(), length >> 2, pattern);
 }
 
@@ -372,19 +369,12 @@ u32 RtlImageXexHeaderField_entry(GuestPtrT<XEXHeader> xex_header, u32 field_dwor
   return field_value;
 }
 
-/**
- * Critical section as laid out on the console, 28 bytes, in guest memory where it is opaque to the
- * title. Titles can embed initialized critical sections, so the initializers may never run.
- *
- * header.type is 1 (EventSynchronizationObject, auto reset) and header.absolute holds the spin
- * count divided by 256.
- */
 #pragma pack(push, 1)
 struct X_RTL_CRITICAL_SECTION {
   X_DISPATCH_HEADER header;
-  be_i32 lock_count;      /**< -1 becomes 0 on first lock. */
-  be_i32 recursion_count; /**< 0 becomes 1 on first lock. */
-  be_u32 owning_thread;   /**< PKTHREAD or 0 when unlocked. */
+  be_i32 lock_count;
+  be_i32 recursion_count;
+  be_u32 owning_thread;
 };
 #pragma pack(pop)
 REX_STATIC_ASSERT_SIZE(X_RTL_CRITICAL_SECTION, 28);
@@ -399,14 +389,12 @@ bool TryAcquireLockCount(X_RTL_CRITICAL_SECTION& cs) {
   return cs.lock_count.CompareExchange(expected, 0, std::memory_order_seq_cst);
 }
 
-/** Adds to lock_count with a compare exchange on the big endian word and returns the new value. */
 i32 AddLockCount(X_RTL_CRITICAL_SECTION& cs, i32 delta) {
   i32 current = cs.lock_count.Load(std::memory_order_relaxed);
   while (!cs.lock_count.CompareExchange(current, current + delta, std::memory_order_seq_cst)) {}
   return current + delta;
 }
 
-/** Takes the permit a leaving owner published in signal_state, and returns whether it did. */
 bool TakePermit(X_RTL_CRITICAL_SECTION& cs) {
   if (cs.header.signal_state.Load(std::memory_order_seq_cst) != 1) {
     return false;
@@ -415,26 +403,18 @@ bool TakePermit(X_RTL_CRITICAL_SECTION& cs) {
   return cs.header.signal_state.CompareExchange(expected, 0, std::memory_order_seq_cst);
 }
 
-/** Counts the calling thread as committed to block on the host event of a section. */
 void RegisterSleeper(EventObject& event) {
   event.sleepers.fetch_add(1, std::memory_order_seq_cst);
 }
 
-/** Removes the calling thread from the threads committed to block on a host event. */
 void UnregisterSleeper(EventObject& event) {
   event.sleepers.fetch_sub(1, std::memory_order_seq_cst);
 }
 
-/** True when a thread is committed to block on the host event of a section. */
 bool HasSleeper(EventObject& event) {
   return event.sleepers.load(std::memory_order_seq_cst) != 0;
 }
 
-/**
- * Blocks on the host event of the section until a leave hands it the release, and returns whether
- * the calling thread took a release. A permit published after the thread committed to block is
- * taken instead of blocking.
- */
 bool SleepForRelease(GuestPtrT<X_RTL_CRITICAL_SECTION> cs) {
   auto event = kernel::GetCurrent().GetObjectTable().Resolve<EventObject>(cs.GetGuestAddress());
   if (!event) {
@@ -449,11 +429,6 @@ bool SleepForRelease(GuestPtrT<X_RTL_CRITICAL_SECTION> cs) {
   return KeWaitForSingleObject(cs.GetGuestAddress(), 8, 0, 0, nullptr) == X_STATUS_SUCCESS;
 }
 
-/**
- * Returns once the calling thread owns the section, after a failed enter counted it as a waiter.
- * A running waiter takes only a published permit, and a sleeping waiter only a signal of the host
- * event.
- */
 void AcquireContended(GuestPtrT<X_RTL_CRITICAL_SECTION> cs) {
   const std::chrono::nanoseconds bound = GetWaitSpinBound();
   while (true) {
@@ -474,7 +449,6 @@ void AcquireContended(GuestPtrT<X_RTL_CRITICAL_SECTION> cs) {
   }
 }
 
-/** Clears a release that the host event of a reused section kept from its earlier use. */
 void ResetHostEvent(GuestPtrT<X_RTL_CRITICAL_SECTION> cs) {
   if (Pinned<EventObject> event(
           kernel::GetCurrent().GetObjectTable().GetByAddress(cs.GetGuestAddress()));
@@ -536,8 +510,6 @@ void RtlEnterCriticalSection_entry(GuestPtrT<X_RTL_CRITICAL_SECTION> cs) {
     return;
   }
 
-  // After a failed exchange the console reads lock_count, exchanges again at -1, and stops spinning
-  // once it is above 0, which means threads wait.
   bool spinning = spin_count != 0;
   while (spinning) {
     if (TryAcquireLockCount(*cs)) {
@@ -621,7 +593,6 @@ struct X_TIME_FIELDS {
 REX_STATIC_ASSERT_SIZE(X_TIME_FIELDS, 16);
 
 void RtlTimeToTimeFields_entry(MappedU64 time_ptr, GuestPtrT<X_TIME_FIELDS> time_fields_ptr) {
-  // Use the host clock because scaling must not apply, only conversion.
   using rex::WinSystemClock;
   auto tp = WinSystemClock::to_sys(WinSystemClock::FromFileTime(time_ptr.GetValue()));
   auto dp = std::chrono::floor<std::chrono::days>(tp);
