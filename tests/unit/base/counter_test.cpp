@@ -33,7 +33,6 @@ using rex::platform::RegisterCounter;
 
 namespace {
 
-/** Closes the counters CSV when a test ends, so its folder can be removed. */
 struct CSVCloser {
   ~CSVCloser() { rex::platform::SetCSVLogPath({}); }
 };
