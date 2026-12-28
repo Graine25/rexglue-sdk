@@ -2,7 +2,6 @@
 // src/xenia/ui/shaders/immediate.vs.xesl
 // Copyright 2022 Ben Vanik, BSD license in LICENSE
 
-// Draws the vertices of the immediate drawer, whose origin is the top left corner.
 #ifdef XESL_LANGUAGE_GLSL
 layout(push_constant) uniform ImmediateConstants { vec2 xe_coordinate_space_size_inv; };
 
