@@ -42,48 +42,20 @@ namespace rex::gpu {
 class CommandProcessor;
 class GraphicsSettings;
 
-/**
- * Shared base of the Xenos drivers. A host API derives from it and supplies the provider, the
- * command processor and the presentation.
- *
- * AttachTitle starts the command processor and DetachTitle stops it.
- */
 class REX_GPU_XENOS_API XenosGraphicsDriverBase : public IXenosGraphicsDriver,
                                                   public XenosSettings {
  public:
   ~XenosGraphicsDriverBase() override;
 
-  /**
-   * Registers the gpu.xenos settings. The module of the driver calls it at Connect.
-   *
-   * @param registry Takes the settings until Disconnect.
-   * @param graphics The gpu settings of the graphics system, which must outlive the driver, or null
-   *                 for their defaults.
-   * @return Ok, or the failure to register.
-   */
   [[nodiscard]] virtual Result<void> Connect(ISettingsRegistry& registry,
                                              GraphicsSettings* graphics);
 
-  /** Removes what Connect registered. */
   virtual void Disconnect();
 
-  /**
-   * Creates the host device.
-   *
-   * @param with_presentation True when the driver presents to a window.
-   * @return Ok, or the failure of the host API.
-   */
   [[nodiscard]] Result<void> Init(bool with_presentation);
 
-  /** Detaches the title and destroys the presenter and the host device. */
   void Shutdown();
 
-  /**
-   * Builds the presenter and the drawer for the window on the device of Init. A later call
-   * replaces the window the presenter paints to.
-   *
-   * @return Ok, or the failure of the presenter, which keeps the device.
-   */
   [[nodiscard]] Result<void> SetSurface(const NativeWindow& window) override;
   [[nodiscard]] Result<void> AttachTitle(const TitleInfo& info, IPhysicalMemory& memory,
                                          IPhysicalWriteWatch& watch,
@@ -105,14 +77,8 @@ class REX_GPU_XENOS_API XenosGraphicsDriverBase : public IXenosGraphicsDriver,
   }
   ::rex::gpu::GraphicsProvider* GetProvider() const { return provider_.get(); }
 
-  /**
-   * Reports a host GPU loss. Callable from any thread, repeatedly.
-   *
-   * @param is_responsible True when the caller is responsible for the recovery.
-   */
   void OnHostGPULossFromAnyThread(bool is_responsible);
 
-  /** Reports a finished swap to WaitForFrame. Command processor thread only. */
   void NotifySwap();
 
   xenos::RegisterFile* GetRegisterFile() { return &register_file_; }
@@ -120,56 +86,23 @@ class REX_GPU_XENOS_API XenosGraphicsDriverBase : public IXenosGraphicsDriver,
 
   void DispatchInterruptCallback(u32 source, u32 cpu);
 
-  /**
-   * Reads gpu.vsync.
-   *
-   * @return True when presents and the vblank wait for the display refresh.
-   */
   bool IsVSyncEnabled() const;
 
-  /**
-   * Reads gpu.resolution_scale_x.
-   *
-   * @return The draw resolution scale on X, at least one.
-   */
   u32 GetResolutionScaleX() const;
 
-  /**
-   * Reads gpu.resolution_scale_y.
-   *
-   * @return The draw resolution scale on Y, at least one.
-   */
   u32 GetResolutionScaleY() const;
 
-  /**
-   * Reads gpu.anisotropic_override.
-   *
-   * @return The anisotropic filtering level, or a negative value to follow the title.
-   */
   i32 GetAnisotropicOverride() const;
 
   virtual void ClearCaches();
   virtual void InvalidateGPUMemory();
 
-  /**
-   * Opens persistent shader and pipeline storage unless it is open.
-   *
-   * @param root Directory that holds the storage.
-   * @param blocking True to load the storage before returning.
-   * @return Ok, or the failure to open the storage.
-   */
   [[nodiscard]] Result<void> InitializeShaderStorage(const std::filesystem::path& root,
                                                      u32 title_id, bool blocking);
 
  protected:
   XenosGraphicsDriverBase();
 
-  /**
-   * Builds the driver provider.
-   *
-   * @param with_presentation False only on headless guest GPU paths.
-   * @return Ok, or the failure of the host API.
-   */
   [[nodiscard]] virtual Result<void> CreateProvider(bool with_presentation) = 0;
 
   virtual std::unique_ptr<CommandProcessor> CreateCommandProcessor() = 0;
