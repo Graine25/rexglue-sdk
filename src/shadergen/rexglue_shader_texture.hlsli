@@ -1,13 +1,6 @@
 #ifndef REXGLUE_SHADER_TEXTURE_HLSLI
 #define REXGLUE_SHADER_TEXTURE_HLSLI
 
-// The texture functions of the slots that are not exact, which read float views with host samplers,
-// and the functions that read no view. A 1D texture is a view of height 1, read at the center of its
-// row. The tfetch functions of a fast slot are one host sample of a normalized coordinate. tfetch3D
-// and its forms take the fetch constant for a stacked or a 3D texture. The tfetch functions of a
-// fetch constant slot, getWeights and getCompTexLOD return 0 when the fetch constant holds another
-// data dimension than the instruction reads. A cube fetch takes the face in z.
-
 Texture2D<float4> g_Texture2DDescriptorHeap[] : register(t0, space0);
 Texture3D<float4> g_Texture3DDescriptorHeap[] : register(t0, space1);
 TextureCube<float4> g_TextureCubeDescriptorHeap[] : register(t0, space2);
@@ -17,7 +10,6 @@ SamplerState g_SamplerDescriptorHeap[] : register(s0, space3);
 #endif
 Texture2DArray<float4> g_Texture2DArrayDescriptorHeap[] : register(t0, space4);
 
-// The normalized coordinate of one axis with the offset of the instruction, in halves of a texel.
 float rexHostNormalized(float coordinate, float size, bool isUnnormalized, uint offset, uint clampMode)
 {
     if (isUnnormalized)
@@ -36,7 +28,6 @@ float rexHostNormalized(float coordinate, float size, bool isUnnormalized, uint 
     return coordinate;
 }
 
-// The cut of the normalized coordinate of one axis, in 64ths of a texel.
 float rexHostCut(float coordinate, float size)
 {
     precise float texels = coordinate * size;
@@ -55,7 +46,6 @@ float rexHostWeightsAxis(float coordinate, float size, bool isUnnormalized, uint
     return rexHostWeightsCoordinate(rexHostCut(normalized, size), size);
 }
 
-// The LOD of the biases of the instruction and of the fetch constant and of the register LOD.
 float rexHostLOD(rexTextureFetch fetch, bool hasRegisterLOD, uint registerLOD, uint instructionBias)
 {
     uint level = 0u;
@@ -67,7 +57,6 @@ float rexHostLOD(rexTextureFetch fetch, bool hasRegisterLOD, uint registerLOD, u
     return (float)(int)level / 64.0;
 }
 
-// What the gradients of an axis of an unnormalized coordinate are multiplied by.
 float rexHostGradientScale(float size, bool isUnnormalized, uint clampMode)
 {
     if (isUnnormalized && rexHostCountsTexels(clampMode))
@@ -77,8 +66,6 @@ float rexHostGradientScale(float size, bool isUnnormalized, uint clampMode)
     return 1.0;
 }
 
-// The size of mip level 0 of a 2D texture, or of the level that an unnormalized coordinate counts
-// texels of. A base map with a base address reads level 0.
 float2 rexHostSize2D(rexTextureFetch fetch, bool isUnnormalized)
 {
     uint2 size = rexGetTextureSize(fetch).xy;
@@ -95,7 +82,6 @@ float2 rexHostSize2D(rexTextureFetch fetch, bool isUnnormalized)
 float rexHostComponent(float value, rexTextureFetch fetch, uint component, int exponentBias)
 {
     uint source = rexGetTextureSwizzle(fetch, component);
-    // A constant of the swizzle has no sign mode and no bias.
     if (source >= 4u)
     {
         return value;
@@ -116,11 +102,9 @@ float rexHostComponent(float value, rexTextureFetch fetch, uint component, int e
     return value;
 }
 
-// The sign modes and the exponent bias of a filtered value. A host view gives the signed components.
 float4 rexHostResult(float4 value, rexTextureFetch fetch)
 {
     int exponentBias = rexGetTextureExponentBias(fetch);
-    // The high bit of a sign field is set for the unsigned biased and the gamma mode.
     [branch] if ((fetch.words[0] & 0x2A8u) != 0u || exponentBias != 0)
     {
         value.x = rexHostComponent(value.x, fetch, 0u, exponentBias);
@@ -131,7 +115,6 @@ float4 rexHostResult(float4 value, rexTextureFetch fetch)
     return value;
 }
 
-// The component of a border color that the swizzle of the fetch constant selects, or its constant.
 float rexHostSwizzled(float4 color, rexTextureFetch fetch, uint component)
 {
     uint source = rexGetTextureSwizzle(fetch, component);
@@ -245,7 +228,6 @@ float4 tfetch3DFetchConstant(uint textureIndex, uint samplerIndex, rexTextureFet
     }
     else
     {
-        // The layer of a point filter across the layers.
         precise float texels = texCoord.z * size.z;
         if (isUnnormalized)
         {
@@ -256,7 +238,6 @@ float4 tfetch3DFetchConstant(uint textureIndex, uint samplerIndex, rexTextureFet
             texels += (float)(int)offset.z * 0.5;
         }
         int layer = (int)floor(rexHostCutTexels(texels, size.z) / 64.0);
-        // Clamp modes 0 and 1 repeat, and the tap takes a layer within one period.
         if (clampMode.z < 2u)
         {
             layer %= (int)size.z << clampMode.z;
@@ -282,8 +263,6 @@ float4 tfetch3DFetchConstant(uint textureIndex, uint samplerIndex, rexTextureFet
     return rexHostResult(value, fetch);
 }
 
-// The face coordinates of a cube map, limited to 0 to 1 before the offset adds, without the cut,
-// and the face.
 float3 rexHostFaceCoordinates(rexTextureFetch fetch, float3 texCoord, bool isUnnormalized, uint3 offset)
 {
     float2 size = (float2)rexGetTextureSize(fetch).xy;
@@ -312,10 +291,8 @@ float4 tfetchCubeFetchConstant(uint textureIndex, uint samplerIndex, rexTextureF
     uv.x = rexHostFetchCoordinate(rexHostCut(face.x, size.x), size.x);
     uv.y = rexHostFetchCoordinate(rexHostCut(face.y, size.y), size.y);
     uint2 clampMode = uint2(rexGetTextureClampMode(fetch, 0u), rexGetTextureClampMode(fetch, 1u));
-    // A coordinate on an edge of the face can select the neighboring face.
     float2 margin = float2(rexHostFetchCoordinate(0.0, size.x), rexHostFetchCoordinate(0.0, size.y));
     uv = clamp(uv, margin, 1.0 - margin);
-    // The clamp modes apply to what the filter takes past an edge of the face.
     [branch] if (((clampMode.x | clampMode.y) & 4u) != 0u)
     {
         uv.x = rexHostHalfwayClamp(uv.x, size.x, clampMode.x);
@@ -339,21 +316,17 @@ float4 tfetchCubeFetchConstant(uint textureIndex, uint samplerIndex, rexTextureF
     return rexHostResult(value, fetch);
 }
 
-// The gradients that a fetch with a host sampler takes from the quad of a pixel shader.
 rexGradients rexGetHostGradients(float3 coordinate)
 {
     return rexMakeGradients(asuint(ddx_coarse(coordinate)), asuint(ddy_coarse(coordinate)));
 }
 
-// The gradients of a cube map are the ones of the direction that it is read at.
 rexGradients rexGetHostCubeGradients(rexTextureFetch fetch, float3 texCoord, bool isUnnormalized, uint3 offset)
 {
     float3 face = rexHostFaceCoordinates(fetch, texCoord, isUnnormalized, offset);
     return rexGetHostGradients(rexHostCubeDirection(face.x, face.y, (uint)face.z));
 }
 
-// The gradient registers of a cube fetch are those of the two face coordinates in x and y. The host
-// takes the gradients of the direction, which is affine in the coordinates of one face.
 rexGradients rexGetHostCubeRegisterGradients(rexTextureFetch fetch, float3 texCoord, bool isUnnormalized, uint3 gradientH, uint3 gradientV)
 {
     float2 size = (float2)rexGetTextureSize(fetch).xy;
@@ -365,7 +338,6 @@ rexGradients rexGetHostCubeRegisterGradients(rexTextureFetch fetch, float3 texCo
     return rexMakeGradients(asuint(rexHostCubeDirection(h.x, h.y, face) - origin), asuint(rexHostCubeDirection(v.x, v.y, face) - origin));
 }
 
-// The normalized coordinate of a fetch of a fast slot with an offset or an unnormalized coordinate.
 float rexGetHostCoordinate1D(rexTextureFetch fetch, float texCoord, bool isUnnormalized, uint offset)
 {
     float size = (float)rexGetTextureSize(fetch).x;
@@ -401,13 +373,11 @@ float3 rexGetHostCoordinateCube(rexTextureFetch fetch, float3 texCoord, bool isU
     return result;
 }
 
-// The direction of a cube coordinate as the cube instruction leaves it, face coordinates of 1 to 2.
 float3 rexGetHostCubeDirection(float3 texCoord)
 {
     return rexHostCubeDirection(texCoord.x - 1.0, texCoord.y - 1.0, rexHostCubeFace(asuint(texCoord.z)));
 }
 
-// The layer of a stacked texture that holds w. Clamp modes 0 and 1 repeat the layers.
 float3 rexGetHostLayerCoordinate(rexTextureFetch fetch, float3 texCoord)
 {
     int depth = (int)rexGetTextureSize(fetch).z;
@@ -425,7 +395,6 @@ rexGradients rexScaleHostGradients(rexGradients gradients, float bias)
     return rexMakeGradients(asuint(asfloat(gradients.horizontal) * scale), asuint(asfloat(gradients.vertical) * scale));
 }
 
-// The gradient registers of a fetch with an unnormalized coordinate, in normalized coordinates.
 rexGradients rexGetHostTexelGradients1D(rexTextureFetch fetch, uint3 gradientH, uint3 gradientV)
 {
     float size = (float)rexGetTextureSize(fetch).x;
@@ -602,8 +571,6 @@ float4 getCompTexLODCube(uint textureIndex, uint samplerIndex, rexTextureFetch f
     return float4(g_TextureCubeDescriptorHeap[textureIndex].CalculateLevelOfDetailUnclamped(g_SamplerDescriptorHeap[samplerIndex], direction), 0.0, 0.0, 0.0);
 }
 
-// The coordinate of getWeights of a slot that is not exact. getWeights cuts it to the 64ths that the
-// fetch of the slot reads, and takes it as normalized and with no offset.
 float rexGetHostWeightsCoordinate1D(rexTextureFetch fetch, float texCoord, bool isUnnormalized, uint offset)
 {
     float size = (float)rexGetTextureSize(fetch).x;
