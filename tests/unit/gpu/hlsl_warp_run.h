@@ -35,13 +35,8 @@
 
 namespace rex::test {
 
-/**
- * The software device with the root signature of a shader binding layout. A machine without the
- * device, or with a device below shader model 6.0, fails the test.
- */
 class HLSLWARPDevice : public WARPDevice {
  public:
-  /** @param layout The layout of every shader the device draws. It must outlive the device. */
   explicit HLSLWARPDevice(const rex::xenos::ShaderBindingLayout& layout) : layout_(layout) {
     if (!IsAvailable()) {
       FAIL("no software Direct3D 12 device");
@@ -62,11 +57,8 @@ class HLSLWARPDevice : public WARPDevice {
     CreateLayoutRootSignature();
   }
 
-  /** @return The highest shader model of the device, major in the high and minor in the low 4 bits.
-   */
   rex::u32 GetShaderModel() const { return shader_model_; }
 
-  /** @return The device, its shader model and its filter precision in one line. */
   std::string GetDescription() const {
     return std::format(
         "software Direct3D 12 device with shader model {}.{}, subtexel precision bits {} and mip "
@@ -74,29 +66,17 @@ class HLSLWARPDevice : public WARPDevice {
         shader_model_ >> 4, shader_model_ & 0xF, GetSubtexelPrecisionBits(), GetMipPrecisionBits());
   }
 
-  /** @return The fraction bits of a texel coordinate, which Direct3D 12 fixes for every device. */
   static constexpr rex::u32 GetSubtexelPrecisionBits() {
     return D3D12_SUBTEXEL_FRACTIONAL_BIT_COUNT;
   }
 
-  /** @return The fraction bits of a LOD, which Direct3D 12 fixes for every device. */
   static constexpr rex::u32 GetMipPrecisionBits() { return D3D12_MIP_LOD_FRACTIONAL_BIT_COUNT; }
 
-  /** @return True when the 16 bytes after the tag of a shader container hold a hash. */
   static bool HasContainerHash(std::span<const rex::u8> shader) {
     return shader.size() >= 20 &&
            std::any_of(shader.begin() + 4, shader.begin() + 20, [](rex::u8 b) { return b != 0; });
   }
 
-  /**
-   * Draws with a vertex shader and no rasterizer, and captures what the shader writes through
-   * stream output. The bits of a captured value are the bits the shader wrote.
-   *
-   * @param run The shader, the vertex inputs, the textures and the draws.
-   * @return For every vertex of every draw, in draw order, the position and then every interpolator
-   *     of the layout in layout order. A run that captures the point size adds an entry with it in
-   *     component x.
-   */
   std::vector<std::vector<Float4>> RunVertices(const HLSLRun& run) {
     using rex::u32;
     std::vector<std::string> names;
@@ -111,7 +91,6 @@ class HLSLWARPDevice : public WARPDevice {
     }
     const size_t value_count = entries.size() + (run.capture_point_size ? 1 : 0);
     if (run.capture_point_size) {
-      // The gap fills the entry to the size of the others.
       entries.push_back({0, "PSIZE", 0, 0, 1, 0});
       entries.push_back({0, nullptr, 0, 0, 3, 0});
     }
@@ -166,13 +145,6 @@ class HLSLWARPDevice : public WARPDevice {
     return vertices;
   }
 
-  /**
-   * Draws every draw into one R32G32B32A32_FLOAT target of width by height pixels.
-   *
-   * @param run The shaders, the vertex inputs, the textures and the draws.
-   * @return The first color output of every pixel, by y and then x. A pixel no draw wrote holds
-   *     kHLSLClearValue.
-   */
   std::vector<Float4> RunPixels(const HLSLRun& run, rex::u32 width, rex::u32 height) {
     using rex::u32;
     REQUIRE(!run.pixel_shader.empty());
@@ -248,13 +220,8 @@ class HLSLWARPDevice : public WARPDevice {
   static constexpr rex::u32 kStageConstantsSize = 4096;
   static constexpr rex::u32 kSharedConstantsSize = 4096;
   static constexpr rex::u32 kDrawConstantsSize = 2 * kStageConstantsSize + kSharedConstantsSize;
-  /**
-   * The integer texture tables of the root signature, and as many float ones. All read one
-   * descriptor heap, the float ones from the descriptor after the last integer one.
-   */
   static constexpr rex::u32 kTextureTableCount = 4;
 
-  /** The root parameters, in the order CreateLayoutRootSignature adds them. */
   enum RootParameter : rex::u8 {
     kVertexConstants,
     kPixelConstants,
@@ -266,7 +233,6 @@ class HLSLWARPDevice : public WARPDevice {
     kRootParameterCount,
   };
 
-  /** What one run keeps alive until its command list has run. */
   struct Bound {
     std::vector<std::string> semantic_names;
     std::vector<D3D12_INPUT_ELEMENT_DESC> elements;
@@ -275,7 +241,6 @@ class HLSLWARPDevice : public WARPDevice {
     ComPtr<ID3D12GraphicsCommandList> list;
     ComPtr<ID3D12Resource> constants;
     ComPtr<ID3D12Resource> vertices;
-    /** The offset of each vertex input in `vertices`. */
     std::vector<rex::u64> vertex_offsets;
     ComPtr<ID3D12DescriptorHeap> views;
     ComPtr<ID3D12DescriptorHeap> samplers;
@@ -283,7 +248,6 @@ class HLSLWARPDevice : public WARPDevice {
     std::vector<ComPtr<ID3D12Resource>> uploads;
   };
 
-  /** Reads a register and its space from text such as "b2, space4". */
   static D3D12_ROOT_DESCRIPTOR ParseRegister(std::string_view text) {
     const auto number_after = [&](std::string_view prefix) {
       UINT value = 0;
@@ -297,12 +261,6 @@ class HLSLWARPDevice : public WARPDevice {
     return {number_after("b"), number_after("space")};
   }
 
-  /**
-   * Creates the root signature of the layout. It holds the constant buffers of the two stages and
-   * the shared block, one table for each integer texture heap of the reference header (spaces 5 to
-   * 8), one for each float texture heap (spaces 0, 1, 2 and 4), one for the sampler heap (space
-   * 3) and one for the heap of the raw vertex buffer views (space 9).
-   */
   void CreateLayoutRootSignature() {
     constexpr UINT kTextureSpaces[2 * kTextureTableCount] = {5, 6, 7, 8, 0, 1, 2, 4};
     D3D12_DESCRIPTOR_RANGE ranges[2 * kTextureTableCount] = {};
@@ -346,7 +304,6 @@ class HLSLWARPDevice : public WARPDevice {
                                                IID_PPV_ARGS(&layout_root_signature_))));
   }
 
-  /** Describes the pipeline of a run without its outputs, with the input layout kept in `bound`. */
   D3D12_GRAPHICS_PIPELINE_STATE_DESC MakePipelineDesc(const HLSLRun& run, Bound& bound) {
     bound.semantic_names.reserve(run.vertex_inputs.size());
     for (size_t i = 0; i < run.vertex_inputs.size(); ++i) {
@@ -375,11 +332,6 @@ class HLSLWARPDevice : public WARPDevice {
     return desc;
   }
 
-  /**
-   * Creates the pipeline and the command list of a run, uploads its constants, vertices and
-   * textures, and binds everything that is the same for every draw. A pipeline the device refuses
-   * fails the test with the result code and with the state of the container hash.
-   */
   void Begin(const HLSLRun& run, const D3D12_GRAPHICS_PIPELINE_STATE_DESC& desc, Bound& bound) {
     using rex::u32;
     const HRESULT created =
@@ -501,7 +453,6 @@ class HLSLWARPDevice : public WARPDevice {
                                      : D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
   }
 
-  /** Creates a raw view of a vertex buffer of a run, or a null view past the last one. */
   void CreateVertexBufferView(const HLSLRun& run, rex::u32 index,
                               D3D12_CPU_DESCRIPTOR_HANDLE view_handle, Bound& bound) {
     D3D12_SHADER_RESOURCE_VIEW_DESC view = {};
@@ -528,9 +479,7 @@ class HLSLWARPDevice : public WARPDevice {
     bound.uploads.push_back(std::move(buffer));
   }
 
-  /** The sampler desc of the Direct3D 12 texture cache for the parameters of a sampler. */
   static D3D12_SAMPLER_DESC MakeSamplerDesc(const HLSLSampler& sampler) {
-    // By ClampMode. The halfway modes and mirror clamp to border are the border mode in the caches.
     static constexpr D3D12_TEXTURE_ADDRESS_MODE kAddressModes[] = {
         D3D12_TEXTURE_ADDRESS_MODE_WRAP,   D3D12_TEXTURE_ADDRESS_MODE_MIRROR,
         D3D12_TEXTURE_ADDRESS_MODE_CLAMP,  D3D12_TEXTURE_ADDRESS_MODE_MIRROR_ONCE,
@@ -569,7 +518,6 @@ class HLSLWARPDevice : public WARPDevice {
     return desc;
   }
 
-  /** Creates the sampler heap of a run. An index without a sampler holds a point sampler. */
   void CreateSamplers(const HLSLRun& run, Bound& bound) {
     using rex::u32;
     u32 count = 1;
@@ -590,7 +538,6 @@ class HLSLWARPDevice : public WARPDevice {
     }
   }
 
-  /** Binds the constants and the vertices of every draw and draws it. */
   void Draw(const HLSLRun& run, Bound& bound) {
     ID3D12GraphicsCommandList* const list = bound.list.Get();
     const D3D12_GPU_VIRTUAL_ADDRESS constants = bound.constants->GetGPUVirtualAddress();
@@ -615,7 +562,6 @@ class HLSLWARPDevice : public WARPDevice {
     }
   }
 
-  /** Creates a texture, uploads its subresources and writes its view. */
   void CreateTextureView(const HLSLTexture& texture, ID3D12GraphicsCommandList* list,
                          D3D12_CPU_DESCRIPTOR_HANDLE view_handle, Bound& bound) {
     using rex::u32;
@@ -704,15 +650,6 @@ class HLSLWARPDevice : public WARPDevice {
   ComPtr<ID3D12RootSignature> layout_root_signature_;
 };
 
-/**
- * Runs the microcode of a pixel shader through the run-time DXBC translator, one draw of one pixel
- * for each entry.
- *
- * @param device The device, which an HLSLWARPDevice is too.
- * @param ucode The microcode words, as shader_test::Program::Words returns them.
- * @param draws The guest state of each draw, with the float constants by register.
- * @return The first color output of each draw.
- */
 inline std::vector<Float4> RunDXBCPixels(WARPDevice& device, std::span<const rex::u32> ucode,
                                          std::span<const WARPDraw> draws) {
   struct Settings : rex::gpu::XenosSettings {
@@ -726,13 +663,11 @@ inline std::vector<Float4> RunDXBCPixels(WARPDevice& device, std::span<const rex
                           modification.pixel.interpolator_mask = 0;
                           modification.pixel.param_gen_enable = false;
                         });
-  // The emitted HLSL that these results are compared with is fast.
   rex::gpu::DXBCOptions options = ConsoleDXBCOptions();
   options.pixel_math = rex::gpu::MathAccuracy::kFast;
   prepared.Translator().SetOptions(options);
   REQUIRE(prepared.Translate());
   REQUIRE(prepared.IsValid());
-  // The translated shader reads a buffer that holds only the constants of its register map.
   const rex::gpu::Shader::ConstantRegisterMap& map = prepared.Shader().GetConstantRegisterMap();
   std::vector<WARPDraw> packed_draws(draws.begin(), draws.end());
   for (size_t i = 0; i < draws.size(); ++i) {
