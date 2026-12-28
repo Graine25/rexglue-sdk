@@ -19,10 +19,8 @@
 
 namespace rex::kernel {
 
-/** Builds the ExLoadedCommandLine text, the quoted image file name followed by the arguments. */
 std::string LoadedCommandLine(std::string_view image_path, std::string_view arguments);
 
-/** Returns the ExLoadedCommandLine buffer size in bytes, with the terminator. */
 u32 LoadedCommandLineCapacity(std::string_view arguments);
 
 }  // namespace rex::kernel
