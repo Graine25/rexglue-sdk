@@ -140,12 +140,8 @@ using HundredNanoseconds = std::chrono::duration<i64, HundredNano>;
 
 namespace detail {
 
-enum class Domain : u8 {
-  kHost, /**< Unscaled host time. */
-  kGuest /**< Guest time, with the Clock time scalar and time base applied. */
-};
+enum class Domain : u8 { kHost, kGuest };
 
-/** std::chrono clock over NT FILETIME, 100ns ticks since Jan 1 1601. */
 template <Domain Domain>
 struct NtSystemClock {
   using rep = i64;
@@ -154,10 +150,6 @@ struct NtSystemClock {
   using time_point = std::chrono::time_point<NtSystemClock<Domain>>;
 
  public:
-  /**
-   * Returns the offset from the system clock epoch to the FILETIME epoch. The epochs are Jan 1 1970
-   * and Jan 1 1601, in seconds.
-   */
   static constexpr std::chrono::seconds GetUnixEpochDelta() {
     using std::chrono::steady_clock;
     auto filetime_epoch = std::chrono::year{1601} / std::chrono::month{1} / std::chrono::day{1};
@@ -177,21 +169,12 @@ struct NtSystemClock {
     return time_point{duration{tp}};
   }
 
-  /**
-   * Converts a host time point to system time in 100ns ticks. Convert XSystemClock time with
-   * clock_cast to WinSystemClock first.
-   */
   static constexpr std::chrono::sys_time<duration> to_sys(const time_point& tp)
     requires(Domain == Domain::kHost)
   {
     return std::chrono::sys_time<duration>{tp.time_since_epoch() + GetUnixEpochDelta()};
   }
 
-  /**
-   * Converts system time to host time, truncated to 100ns ticks.
-   *
-   * @tparam SysDuration The duration of the system time point.
-   */
   template <typename SysDuration>
   static constexpr time_point from_sys(const std::chrono::sys_time<SysDuration>& tp)
     requires(Domain == Domain::kHost)
