@@ -96,7 +96,6 @@ REX_TEST_CASE("An unreadable input is not fingerprinted as empty content",
   auto readable = scratch.root / "a" / "input.bin";
   std::ofstream(readable, std::ios::binary).close();
 
-  // Same basename, so only the digest can separate the two fingerprints.
   std::vector<fs::path> as_file{readable};
   std::vector<fs::path> as_directory{scratch.root / "b" / "input.bin"};
   std::vector<std::string> flags;
