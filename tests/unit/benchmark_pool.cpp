@@ -80,8 +80,6 @@ void ThreadPool::RunThread(int index, Caller* caller) {
       return;
     }
     arrived_.fetch_add(1, std::memory_order_acq_rel);
-    // Spin so the threads leave the rendezvous within nanoseconds of each other, and yield only
-    // after a long wait, when more threads than cpus have to share one.
     for (u32 spins = 0; arrived_.load(std::memory_order_acquire) < total; ++spins) {
       if (spins > 50000) {
         std::this_thread::yield();
