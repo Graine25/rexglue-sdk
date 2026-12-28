@@ -23,7 +23,6 @@
 
 namespace {
 
-/** Special lanes expect the result of the IEEE mode. */
 template <simde__m128 (*Estimate)(simde__m128)>
 void CheckVector(std::span<const EstimateCase32> cases) {
   for (size_t first = 0; first < cases.size(); first += 4) {
@@ -43,7 +42,6 @@ void CheckVector(std::span<const EstimateCase32> cases) {
   }
 }
 
-/** Takes the four lanes of each vector from unrelated cases. */
 template <simde__m128 (*Estimate)(simde__m128)>
 void CheckMixed(std::span<const EstimateCase32> cases) {
   for (size_t first = 0; first < cases.size(); first += 4) {
@@ -64,7 +62,6 @@ void CheckMixed(std::span<const EstimateCase32> cases) {
   }
 }
 
-/** True for positive operands from 2^-126 up to the vexptefp bound, which take the fast path. */
 bool IsRegular(u32 in) {
   return in >= 0x00800000u && in <= 0x42FBFFFFu;
 }
@@ -102,7 +99,6 @@ void CheckRegular(std::span<const EstimateCase32> cases) {
   }
 }
 
-/** Puts each case in each lane position, the other lanes taking the fast path. */
 template <simde__m128 (*Estimate)(simde__m128)>
 void CheckEachLane(std::span<const EstimateCase32> cases) {
   const auto filler =
