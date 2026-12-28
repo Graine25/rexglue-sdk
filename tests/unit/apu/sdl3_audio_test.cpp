@@ -49,7 +49,6 @@ struct Fixture {
     REQUIRE(group.Connect().has_value());
   }
 
-  /** Inits the module and returns the driver it serves. */
   rex::Result<rex::apu::IAudioDriver*> Start() {
     REX_TRY_VOID(group.Init());
     return group.FindAll<rex::apu::IAudioDriver>().front();
@@ -59,13 +58,11 @@ struct Fixture {
   rex::ModuleGroup group;
 };
 
-/** Selects the SDL dummy audio driver, which plays to no device, for the life of the fixture. */
 struct DummyFixture : Fixture {
   DummyFixture() { SDL_SetHintWithPriority(SDL_HINT_AUDIO_DRIVER, "dummy", SDL_HINT_OVERRIDE); }
   ~DummyFixture() { SDL_ResetHint(SDL_HINT_AUDIO_DRIVER); }
 };
 
-/** Forwards to a driver and counts the sample frames its device takes. */
 class CountingDriver final : public rex::apu::IAudioDriver {
  public:
   explicit CountingDriver(rex::apu::IAudioDriver& driver) : driver_(driver) {}
@@ -92,7 +89,6 @@ class CountingDriver final : public rex::apu::IAudioDriver {
   rex::apu::IAudioDriver& driver_;
 };
 
-/** Makes frames of a 440 Hz sine at a low level on the front left and front right channels. */
 class Tone {
  public:
   Frame Next() {
@@ -111,7 +107,6 @@ class Tone {
   rex::f64 phase_ = 0.0;
 };
 
-/** Fills a stream's queue with tone frames before it returns and keeps it full until destroyed. */
 class ToneFeeder {
  public:
   ToneFeeder(rex::apu::IAudioSystem& audio, rex::apu::AudioStreamID stream) : frame_(tone_.Next()) {
@@ -141,7 +136,6 @@ class ToneFeeder {
   std::thread thread_;
 };
 
-/** Ends the test when no output device opens. A phone always has one, so there it fails. */
 void NoDevice(const std::string& why) {
 #if REX_PLATFORM_ANDROID
   FAIL(why);
@@ -207,8 +201,6 @@ REX_TEST_CASE_METHOD(Fixture, "sdl3 plays a tone on the default output device", 
   CHECK(backend != "dummy");
 #endif
 
-  // AAudio pulls several buffers back to back after the device starts, more than the stream queue
-  // holds. The measurement starts once the device has played half a second.
   const auto settle_end = std::chrono::steady_clock::now() + 3s;
   while (driver.frames < rex::apu::kAudioSampleRate / 2 &&
          std::chrono::steady_clock::now() < settle_end) {
