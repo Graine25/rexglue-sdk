@@ -36,41 +36,19 @@ class ShaderInterpreter {
   class ExportSink {
    public:
     virtual ~ExportSink() = default;
-    virtual void AllocExport(xenos::ucode::AllocType /*type*/, u32 /*size*/) {}
-    virtual void Export(xenos::ucode::ExportRegister /*export_register*/, const f32* /*value*/,
-                        u32 /*value_mask*/) {}
+    virtual void AllocExport(xenos::ucode::AllocType, u32) {}
+    virtual void Export(xenos::ucode::ExportRegister, const f32*, u32) {}
   };
 
   void SetExportSink(ExportSink* new_export_sink) { export_sink_ = new_export_sink; }
 
-  /**
-   * Rounds a finite result of a host approximation to fewer mantissa bits, to nearest with halfway
-   * values away from zero. A result that would round to infinity keeps its truncated value.
-   *
-   * @param value The float result.
-   * @param mantissa_bits The mantissa bits to keep, 1 to 22.
-   * @return The rounded result. Infinity, NaN and signed zero are unchanged.
-   */
   static f32 ReduceFloatPrecision(f32 value, u32 mantissa_bits);
-  /**
-   * The cube instruction's 2 * major axis, like mul: a zero gives +0, an overflow the largest
-   * finite value of its sign, and a NaN keeps its bits.
-   */
   static f32 CubeMajorAxisTimes2(f32 major_axis);
-  /**
-   * Whether muls_prev2 multiplies rather than giving -FLT_MAX: ps > -FLT_MAX and src0.b > 0, so a
-   * NaN or -Inf fails and a +Inf passes.
-   */
   static bool MulsPrev2Multiplies(f32 previous_scalar, f32 b);
 
   const f32* GetTempRegisters() const { return &temp_registers_[0][0]; }
   f32* GetTempRegisters() { return &temp_registers_[0][0]; }
 
-  /**
-   * Reports whether the shader can be interpreted.
-   *
-   * Texture fetch instructions are not supported.
-   */
   static bool CanInterpretShader(const Shader& shader) {
     REX_ASSERT(shader.IsUcodeAnalyzed());
     if (shader.HasTextureFetchInstructionResults()) {
@@ -104,10 +82,6 @@ class ShaderInterpreter {
 
     void Reset() { *this = {}; }
 
-    /**
-     * Returns the loop address clamped to the sequencer range of [-256, 256] from the IPR2015-00325
-     * specification.
-     */
     i32 GetLoopAddress() const {
       REX_ASSERT(loop_stack_depth != 0);
       if (!loop_stack_depth) {
@@ -142,12 +116,10 @@ class ShaderInterpreter {
   const std::array<f32, 4> GetFloatConstant(u32 address, bool is_relative,
                                             bool relative_address_is_a0) const;
 
-  /** Guest ALU sums and products, cut toward zero as the console does (see alu_precision.h). */
   static f32 AluAdd(f32 a, f32 b);
   static f32 AluSubtract(f32 a, f32 b);
   static f32 AluMultiply(f32 a, f32 b);
   static f32 AluMultiplyAdd(f32 a, f32 b, f32 c);
-  /** See alu::DotBits. */
   static f32 AluDot(std::span<const f32> a, std::span<const f32> b, f32 addend);
 
   void ExecuteALUInstruction(xenos::ucode::AluInstruction instr);
