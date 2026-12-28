@@ -21,11 +21,6 @@
 
 namespace rex::kernel::xboxkrnl {
 
-/**
- * Exits the title on a return to firmware.
- *
- * @param routine The reentry routine, which must be 1 (HalRebootRoutine).
- */
 void HalReturnToFirmware_entry(u32 routine) {
   REX_ASSERT(routine == 1);
   REXKRNL_INFO("Title requested a return to firmware");
