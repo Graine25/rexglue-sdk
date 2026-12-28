@@ -23,12 +23,6 @@
 
 namespace rex::xam {
 
-/**
- * Finds the unlock save of a title under the user data folder.
- *
- * @param user_root The user data folder.
- * @return The save path, using the folder and file names as stored on disk.
- */
 std::filesystem::path ResolveUnlockSavePath(const std::filesystem::path& user_root, u32 title_id);
 
 class AchievementManager final : public rex::xam::IAchievementManager {
