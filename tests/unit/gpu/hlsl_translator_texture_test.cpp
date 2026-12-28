@@ -22,10 +22,8 @@ using namespace hlsl_translator_test;
 
 namespace {
 
-/** The gradients of a fetch that has none. */
 constexpr const char* kZeroGradients = "rexMakeGradients(uint3(0u, 0u, 0u), uint3(0u, 0u, 0u))";
 
-/** Emits a shader with one texture instruction. */
 Emitted EmitFetch(const TexFetchFields& fetch, bool is_pixel = true) {
   Program program;
   program.Add(Exec(0, 1, Sequence({true}), true));
@@ -33,7 +31,6 @@ Emitted EmitFetch(const TexFetchFields& fetch, bool is_pixel = true) {
   return is_pixel ? Emit(program, Pixel()) : Emit(program);
 }
 
-/** True when the text holds the parts in this order. */
 bool HasInOrder(const std::string& text, std::initializer_list<std::string_view> parts) {
   size_t start = 0;
   for (const std::string_view part : parts) {
@@ -365,7 +362,6 @@ REX_TEST_CASE("The gradient registers start with the largest gradient and hold t
               "true, rexMakeGradients(tfetchGradientH, tfetchGradientV), false, 0u, 0u);");
     CHECK_LACKS(emitted.text, "rexGetQuadGradients");
   }
-  // A fetch without the computed LOD reads no gradient.
   fetch.computed_lod = false;
   const Emitted emitted = EmitFetch(fetch);
   REQUIRE(emitted.ok);
@@ -480,7 +476,6 @@ Fixture MakeShadowFixture() {
   return fixture;
 }
 
-/** A layout with one compare rule for the program on each of the registers. */
 ShaderBindingLayout MakeShadowLayout(const Program& program,
                                      const std::vector<u32>& registers = {1}) {
   ShaderBindingLayout layout = MakeTestLayout();
@@ -491,7 +486,6 @@ ShaderBindingLayout MakeShadowLayout(const Program& program,
   return layout;
 }
 
-/** A fetch of the x component of the sampler of a fetch slot into a register. */
 TexFetchFields TapFetch(u32 destination, u32 slot = 0) {
   TexFetchFields fetch;
   fetch.destination = destination;
@@ -500,7 +494,6 @@ TexFetchFields TapFetch(u32 destination, u32 slot = 0) {
   return fetch;
 }
 
-/** A greater-than compare of two registers into the x component of a register. */
 Alu TapCompare(u32 destination, u32 tap, u32 ref) {
   Alu alu = VectorOp(AluVectorOpcode::kSgt, destination, 0b0001);
   alu.src1_register = tap;
@@ -809,12 +802,10 @@ REX_TEST_CASE("A trimmed shader keeps the fetch whose value a compare rewrite re
 
 namespace {
 
-/** The dwords of the class of an 8_8_8_8 texture with linear filters and a clamp mode for x. */
 std::array<u32, 6> MakeClassWords(u32 clamp_mode) {
   return {clamp_mode << 10, 6, 0, 0x00A80D10, 0, 0x200};
 }
 
-/** A layout with one texture class for each clamp mode. */
 ShaderBindingLayout MakeTextureClassLayout(std::initializer_list<u32> clamp_modes) {
   ShaderBindingLayout layout = MakeTestLayout();
   for (const u32 clamp_mode : clamp_modes) {
@@ -823,7 +814,6 @@ ShaderBindingLayout MakeTextureClassLayout(std::initializer_list<u32> clamp_mode
   return layout;
 }
 
-/** A pixel shader that writes the result of each fetch to a color, with nothing trimmed. */
 Program MakeFetchProgram(const std::vector<TexFetchFields>& fetches) {
   Program program;
   const u32 count = static_cast<u32>(fetches.size());
@@ -843,7 +833,6 @@ size_t CountText(const std::string& text, std::string_view part) {
   return count;
 }
 
-/** The text without the lines between `#ifdef REX_TEXTURE_CLASSES` and its `#else` or `#endif`. */
 std::string RemoveTextureClasses(const std::string& text) {
   enum class Part : rex::u8 { kNone, kClasses, kGeneral };
   Part part = Part::kNone;
@@ -899,7 +888,6 @@ REX_TEST_CASE(
        "uint slot3Word5 = REX_TEXTURE_FETCH_WORD(3, 5u);", "#endif", "#ifdef REX_TEXTURE_CLASSES",
        "{", "uint2 fetchCoord = asuint(r0.xy);", "uint fetchX, fetchY, fetchZ, fetchW;", call,
        "r1.xyzw = asfloat(uint4(fetchX, fetchY, fetchZ, fetchW));", "}", "#else", "#endif"}));
-  // A header without the macro gets the shader of a layout without classes.
   CHECK(RemoveTextureClasses(emitted.text) == Emit(program, Pixel()).text);
 }
 
@@ -982,7 +970,6 @@ REX_TEST_CASE(
   exec.AddBody(fetch);
   CHECK_HAS(emit(exec, Pixel()), gradients);
 
-  // The jump skips the fetch for the pixels with the predicate.
   Program jump;
   jump.Add(Jump(2, false, true, 0, true));
   jump.Add(Exec(0, 1, Sequence({true})));
@@ -990,7 +977,6 @@ REX_TEST_CASE(
   jump.AddBody(fetch);
   CHECK_HAS(emit(jump, Pixel()), gradients);
 
-  // A bool constant is the same for every pixel.
   Program conditional;
   conditional.Add(CondExec(130, true, 0, 1, Sequence({true})));
   conditional.Add(Exec(1, 0, 0, true));
@@ -998,7 +984,6 @@ REX_TEST_CASE(
   CHECK_HAS(emit(conditional, Pixel()),
             "1u, 1u, iPos.x, iPos.y, 0u, 0u, 0u, 0u, 0u, 0u, 0u, fetchX");
 
-  // A vertex shader has no quad.
   const std::string vertex = emit(MakeFetchProgram({fetch}), Fixture{});
   CHECK_LACKS(vertex, "iPos");
   CHECK_HAS(vertex, "rexGradients fetchGradients = rexMakeGradients(uint3(0u, 0u, 0u), ");
@@ -1014,7 +999,6 @@ REX_TEST_CASE("The limit of texture classes counts the classes of a slot with a 
   const Program program = MakeFetchProgram({fetch, point});
   ShaderBindingLayout layout = MakeTextureClassLayout({0, 1, 2, 3});
   layout.texture_class_limit = 2;
-  // The first class holds a format without a function.
   layout.texture_classes[0].words[1] = 7;
   layout.texture_classes[2].slots = {4};
   HLSLShaderTranslator::RuleReport report;
@@ -1129,14 +1113,12 @@ REX_TEST_CASE("A layout without the exact texture indexes refuses a shader with 
 
 namespace {
 
-/** A reference layout with only fetch constant slots. */
 ShaderBindingLayout MakeFetchConstantLayout() {
   ShaderBindingLayout layout = MakeReferenceLayout();
   layout.fetch_constant_texture_rules.push_back({});
   return layout;
 }
 
-/** Emits a shader with one texture instruction of a layout. */
 Emitted EmitWithLayout(const TexFetchFields& fetch, bool is_pixel,
                        const ShaderBindingLayout& layout) {
   Program program;
@@ -1145,12 +1127,10 @@ Emitted EmitWithLayout(const TexFetchFields& fetch, bool is_pixel,
   return Emit(program, is_pixel ? Pixel() : Fixture{}, layout);
 }
 
-/** Emits a shader with one texture instruction of a fetch constant slot. */
 Emitted EmitFetchConstantSlot(const TexFetchFields& fetch, bool is_pixel = true) {
   return EmitWithLayout(fetch, is_pixel, MakeFetchConstantLayout());
 }
 
-/** Emits a shader with one texture instruction of a fast slot. */
 Emitted EmitFastFetch(const TexFetchFields& fetch, bool is_pixel = true) {
   return EmitWithLayout(fetch, is_pixel, MakeReferenceLayout());
 }
@@ -1232,7 +1212,6 @@ REX_TEST_CASE("A fetch of a fetch constant slot takes the LOD that the console a
   const Emitted pixel = EmitFetchConstantSlot(fetch);
   REQUIRE(pixel.ok);
   CHECK_HAS(pixel.text, "true, fetchGradients, true, tfetchLOD, 8u);");
-  // A vertex shader without register gradients has no computed and no register LOD.
   const Emitted vertex = EmitFetchConstantSlot(fetch, false);
   REQUIRE(vertex.ok);
   CHECK_HAS(vertex.text, std::format("false, {}, false, 0u, 8u);", kZeroGradients));
@@ -1396,7 +1375,6 @@ REX_TEST_CASE("A fetch of a fast slot is one host sample", "[gpu][shader][hlsl]"
     const Emitted register_level = EmitFastFetch(fetch);
     REQUIRE(register_level.ok);
     CHECK_STATEMENT(register_level.text, call("Bias", ", 0.5 + asfloat(tfetchLOD)"));
-    // A vertex shader without register gradients has no computed and no register LOD.
     const Emitted vertex = EmitFastFetch(fetch, false);
     REQUIRE(vertex.ok);
     CHECK_STATEMENT(vertex.text, call("Level", ", 0.5"));
