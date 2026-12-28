@@ -31,9 +31,7 @@ void DXBCShaderTranslator::KillPixel(bool condition, const dxbc::Src& condition_
     return;
   }
   a_.OpIf(condition, condition_src);
-  // Perform outstanding memory exports before the invocation goes inactive and UAV writes stop.
   ExportToMemory(memexport_em_potentially_written_before);
-  // Lanes continue after discard because other lanes in the quad may need them for derivatives.
   a_.OpDiscard(true, dxbc::Src::LU(UINT32_MAX));
   if (edram_rov_used_) {
     a_.OpMov(dxbc::Dest::R(system_temp_rov_params_, 0b0001), dxbc::Src::LU(0));
@@ -103,7 +101,6 @@ void DXBCShaderTranslator::ProcessVectorAluOperation(const ParsedALUInstruction&
         LoadOperand(instr.vector_operands[i], operand_needed_components[i], operand_temp_pushed);
     operand_temps += static_cast<u32>(operand_temp_pushed);
   }
-  // Every return from here on must PopSystemTemp(operand_temps).
 
   dxbc::Dest per_component_dest(dxbc::Dest::R(system_temp_result_, used_result_components));
   switch (instr.vector_opcode) {
@@ -119,20 +116,16 @@ void DXBCShaderTranslator::ProcessVectorAluOperation(const ParsedALUInstruction&
                                          emitter.Bits(operands[2])));
         break;
       }
-      // DXBC mad is avoided to prevent fused multiply add.
       EmitALUMultiply(per_component_dest, operands[0], operands[1]);
       u32 multiplicands_different =
           used_result_components &
           ~instr.vector_operands[0].GetIdenticalComponents(instr.vector_operands[1]);
       if (multiplicands_different) {
-        // Shader Model 3 gives +-0 or denormal * anything = +0.
         u32 is_zero_temp = PushSystemTemp();
         a_.OpMin(dxbc::Dest::R(is_zero_temp, multiplicands_different), operands[0].Abs(),
                  operands[1].Abs());
-        // min need not flush denormals, but eq does.
         a_.OpEq(dxbc::Dest::R(is_zero_temp, multiplicands_different), dxbc::Src::R(is_zero_temp),
                 dxbc::Src::LF(0.0f));
-        // `0 + term` is not replaced with movc of the term because +0 + -0 must be +0.
         a_.OpMovC(dxbc::Dest::R(system_temp_result_, multiplicands_different),
                   dxbc::Src::R(is_zero_temp), dxbc::Src::LF(0.0f),
                   dxbc::Src::R(system_temp_result_));
@@ -156,7 +149,6 @@ void DXBCShaderTranslator::ProcessVectorAluOperation(const ParsedALUInstruction&
           a_.OpMax(dest, operands[0], operands[1]);
         }
       } else if (different) {
-        // Shader Model 3 NaN behavior (`a op b ? a : b`, not fmax/fmin).
         ALUCodeEmitter emitter(*this, different);
         const dxbc::Src compare_0 = ALUFlushCompareOperand(emitter, operands[0]);
         const dxbc::Src compare_1 = ALUFlushCompareOperand(emitter, operands[1]);
@@ -269,7 +261,6 @@ void DXBCShaderTranslator::ProcessVectorAluOperation(const ParsedALUInstruction&
         a_.OpMul(dxbc::Dest::R(system_temp_result_, i ? 0b0010 : 0b0001),
                  operands[0].SelectFromSwizzled(i), operands[1].SelectFromSwizzled(i));
         if ((different & (1 << i)) != 0) {
-          // SM3 +-0 or denormal * anything = +0, `0 + term` stays as +0 + -0 must be +0.
           a_.OpMin(dxbc::Dest::R(system_temp_result_, 0b0100),
                    operands[0].SelectFromSwizzled(i).Abs(),
                    operands[1].SelectFromSwizzled(i).Abs());
@@ -280,7 +271,6 @@ void DXBCShaderTranslator::ProcessVectorAluOperation(const ParsedALUInstruction&
                     dxbc::Src::R(system_temp_result_, i ? dxbc::Src::kYYYY : dxbc::Src::kXXXX));
         }
         if (i) {
-          // DXBC dp# and mad are avoided to prevent fused multiply add.
           a_.OpAdd(dxbc::Dest::R(system_temp_result_, 0b0001),
                    dxbc::Src::R(system_temp_result_, dxbc::Src::kXXXX),
                    dxbc::Src::R(system_temp_result_, dxbc::Src::kYYYY));
@@ -294,12 +284,10 @@ void DXBCShaderTranslator::ProcessVectorAluOperation(const ParsedALUInstruction&
     } break;
 
     case AluVectorOpcode::kCube: {
-      // operands[0] is .z_xy, the result is T coordinate, S coordinate, 2 * major axis, face ID.
       constexpr u32 kCubeX = 2, kCubeY = 3, kCubeZ = 0;
       dxbc::Src cube_x_src(operands[0].SelectFromSwizzled(kCubeX));
       dxbc::Src cube_y_src(operands[0].SelectFromSwizzled(kCubeY));
       dxbc::Src cube_z_src(operands[0].SelectFromSwizzled(kCubeZ));
-      // The compares read the flushed components, the results take the components as they are.
       ALUCodeEmitter emitter(*this, 0b1101);
       const dxbc::Src cube_compare = ALUFlushCompareOperand(emitter, operands[0]);
       const dxbc::Src cube_x_compare = cube_compare.SelectFromSwizzled(kCubeX);
@@ -388,8 +376,6 @@ void DXBCShaderTranslator::ProcessVectorAluOperation(const ParsedALUInstruction&
       }
       a_.OpEndIf();
       if (used_result_components & 0b0100) {
-        // Like mul: a zero gives +0, an overflow the largest finite value of its sign. Infinity and
-        // NaN keep their bits.
         dxbc::Src ma_src(dxbc::Src::R(system_temp_result_, dxbc::Src::kZZZZ));
         u32 ma_temp = PushSystemTemp();
         a_.OpMul(dxbc::Dest::R(ma_temp, 0b0001), dxbc::Src::LF(2.0f), ma_src);
@@ -408,7 +394,6 @@ void DXBCShaderTranslator::ProcessVectorAluOperation(const ParsedALUInstruction&
 
     case AluVectorOpcode::kMax4: {
       result_swizzle = dxbc::Src::kXXXX;
-      // SM4 max is used, which replaces NaN with the non NaN component.
       u32 remaining_components = 0;
       for (u32 i = 0; i < 4; ++i) {
         remaining_components |= 1 << ((operands[0].swizzle >> (i * 2)) & 3);
@@ -629,11 +614,9 @@ void DXBCShaderTranslator::ProcessVectorAluOperation(const ParsedALUInstruction&
         a_.OpMul(dxbc::Dest::R(system_temp_result_, 0b0010), operands[0].SelectFromSwizzled(1),
                  operands[1].SelectFromSwizzled(1));
         if (!(instr.vector_operands[0].GetIdenticalComponents(instr.vector_operands[1]) & 0b0010)) {
-          // Shader Model 3 gives +-0 or denormal * anything = +0.
           a_.OpMin(dxbc::Dest::R(system_temp_result_, 0b0100),
                    operands[0].SelectFromSwizzled(1).Abs(),
                    operands[1].SelectFromSwizzled(1).Abs());
-          // min need not flush denormals, but eq does.
           a_.OpEq(dxbc::Dest::R(system_temp_result_, 0b0100),
                   dxbc::Src::R(system_temp_result_, dxbc::Src::kZZZZ), dxbc::Src::LF(0.0f));
           a_.OpMovC(dxbc::Dest::R(system_temp_result_, 0b0010),
@@ -667,7 +650,6 @@ void DXBCShaderTranslator::ProcessVectorAluOperation(const ParsedALUInstruction&
         if (different && !UsesExactMath()) {
           a_.OpMax(dxbc::Dest::R(system_temp_result_, different), operands[0], operands[1]);
         } else if (different) {
-          // Shader Model 3 NaN behavior (`a >= b ? a : b`, not fmax).
           ALUCodeEmitter emitter(*this, different);
           const dxbc::Src compare_0 = ALUFlushCompareOperand(emitter, operands[0]);
           const dxbc::Src compare_1 = ALUFlushCompareOperand(emitter, operands[1]);
@@ -695,16 +677,12 @@ void DXBCShaderTranslator::ReduceFloatPrecision(const dxbc::Dest& dest, const dx
   if (!UsesExactMath()) {
     return;
   }
-  // Round to nearest, halfway values away from zero, as Xenia canary 3a44f20 does. The exact
-  // precision and midpoint rounding of Xenos are not known. Signed zero stays signed, denormals
-  // follow the host float controls, and infinity and NaN stay as the host gave them.
   REX_ASSERT(mantissa_bits > 0 && mantissa_bits < 23);
   const u32 truncate_bits = 23 - mantissa_bits;
   const u32 discarded_mask = (u32(1) << truncate_bits) - 1;
   const u32 truncate_mask = ~discarded_mask;
   const u32 round_bit = u32(1) << (truncate_bits - 1);
   const u32 reduced_ulp = u32(1) << truncate_bits;
-  // x the original, y truncated, z rounded, w scratch.
   u32 temp = PushSystemTemp();
   dxbc::Dest x_dest(dxbc::Dest::R(temp, 0b0001)), y_dest(dxbc::Dest::R(temp, 0b0010)),
       z_dest(dxbc::Dest::R(temp, 0b0100)), w_dest(dxbc::Dest::R(temp, 0b1000));
@@ -714,7 +692,6 @@ void DXBCShaderTranslator::ReduceFloatPrecision(const dxbc::Dest& dest, const dx
   a_.OpMov(x_dest, value);
   a_.OpAnd(y_dest, x_src, dxbc::Src::LU(truncate_mask));
   a_.OpIAdd(z_dest, y_src, dxbc::Src::LU(reduced_ulp));
-  // Rounding never turns a finite result into infinity: then the truncated value.
   a_.OpAnd(w_dest, z_src, dxbc::Src::LU(0x7F800000u));
   a_.OpIEq(w_dest, w_src, dxbc::Src::LU(0x7F800000u));
   a_.OpMovC(z_dest, w_src, y_src, z_src);
@@ -745,7 +722,6 @@ void DXBCShaderTranslator::ProcessScalarAluOperation(const ParsedALUInstruction&
                     operand_temp_pushed);
     operand_temps += static_cast<u32>(operand_temp_pushed);
   }
-  // Every return from here on must PopSystemTemp(operand_temps).
   dxbc::Src operand_0_a(operands_loaded[0].SelectFromSwizzled(0));
   dxbc::Src operand_0_b(operands_loaded[0].SelectFromSwizzled(1));
   dxbc::Src operand_1(operands_loaded[1].SelectFromSwizzled(0));
@@ -762,10 +738,8 @@ void DXBCShaderTranslator::ProcessScalarAluOperation(const ParsedALUInstruction&
     case AluScalarOpcode::kMuls:
       EmitALUMultiply(ps_dest, operand_0_a, operand_0_b);
       if (instr.scalar_operands[0].components[0] != instr.scalar_operands[0].components[1]) {
-        // Shader Model 3 gives +-0 or denormal * anything = +0.
         u32 is_zero_temp = PushSystemTemp();
         a_.OpMin(dxbc::Dest::R(is_zero_temp, 0b0001), operand_0_a.Abs(), operand_0_b.Abs());
-        // min need not flush denormals, but eq does.
         a_.OpEq(dxbc::Dest::R(is_zero_temp, 0b0001), dxbc::Src::R(is_zero_temp, dxbc::Src::kXXXX),
                 dxbc::Src::LF(0.0f));
         a_.OpMovC(ps_dest, dxbc::Src::R(is_zero_temp, dxbc::Src::kXXXX), dxbc::Src::LF(0.0f),
@@ -777,7 +751,6 @@ void DXBCShaderTranslator::ProcessScalarAluOperation(const ParsedALUInstruction&
     case AluScalarOpcode::kMulsPrev2: {
       u32 test_temp = PushSystemTemp();
       if (instr.scalar_opcode == AluScalarOpcode::kMulsPrev2) {
-        // ps > -FLT_MAX and src0.b > 0: a NaN or -Inf ps or a NaN src0.b fails, a +Inf one passes.
         a_.OpLT(dxbc::Dest::R(test_temp, 0b0001), dxbc::Src::LF(-FLT_MAX), ps_src);
         {
           ALUCodeEmitter emitter(*this, 0);
@@ -788,9 +761,7 @@ void DXBCShaderTranslator::ProcessScalarAluOperation(const ParsedALUInstruction&
                  dxbc::Src::R(test_temp, dxbc::Src::kYYYY));
         a_.OpIf(true, dxbc::Src::R(test_temp, dxbc::Src::kXXXX));
       }
-      // Shader Model 3 gives +-0 or denormal * anything = +0.
       a_.OpMin(dxbc::Dest::R(test_temp, 0b0001), operand_0_a.Abs(), ps_src.Abs());
-      // min need not flush denormals, but eq does.
       a_.OpEq(dxbc::Dest::R(test_temp, 0b0001), dxbc::Src::R(test_temp, dxbc::Src::kXXXX),
               dxbc::Src::LF(0.0f));
       EmitALUMultiply(ps_dest, operand_0_a, ps_src);
@@ -814,7 +785,6 @@ void DXBCShaderTranslator::ProcessScalarAluOperation(const ParsedALUInstruction&
           a_.OpMax(ps_dest, operand_0_a, operand_0_b);
         }
       } else {
-        // Shader Model 3 NaN behavior (`a op b ? a : b`, not fmax/fmin).
         ALUCodeEmitter emitter(*this, 0);
         const dxbc::Src compare_a = ALUFlushCompareOperand(emitter, operand_0_a);
         const dxbc::Src compare_b = ALUFlushCompareOperand(emitter, operand_0_b);
@@ -888,7 +858,6 @@ void DXBCShaderTranslator::ProcessScalarAluOperation(const ParsedALUInstruction&
       ReduceFloatPrecision(ps_dest, ps_src, kTranscendentalMantissaBits);
       u32 is_infinity_temp = PushSystemTemp();
       a_.OpEq(dxbc::Dest::R(is_infinity_temp, 0b0001), ps_src.Abs(), dxbc::Src::LF(INFINITY));
-      // Adding 0xFFFFFFFF turns +-Infinity (0x7F800000, 0xFF800000) into +-FLT_MAX.
       a_.OpIAdd(ps_dest, ps_src, dxbc::Src::R(is_infinity_temp, dxbc::Src::kXXXX));
       PopSystemTemp();
     } break;
@@ -946,7 +915,6 @@ void DXBCShaderTranslator::ProcessScalarAluOperation(const ParsedALUInstruction&
       } else if (!UsesExactMath()) {
         a_.OpMax(ps_dest, operand_0_a, operand_0_b);
       } else {
-        // Shader Model 3 NaN behavior (`a >= b ? a : b`, not fmax).
         a_.OpGE(ps_dest, compare_a, ALUFlushCompareOperand(emitter, operand_0_b));
         a_.OpMovC(ps_dest, ps_src, operand_0_a, operand_0_b);
       }
@@ -1062,10 +1030,8 @@ void DXBCShaderTranslator::ProcessScalarAluOperation(const ParsedALUInstruction&
     case AluScalarOpcode::kMulsc1:
       EmitALUMultiply(ps_dest, operand_0_a, operand_1);
       if (!(instr.scalar_operands[0].GetIdenticalComponents(instr.scalar_operands[1]) & 0b0001)) {
-        // Shader Model 3 gives +-0 or denormal * anything = +0.
         u32 is_zero_temp = PushSystemTemp();
         a_.OpMin(dxbc::Dest::R(is_zero_temp, 0b0001), operand_0_a.Abs(), operand_1.Abs());
-        // min need not flush denormals, but eq does.
         a_.OpEq(dxbc::Dest::R(is_zero_temp, 0b0001), dxbc::Src::R(is_zero_temp, dxbc::Src::kXXXX),
                 dxbc::Src::LF(0.0f));
         a_.OpMovC(ps_dest, dxbc::Src::R(is_zero_temp, dxbc::Src::kXXXX), dxbc::Src::LF(0.0f),
