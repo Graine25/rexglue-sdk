@@ -35,17 +35,9 @@ constexpr u32 kSizeStep = 16 * 1024;
 
 }  // namespace
 
-/**
- * Hands out blocks of an offset range, taking the smallest free range that fits. It never touches
- * the memory its ranges cover. The heap locks it.
- */
 struct WorkspaceHeap::FreeList {
-  /** Size and alignment of every block, in bytes. */
   static constexpr u32 kGranule = 16;
 
-  /**
-   * @param range_size The size of the range in bytes, rounded down to kGranule.
-   */
   explicit FreeList(u32 range_size) : size(range_size & ~(kGranule - 1)) {
     if (size) {
       AddFree(0, size);
@@ -62,12 +54,6 @@ struct WorkspaceHeap::FreeList {
     free_by_address.erase(it);
   }
 
-  /**
-   * Takes a block from the smallest free range that holds it.
-   *
-   * @param bytes The size in bytes, rounded up to kGranule and at least kGranule.
-   * @return The offset of the block, a multiple of kGranule, or nothing when no free range fits.
-   */
   std::optional<u32> Allocate(u32 bytes) {
     bytes = std::max(bytes, 1u);
     if (bytes > size) {
@@ -89,12 +75,6 @@ struct WorkspaceHeap::FreeList {
     return offset;
   }
 
-  /**
-   * Returns a block and joins it with the free ranges next to it.
-   *
-   * @param offset An offset from Allocate.
-   * @return The size of the block in bytes, or nothing when the offset is not a live block.
-   */
   std::optional<u32> Free(u32 offset) {
     const auto block = blocks.find(offset);
     if (block == blocks.end()) {
@@ -126,9 +106,9 @@ struct WorkspaceHeap::FreeList {
 
   u32 size;
   u32 allocated = 0;
-  std::map<u32, u32> free_by_address;         /**< Offset to size of each free range. */
-  std::set<std::pair<u32, u32>> free_by_size; /**< Size and offset of each free range. */
-  std::map<u32, u32> blocks;                  /**< Offset to size of each live block. */
+  std::map<u32, u32> free_by_address;
+  std::set<std::pair<u32, u32>> free_by_size;
+  std::map<u32, u32> blocks;
 };
 
 WorkspaceHeap::WorkspaceHeap(Key, GuestAddressSpace& memory, u32 base, u32 size)
