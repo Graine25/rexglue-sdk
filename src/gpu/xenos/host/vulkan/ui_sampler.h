@@ -22,12 +22,6 @@ namespace rex {
 namespace gpu {
 namespace vulkan {
 
-/**
- * Samplers for presentation and UI drawing.
- *
- * maxSamplerAllocationCount can be as low as 4000, mainly on Nvidia and Intel GPUs, so the UI
- * creates no other samplers and leaves the rest of the budget to GPU emulation.
- */
 class UISamplerSet : public rex::NonCopyable {
   struct Key {};
 
