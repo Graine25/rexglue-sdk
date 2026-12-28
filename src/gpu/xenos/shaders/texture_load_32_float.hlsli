@@ -1,26 +1,19 @@
 // Copyright (c) 2026 Rien Gupta <rgupta9@scu.edu>, BSD license in LICENSE
 
-// Loads 32-bit integers, or 3 floats, as 32-bit floats.
-
 #include "texture_load.hlsli"
 
-// GetLoadInteger32Conversion in pipeline/texture/cache.cpp.
 uint XeComponentsLog2() { return xe_texture_load_conversion & 3u; }
 bool XeComponentsAreSigned() { return (xe_texture_load_conversion & 4u) != 0u; }
-// 3 floats, which only linear textures can have.
 bool XeIsFloat3() { return (xe_texture_load_conversion & 8u) != 0u; }
 bool XeComponentsAreFloat() { return (xe_texture_load_conversion & 16u) != 0u; }
-// The depth of 24_8, in the highest bits.
 bool XeComponentsAre24Bits() { return (xe_texture_load_conversion & 32u) != 0u; }
 
-// 10 of each 16 bits are converted in texels of 64 bits.
 uint XeGamma32ToLinear(uint value) {
   return XeComponentsLog2() == 1u ? (XeGammaToLinear10(value >> 22u) << 20u) |
                                         (XeGammaToLinear10((value >> 6u) & 0x3FFu) << 4u)
                                   : XeGammaBytesToLinear(value, 15u);
 }
 
-// The highest 3 bytes are converted.
 float XeGamma32ToFraction(uint value) {
   uint linear_bytes = XeComponentsLog2() == 1u ? XeGamma32ToLinear(value)
                                                : XeGammaBytesToLinear(value, 14u);
@@ -44,7 +37,6 @@ uint XeComponentToFloat(uint value, uint component) {
     value &= 0xFFFFFF00u;
     integer_bits = 24u;
   }
-  // Divided by 2^n - 1, rounded to 32 bits, or 31 if signed, and truncated to those of a float.
   bool is_signed = XeComponentsAreSigned();
   bool is_negative = is_signed && (value >> 31u) != 0u;
   uint magnitude = is_negative ? 0u - value : value;
