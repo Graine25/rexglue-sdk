@@ -37,7 +37,6 @@
 #include "kernel/kernel.h"
 
 namespace {
-/** Display gamma type, 0 linear, 1 sRGB (CRT), 2 BT.709 (HDTV) or 3 power. */
 constexpr u32 kDisplayGammaType = 2;
 constexpr f64 kDisplayGammaPower = 2.22222233;
 
@@ -188,41 +187,16 @@ u32 VdQueryVideoFlags_entry() {
   return flags;
 }
 
-/**
- * Bit 1 of the flags is set when the resolution is 720x480 or 720x576. Bit 27 is set when the
- * texture format is k_2_10_10_10 or k_2_10_10_10_AS_16_16_16_16. Bits 28 to 29 select the color
- * space, 0 for RGB.
- */
 u32 VdSetDisplayMode_entry([[maybe_unused]] u32 flags) {
   return 0;
 }
 
-/**
- * Ignores the display mode override.
- *
- * @param unk0 Unused.
- * @param unk1 Unused.
- * @param refresh_rate Values 0, 50 or 59.9.
- * @param unk3 Unused.
- * @param unk4 Unused.
- * @return Always 0.
- */
 u32 VdSetDisplayModeOverride_entry([[maybe_unused]] u32 unk0, [[maybe_unused]] u32 unk1,
                                    [[maybe_unused]] f64 refresh_rate, [[maybe_unused]] u32 unk3,
                                    [[maybe_unused]] u32 unk4) {
   return 0;
 }
 
-/**
- * Accepts the engine setup without starting anything.
- *
- * @param unk0 Always 0x4F810000.
- * @param callback The cleanup function.
- * @param arg Unused.
- * @param pfp_ptr Unused.
- * @param me_ptr Unused.
- * @return Always 1.
- */
 u32 VdInitializeEngines_entry([[maybe_unused]] u32 unk0, [[maybe_unused]] u32 callback,
                               [[maybe_unused]] MappedVoid arg, [[maybe_unused]] MappedU32 pfp_ptr,
                               [[maybe_unused]] MappedU32 me_ptr) {
@@ -239,35 +213,15 @@ u32 VdEnableDisableClockGating_entry([[maybe_unused]] u32 enabled) {
   return 0;
 }
 
-/**
- * Sets the graphics interrupt callback. The callback receives r3 of 0 for a normal interrupt,
- * otherwise 1, and r4 of user_data.
- *
- * @param callback The guest address of the callback.
- * @param user_data The value passed to the callback in r4.
- */
 void VdSetGraphicsInterruptCallback_entry(u32 callback, MappedVoid user_data) {
   kernel::GetCurrentState().GetFunctionDispatcher()->SetGraphicsInterrupt(
       callback, user_data.GetGuestAddress());
 }
 
-/**
- * Initializes the GPU ring buffer, which is memory from MmAllocatePhysicalMemory with
- * kXPageWriteCombine.
- *
- * @param ptr The physical address of the buffer from MmGetPhysicalAddress.
- * @param size_log2 The log2 of the buffer size.
- */
 void VdInitializeRingBuffer_entry(MappedVoid ptr, i32 size_log2) {
   kernel::GetCurrentState().InitializeGPURingBuffer(ptr.GetGuestAddress(), size_log2);
 }
 
-/**
- * Enables the read pointer write back of the ring buffer.
- *
- * @param ptr The write back location.
- * @param block_size_log2 The log2 of the block size, usually 6 and at most 19.
- */
 void VdEnableRingBufferRPtrWriteBack_entry(MappedVoid ptr, i32 block_size_log2) {
   kernel::GetCurrentState().EnableGPUReadPointerWriteBack(ptr.GetGuestAddress(), block_size_log2);
 }
@@ -280,21 +234,6 @@ void VdGetSystemCommandBuffer_entry(MappedVoid p0_ptr, MappedVoid p1_ptr) {
 
 void VdSetSystemCommandBufferGpuIdentifierAddress_entry([[maybe_unused]] MappedVoid unk) {}
 
-/**
- * Fills dest_ptr with NOP packets (0x80000000). The position and size arguments are unused.
- *
- * @param scaler_source_xy The source position, packed as (y << 16) | x.
- * @param scaler_source_wh The source size, packed as (h << 16) | w.
- * @param scaled_output_xy The output position, packed as (y << 16) | x.
- * @param scaled_output_wh The output size, packed as (h << 16) | w.
- * @param front_buffer_wh The front buffer size, packed as (h << 16) | w.
- * @param vertical_filter_params The vertical filter parameters.
- * @param horizontal_filter_params The horizontal filter parameters.
- * @param unk9 Unused.
- * @param dest_ptr Receives the packets.
- * @param dest_count The number of words to write.
- * @return The number of words written.
- */
 u32 VdInitializeScalerCommandBuffer_entry(
     [[maybe_unused]] u32 scaler_source_xy, [[maybe_unused]] u32 scaler_source_wh,
     [[maybe_unused]] u32 scaled_output_xy, [[maybe_unused]] u32 scaled_output_wh,
@@ -328,13 +267,6 @@ u32 VdIsHSIOTrainingSucceeded_entry() {
   return 1;
 }
 
-/**
- * Allocates a block that the guest passes to MmFreePhysicalMemory(1, *unk1_ptr).
- *
- * @param unk0 Unused.
- * @param unk1_ptr Receives the block address.
- * @return Always 1.
- */
 u32 VdPersistDisplay_entry([[maybe_unused]] u32 unk0, MappedU32 unk1_ptr) {
   if (unk1_ptr) {
     auto heap = kernel::GetCurrentState().GetAddressSpace()->LookupHeapByType(true, 16 * 1024);
@@ -357,24 +289,6 @@ u32 VdRetrainEDRAM_entry([[maybe_unused]] u32 unk0, [[maybe_unused]] u32 unk1,
   return 0;
 }
 
-/**
- * Writes the swap packets into the primary ring buffer. The caller reserves 64 words (256 bytes)
- * there, which are zeroed, filled with the fetch constant write and padded with NOP packets.
- *
- * The fetch constant from the Direct3D 9 texture header holds a virtual address, which is
- * translated to the physical address the GPU works with.
- *
- * @param buffer_ptr The pointer into the primary ring buffer.
- * @param fetch_ptr The front buffer Direct3D 9 texture header fetch.
- * @param unk2 The system writeback pointer.
- * @param unk3 The buffer from VdGetSystemCommandBuffer.
- * @param unk4 The value from VdGetSystemCommandBuffer (0xBEEF0001).
- * @param frontbuffer_ptr The pointer to the front buffer address.
- * @param texture_format_ptr The texture format, k_8_8_8_8 or k_2_10_10_10_AS_16_16_16_16.
- * @param color_space_ptr The color space, 0 for RGB.
- * @param width The front buffer width.
- * @param height The front buffer height.
- */
 void VdSwap_entry(MappedVoid buffer_ptr, MappedVoid fetch_ptr, [[maybe_unused]] MappedVoid unk2,
                   [[maybe_unused]] MappedVoid unk3, [[maybe_unused]] MappedVoid unk4,
                   MappedU32 frontbuffer_ptr, MappedU32 texture_format_ptr,
@@ -442,17 +356,14 @@ void VdSwap_entry(MappedVoid buffer_ptr, MappedVoid fetch_ptr, [[maybe_unused]] 
 void RegisterVideoExports(ModuleObject& module, TitleRuntime& runtime) {
   auto memory = StateOf(runtime).GetAddressSpace();
 
-  // Titles only write the global D3D device pointer.
   u32 p_vd_global_device = memory->SystemHeapAlloc(4, 32, kernel::kSystemHeapPhysical);
   module.SetVariable(0x01BE, p_vd_global_device);
   *memory->TranslateVirtual<be_u32*>(p_vd_global_device) = 0;
 
-  // No XAM D3D device exists, so the pointer stays 0.
   u32 p_vd_global_xam_device = memory->SystemHeapAlloc(4, 32, kernel::kSystemHeapPhysical);
   module.SetVariable(0x01BF, p_vd_global_xam_device);
   *memory->TranslateVirtual<be_u32*>(p_vd_global_xam_device) = 0;
 
-  // The Xenos clock is 500 MHz.
   u32 p_vd_gpu_clock_in_mhz = memory->SystemHeapAlloc(4, 32, kernel::kSystemHeapPhysical);
   module.SetVariable(0x01C0, p_vd_gpu_clock_in_mhz);
   *memory->TranslateVirtual<be_u32*>(p_vd_gpu_clock_in_mhz) = 500;
