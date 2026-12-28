@@ -26,13 +26,11 @@ namespace rex::codegen {
 
 inline constexpr std::string_view kPartitionFileName = "codegen.partition.json";
 
-/** Function to place in an output file. */
 struct FunctionSize {
   u32 address;
-  size_t bytes; /**< Size of the emitted source in bytes. */
+  size_t bytes;
 };
 
-/** Pins each guest function to a recomp file across runs. */
 class OutputPartition {
  public:
   OutputPartition() = default;
@@ -42,27 +40,11 @@ class OutputPartition {
   OutputPartition& operator=(OutputPartition&&) noexcept(false) = default;
   ~OutputPartition() = default;
 
-  /**
-   * Loads a partition from its sidecar file.
-   *
-   * @return The partition, empty when the file is missing, malformed or from another version.
-   */
   static OutputPartition Load(const std::filesystem::path& path);
 
-  /**
-   * Assigns entries to output files. The file count persists, so growth alone does not reshuffle
-   * files, while a new `max_file_bytes` repartitions from scratch.
-   *
-   * @return One bucket per output file holding indices into `entries`.
-   */
   std::vector<std::vector<size_t>> Assign(std::span<const FunctionSize> entries,
                                           size_t max_file_bytes);
 
-  /**
-   * Serializes the partition as JSON for its sidecar file.
-   *
-   * @return JSON text ending in a newline.
-   */
   std::string Serialize() const;
 
  private:
