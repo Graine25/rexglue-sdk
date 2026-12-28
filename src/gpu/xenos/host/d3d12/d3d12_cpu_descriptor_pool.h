@@ -23,7 +23,6 @@
 
 namespace rex::gpu::d3d12 {
 
-/** Descriptor pool that stays valid whatever order the pool and its descriptors are released. */
 class D3D12CPUDescriptorPool : public std::enable_shared_from_this<D3D12CPUDescriptorPool>,
                                public rex::NonCopyable {
  public:
