@@ -65,14 +65,11 @@ class VulkanPrimitiveProcessor final : public PrimitiveProcessor {
   VkDeviceSize builtin_index_buffer_size_ = 0;
   VkBuffer builtin_index_buffer_ = VK_NULL_HANDLE;
   VkDeviceMemory builtin_index_buffer_memory_ = VK_NULL_HANDLE;
-  /** Staging buffer copied to builtin_index_buffer_ at the start of the first submission. */
   VkBuffer builtin_index_buffer_upload_ = VK_NULL_HANDLE;
   VkDeviceMemory builtin_index_buffer_upload_memory_ = VK_NULL_HANDLE;
-  /** UINT64_MAX when the upload is pending for the first submission. */
   u64 builtin_index_buffer_upload_submission_ = UINT64_MAX;
 
   std::unique_ptr<gpu::vulkan::VulkanUploadBufferPool> frame_index_buffer_pool_;
-  /** Indexed by the driver handles. */
   std::deque<std::pair<VkBuffer, VkDeviceSize>> frame_index_buffers_;
 };
 
