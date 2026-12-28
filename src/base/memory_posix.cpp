@@ -39,7 +39,7 @@
 #include <mach/mach.h>
 #include <mach/mach_vm.h>
 #include <mach/vm_region.h>
-#endif  // REX_PLATFORM_MAC
+#endif
 
 #include "base/memory_posix.h"
 
@@ -57,7 +57,6 @@ namespace rex {
 namespace memory {
 
 #if !REX_PLATFORM_ANDROID
-/** Builds a shm_open name from a path, hashing long names on macOS (31 character limit). */
 static std::string BuildSHMName(const std::filesystem::path& path) {
   std::string name = path.string();
   for (char& c : name) {
@@ -107,7 +106,6 @@ int ToPosixProtectFlags(PageAccess access) {
 
 bool IsWritableExecutableMemorySupported() {
 #if REX_PLATFORM_MAC
-  // macOS enforces W^X on Apple Silicon, so the code cache needs separate RW and RX views.
   return false;
 #else
   return true;
@@ -134,9 +132,8 @@ PageAccess PermsToPageAccess(const std::array<char, 4>& perms) {
 }
 
 }  // namespace
-#endif  // REX_PLATFORM_LINUX
+#endif
 
-/** Emulates VirtualAlloc. Reserve maps PROT_NONE, and commit on a reservation uses mprotect. */
 void* AllocFixed(void* base_address, size_t length, AllocationType allocation_type,
                  PageAccess access) {
   const int prot_requested = ToPosixProtectFlags(access);
@@ -154,7 +151,6 @@ void* AllocFixed(void* base_address, size_t length, AllocationType allocation_ty
   }
 
 #if REX_PLATFORM_MAC
-  // Commits not aligned to host pages fail, since guest heaps reconcile permissions inside a page.
   if (base_address != nullptr && allocation_type == AllocationType::kCommit) {
     const size_t host_page = GetPageSize();
     const uintptr_t address = reinterpret_cast<uintptr_t>(base_address);
@@ -223,13 +219,11 @@ bool Protect(void* base_address, size_t length, PageAccess access, PageAccess* o
   }
 
 #if REX_PLATFORM_MAC
-  // mprotect reports no previous protection, so the Mach region is queried first.
   if (out_old_access) {
     size_t old_region_length = 0;
     QueryProtect(base_address, old_region_length, *out_old_access);
   }
 #elif REX_PLATFORM_LINUX
-  // Query and mprotect are not atomic, so another thread can change the protection between them.
   if (out_old_access) {
     ProcMapping e;
     if (FindMapping(reinterpret_cast<u64>(base_address), e)) {
@@ -337,8 +331,6 @@ FileMappingHandle CreateFileMappingHandle(const std::filesystem::path& path, siz
     return kFileMappingHandleInvalid;
   }
 #if REX_PLATFORM_MAC
-  // macOS cannot list shared memory names, so a name that a killed process leaves behind keeps
-  // its memory until a reboot. Views map through the descriptor, so the name can go at once.
   shm_unlink(full_path.c_str());
 #endif
   return ret;
@@ -392,7 +384,6 @@ void* MapFileView(FileMappingHandle handle, void* base_address, size_t length, P
 
   int flags = MAP_SHARED;
 
-  // MAP_FIXED replaces the reserved range, MAP_FIXED_NOREPLACE would fail with EEXIST.
   if (base_address) {
     flags |= MAP_FIXED;
   }
