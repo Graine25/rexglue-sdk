@@ -58,7 +58,6 @@ Found Expected(TitleRuntime& runtime) {
           &runtime.GetNotificationBroadcaster(), &StateOf(runtime).GetOverlappedDispatcher()};
 }
 
-/** Looks the five up while the object table destroys it, which is inside the detach window. */
 class ProbeObject final : public rex::kernel::IXAMObject {
  public:
   static constexpr rex::u32 kTag = 0x50524F42;
