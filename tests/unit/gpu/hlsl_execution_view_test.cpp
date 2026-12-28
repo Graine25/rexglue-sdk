@@ -52,14 +52,8 @@ using shader_test::Program;
 using shader_test::Sequence;
 using shader_test::TexFetchFields;
 
-/** Point fetches of single texels from textures in console memory, for one translated shader. */
 class TexelFetches {
  public:
-  /**
-   * Adds a texture.
-   *
-   * @return The index of the texture.
-   */
   u32 AddTexture(const ConsoleTexture& texture, std::span<const u8> base,
                  std::span<const u8> mips) {
     const u32 index = static_cast<u32>(textures_.size());
@@ -68,7 +62,6 @@ class TexelFetches {
     return index;
   }
 
-  /** Adds the fetch of a texel, with the four components as unsigned numbers. */
   void Add(u32 index, u32 level, u32 x, u32 y, bool is_integer) {
     constexpr u32 kIdentitySwizzle = 0xD10;
     const ConsoleTexture& texture = textures_[index];
@@ -79,7 +72,6 @@ class TexelFetches {
     draw.constants = {
         Float4{get_coordinate(x, texture.width), get_coordinate(y, texture.height), 0.0f, 0.0f},
         Float4{static_cast<f32>(level), 0.0f, 0.0f, 0.0f}};
-    // Pages 1 and 2 stand for the addresses, clamp mode 2 for both axes.
     draw.fetch_constant = {
         2 << 10 | 2 << 13 | (texture.pitch / 32) << 22 | static_cast<u32>(texture.is_tiled) << 31,
         static_cast<u32>(texture.format) | static_cast<u32>(texture.endian) << 6 | 1 << 12,
@@ -90,7 +82,6 @@ class TexelFetches {
     draw.texture = index;
   }
 
-  /** Runs the fetches in a pixel shader that reads the mip level from the LOD register. */
   std::vector<Bits4> Run() {
     Program program;
     program.AddBody(rex::test::MakeMove(0, false, 0, false));
@@ -117,7 +108,6 @@ class TexelFetches {
   std::vector<HLSLStageDraw> draws_;
 };
 
-/** Memory whose dword n holds the float `first` + n. */
 std::vector<u8> MakeCountingMemory(size_t size, u32 first) {
   std::vector<f32> values(size / sizeof(f32));
   for (size_t i = 0; i < values.size(); ++i) {
@@ -128,7 +118,6 @@ std::vector<u8> MakeCountingMemory(size_t size, u32 first) {
   return memory;
 }
 
-/** Checks the result columns of the records, the last four of each. */
 void CheckRecords(const ConsoleRecords& records, std::span<const Bits4> results) {
   REQUIRE(results.size() == records.count);
   size_t matched = 0;
@@ -210,7 +199,6 @@ REX_TEST_CASE(
           static_cast<u32>(std::bit_width(std::max(texture.width, texture.height))) - 1;
       texture.has_packed_levels = true;
       const rex::xenos::GuestTextureLayout layout = texture.GetLayout();
-      // The tail of a tiled texture takes a whole tile of 32 by 32 texels.
       const size_t mip_size = size_t{layout.mips_total_extent_bytes} + size_t{32} * 32 * record[0];
       entry->second = fetches.AddTexture(
           texture, MakeCountingMemory(layout.base.array_layer_stride_bytes, kFirstBaseValue),
@@ -223,7 +211,6 @@ REX_TEST_CASE(
 
 REX_TEST_CASE("A translated fetch reads every second row of a linear interlaced texture",
               "[gpu][hlsl][dxc]") {
-  // Each byte holds the number of its row of 256 bytes.
   constexpr u32 kSize = 8;
   constexpr u32 kRowBytes = 256;
   TexelFetches fetches;
@@ -253,7 +240,6 @@ REX_TEST_CASE("A translated fetch reads every second row of a linear interlaced 
 
 REX_TEST_CASE("A translated fetch reads each block of a mip chain that is no power of two",
               "[gpu][hlsl][dxc]") {
-  // Every block holds one alpha, which is the number of the block.
   constexpr u32 kBlockBytes = 8;
   constexpr u32 kBlockBytesLog2 = 3;
   constexpr u32 kBlockTexels = 4;
@@ -290,7 +276,6 @@ REX_TEST_CASE("A translated fetch reads each block of a mip chain that is no pow
                         static_cast<rex::i32>(block_x), static_cast<rex::i32>(block_y),
                         place.row_pitch_bytes / kBlockBytes, kBlockBytesLog2))
                   : size_t{block_y} * place.row_pitch_bytes + size_t{block_x} * kBlockBytes;
-          // Alpha 0 is the first byte of the block after the swap.
           memory[place.offset + offset + 1] = static_cast<u8>(++number);
           expected.push_back(number);
           texels.push_back({level, x, y});
