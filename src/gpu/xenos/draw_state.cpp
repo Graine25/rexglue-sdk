@@ -295,7 +295,6 @@ void ComputeHostViewport(bool half_pixel_offset, const xenos::RegisterFile& regs
       viewport_info_out.xy_extent[i] =
           extent_axis_unscaled * (i ? draw_resolution_scale_y : draw_resolution_scale_x);
       f32 extent_axis_unscaled_float = static_cast<f32>(extent_axis_unscaled);
-      // One rounding, so matching guest and host bounds are an exact identity.
       ndc_scale[i] = scale_xy[i] * 2.0f / extent_axis_unscaled_float;
       ndc_offset[i] = (offset_base_xy[i] - extent_axis_unscaled_float * 0.5f + offset_add_xy[i]) *
                       2.0f / extent_axis_unscaled_float;
@@ -451,7 +450,6 @@ bool HostViewportCache::Get(const XenosSettings& settings, const xenos::Register
                             xenos::reg::RB_DEPTHCONTROL normalized_depth_control,
                             bool convert_z_to_float24, bool full_float24_in_0_to_1,
                             bool pixel_shader_writes_depth, HostViewport& viewport_out) {
-  // One read, so a concurrent write of the setting can't pair a key with another viewport.
   const bool half_pixel_offset = settings.half_pixel_offset.Get();
   const HostViewportKey key = MakeHostViewportKey(
       half_pixel_offset, regs, draw_resolution_scale_x, draw_resolution_scale_y, origin_bottom_left,
@@ -591,16 +589,11 @@ HostTessellationFactorRange GetHostTessellationFactorRange(const xenos::Register
 
 namespace {
 
-/** What a draw needs for a render target with a 2 bit alpha. */
 struct Alpha2BitTarget {
-  /** The alpha of the source as the console has it is needed for a written component. */
   bool color = false;
   bool alpha = false;
-  /** The alpha is written without blending. */
   bool alpha_stored = false;
-  /** SRC_ALPHA and ONE_MINUS_SRC_ALPHA for the alpha. */
   bool alpha_lerp = false;
-  /** No other operation or factor of the draw depends on the bits of the source alpha. */
   bool supported = false;
 };
 
@@ -655,7 +648,6 @@ InterlockPixelShaderSpecialization GetInterlockPixelShaderSpecialization(
     specialization.msaa_samples = msaa_samples;
   }
   bool alpha_2bit_supported = true;
-  // The shader skips render targets without written components at run time.
   for (u32 i = 0; i < xenos::kMaxColorRenderTargets; ++i) {
     if (!((normalized_color_mask >> (4 * i)) & 0b1111)) {
       continue;
@@ -699,7 +691,6 @@ MinMaxSourceAlphaPremultiply GetMinMaxSourceAlphaPremultiply(const xenos::Regist
   premultiply.color = is_min_max(blend_control.color_comb_fcn) &&
                       blend_control.color_srcblend == xenos::BlendFactor::kSrcAlpha &&
                       blend_control.color_destblend == xenos::BlendFactor::kOne;
-  // In the alpha slot, SRC_COLOR reads the source alpha, as SRC_ALPHA does.
   premultiply.alpha = is_min_max(blend_control.alpha_comb_fcn) &&
                       (blend_control.alpha_srcblend == xenos::BlendFactor::kSrcAlpha ||
                        blend_control.alpha_srcblend == xenos::BlendFactor::kSrcColor) &&
@@ -712,10 +703,6 @@ MinMaxSourceAlphaPremultiply GetMinMaxSourceAlphaPremultiply(const xenos::Regist
 
 namespace {
 
-/**
- * The address validation of the SPIR-V and DXBC memory export, and a nonzero index count. Y is not
- * checked, as it holds the index the shader adds at run time.
- */
 bool IsMemExportStreamAddressValid(const xenos::MemExportStream& stream) {
   using xenos::kMemExportAddressCheckShifts;
   using xenos::kMemExportAddressCheckValues;
@@ -743,7 +730,6 @@ MinMaxSourceAlphaPremultiplyMasks GetMinMaxSourceAlphaPremultiplyMasks(
       continue;
     }
     const MinMaxSourceAlphaPremultiply premultiply = GetMinMaxSourceAlphaPremultiply(regs, i);
-    // Only the written components need the factor.
     const bool color = premultiply.color && (rt_write_mask & 0b0111) != 0;
     const bool alpha = premultiply.alpha && (rt_write_mask & 0b1000) != 0;
     masks.color |= u32{color} << i;
@@ -808,7 +794,6 @@ Alpha2BitOutputs GetAlpha2BitOutputs(const xenos::RegisterFile& regs,
       continue;
     }
     const bool is_cut = IsAlphaCutFrom10Bit(format);
-    // The shader has one conversion for every target.
     if (is_cut_known && is_cut != outputs.is_cut) {
       continue;
     }
@@ -818,7 +803,6 @@ Alpha2BitOutputs GetAlpha2BitOutputs(const xenos::RegisterFile& regs,
     if (dual_source_supported && pixel_shader_writes_color_targets == 0b1) {
       const auto blend_control =
           regs.Get<xenos::reg::RB_BLENDCONTROL>(xenos::reg::RB_BLENDCONTROL::kRTRegisterIndices[i]);
-      // MIN, MAX and the saturate factor have no dual-source variant for the color.
       if (target.alpha_lerp && !IsBlendMinMax(blend_control.color_comb_fcn) &&
           blend_control.color_srcblend != xenos::BlendFactor::kSrcAlphaSaturate &&
           blend_control.color_destblend != xenos::BlendFactor::kSrcAlphaSaturate) {
@@ -873,7 +857,6 @@ void AddMemExportRanges(const xenos::RegisterFile& regs, const Shader& shader,
       continue;
     }
     u32 stream_size_bytes = stream.index_count * (format_info.bits_per_pixel >> 3);
-    // The shaders mask the base too.
     const u32 stream_base_address_dwords = ToPhysicalAddressDwords(stream.base_address);
     bool range_reused = false;
     for (MemExportRange& range : ranges_out) {
@@ -911,7 +894,6 @@ bool AreMemExportRangesComplete(const xenos::RegisterFile& regs, const Shader& s
       std::to_underlying(xenos::Register::SHADER_CONSTANT_000_X) + 4 * float_constants_base;
   for (const auto& [constant_index, marker_components] : shader.GetMemExportMultiplierConstants()) {
     for (u32 i = 0; i < 4; ++i) {
-      // +-0 times anything is +0 with the Shader Model 3 multiplication the shaders emulate.
       if ((marker_components & (u32{1} << i)) &&
           (regs[float_constants_first + 4 * constant_index + i] & 0x7FFFFFFF)) {
         return false;
@@ -1027,16 +1009,12 @@ bool GetResolveInfo(const XenosSettings& settings, const xenos::RegisterFile& re
     vertices_fixed[i] = gpu::FloatToD3D11Fixed16p8(xenos::GPUSwap(vertices_guest[i], fetch.endian) +
                                                    half_pixel_offset);
   }
-  // Inclusive.
   i32 x0 = std::min(std::min(vertices_fixed[0], vertices_fixed[2]), vertices_fixed[4]);
   i32 y0 = std::min(std::min(vertices_fixed[1], vertices_fixed[3]), vertices_fixed[5]);
-  // Exclusive.
   i32 x1 = std::max(std::max(vertices_fixed[0], vertices_fixed[2]), vertices_fixed[4]);
   i32 y1 = std::max(std::max(vertices_fixed[1], vertices_fixed[3]), vertices_fixed[5]);
-  // Top left includes 0.5, so 0.128 covers pixel 0 and 0.129 does not.
   x0 = (x0 + 127) >> 8;
   y0 = (y0 + 127) >> 8;
-  // Bottom right excludes 0.5.
   x1 = (x1 + 127) >> 8;
   y1 = (y1 + 127) >> 8;
 
@@ -1050,7 +1028,6 @@ bool GetResolveInfo(const XenosSettings& settings, const xenos::RegisterFile& re
   }
 
   Scissor scissor;
-  // Pitch is clamped later after alignment, as it may not be a multiple of 8.
   GetScissor(regs, scissor, false);
   i32 scissor_right = static_cast<i32>(scissor.offset[0] + scissor.extent[0]);
   i32 scissor_bottom = static_cast<i32>(scissor.offset[1] + scissor.extent[1]);
@@ -1075,7 +1052,6 @@ bool GetResolveInfo(const XenosSettings& settings, const xenos::RegisterFile& re
                 static_cast<u32>(1) << static_cast<u32>(rb_surface_info.msaa_samples));
   }
 
-  // The maximum surface pitch is assumed to be the largest resolvable size.
   i32 surface_pitch_aligned = static_cast<i32>(
       rb_surface_info.surface_pitch & ~static_cast<u32>(xenos::kResolveAlignmentPixels - 1));
   if (x1 > surface_pitch_aligned) {
@@ -1086,7 +1062,6 @@ bool GetResolveInfo(const XenosSettings& settings, const xenos::RegisterFile& re
   }
   REX_ASSERT(x1 - x0 <= static_cast<i32>(xenos::kMaxResolveSize));
 
-  // The height must fit in the packed shader constant.
   if (y1 - y0 > static_cast<i32>(xenos::kMaxResolveSize)) {
     REXGPU_ERROR("Resolve region {} <= y < {} is taller than {}", y0, y1, xenos::kMaxResolveSize);
     y1 = y0 + static_cast<i32>(xenos::kMaxResolveSize);
@@ -1386,7 +1361,6 @@ ResolveColorClearValue GetResolveColorClearValue(xenos::ColorRenderTargetFormat 
           set_float(i, xenos::HalfToFloat(component));
           break;
         case ClearComponentType::kSnorm:
-          // Ignores the -32...32 vs. -1...1 setting, like color clears via depth aliasing.
           set_float(i, std::max(static_cast<f32>(static_cast<i16>(component)) * (1.0f / 32767.0f),
                                 -1.0f));
           break;
@@ -1406,7 +1380,6 @@ ResolveColorClearValue GetResolveColorClearValue(xenos::ColorRenderTargetFormat 
         set_float(i, static_cast<f32>((clear_value >> (i * 8)) & 0xFF) * (1.0f / 0xFF));
       }
       if (format == xenos::ColorRenderTargetFormat::k_8_8_8_8_GAMMA) {
-        // A host gamma target is stored as linear.
         for (u32 i = 0; i < 3; ++i) {
           set_float(i,
                     xenos::PWLGammaByteToRoundTripLinear(static_cast<u32>(clear_value >> (i * 8))));
@@ -1454,7 +1427,6 @@ ResolveDepthClearValue GetResolveDepthClearValue(xenos::DepthRenderTargetFormat 
       value.depth = xenos::UNorm24To32(guest_depth);
       break;
     case xenos::DepthRenderTargetFormat::kD24FS8:
-      // The multiplier remaps [0, 2) to [0, 1).
       value.depth = xenos::Float20e4To32(guest_depth) * 0.5f;
       break;
   }
@@ -1489,7 +1461,6 @@ void CopyFloatConstants(const xenos::RegisterFile& regs, xenos::ShaderType shade
 
 namespace {
 
-/** Bits of the flags both translators have, for the SystemConstants of one. */
 template <typename SystemConstants>
 struct SystemFlagBits;
 
@@ -1539,10 +1510,8 @@ SystemConstantResult UpdateSystemConstants(const xenos::RegisterFile& regs,
   const u32 draw_resolution_scale_x = textures.GetDrawResolutionScaleX();
   const u32 draw_resolution_scale_y = textures.GetDrawResolutionScaleY();
 
-  // Fully overlapping render targets are not excluded, dynamic control flow may pick one of them.
   xenos::reg::RB_COLOR_INFO color_infos[xenos::kMaxColorRenderTargets];
   f32 rt_clamp[4][4];
-  // Both UINT32_MAX when no component present in the render target is written.
   u32 rt_keep_masks[4][2];
   for (u32 i = 0; i < xenos::kMaxColorRenderTargets; ++i) {
     auto color_info =
@@ -1557,7 +1526,6 @@ SystemConstantResult UpdateSystemConstants(const xenos::RegisterFile& regs,
   }
 
   SystemConstantResult result{};
-  // Depth and stencil are disabled if they alias a color render target.
   result.depth_stencil_enabled =
       inputs.normalized_depth_control.stencil_enable || inputs.normalized_depth_control.z_enable;
   if (inputs.pixel_shader_interlock && result.depth_stencil_enabled) {
@@ -1572,7 +1540,6 @@ SystemConstantResult UpdateSystemConstants(const xenos::RegisterFile& regs,
 
   bool dirty = false;
 
-  // VTX_XY_FMT and VTX_Z_FMT mean pre divided by W0, VTX_W0_FMT means W0 is not 1/W0.
   u32 flags = 0;
   if (pa_cl_vte_cntl.vtx_xy_fmt) {
     flags |= Flags::kXYDividedByW;
@@ -1597,7 +1564,6 @@ SystemConstantResult UpdateSystemConstants(const xenos::RegisterFile& regs,
                                                    : xenos::CompareFunction::kAlways;
   flags |= static_cast<u32>(alpha_test_function) << Flags::kAlphaPassIfLessShift;
   if (!inputs.gamma_render_target_as_unorm16) {
-    // Gamma targets convert through Xenos PWL gamma logic in shaders, not host sRGB conversion.
     for (u32 i = 0; i < xenos::kMaxColorRenderTargets; ++i) {
       if (color_infos[i].color_format == xenos::ColorRenderTargetFormat::k_8_8_8_8_GAMMA) {
         flags |= Flags::kConvertColor0ToGamma << i;
@@ -1606,7 +1572,6 @@ SystemConstantResult UpdateSystemConstants(const xenos::RegisterFile& regs,
   }
   result.flags = flags;
 
-  // The tessellation factor range is offset by 1.0.
   draw_state::HostTessellationFactorRange tessellation_factor_range =
       draw_state::GetHostTessellationFactorRange(regs);
   dirty |= constants.tessellation_factor_range_min != tessellation_factor_range.min;
@@ -1614,7 +1579,6 @@ SystemConstantResult UpdateSystemConstants(const xenos::RegisterFile& regs,
   dirty |= constants.tessellation_factor_range_max != tessellation_factor_range.max;
   constants.tessellation_factor_range_max = tessellation_factor_range.max;
 
-  // The line loop closing index is 0 when drawing other primitives or using an index buffer.
   dirty |= constants.line_loop_closing_index != inputs.line_loop_closing_index;
   constants.line_loop_closing_index = inputs.line_loop_closing_index;
 
@@ -1623,7 +1587,6 @@ SystemConstantResult UpdateSystemConstants(const xenos::RegisterFile& regs,
   constants.vertex_index_min = vgt_min_vtx_indx;
   constants.vertex_index_max = vgt_max_vtx_indx;
 
-  // The used user clip planes are tightly packed, the shader knows only the total count.
   if (!pa_cl_clip_cntl.clip_disable) {
     f32* user_clip_plane_write_ptr = constants.user_clip_planes[0];
     u32 user_clip_planes_remaining = pa_cl_clip_cntl.ucp_ena;
@@ -1668,7 +1631,6 @@ SystemConstantResult UpdateSystemConstants(const xenos::RegisterFile& regs,
     constants.point_vertex_diameter_max = point_vertex_diameter_max;
     constants.point_constant_diameter[0] = point_constant_diameter_x;
     constants.point_constant_diameter[1] = point_constant_diameter_y;
-    // 2 because 1 in NDC is half the viewport axis, 0.5 for the diameter to radius conversion.
     f32 point_screen_diameter_to_ndc_radius_x =
         (static_cast<f32>(draw_resolution_scale_x)) /
         static_cast<f32>(std::max(inputs.viewport.xy_extent[0], u32{1}));
@@ -1726,14 +1688,12 @@ SystemConstantResult UpdateSystemConstants(const xenos::RegisterFile& regs,
 
   for (u32 i = 0; i < xenos::kMaxColorRenderTargets; ++i) {
     xenos::reg::RB_COLOR_INFO color_info = color_infos[i];
-    // Exponent bias is in bits 20:25 of RB_COLOR_INFO.
     i32 color_exp_bias = color_info.color_exp_bias;
     if (!inputs.pixel_shader_interlock &&
         ((color_info.color_format == xenos::ColorRenderTargetFormat::k_16_16 &&
           !inputs.fixed_rg16_truncated) ||
          (color_info.color_format == xenos::ColorRenderTargetFormat::k_16_16_16_16 &&
           !inputs.fixed_rgba16_truncated))) {
-      // Remap from -32...32 to -1...1, losing blending correctness but keeping the range.
       color_exp_bias -= 5;
     }
     auto color_exp_bias_scale =
@@ -1752,7 +1712,6 @@ SystemConstantResult UpdateSystemConstants(const xenos::RegisterFile& regs,
         u32 format_flags = RenderTargetCache::AddPSIColorFormatFlags(color_info.color_format);
         dirty |= constants.edram_rt_format_flags[i] != format_flags;
         constants.edram_rt_format_flags[i] = format_flags;
-        // Float comparisons would make NaNs always set the dirty flag.
         dirty |= !AreBitsEqual(constants.edram_rt_clamp[i], rt_clamp[i]);
         std::memcpy(constants.edram_rt_clamp[i], rt_clamp[i], 4 * sizeof(f32));
         u32 blend_factors_ops =
@@ -1768,7 +1727,6 @@ SystemConstantResult UpdateSystemConstants(const xenos::RegisterFile& regs,
     dirty |= constants.edram_depth_base_dwords_scaled != depth_base_dwords_scaled;
     constants.edram_depth_base_dwords_scaled = depth_base_dwords_scaled;
 
-    // Non polygons use the front offset (POLY_OFFSET_PARA_ENABLED), polygons use front and back.
     f32 poly_offset_front_scale = 0.0f, poly_offset_front_offset = 0.0f;
     f32 poly_offset_back_scale = 0.0f, poly_offset_back_offset = 0.0f;
     if (inputs.primitive_polygonal) {
@@ -1788,7 +1746,6 @@ SystemConstantResult UpdateSystemConstants(const xenos::RegisterFile& regs,
         poly_offset_back_offset = poly_offset_front_offset;
       }
     }
-    // Non square scaling takes the max to revert the worst case, as less bias means Z fighting.
     f32 poly_offset_scale_factor =
         xenos::kPolygonOffsetScaleSubpixelUnit *
         static_cast<f32>(std::max(draw_resolution_scale_x, draw_resolution_scale_y));
@@ -1813,7 +1770,6 @@ SystemConstantResult UpdateSystemConstants(const xenos::RegisterFile& regs,
     constants.edram_blend_constant[3] = regs.Get<f32>(xenos::Register::RB_BLEND_ALPHA);
   }
 
-  // Only the entries that the shader can read are set.
   u32 layer_border_textures_remaining = inputs.stacked_fetch_texture_mask;
   u32 layer_border_texture_index;
   while (rex::bit_scan_forward(layer_border_textures_remaining, &layer_border_texture_index)) {
@@ -1824,7 +1780,6 @@ SystemConstantResult UpdateSystemConstants(const xenos::RegisterFile& regs,
     result.layer_borders_used = true;
     std::array<f32, 4> color =
         textures.GetActiveTextureLayerBorderColor(layer_border_texture_index);
-    // The shader swizzles the sampled value without image view format swizzle.
     if (inputs.swizzle_layer_borders_to_host) {
       color = GetTextureLayerBorderHostChannels(
           color, textures.GetActiveTextureHostSwizzle(layer_border_texture_index));
@@ -1833,7 +1788,6 @@ SystemConstantResult UpdateSystemConstants(const xenos::RegisterFile& regs,
     dirty |= !std::ranges::equal(color, std::span(constant, color.size()));
     std::ranges::copy(color, constant);
   }
-  // The uploaded constants of an earlier draw can end before the array.
   dirty |= result.layer_borders_used && !inputs.layer_borders_uploaded;
 
   result.dirty = dirty;
