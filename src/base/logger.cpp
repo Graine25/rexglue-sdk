@@ -196,7 +196,6 @@ std::shared_ptr<spdlog::sinks::sink> MakeDebugger([[maybe_unused]] const std::st
 #endif
 }
 
-/** Returns why a pattern cannot be used, empty when it can. */
 std::string CheckPattern(std::string_view pattern) {
   for (size_t at = 0; at < pattern.size(); ++at) {
     if (pattern[at] != '%') {
