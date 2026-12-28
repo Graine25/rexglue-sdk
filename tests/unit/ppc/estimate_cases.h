@@ -12,13 +12,11 @@
 
 #include <rex/types.h>
 
-/** An f32 operand and its expected result bits. */
 struct EstimateCase32 {
   u32 in;
   u32 out;
 };
 
-/** An f64 operand and its expected result bits. */
 struct EstimateCase64 {
   u64 in;
   u64 out;
