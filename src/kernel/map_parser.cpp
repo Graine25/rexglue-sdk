@@ -56,7 +56,6 @@ Result<std::vector<BinarySymbol>> ParseNmMapString(std::string_view map_text,
       line = line.substr(0, line.size() - 1);
     }
 
-    // nm format is "address type name", for example "00000000 t test_add1".
     size_t space1 = line.find(' ');
     if (space1 == std::string_view::npos)
       continue;
