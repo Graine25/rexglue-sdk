@@ -67,12 +67,10 @@ void StoreReleaseHost(IPhysicalMemory& memory, u32 address, u32 value) {
   WarnIfStoreFailed(memory.StoreRelease32(address & kPhysicalAddressMask, value), address);
 }
 
-/** Stores a GPU dword with the swap in the operand's low 2 bits. */
 void StoreReleaseSwapped(IPhysicalMemory& memory, u32 operand, u32 value) {
   WarnIfStoreFailed(StoreReleaseWithEndian(memory, operand, value), operand & ~u32(3));
 }
 
-/** Loads a GPU dword with the swap in the operand's low 2 bits, or 0 past physical memory. */
 u32 LoadAcquireSwapped(IPhysicalMemory& memory, u32 operand) {
   return LoadAcquireWithEndian(memory, operand).value_or(0);
 }
@@ -83,11 +81,9 @@ using RegisterBits = std::array<u64, (kRegisterCount + 63) / 64>;
 
 struct RegisterRunMasks {
   RegisterBits unknown{};
-  /** Registers WriteRegister must see one at a time: handlers with side effects and constants. */
   RegisterBits per_register{};
 };
 
-// GetRegisterInfo is a switch over every register; these are one bit per register.
 const RegisterRunMasks& GetRegisterRunMasks() {
   static const RegisterRunMasks kMasks = [] {
     RegisterRunMasks masks;
@@ -121,7 +117,6 @@ bool IsKnownRegister(u32 index) {
   return ((GetRegisterRunMasks().unknown[index >> 6] >> (index & 63)) & 1) == 0;
 }
 
-/** True when the usage map has a constant in [first_constant, last_constant]. */
 bool HasConstantInRange(const u64* usage_map, u32 first_constant, u32 last_constant) {
   if (first_constant > last_constant) {
     return false;
@@ -147,7 +142,6 @@ bool HasConstantInRange(const u64* usage_map, u32 first_constant, u32 last_const
   return (usage_map[last_word] & last_mask) != 0;
 }
 
-/** The first index in [index, end) whose bit is set, or end. */
 u32 FindNextRegister(const RegisterBits& bits, u32 index, u32 end) {
   while (index < end) {
     const u64 word = bits[index >> 6] >> (index & 63);
@@ -159,7 +153,6 @@ u32 FindNextRegister(const RegisterBits& bits, u32 index, u32 end) {
   return end;
 }
 
-/** Plots what the ended guest frame did in the profiler. */
 void PlotFrameCounters() {
 #if defined(REXGLUE_ENABLE_PROFILING) && defined(REXGLUE_ENABLE_PERF_COUNTERS)
   if (!REX_PROFILE_IS_CONNECTED()) {
@@ -427,7 +420,6 @@ void CommandProcessor::WorkerThreadMain() {
     REX_ASSERT(read_ptr_index_ != write_ptr_index);
 
     if (primary_buffer_size_ != 0) {
-      // The ring size is a power of two.
       REX_PERF_ADD("pm4_burst_dwords",
                    (write_ptr_index - read_ptr_index_) & (primary_buffer_size_ / 4 - 1));
     }
@@ -458,7 +450,6 @@ void CommandProcessor::InitializeRingBuffer(u32 ptr, u32 size_log2) {
 void CommandProcessor::EnableReadPointerWriteBack(u32 ptr, u32 block_size_log2) {
   CallInThreadNoWait([this, ptr, block_size_log2]() {
     read_ptr_writeback_ptr_ = ptr;
-    // RB_BLKSZ is log2 of quadwords, at most 19.
     read_ptr_update_freq_ = (UINT32_C(1) << std::min<u32>(block_size_log2, 19)) * 2;
     PublishReadPointer(read_ptr_index_);
   });
@@ -497,7 +488,6 @@ void CommandProcessor::WriteRegister(u32 index, u32 value) {
     return;
   }
 
-  // Volatile for the WAIT_REG_MEM loop.
   const_cast<volatile u32&>(regs.values[index]) = value;
   if (!IsKnownRegister(index)) [[unlikely]] {
     REXGPU_WARN_ONCE(unknown_write_once_, index, "GPU: Write to unknown register ({:04X} = {:08X})",
@@ -524,7 +514,6 @@ void CommandProcessor::WriteRegister(u32 index, u32 value) {
           InvalidateConstantBuffer(ConstantBuffer::kFloatPixel);
         }
       } else {
-        // What reads out of the range of the pixel shader's constants give.
         if (!float_constant_index && Shader::ConstantRegisterMap::HasOutOfRangeFloatConstant(
                                          current_float_constant_map_pixel_)) {
           InvalidateConstantBuffer(ConstantBuffer::kFloatPixel);
@@ -549,7 +538,6 @@ void CommandProcessor::WriteRegister(u32 index, u32 value) {
         (index - std::to_underlying(xenos::Register::SHADER_CONSTANT_FETCH_00_0)) / 2);
   } else {
     switch (index) {
-      // A COHER write sets the dirty flag so the next WAIT_REG_MEM blocks until memory syncs.
       case std::to_underlying(xenos::Register::COHER_STATUS_HOST): {
         const_cast<volatile u32&>(regs.values[index]) |= UINT32_C(0x80000000);
       } break;
@@ -561,14 +549,12 @@ void CommandProcessor::WriteRegister(u32 index, u32 value) {
       case std::to_underlying(xenos::Register::DC_LUT_SEQ_COLOR): {
         REX_ASSERT((regs[std::to_underlying(xenos::Register::DC_LUT_RW_MODE)] & 0b1) == 0);
         auto gamma_ramp_rw_index = regs.Get<xenos::reg::DC_LUT_RW_INDEX>();
-        // DC_LUT_SEQ_COLOR is ordered red, green, blue but the write enable mask blue, green, red.
         bool write_gamma_ramp_component =
             (regs[std::to_underlying(xenos::Register::DC_LUT_WRITE_EN_MASK)] &
              (UINT32_C(1) << (2 - gamma_ramp_rw_component_))) != 0;
         if (write_gamma_ramp_component) {
           xenos::reg::DC_LUT_30_COLOR& gamma_ramp_entry =
               gamma_ramp_256_entry_table_[gamma_ramp_rw_index.rw_index];
-          // Bits 0:5 are hardwired to zero.
           u32 gamma_ramp_seq_color = regs.Get<xenos::reg::DC_LUT_SEQ_COLOR>().seq_color >> 6;
           switch (gamma_ramp_rw_component_) {
             case 0:
@@ -600,7 +586,6 @@ void CommandProcessor::WriteRegister(u32 index, u32 value) {
       case std::to_underlying(xenos::Register::DC_LUT_PWL_DATA): {
         REX_ASSERT((regs[std::to_underlying(xenos::Register::DC_LUT_RW_MODE)] & 0b1) != 0);
         auto gamma_ramp_rw_index = regs.Get<xenos::reg::DC_LUT_RW_INDEX>();
-        // Bit 7 of the index is ignored for PWL.
         u32 gamma_ramp_rw_index_pwl = gamma_ramp_rw_index.rw_index & 0x7F;
         bool write_gamma_ramp_component =
             (regs[std::to_underlying(xenos::Register::DC_LUT_WRITE_EN_MASK)] &
@@ -609,7 +594,6 @@ void CommandProcessor::WriteRegister(u32 index, u32 value) {
           xenos::reg::DC_LUT_PWL_DATA& gamma_ramp_entry =
               gamma_ramp_pwl_rgb_[gamma_ramp_rw_index_pwl][gamma_ramp_rw_component_];
           auto gamma_ramp_value = regs.Get<xenos::reg::DC_LUT_PWL_DATA>();
-          // Bits 0:5 are hardwired to zero.
           gamma_ramp_entry.base = gamma_ramp_value.base & ~UINT32_C(0x3F);
           gamma_ramp_entry.delta = gamma_ramp_value.delta & ~UINT32_C(0x3F);
         }
@@ -724,9 +708,6 @@ void CommandProcessor::WriteRegistersFromMem(u32 start_index, u32* base, u32 num
   const u32 end = start_index + num_registers;
   const u32 file_end = std::min(end, kRegisterCount);
   u32 index = start_index;
-  // In register order, so a handler sees the earlier registers of the run and not the later ones.
-  // The copy is not volatile: the WAIT_REG_MEM poll rereads after out-of-line calls, and guest MMIO
-  // writes to the file were never ordered by the volatile store in WriteRegister.
   while (index < file_end) {
     const u32 next = FindNextRegister(masks.per_register, index, file_end);
     if (next != index) {
@@ -755,7 +736,6 @@ void CommandProcessor::UpdateFloatConstantMaps(const Shader& vertex_shader,
   for (u32 i = 0; i < 4; ++i) {
     if (current_float_constant_map_vertex_[i] != map_vertex.float_bitmap[i]) {
       current_float_constant_map_vertex_[i] = map_vertex.float_bitmap[i];
-      // With no float constants any buffer is reusable, so nothing invalidates.
       if (map_vertex.float_count) {
         InvalidateConstantBuffer(ConstantBuffer::kFloatVertex);
       }
@@ -793,7 +773,6 @@ bool CommandProcessor::RequestDrawMemory(SharedMemory& shared_memory, const Shad
   RevalidateVertexBufferResidency(shared_memory.GetInvalidationGeneration());
   draw_request_ranges_.clear();
   u64 vfetch_gathered[2] = {};
-  // Pixel shaders fetch vertices too, at indices they compute.
   constexpr u32 kNoPixelFetches[3] = {};
   GatherVertexFetchRanges(
       vertex_shader.GetConstantRegisterMap().vertex_fetch_bitmap,
@@ -838,7 +817,6 @@ bool CommandProcessor::RequestDrawMemory(SharedMemory& shared_memory, const Shad
 
 void CommandProcessor::MarkMemExportWritten(SharedMemory& shared_memory, bool whole_memory) {
   if (whole_memory) {
-    // An export may write outside the known streams, so invalidation covers all of memory.
     shared_memory.RangeWrittenByGPU(0, SharedMemory::kBufferSize);
     return;
   }
@@ -930,7 +908,6 @@ void CommandProcessor::StorePacketDword(u32 address, u32 value) {
 }
 
 void CommandProcessor::SyncCoherency() {
-  // Volatile because this may be called from the WAIT_REG_MEM loop.
   volatile u32* regs_volatile = register_file_->values;
   auto status_host = std::bit_cast<xenos::reg::COHER_STATUS_HOST>(
       static_cast<u32>(regs_volatile[std::to_underlying(xenos::Register::COHER_STATUS_HOST)]));
@@ -959,9 +936,9 @@ void CommandProcessor::SyncCoherency() {
   regs_volatile[std::to_underlying(xenos::Register::COHER_STATUS_HOST)] = 0;
 }
 
-void CommandProcessor::PrepareForWait(bool /*is_memory*/, u32 /*address*/, u32 /*attempt*/) {}
+void CommandProcessor::PrepareForWait(bool, u32, u32) {}
 
-void CommandProcessor::ReturnFromWait(bool /*is_memory*/, u32 /*address*/, u32 /*attempt*/) {}
+void CommandProcessor::ReturnFromWait(bool, u32, u32) {}
 
 u32 CommandProcessor::ExecutePrimaryBuffer(u32 read_index, u32 write_index) {
   REX_PROFILE_SCOPE("Primary buffer");
@@ -984,7 +961,6 @@ u32 CommandProcessor::ExecutePrimaryBuffer(u32 read_index, u32 write_index) {
       REX_ASSERT_ALWAYS();
       break;
     }
-    // Between packets every dword up to the read offset has been consumed.
     if (read_ptr_writeback_ptr_) {
       const auto index = static_cast<u32>(reader.GetReadOffset() / sizeof(u32));
       if (((index - read_ptr_published_) & ring_mask) >= read_ptr_update_freq_) {
@@ -1069,12 +1045,10 @@ bool CommandProcessor::ExecutePacketType0(memory::RingBuffer* reader, u32 packet
   u32 base_index = (packet & 0x7FFF);
   u32 write_one_reg = (packet >> 15) & 0x1;
   if (write_one_reg || count == 1) {
-    // One register: a range would cost more than the single write.
     for (u32 m = 0; m < count; m++) {
       WriteRegister(base_index, reader->ReadAndSwap<u32>());
     }
   } else {
-    // As a range, so that a backend can take a block of shader constants at once.
     WriteRegisterRangeFromRing(reader, base_index, count);
   }
 
@@ -1247,7 +1221,6 @@ bool CommandProcessor::ExecutePacketType3(memory::RingBuffer* reader, u32 packet
       break;
     }
     case PM4_WAIT_IB_PFD_COMPLETE: {
-      // Indirect buffers run synchronously, so earlier IB_PFD writes are done.
       reader->AdvanceRead(count * sizeof(u32));
       result = true;
       break;
@@ -1419,8 +1392,6 @@ void CommandProcessor::WaitForRegisterOrMemory(memory::RingBuffer* reader, bool 
 
   REX_PROFILE_SCOPE("Wait for register or memory");
   do {
-    // The guest may wait for ring space before it writes what this packet waits on. A wait in an
-    // indirect buffer publishes only up to the primary packet that started the buffer.
     if (attempts == 0 && primary_reader_ != nullptr) {
       PublishReadPointer(reader == primary_reader_
                              ? static_cast<u32>(reader->GetReadOffset() / sizeof(u32))
@@ -1433,7 +1404,6 @@ void CommandProcessor::WaitForRegisterOrMemory(memory::RingBuffer* reader, bool 
     }
     ReturnFromWait(is_memory, poll_reg_addr, attempts);
     if (!worker_running_) {
-      // The packets after the wait rely on what it waited for, so the loops end here.
       return;
     }
   } while (!is_matched());
@@ -1579,7 +1549,6 @@ bool CommandProcessor::ExecutePacketType3_EVENT_WRITE_EXT(memory::RingBuffer* re
   WriteRegister(std::to_underlying(xenos::Register::VGT_EVENT_INITIATOR), initiator & 0x3F);
 
   const ScreenExtentReport& extents = kScreenExtentLegacyReport;
-  // GPU_SCREENEXTENT words, swapped by the packet's GPUENDIAN (D3D uses k8in16).
   WarnIfStoreFailed(StoreReleaseWordsWithEndian(physical_memory_, address, extents),
                     address & ~u32(3));
   OnPacketMemoryWrite(address & kPhysicalAddressMask & ~u32(3), sizeof(extents));
@@ -1612,10 +1581,8 @@ bool CommandProcessor::ExecutePacketType3_EVENT_WRITE_ZPD(memory::RingBuffer* re
     if (!sample_counts) {
       return true;
     }
-    // D3D writes 0xFFFFFEED to these locations only on D3DISSUE_END to mark a finished query.
     bool is_end_via_z_pass =
         sample_counts->ZPass_A == kQueryFinished || sample_counts->ZPass_B == kQueryFinished;
-    // Older D3D versions check ZFail.
     bool is_end_via_z_fail =
         sample_counts->ZFail_A == kQueryFinished || sample_counts->ZFail_B == kQueryFinished;
     WriteSampleCounts(*sample_counts, is_end_via_z_pass || is_end_via_z_fail
@@ -1646,7 +1613,6 @@ bool CommandProcessor::ExecutePacketType3Draw(memory::RingBuffer* reader,
     case xenos::SourceSelect::kDMA: {
       is_indexed = true;
 
-      // Check bounds separately so a single missing value skips 1 word, not 2.
       REX_ASSERT(count_remaining != 0);
       if (!count_remaining) {
         REXGPU_FAIL(false, "{} packet is too small to read VGT_DMA_BASE", opcode_name);
@@ -1718,7 +1684,6 @@ bool CommandProcessor::ExecutePacketType3Draw(memory::RingBuffer* reader,
     }
   }
 
-  // Keep processing after a skipped draw, as ending the buffer early breaks the title more often.
   return true;
 }
 
