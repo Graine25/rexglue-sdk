@@ -15,7 +15,6 @@ namespace rex::codegen {
 
 namespace {
 
-/** Logs each named function of one variant that another variant lacks. */
 void ReportMissingNames(const std::vector<VariantInfo>& variants) {
   for (const VariantInfo& lacking : variants) {
     for (const VariantInfo& other : variants) {
@@ -33,7 +32,6 @@ void ReportMissingNames(const std::vector<VariantInfo>& variants) {
   }
 }
 
-/** Returns the names that every variant defines, sorted. */
 std::vector<std::string> CommonNames(const std::vector<VariantInfo>& variants) {
   std::vector<std::string> common = variants.front().named_functions;
   for (const VariantInfo& variant : variants) {
