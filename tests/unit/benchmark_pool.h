@@ -22,57 +22,28 @@ namespace rex::test {
 
 class Caller;
 
-/**
- * How long a benchmark body may run on its thread. Full sampling runs every benchmark of a case
- * inside one body, which takes longer than the 20 seconds a test body gets.
- */
 inline constexpr std::chrono::seconds kBenchmarkBodyTimeout{600};
 
-/**
- * Threads started once and released together for each round, so a timed loop holds the work and
- * not the thread start. Every thread waits at a rendezvous until all of them have arrived, then
- * runs its body, so the bodies begin together. The pool records when each body began and ended and
- * reports how much of the round all of them ran at the same time.
- */
 class ThreadPool {
  public:
-  /** Runs once per round on each thread. A guest pool passes the Caller bound to the thread. */
   using Body = std::function<void(int index, Caller* caller)>;
 
-  /**
-   * Starts the threads, which wait for the first round.
-   *
-   * @param count The number of threads.
-   * @param body The work of one round on one thread.
-   * @param guest A caller on a guest thread to start guest threads through, null for host threads.
-   */
   ThreadPool(int count, Body body, Caller* guest = nullptr);
 
-  /** Stops and joins every thread. */
   ~ThreadPool();
 
   ThreadPool(const ThreadPool&) = delete;
   ThreadPool& operator=(const ThreadPool&) = delete;
 
-  /** Releases every thread for one round and returns at once, so the caller can act during it. */
   void Start();
 
-  /** Waits until every thread finished the round Start released. */
   void Wait();
 
-  /** Runs one round: Start, then Wait. */
   void Run() {
     Start();
     Wait();
   }
 
-  /**
-   * Reports how much of a round every thread ran at the same time, averaged over the rounds
-   * finished by Wait.
-   *
-   * @return The time from the last body start to the first body end, as a fraction of the time from
-   *         the first start to the last end. 0 when the bodies never ran together.
-   */
   double GetOverlap() const;
 
  private:
