@@ -32,11 +32,6 @@ class FunctionDispatcher;
 
 struct XMA_CONTEXT_DATA;
 
-/**
- * Decodes XMA audio for the APU.
- * Titles reach it through the XMA exports or by writing the contexts and registers,
- * after mapping them with MmMapIoSpace.
- */
 class XMADecoder {
  public:
   explicit XMADecoder(FunctionDispatcher* function_dispatcher);
@@ -45,10 +40,6 @@ class XMADecoder {
   GuestAddressSpace* GetAddressSpace() const { return memory_; }
   FunctionDispatcher* GetFunctionDispatcher() const { return function_dispatcher_; }
 
-  /**
-   * Contexts reside in physical memory and the ContextArrayAddress register holds the physical
-   * address of the array.
-   */
   X_STATUS Setup();
   void Shutdown();
 
@@ -56,31 +47,12 @@ class XMADecoder {
 
   u32 AllocateContext();
 
-  /** Releases a context. Does nothing for a pointer that is not an allocated context. */
   void ReleaseContext(u32 context_ptr);
 
-  /**
-   * Waits for a context to finish its current packet, or checks without waiting when poll is set.
-   *
-   * @param poll True to check without waiting.
-   * @return True when the context is idle or the pointer is not a context.
-   */
   bool BlockOnContext(u32 context_ptr, bool poll);
 
-  /**
-   * Sets the bit of a context in an indexed register such as the Kick or Lock registers.
-   *
-   * @param base_register The first register of the indexed set.
-   * @return False, with no register written, when the address is not inside the context array.
-   */
   bool SignalContext(u32 base_register, u32 context_physical_address);
 
-  /**
-   * Register 0x0606 returns a rotating context index so a title never sees a stuck context.
-   *
-   * @param addr Register address. Its low 16 bits select the register.
-   * @return The register value, byte swapped.
-   */
   u32 ReadRegister(u32 addr);
   void WriteRegister(u32 addr, u32 value);
 
@@ -110,8 +82,8 @@ class XMADecoder {
   std::jthread worker_;
 
   std::atomic<bool> paused_ = false;
-  rex::platform::Fence pause_fence_;  /**< Signaled when the worker paused */
-  rex::platform::Fence resume_fence_; /**< Signaled when resume is requested */
+  rex::platform::Fence pause_fence_;
+  rex::platform::Fence resume_fence_;
 
   XMARegisterFile register_file_;
   rex::log::OncePerKey<XMARegisterFile::kRegisterCount> unhandled_read_once_;
