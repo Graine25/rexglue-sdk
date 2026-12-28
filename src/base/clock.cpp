@@ -51,7 +51,6 @@ constinit std::atomic<u64> g_guest_tick_frequency{0};
 constinit std::atomic<u64> g_resolved_tick_frequency{0};
 constinit std::atomic<u64> g_guest_system_time_base{0};
 
-/** The point the guest tick count is computed from, and the ratios that convert from it. */
 struct TickState {
   u64 host = 0;
   u64 guest = 0;
@@ -74,16 +73,12 @@ constinit SharedTickState g_tick_state;
 constinit std::atomic<u32> g_tick_sequence{0};
 std::mutex g_tick_mutex;
 
-/** Finishes every earlier instruction before a later one starts. ARM64 may run a later load ahead
- * of a host tick read, or a host tick read ahead of an earlier store. x86 keeps that order. */
 void FinishEarlierInstructions() {
 #if REX_ARCH_ARM64
   __asm__ volatile("isb");
 #endif
 }
 
-/** Reads the tick state. With a host tick count pointer, the host tick is read inside the read
- * section, so the result pairs the state with a host tick taken while it was current. */
 TickState ReadTickState(u64* host_tick_count = nullptr) {
   for (;;) {
     const u32 before = g_tick_sequence.load(std::memory_order_acquire);
@@ -109,7 +104,6 @@ TickState ReadTickState(u64* host_tick_count = nullptr) {
   }
 }
 
-/** Marks the sequence odd and returns the value that ends the write. Holds g_tick_mutex. */
 u32 BeginTickWriteLocked() {
   const u32 sequence = g_tick_sequence.load(std::memory_order_relaxed);
   g_tick_sequence.store(sequence + 1, std::memory_order_relaxed);
@@ -172,7 +166,6 @@ u64 GuestTickFrom(const TickState& state, u64 host_tick_count) {
   return state.guest + mul_div(host_tick_delta, state.ratio_num, state.ratio_den);
 }
 
-/** Starts the tick state at the first read. Holds g_tick_mutex. */
 TickState InitTickStateLocked() {
   TickState state = ReadTickState();
   if (state.host == 0) {
@@ -186,7 +179,6 @@ TickState InitTickStateLocked() {
   return state;
 }
 
-/** Returns the guest tick count at a host tick taken while the returned state was current. */
 u64 LoadGuestTick(TickState& state) {
   u64 host_tick_count = 0;
   state = ReadTickState(&host_tick_count);
@@ -200,7 +192,6 @@ u64 LoadGuestTick(TickState& state) {
   return GuestTickFrom(state, host_tick_count);
 }
 
-/** Moves the start of the tick state to now with the current ratios, then replaces the ratios. */
 void RebaseTickStateLocked() {
   const TickState before = InitTickStateLocked();
   TickState state;
@@ -210,7 +201,6 @@ void RebaseTickStateLocked() {
   const auto time_ratio = ComputeSystemTimeRatio();
   state.time_num = time_ratio.first;
   state.time_den = time_ratio.second;
-  // Read after the sequence is odd, so each reader of the old state read its host tick earlier.
   const u32 end_sequence = BeginTickWriteLocked();
   state.host = Clock::GetHostTickCount();
   state.guest = GuestTickFrom(before, state.host);
