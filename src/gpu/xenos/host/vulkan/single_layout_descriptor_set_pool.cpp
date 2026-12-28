@@ -60,7 +60,6 @@ size_t SingleLayoutDescriptorSetPool::Allocate() {
   const VulkanDevice::Functions& dfn = vulkan_device_->GetFunctions();
   const VkDevice device = vulkan_device_->GetDevice();
 
-  // 2 attempts so a failure with sets remaining retries in a new pool.
   for (u32 i = 0; i < 2; ++i) {
     if (current_pool_ != VK_NULL_HANDLE && !current_pool_sets_remaining_) {
       full_pools_.push_back(current_pool_);
@@ -94,7 +93,6 @@ size_t SingleLayoutDescriptorSetPool::Allocate() {
         VK_SUCCESS) {
       REXUI_ERROR("SingleLayoutDescriptorSetPool: Failed to allocate a descriptor set");
       if (current_pool_sets_remaining_ >= pool_set_count_) {
-        // Failed in a new pool, so the empty pool is destroyed rather than stored as full.
         dfn.vkDestroyDescriptorPool(device, current_pool_, nullptr);
         current_pool_ = VK_NULL_HANDLE;
         return SIZE_MAX;
