@@ -101,7 +101,6 @@ class REX_KERNEL_API ThreadState {
 
 namespace detail {
 
-/** Logs that GetCurrent() ran on a thread with no runtime and aborts, in every build. */
 [[noreturn]] REX_KERNEL_API void AbortNoRuntime();
 
 }  // namespace detail
