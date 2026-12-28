@@ -32,7 +32,6 @@ namespace rex {
 
 namespace {
 
-/** The build of the SDK this host was compiled from. */
 constexpr std::string_view kHostBuild = REXGLUE_BUILD_IDENTITY;
 
 struct Entry {
@@ -41,44 +40,23 @@ struct Entry {
   IModule* module = nullptr;
   CreateInterfaceFn create = nullptr;
   std::string label;
-  /** The build the library reports, or empty when the library reports none. */
   std::string build;
   std::unique_ptr<IInterfaceFactory> factory;
   std::atomic<bool> connected = false;
   std::atomic<bool> inited = false;
-  /**
-   * True for an entry added to a group that is running, from the add until its Init returns Ok.
-   * Lookups of other modules skip such an entry, but for those that name it in loaders.
-   */
   std::atomic<bool> hidden = false;
-  /** The add numbers of the entries whose start led Load to add this one, the direct one last. */
   std::vector<u64> loaders;
-  /** The add numbers of the entries whose PreInit or Init called Load for this one. */
   std::vector<u64> users;
-  /** True once Load was called for this one from outside every PreInit and Init. */
   bool loaded_outside = false;
-  /** True for an entry Load added. Only such an entry unloads while the program runs. */
   bool by_load = false;
-  /** True from the send of OnModuleLoad until the module leaves. */
   bool announced = false;
-  /**
-   * True from the unload of an entry whose code stays in memory until its removal or its next
-   * start. Lookups skip it.
-   */
   std::atomic<bool> retired = false;
-  /** The position of the last retirement of the entry among all retirements of the group. */
   u64 retired_number = 0;
-  /** True once a listed module that Load started early may use it. A failed Load leaves it. */
   bool kept = false;
-  /** The position of the entry among all entries ever added to the group. */
   u64 add_number = 0;
-  /** The position of the last Connect of the entry among all connects of the group. */
   u64 connect_number = 0;
-  /** True for a module ConnectCore holds. A failed Connect or Init leaves it connected. */
   bool core = false;
-  /** True from the return of PreInit until Disconnect. */
   bool preinited = false;
-  /** True when a failed early Load undid PreInit, which Init then calls with pre_init false too. */
   bool preinit_again = false;
 };
 
@@ -91,7 +69,6 @@ bool Matches(const InterfaceType& type, std::string_view name, u32 version) {
   return type.version == version && name == type.name;
 }
 
-/** Returns "version N" for one version, or "versions N, M" for more. */
 std::string VersionsText(std::span<const u32> versions) {
   std::string text = versions.size() == 1 ? "version " : "versions ";
   for (size_t i = 0; i < versions.size(); ++i) {
@@ -100,7 +77,6 @@ std::string VersionsText(std::span<const u32> versions) {
   return text;
 }
 
-/** Returns the type the entry lists under the name and version, or null. */
 const InterfaceType* Listed(const Entry& entry, std::string_view name, u32 version) {
   for (const InterfaceType& type : entry.types) {
     if (Matches(type, name, version)) {
@@ -110,7 +86,6 @@ const InterfaceType* Listed(const Entry& entry, std::string_view name, u32 versi
   return nullptr;
 }
 
-/** Asks the entry for a type it lists. The listed name ends in NUL, so it needs no copy. */
 IInterface* Ask(Entry& entry, const InterfaceType& listed) {
   if (Matches(IModule::kInterface, listed.name, listed.version)) {
     return entry.module;
@@ -121,26 +96,13 @@ IInterface* Ask(Entry& entry, const InterfaceType& listed) {
   return entry.module->QueryInterface(listed.name, listed.version);
 }
 
-/**
- * A need of a module waiting for Connect on another waiting module, which serves the interface or
- * has the name the module starts after.
- */
 struct Wait {
-  size_t server;           /**< The position of the other module among the waiting modules. */
-  InterfaceType type;      /**< The interface, with a null name for a wait on a module name. */
-  std::string_view module; /**< The module name the module starts after, empty for an interface. */
-  bool required; /**< True for a required interface, false for one the module inits after. */
+  size_t server;
+  InterfaceType type;
+  std::string_view module;
+  bool required;
 };
 
-/**
- * Returns the message for a cycle among the waiting modules that have no place. Each of those
- * modules waits on another. The message gives each module of the cycle and the interface it waits
- * on.
- *
- * @param labels The labels of the waiting modules.
- * @param waits The needs of each waiting module that another waiting module serves.
- * @param placed True for each waiting module that has a place.
- */
 std::string CycleText(std::span<const std::string> labels, std::span<const std::vector<Wait>> waits,
                       const std::vector<bool>& placed) {
   constexpr size_t kUnseen = static_cast<size_t>(-1);
@@ -260,13 +222,6 @@ LoadedModules<IInterface> LoadModules(IModuleManager& modules, InterfaceType typ
 }  // namespace detail
 
 struct ModuleGroup::State {
-  /**
-   * Guards entries, served and private_types. A lookup takes it shared. A change to a list and
-   * RebuildPrivate take it exclusive and release it before any Connect, Init, Shutdown,
-   * Disconnect or observer call, which look up interfaces themselves. The destructor takes no
-   * lock. No lookup may overlap it. QueryInterface and ReXCreateInterface run under the shared
-   * lock.
-   */
   mutable std::shared_mutex mutex;
   std::vector<std::unique_ptr<Entry>> entries;
   std::vector<Served> served;
@@ -277,43 +232,28 @@ struct ModuleGroup::State {
   u64 add_count = 0;
   u64 connect_count = 0;
 
-  /** The group as IModuleManager, which PreInit takes. */
   IModuleManager* manager = nullptr;
-  /** The thread that may call Register and Load. */
   std::thread::id thread = std::this_thread::get_id();
   std::vector<IModule*> registered;
   bool registry_open = false;
-  /** True from the first PreInit until the modules above the core stop. */
   bool loads_open = false;
-  /** False when Init calls no PreInit. */
   bool pre_init = true;
-  /** The number of Connect, Shutdown and Disconnect calls in progress. */
   u32 busy = 0;
-  /** The number of Load calls in progress. */
   u32 load_depth = 0;
-  /** The entries the Load calls in progress added, in order. */
   std::vector<Entry*> loaded;
-  /** The entries whose PreInit or Init is running, outermost first. */
   std::vector<const Entry*> starting;
-  /** The number of module events and checks in progress. */
   u32 delivering = 0;
-  /** The error that fails the start of the program, set by a failed Load. */
   std::optional<Error> start_error;
-  /** The number of retirements. */
   u64 retire_count = 0;
-  /** Expires with the group, for the task that closes retired modules. */
   std::shared_ptr<const bool> alive = std::make_shared<const bool>(true);
 
-  /** Hides an entry that joins a running group. Call under the exclusive lock. */
   void HideIfRunning(Entry& entry) const { entry.hidden = connected && inited; }
 
-  /** Appends an entry to the list. Call under the exclusive lock. */
   void Append(std::unique_ptr<Entry> entry) {
     entry->add_number = add_count++;
     entries.push_back(std::move(entry));
   }
 
-  /** Returns the first entry in list order that passes, or null. */
   template <typename Passes>
   Entry* FindFirst(Passes&& passes) const {
     for (const auto& entry : entries) {
@@ -334,7 +274,6 @@ struct ModuleGroup::State {
     --busy;
   }
 
-  /** The private types of the host and of every module, rebuilt when either list changes. */
   std::vector<InterfaceType> private_types;
 
   void RebuildPrivate() {
@@ -358,15 +297,6 @@ struct ModuleGroup::State {
         private_types, [&](const InterfaceType& type) { return Matches(type, name, version); });
   }
 
-  /**
-   * Finds the first answer among the candidates in list order. Only a module that lists the name
-   * is asked, so a name no candidate lists is not found.
-   *
-   * @param name The interface name.
-   * @param version The interface version.
-   * @param each Calls its argument for each candidate entry in order until that returns true.
-   * @return The interface, or null.
-   */
   template <typename Each>
   IInterface* Lookup(std::string_view name, u32 version, Each&& each) {
     IInterface* found = nullptr;
@@ -379,7 +309,6 @@ struct ModuleGroup::State {
     return found;
   }
 
-  /** Collects the answer of every candidate that lists the name, in list order. */
   template <typename Each>
   std::vector<IInterface*> Collect(std::string_view name, u32 version, Each&& each) {
     std::vector<IInterface*> found;
@@ -394,15 +323,6 @@ struct ModuleGroup::State {
     return found;
   }
 
-  /**
-   * Lists the versions other than the asked one at which the candidates serve a name.
-   *
-   * @param with_host True to look at the host list before the candidates.
-   * @param allow_private True when the caller may find private interfaces.
-   * @param each Calls its argument for each candidate entry in order until that returns true.
-   * @return The other versions in the order first seen. Empty when a candidate lists the asked
-   *         version or no candidate lists the name.
-   */
   template <typename Each>
   std::vector<u32> OtherVersions(std::string_view name, u32 version, bool with_host,
                                  bool allow_private, Each&& each) const {
@@ -435,11 +355,6 @@ struct ModuleGroup::State {
     return versions;
   }
 
-  /**
-   * Returns the build of the host and of every loaded library.
-   *
-   * @param pending A library that is loaded but not in the list yet, or null.
-   */
   std::vector<std::pair<std::string_view, std::string_view>> Builds(
       const Entry* pending = nullptr) const {
     std::vector<std::pair<std::string_view, std::string_view>> builds{{"host", kHostBuild}};
@@ -458,7 +373,6 @@ struct ModuleGroup::State {
     return builds;
   }
 
-  /** Returns the builds as "host X, label Y". */
   static std::string BuildsText(
       std::span<const std::pair<std::string_view, std::string_view>> builds) {
     std::string text;
@@ -468,13 +382,6 @@ struct ModuleGroup::State {
     return text;
   }
 
-  /**
-   * Stops the program when a lookup that found nothing found the name at other versions. The
-   * caller was built against an interface layout that nothing in the program serves.
-   *
-   * @param others The other versions, from OtherVersions.
-   * @param caller The module that asked, or null for a lookup with no known module.
-   */
   void StopOnVersionMiss(std::span<const u32> others, std::string_view name, u32 version,
                          const Entry* caller) const {
     if (others.empty()) {
@@ -487,10 +394,6 @@ struct ModuleGroup::State {
         VersionsText(others), BuildsText(Builds()));
   }
 
-  /**
-   * Calls visit for each connected entry among the first limit entries in list order. Stops when
-   * visit returns true.
-   */
   auto EachBefore(size_t limit) const {
     return [this, limit](auto&& visit) {
       for (size_t i = 0; i < limit && i < entries.size(); ++i) {
@@ -504,16 +407,11 @@ struct ModuleGroup::State {
     };
   }
 
-  /** True when lookups of the module self skip the entry other. */
   static bool IsHiddenFrom(const Entry& other, const Entry& self) {
     return other.retired || (other.hidden && std::ranges::find(self.loaders, other.add_number) ==
                                                  self.loaders.end());
   }
 
-  /**
-   * Returns a function that calls visit for each entry a module can see. That is every entry before
-   * it, and once the module is open every other connected entry. Stops when visit returns true.
-   */
   auto EachVisible(const Entry& self, bool open) const {
     return [this, &self, open](auto&& visit) {
       for (const auto& other : entries) {
@@ -550,7 +448,6 @@ struct ModuleGroup::State {
     return found;
   }
 
-  /** Shuts down the inited members, the last in list order first. */
   template <typename Member>
   void ShutdownMembers(Member&& member) {
     for (;;) {
@@ -567,7 +464,6 @@ struct ModuleGroup::State {
     }
   }
 
-  /** Disconnects the connected members, the last connected first. */
   template <typename Member>
   void DisconnectMembers(Member&& member) {
     for (;;) {
@@ -589,7 +485,6 @@ struct ModuleGroup::State {
     }
   }
 
-  /** Removes the members, which must be disconnected, and closes their libraries, last first. */
   template <typename Member>
   void RemoveMembers(Member&& member) {
     std::vector<std::unique_ptr<Entry>> removed;
@@ -663,13 +558,11 @@ struct ModuleGroup::State {
       return found;
     }
 
-    /** Finds as Find does, and returns null for a name served only at other versions. */
     IInterface* Search(std::string_view name, u32 version) {
       std::shared_lock lock(state_.mutex);
       return SearchLocked(name, version);
     }
 
-    /** Returns the other versions at which the host and the visible modules serve the name. */
     std::vector<u32> OtherVersions(std::string_view name, u32 version) const {
       std::shared_lock lock(state_.mutex);
       return OtherVersionsLocked(name, version);
@@ -706,10 +599,6 @@ struct ModuleGroup::State {
     return Collect(name, version, EachVisible(self, open));
   }
 
-  /**
-   * Finds the interface of every module that serves it, and stops the program when none does and a
-   * module serves the name at another version.
-   */
   std::vector<IInterface*> FindAllEntries(std::string_view name, u32 version, bool allow_private) {
     std::vector<IInterface*> found = Collect(name, version, EachBefore(entries.size()));
     if (found.empty()) {
@@ -720,14 +609,6 @@ struct ModuleGroup::State {
     return found;
   }
 
-  /**
-   * Adds a line to an error message that names the build of the host and of every loaded library,
-   * when they are not all the same. A mixed install is then named where the failure is.
-   *
-   * @param message The error message.
-   * @param pending A library that is loaded but not in the list yet, or null.
-   * @return The message, with the line when the builds differ.
-   */
   std::string WithBuilds(std::string message, const Entry* pending = nullptr) const {
     const auto builds = Builds(pending);
     const bool same = std::ranges::all_of(
@@ -738,21 +619,12 @@ struct ModuleGroup::State {
     return message + "\nbuilds: " + BuildsText(builds);
   }
 
-  /** True when a connected module that the lookups of self do not skip has the name. */
   bool IsModuleConnected(std::string_view name, const Entry& self) const {
     return std::ranges::any_of(entries, [&](const std::unique_ptr<Entry>& entry) {
       return entry->connected && !IsHiddenFrom(*entry, self) && entry->label == name;
     });
   }
 
-  /**
-   * Checks a name the entry starts after against the connected modules.
-   *
-   * @param entry The module that starts after the name.
-   * @param name A name no other waiting module has.
-   * @return Success when a connected module has the name, or an error that names a module that
-   *         starts after itself or a name no connected module has.
-   */
   Result<void> CheckAfterConnected(const Entry& entry, std::string_view name) const {
     if (IsModuleConnected(name, entry)) {
       return Ok();
@@ -804,10 +676,6 @@ struct ModuleGroup::State {
     return Ok();
   }
 
-  /**
-   * Moves an inited entry to the position after the last inited one, so that list order is the
-   * order Init returned. No entry moves in front of a core entry. Call under the exclusive lock.
-   */
   void MoveBehindInited(const Entry& entry) {
     const auto at = std::ranges::find_if(
         entries, [&](const std::unique_ptr<Entry>& other) { return other.get() == &entry; });
@@ -853,7 +721,6 @@ struct ModuleGroup::State {
     return Ok();
   }
 
-  /** True when the host or a connected module serves the type. */
   bool ServedBeforeBatch(const InterfaceType& type) const {
     const auto matches = [&](const InterfaceType& served_type) {
       return Matches(served_type, type.name, type.version);
@@ -866,15 +733,6 @@ struct ModuleGroup::State {
     });
   }
 
-  /**
-   * Returns the positions among the waiting modules of those other than the user that list the
-   * type, at its version when exact is true and at any version otherwise.
-   *
-   * @param slots The list positions of the waiting modules.
-   * @param user The position of the needing module among the waiting modules.
-   * @param type The needed interface.
-   * @param exact True to match the version too.
-   */
   std::vector<size_t> FindWaitingServers(std::span<const size_t> slots, size_t user,
                                          const InterfaceType& type, bool exact) const {
     std::vector<size_t> found;
@@ -894,18 +752,6 @@ struct ModuleGroup::State {
     return found;
   }
 
-  /**
-   * Orders the members that wait for Connect by their needs. A module goes after every waiting
-   * module that serves an interface it needs, unless the host or a connected module serves that
-   * interface. When no waiting module serves the version it needs, the module goes after every
-   * waiting module that serves the name at another version. A module goes after every other
-   * waiting module with a name it starts after. When no other waiting module has that name, a
-   * connected module must have it. Among the modules whose needs are met, the earliest added goes
-   * first.
-   *
-   * @return Success, or an error that lists the modules of a cycle and the need of each step, that
-   *         names a module that starts after itself, or that names a module no module has.
-   */
   template <typename Member>
   Result<void> SortPending(Member&& member) {
     std::vector<size_t> slots;
@@ -983,10 +829,6 @@ struct ModuleGroup::State {
     return Ok();
   }
 
-  /**
-   * Sorts the members that wait for Connect and connects them. A member added during a pass
-   * connects too.
-   */
   template <typename Member>
   Result<void> ConnectMembers(Member&& member) {
     if (auto sorted = SortPending(member); !sorted) {
@@ -1003,7 +845,6 @@ struct ModuleGroup::State {
     return Ok();
   }
 
-  /** Calls PreInit of the uninited members above the core that have not had it, in list order. */
   template <typename Member>
   Result<void> PreInitMembers(Member&& member) {
     const auto waits = [&](const Entry& entry) {
@@ -1020,7 +861,6 @@ struct ModuleGroup::State {
     return Ok();
   }
 
-  /** Connects, preinits and inits one entry, as far as it has not come. */
   Result<void> StartEntry(Entry& entry) {
     const auto only = [&](const Entry& other) { return &other == &entry; };
     Result<void> result = ConnectMembers(only);
@@ -1037,17 +877,12 @@ struct ModuleGroup::State {
     return std::ranges::find(list, &entry) != list.end();
   }
 
-  /** Returns the member of the list with the add number, or null. */
   static Entry* FindNumber(const std::vector<Entry*>& list, u64 add_number) {
     const auto found = std::ranges::find_if(
         list, [&](const Entry* entry) { return entry->add_number == add_number; });
     return found == list.end() ? nullptr : *found;
   }
 
-  /**
-   * Returns the member of leaving that serves an interface the user requires, when the user finds
-   * that interface in it and the host does not serve it. Null when there is none.
-   */
   Entry* NeededAmong(const Entry& user, const std::vector<Entry*>& leaving) const {
     for (const InterfaceType& type : user.module->GetNeeds().required) {
       if (std::ranges::any_of(served, [&](const Served& host) {
@@ -1066,7 +901,6 @@ struct ModuleGroup::State {
     return nullptr;
   }
 
-  /** Returns the running modules that serve IModuleEvents and are not among leaving. */
   std::vector<std::pair<const Entry*, IModuleEvents*>> Receivers(
       const std::vector<Entry*>& leaving) {
     std::shared_lock lock(mutex);
@@ -1083,7 +917,6 @@ struct ModuleGroup::State {
     return receivers;
   }
 
-  /** Sends OnModuleUnload for each member of leaving, the last in list order first. */
   void SendUnload(const std::vector<Entry*>& leaving, bool announced_only) {
     const auto receivers = Receivers(leaving);
     std::vector<Entry*> ordered;
@@ -1102,7 +935,6 @@ struct ModuleGroup::State {
     --delivering;
   }
 
-  /** True when a module that serves ICoreUnload answers the query with true. */
   bool AnyCoreUnload(bool (ICoreUnload::*query)() const) {
     std::vector<IInterface*> found;
     {
@@ -1116,7 +948,6 @@ struct ModuleGroup::State {
 
   bool IsTitleLoaded() { return AnyCoreUnload(&ICoreUnload::IsTitleLoaded); }
 
-  /** Closes what is retired, from a task posted now or when the loaded title has ended. */
   void CloseLater() {
     if (!IsTitleLoaded()) {
       PostCloseRetired();
@@ -1137,7 +968,6 @@ struct ModuleGroup::State {
     }
   }
 
-  /** True when a started module serves IUIThread, so a posted task can wait in its queue. */
   bool HasUIQueue() const {
     return std::ranges::any_of(entries, [](const std::unique_ptr<Entry>& entry) {
       return entry->inited && entry->module->QueryInterface(IUIThread::kInterface.name,
@@ -1145,7 +975,6 @@ struct ModuleGroup::State {
     });
   }
 
-  /** Marks the members retired. They must be shut down. Their code and objects stay. */
   void Retire(const std::vector<Entry*>& members) {
     {
       std::unique_lock lock(mutex);
@@ -1159,10 +988,6 @@ struct ModuleGroup::State {
     ::rex::detail::ForgetAppInterfaces();
   }
 
-  /**
-   * Disconnects and removes the entries retired up to a retirement number and closes their
-   * libraries.
-   */
   void CloseRetired(u64 through) {
     if (!loads_open || busy != 0) {
       return;
@@ -1180,10 +1005,6 @@ struct ModuleGroup::State {
     --busy;
   }
 
-  /**
-   * Posts a task to the UI thread that closes what is retired now, after the work posted before
-   * it. Without a UI the task runs inside this call and closes nothing.
-   */
   void PostCloseRetired() {
     IUIThread* ui = nullptr;
     for (const Served& host : served) {
@@ -1203,11 +1024,6 @@ struct ModuleGroup::State {
     --busy;
   }
 
-  /**
-   * Unloads what Load added among added. One that started for a listed module stays, unless the
-   * module that added it or a module it requires leaves. A listed module that uses a leaving one
-   * sets start_error and nothing unloads.
-   */
   void Discard(const std::vector<Entry*>& added) {
     std::vector<Entry*> leaving;
     for (Entry* entry : added) {
@@ -1263,7 +1079,6 @@ struct ModuleGroup::State {
     --busy;
   }
 
-  /** Discards what Load added after the mark. */
   void UnloadSince(size_t mark) {
     const std::vector<Entry*> added(loaded.begin() + static_cast<std::ptrdiff_t>(mark),
                                     loaded.end());
@@ -1271,10 +1086,6 @@ struct ModuleGroup::State {
     Discard(added);
   }
 
-  /**
-   * Sends OnModuleLoad for the running modules Load added, in list order. An error of a receiver
-   * unloads all of them.
-   */
   Result<void> Announce(const std::vector<Entry*>& added) {
     std::vector<Entry*> ordered;
     for (const auto& entry : entries) {
@@ -1301,7 +1112,6 @@ struct ModuleGroup::State {
     return Ok();
   }
 
-  /** Records who called Load for the entry. */
   void CountUser(Entry& entry) {
     std::unique_lock lock(mutex);
     if (starting.empty()) {
@@ -1311,10 +1121,6 @@ struct ModuleGroup::State {
     }
   }
 
-  /**
-   * Disconnects a retired entry and moves it to the end of the list, so that it starts again as an
-   * added one.
-   */
   void Revive(Entry& entry) {
     if (entry.connected) {
       ++busy;
@@ -1335,7 +1141,6 @@ struct ModuleGroup::State {
     std::rotate(at, std::next(at), entries.end());
   }
 
-  /** Unloads a module Load added, and the modules only it loaded. */
   Result<void> UnloadModule(const ModuleName& name) {
     const std::string_view text = name.GetText();
     if (!loads_open || !inited || busy != 0 || load_depth != 0 || delivering != 0) {
@@ -1407,7 +1212,6 @@ struct ModuleGroup::State {
     return Ok();
   }
 
-  /** Returns an error for a call from a thread that may not change the module list. */
   Result<void> CheckThread(std::string_view call, std::string_view name) const {
     if (std::this_thread::get_id() == thread) {
       return Ok();
@@ -1418,7 +1222,6 @@ struct ModuleGroup::State {
                            call, name));
   }
 
-  /** Returns an error when the name is that of a module whose PreInit or Init is running. */
   Result<void> CheckLoadCycle(std::string_view name) const {
     const auto first =
         std::ranges::find_if(starting, [&](const Entry* entry) { return entry->label == name; });
@@ -1435,7 +1238,6 @@ struct ModuleGroup::State {
     return Err(ErrorCategory::kModule, std::format("the modules {} load each other", names));
   }
 
-  /** Returns an entry for a module compiled into the program. */
   static std::unique_ptr<Entry> MakeEntry(IModule& module) {
     auto entry = std::make_unique<Entry>();
     entry->module = &module;
@@ -1444,10 +1246,8 @@ struct ModuleGroup::State {
     return entry;
   }
 
-  /** Returns an entry for the module of a library, which is not in the list yet. */
   Result<std::unique_ptr<Entry>> OpenLibrary(std::string_view module_name) const;
 
-  /** Inits the uninited members in list order, those added during the pass too. */
   template <typename Member>
   Result<void> InitMembers(Member&& member) {
     const auto waits = [&](const Entry& entry) {
@@ -1502,13 +1302,6 @@ struct ModuleGroup::State {
     return Ok();
   }
 
-  /**
-   * Starts a batch added to a connected group, as far as the group has come. A failure shuts down,
-   * disconnects and removes the batch and every module added since.
-   *
-   * @param first The add number of the first module of the batch.
-   * @param end The add number after the last module of the batch.
-   */
   Result<void> Settle(u64 first, u64 end) {
     if (!connected) {
       return Ok();
