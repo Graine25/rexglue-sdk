@@ -21,57 +21,20 @@
 
 namespace rex::gpu::fetch {
 
-/**
- * Emits the taps of an anisotropic fetch, in integers from the ratio of the footprint and the
- * float32 bits of the longer gradient, so the taps don't depend on the host sampler. Each tap is a
- * point or a bilinear fetch.
- *
- * The console takes n taps on a line through the coordinate of the fetch:
- * - n is the smallest even number whose binary logarithm in 64ths is not below the ratio, at most
- *   the ratio that the anisotropy filter allows. A ratio of 0 or less, an anisotropy filter that is
- *   off or a walk bit of 0 gives one tap.
- * - Tap i is (2 i - (n - 1)) h from the coordinate, with h the gradient over 2 n. The gradient, the
- *   reciprocal of 2 n and their product keep 10 mantissa bits each. For a ratio below half an
- *   octave a power of two makes h smaller. An h below 2^-15 is 0.
- * - The distance of a tap from the coordinate is cut toward zero to a multiple of 2^-24.
- * - With W the smallest power of two not below n, the middle W - n taps have the weight 2 / W and
- *   the others 1 / W.
- *
- * The emitter provides what TexelCoordinateCodeEmitter takes, and HighestBit(Value), the index of
- * the highest set bit. Every shift is below 32, and no step is a float operation.
- *
- * @tparam Emitter The emitter of a shader translator, or one that calculates on the CPU.
- */
 template <typename Emitter>
 class AnisotropicTapCodeEmitter {
  public:
   using Value = Emitter::Value;
   using NormalizedCoordinate = TexelCoordinateCodeEmitter<Emitter>::NormalizedCoordinate;
 
-  /** The first tap of a fetch and the distance of two taps, along one axis. */
   struct TapLine {
     NormalizedCoordinate first;
-    /** Half the distance from a tap to the next one. */
     NormalizedCoordinate half_step;
   };
 
-  /**
-   * Creates the tap steps for an emitter.
-   *
-   * @param emitter Receives the steps. It outlives this object.
-   */
   explicit AnisotropicTapCodeEmitter(Emitter& emitter) : e_(emitter) {}
 
-  /**
-   * Emits the number of taps.
-   *
-   * @param ratio The result of TextureLODCodeEmitter::Ratio.
-   * @param aniso_filter The anisotropy filter, 0 to 7.
-   * @param walk The anisotropy walk bit of the magnification or the minification filter.
-   * @return 1, or an even number up to 16.
-   */
   Value Count(Value ratio, Value aniso_filter, Value walk) {
-    // One step for each statement, so every compiler emits the steps in the same order.
     Value any_count = e_.Constant(2);
     for (size_t i = 0; i < kCountRatios.size(); ++i) {
       const Value is_above = IsWith(alu::IntCompare::kGreater, ratio, kCountRatios[i]);
@@ -90,12 +53,6 @@ class AnisotropicTapCodeEmitter {
     return e_.Select(is_on, count, one);
   }
 
-  /**
-   * Emits the binary logarithm of the sum of the weights.
-   *
-   * @param count The result of Count.
-   * @return 0 to 4.
-   */
   Value WeightBits(Value count) {
     const Value last = With(alu::IntOp::kSubtract, count, 1);
     const Value doubled = With(alu::IntOp::kShiftLeft, last, 1);
@@ -103,14 +60,6 @@ class AnisotropicTapCodeEmitter {
     return e_.HighestBit(nonzero);
   }
 
-  /**
-   * Emits the weight of one tap.
-   *
-   * @param tap The tap, 0 to count - 1.
-   * @param count The result of Count.
-   * @param weight_bits The result of WeightBits.
-   * @return 1 or 2.
-   */
   Value Weight(Value tap, Value count, Value weight_bits) {
     const Value one = e_.Constant(1);
     const Value sum = e_.Int(alu::IntOp::kShiftLeft, one, weight_bits);
@@ -124,15 +73,6 @@ class AnisotropicTapCodeEmitter {
     return e_.Select(is_doubled, two, one);
   }
 
-  /**
-   * Emits the line of the taps along one axis.
-   *
-   * @param coordinate The normalized coordinate of the fetch.
-   * @param gradient The float32 bits of the component of the longer gradient.
-   * @param ratio The result of TextureLODCodeEmitter::Ratio.
-   * @param count The result of Count.
-   * @return The line. One tap is at the coordinate.
-   */
   TapLine Line(const NormalizedCoordinate& coordinate, Value gradient, Value ratio, Value count) {
     TexelCoordinateCodeEmitter<Emitter> coordinates(e_);
     const NormalizedCoordinate half_step = HalfStep(gradient, ratio, count);
@@ -142,20 +82,10 @@ class AnisotropicTapCodeEmitter {
     return {first, half_step};
   }
 
-  /**
-   * Emits the normalized coordinate of one tap along one axis.
-   *
-   * @param line The result of Line.
-   * @param tap The tap, 0 to count - 1.
-   * @param count The result of Count.
-   * @return The coordinate.
-   */
   NormalizedCoordinate Tap(const TapLine& line, Value tap, Value count) {
     const Value half_steps = With(alu::IntOp::kShiftLeft, tap, 1);
     const NormalizedCoordinate place =
         TexelCoordinateCodeEmitter<Emitter>(e_).Add(line.first, line.half_step, half_steps);
-    // The coordinate of the fetch is a multiple of 2^-24, so the cut of the distance toward zero
-    // rounds the sum up for a tap below the coordinate and down for one above it.
     const Value last = With(alu::IntOp::kSubtract, count, 1);
     const Value lowest_fraction = e_.Constant(0xFF);
     const Value zero = e_.Constant(0);
@@ -174,9 +104,7 @@ class AnisotropicTapCodeEmitter {
   }
 
  private:
-  /** The highest ratio of 2, 4, 6, 8, 10, 12 and 14 taps, floor(64 log2(n)). */
   static constexpr std::array<u32, 7> kCountRatios = {64, 128, 165, 192, 212, 229, 243};
-  /** The float32 bits of 131008, the largest gradient. */
   static constexpr u32 kLargestGradient = 0x47FFE000;
 
   Value With(alu::IntOp op, Value a, u32 b) {
@@ -197,7 +125,6 @@ class AnisotropicTapCodeEmitter {
     const Value stored_mantissa = With(alu::IntOp::kAnd, mantissa_at_0, 0x3FF);
     const Value mantissa = With(alu::IntOp::kOr, stored_mantissa, 0x400);
 
-    // 1 / (2 n) is the reciprocal mantissa times 2^(-10 - octave).
     const Value last = With(alu::IntOp::kSubtract, count, 1);
     const Value index = With(alu::IntOp::kShiftRight, last, 1);
     const Value octaves = e_.Constant(0x55554432);
@@ -224,7 +151,6 @@ class AnisotropicTapCodeEmitter {
     const Value lowered_exponent = e_.Int(alu::IntOp::kSubtract, exponent, octave);
     const Value product_exponent = e_.Int(alu::IntOp::kAdd, lowered_exponent, carry);
 
-    // A ratio of 32 and more leaves the step, and one below 4 divides it by 32.
     const Value positive_ratio = With(alu::IntOp::kSignedMax, ratio, 1);
     const Value limited_ratio = With(alu::IntOp::kMin, positive_ratio, 32);
     const Value ratio_bit = e_.HighestBit(limited_ratio);
@@ -239,7 +165,6 @@ class AnisotropicTapCodeEmitter {
     const Value zero = e_.Constant(0);
     const Value number = e_.Select(is_nonzero, any_number, zero);
 
-    // The number counts 2^(step_exponent - 127 - 10), which is 7 or more bits above 2^-32.
     const Value shift = With(alu::IntOp::kSubtract, step_exponent, 127 + 10 - 32);
     const Value is_above_fraction = IsWith(alu::IntCompare::kGreater, shift, 31);
     const Value fraction_count = With(alu::IntOp::kAnd, shift, 31);
