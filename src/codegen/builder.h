@@ -16,22 +16,9 @@ namespace rex::codegen {
 
 struct BuilderContext;
 
-/**
- * Builds the C++ code of a PPC instruction. Each opcode with a builder has an explicit
- * specialization.
- *
- * @tparam Opcode The PPC instruction ID (PPC_INST_*).
- * @return True when the instruction was handled.
- */
 template <int Opcode>
 bool Build(BuilderContext& ctx);
 
-/**
- * Builds the C++ code of a PPC instruction through the dispatch table.
- *
- * @param id The PPC instruction ID (PPC_INST_*)
- * @return True when the instruction was handled.
- */
 bool DispatchInstruction(int id, BuilderContext& ctx);
 
 template <>
