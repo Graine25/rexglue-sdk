@@ -49,72 +49,38 @@ inline constexpr u16 kKeystrokeCtrl = 0x0010;
 inline constexpr u16 kKeystrokeAlt = 0x0020;
 inline constexpr u16 kKeystrokeValidUnicode = 0x1000;
 
-/** A pad inside the merged list, with the source that reported it and its ID there. */
 struct DeviceKey {
   u32 source = 0;
   rex::hid::PadDeviceID id = rex::hid::kInvalidPadDeviceID;
   friend bool operator==(const DeviceKey&, const DeviceKey&) = default;
 };
 
-/** One pad of the merged list. */
 struct Device {
   DeviceKey key;
   rex::hid::PadDevice pad;
-  bool synthetic = false; /**< Keyboard and mouse and the idle pad take no ordinal. */
-  bool counts = true;     /**< Counts as a connected pad of its user. */
-  u16 seen_buttons = 0;   /**< The buttons down at the last read. */
+  bool synthetic = false;
+  bool counts = true;
+  u16 seen_buttons = 0;
   u32 ordinal = 0;
 };
 
-/**
- * ORs the buttons, takes the larger trigger and the larger stick deflection.
- *
- * @param dst Receives the merge.
- * @param src The state merged in.
- */
 void MergeInto(rex::hid::PadState& dst, const rex::hid::PadState& src);
 
-/** Returns the opposite D-pad directions of those set in `buttons`, and no other bits. */
 u16 OppositeDirections(u16 buttons);
 
-/**
- * Clears left and right when both are down, and up and down the same way. A console pad cannot
- * send opposite D-pad directions simultaneously, whereas a keyboard or two merged pads can.
- */
 u16 CancelOppositeDirections(u16 buttons);
 
-/**
- * Returns whether a state is at rest. A state is at rest when no button, trigger or stick passes
- * its threshold.
- */
 bool IsNeutral(const rex::hid::PadState& state);
 
-/**
- * Applies the radial stick deadzones.
- *
- * @param state The state, changed in place.
- * @param left The left stick deadzone, 0 to 1.
- * @param right The right stick deadzone, 0 to 1.
- */
 void ApplyDeadzones(rex::hid::PadState& state, f64 left, f64 right);
 
-/**
- * Returns whether two devices are one physical pad. Two devices are one pad when both have the same
- * XInput slot, or both have a serial and the same vendor, product and serial.
- */
 bool IsSamePad(const rex::hid::PadIdentity& a, const rex::hid::PadIdentity& b);
 
-/** Tracks the device of each user that last moved its pad off rest. */
 class ActiveDeviceTracker {
  public:
   void Observe(u32 user, const DeviceKey& key, const rex::hid::PadState& state);
   bool GetActive(u32 user, DeviceKey& out) const;
   void Forget(const DeviceKey& key);
-  /**
-   * Gives each key the new index of its source, and forgets a key whose source has none.
-   *
-   * @param sources The new index of each old source.
-   */
   void MoveSources(std::span<const std::optional<u32>> sources);
 
  private:
@@ -122,33 +88,13 @@ class ActiveDeviceTracker {
   std::array<bool, kMaxUsers> has_{};
 };
 
-/**
- * Lists the devices in order, gives new pads the lowest free ordinal and keeps the ordinal of pads
- * in the previous list. Devices that take no ordinal come last.
- *
- * @param previous The list from the last enumeration.
- * @param seen The enumerated list, ordered on return.
- */
 void AssignOrdinals(const std::vector<Device>& previous, std::vector<Device>& seen);
 
-/**
- * Assigns devices to users.
- *
- * @param shared True when every device feeds user 0.
- * @return The devices of each user in list order. Devices without an ordinal go to user 0.
- */
 std::array<std::vector<DeviceKey>, kMaxUsers> AssignUsers(const std::vector<Device>& devices,
                                                           bool shared);
 
-/** Makes the keystrokes of one user from the sequence of pad states it reads. */
 class KeystrokeSynth {
  public:
-  /**
-   * Takes the next keystroke for a state.
-   *
-   * @param now_ms A millisecond clock.
-   * @return The keystroke without its user, or kNotFound.
-   */
   Result<rex::hid::PadKeystroke> Next(const rex::hid::PadState& state, u32 now_ms);
 
  private:
@@ -159,7 +105,6 @@ class KeystrokeSynth {
   u32 repeat_time_ = 0;
 };
 
-/** The pad that answers when nothing else does. */
 class IdlePad final : public rex::hid::IInputDriver {
  public:
   u64 GetDeviceRevision() const override { return 1; }
@@ -170,10 +115,8 @@ class IdlePad final : public rex::hid::IInputDriver {
                                   const rex::hid::PadVibration& vibration) override;
 };
 
-/** Returns the capabilities of a pad that reports every button and axis. */
 rex::hid::PadCapabilities MakeFullPadCapabilities();
 
-/** The keyboard and mouse bindings, in the order of kKeyBindDescs. */
 enum KeyBind : u8 {
   kBindA,
   kBindB,
@@ -203,7 +146,6 @@ enum KeyBind : u8 {
   kBindCount,
 };
 
-/** The keys of the keyboard and mouse pad, settings named hid.keybind_*. */
 inline constexpr std::array<hid::BindingConfig, kBindCount> kKeyBindDescs = {{
     {"keybind_a", "Semicolon,Space", "Keys for the A button", 0, PadAxes::kNone},
     {"keybind_b", "Quote,Backspace", "Keys for the B button", 0, PadAxes::kNone},
@@ -232,7 +174,6 @@ inline constexpr std::array<hid::BindingConfig, kBindCount> kKeyBindDescs = {{
     {"keybind_guide", "", "Keys for the guide button", 0, PadAxes::kNone},
 }};
 
-/** The keyboard and mouse as a pad, or as a keyboard that sends its keys as keystrokes. */
 class KeyboardMousePad final : public rex::hid::IInputDriver {
  public:
   KeyboardMousePad(rex::hid::InputSettings& settings, hid::IBindingSet& bindings,
@@ -247,21 +188,14 @@ class KeyboardMousePad final : public rex::hid::IInputDriver {
                                   const rex::hid::PadVibration& vibration) override;
   u16 TakeDevicePresses(rex::hid::PadDeviceID id) override;
 
-  /** Reports whether the keyboard feeds keystrokes and no pad. */
   bool IsPassthrough() const;
 
-  /**
-   * Takes the next raw keystroke queued in passthrough.
-   *
-   * @return The keystroke, or an error when none is queued.
-   */
   Result<rex::hid::PadKeystroke> TakeKeystroke();
 
   bool IsPointerLockWanted() const { return pointer_lock_.load(std::memory_order_relaxed); }
 
   void OnEvent(InputEvent& event);
 
-  /** Logs bindings that did not parse and reloads the keys. UI thread only. */
   void RefreshBinds();
 
  private:
@@ -281,7 +215,6 @@ class KeyboardMousePad final : public rex::hid::IInputDriver {
   const std::atomic<bool>& focused_;
   mutable std::mutex mutex_;
   std::array<std::vector<KeyChord>, kBindCount> binds_;
-  /** Modifiers bound as keys on their own, which no chord counts as held. */
   KeyModifiers plain_modifiers_ = KeyModifiers::kNone;
   u32 bind_generation_ = 0;
   bool key_down_[256] = {};
