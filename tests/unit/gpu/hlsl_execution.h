@@ -26,25 +26,16 @@
 
 namespace rex::test {
 
-/** The guest state of one vertex or one pixel of a stage run. */
 struct HLSLStageDraw {
-  /** The float constants of the stage from register 0. */
   std::vector<Float4> constants;
-  /** The float constants of the vertex stage from register 0, for a pixel run. */
   std::vector<Float4> vertex_constants;
-  /** Loop constants 0 to 3, each as the count, the start address and the step. */
   std::array<std::array<rex::u8, 3>, 4> loop_constants = {};
-  /** The float bits of the alpha test reference of a pixel. */
   rex::u32 alpha_test_reference = 0;
-  /** The compare function of the alpha test of a pixel. Function 7 passes every alpha. */
   rex::u32 alpha_test_function = 7;
-  /** The dwords of fetch constant 0. */
   std::array<rex::u32, 6> fetch_constant = {};
-  /** The descriptor index of the texture of fetch constant 0 in every texture table. */
   rex::u32 texture = 0;
 };
 
-/** Adds instructions to a program in execs of four, the last of which ends the shader. */
 inline void AddEndingExecs(shader_test::Program& program,
                            std::span<const shader_test::Alu> instructions) {
   constexpr size_t kExecSize = 4;
@@ -60,7 +51,6 @@ inline void AddEndingExecs(shader_test::Program& program,
   }
 }
 
-/** A vector instruction that reads the constants `first` to `first` + 2 into export register 0. */
 inline shader_test::Alu MakeConstantVector(shader_test::AluVectorOpcode opcode,
                                            rex::u32 mask = 0b1111, rex::u32 first = 0) {
   shader_test::Alu alu;
@@ -77,7 +67,6 @@ inline shader_test::Alu MakeConstantVector(shader_test::AluVectorOpcode opcode,
   return alu;
 }
 
-/** A scalar instruction that takes a and b from two components of a constant. */
 inline shader_test::Alu MakeConstantScalar(shader_test::AluScalarOpcode opcode, rex::u32 constant,
                                            rex::u32 a, rex::u32 b) {
   shader_test::Alu alu;
@@ -88,7 +77,6 @@ inline shader_test::Alu MakeConstantScalar(shader_test::AluScalarOpcode opcode, 
   return alu;
 }
 
-/** Sends the scalar result of an instruction to one component of export register 0. */
 inline shader_test::Alu ToExportComponent(shader_test::Alu alu, rex::u32 component) {
   alu.export_data = true;
   alu.vector_dest = 0;
@@ -96,14 +84,12 @@ inline shader_test::Alu ToExportComponent(shader_test::Alu alu, rex::u32 compone
   return alu;
 }
 
-/** Sends the scalar result of an instruction to component x of a register. */
 inline shader_test::Alu ToRegister(shader_test::Alu alu, rex::u32 register_index) {
   alu.scalar_dest = register_index;
   alu.scalar_mask = 0b0001;
   return alu;
 }
 
-/** A vector move from a constant or a register into a register or an export register. */
 inline shader_test::Alu MakeMove(rex::u32 destination, bool is_export, rex::u32 source,
                                  bool is_register, rex::u32 mask = 0b1111) {
   shader_test::Alu alu;
@@ -118,22 +104,11 @@ inline shader_test::Alu MakeMove(rex::u32 destination, bool is_export, rex::u32 
   return alu;
 }
 
-/**
- * Runs microcode on the device of the platform, one vertex or one pixel for each draw. A program
- * reads its inputs from the float constants and the loop constants of the draw and writes its
- * results to export registers 0 to 2, which are texture coordinates 0 to 2 of a vertex shader and
- * color 0 of a pixel shader.
- */
 class HLSLStageRunner {
  public:
-  /** The interpolators a vertex run returns. */
   static constexpr size_t kVertexOutputCount = 3;
   using VertexOutputs = std::array<Bits4, kVertexOutputCount>;
 
-  /**
-   * @param is_exact True for exact `accuracy.pixel_math` in the layout of the emitted HLSL.
-   * @param is_exact_vertex True for exact `accuracy.vertex_math` in that layout.
-   */
   explicit HLSLStageRunner(bool is_exact, bool is_exact_vertex = true)
       : layout_(MakeLayout(is_exact, is_exact_vertex)), device_(layout_), compiler_(layout_) {}
 
@@ -141,15 +116,6 @@ class HLSLStageRunner {
 
   HLSLDevice& GetDevice() { return device_; }
 
-  /**
-   * Runs a program as an emitted vertex shader and captures its interpolators.
-   *
-   * @param program The microcode.
-   * @param draws The guest state of each vertex.
-   * @param elements The vertex elements of the program. With elements and no vertex buffers, each
-   *     draw has a float4 position of zeros of its own.
-   * @return The bits of texture coordinates 0 to 2 of each vertex.
-   */
   std::vector<VertexOutputs> RunVertex(
       const shader_test::Program& program, std::span<const HLSLStageDraw> draws,
       std::span<const rex::xenos::ShaderVertexElement> elements = {}) {
@@ -181,40 +147,26 @@ class HLSLStageRunner {
     std::vector<VertexOutputs> outputs(draws.size());
     for (size_t i = 0; i < draws.size(); ++i) {
       for (size_t j = 0; j < kVertexOutputCount; ++j) {
-        // Entry 0 of a captured vertex is the position.
         outputs[i][j] = GetBits(vertices[i][1 + j]);
       }
     }
     return outputs;
   }
 
-  /** Sets the float literals of the pixel shaders of the later runs, at indexes from 256. */
   void SetPixelLiterals(std::vector<shader_test::FixtureFloat> literals) {
     literals_ = std::move(literals);
   }
 
-  /** Sets arguments of the pixel shader compiles of the later runs, after the ones of the build. */
   void SetPixelArguments(std::vector<std::string> arguments) {
     pixel_arguments_ = std::move(arguments);
   }
 
-  /** Sets the textures that the pixel shaders of the later runs read. */
   void SetTextures(std::vector<HLSLTexture> textures) { textures_ = std::move(textures); }
 
-  /** Sets the vertex buffers that the vertex shaders of the later runs read. */
   void SetVertexBuffers(std::vector<HLSLVertexBuffer> buffers) {
     vertex_buffers_ = std::move(buffers);
   }
 
-  /**
-   * Runs a program as an emitted pixel shader, each draw on a pixel of its own.
-   *
-   * @param program The microcode.
-   * @param draws The guest state of each pixel.
-   * @param is_written Receives 1 for each pixel a draw wrote and 0 for each pixel the shader
-   *     discarded. Without it, a discarded pixel fails the test.
-   * @return The bits of color 0 of each pixel.
-   */
   std::vector<Bits4> RunPixel(const shader_test::Program& program,
                               std::span<const HLSLStageDraw> draws,
                               std::vector<rex::u8>* is_written = nullptr) {
@@ -298,7 +250,6 @@ class HLSLStageRunner {
   static constexpr rex::u32 kTargetWidth = 64;
   static constexpr const char* kLoopConstantsName = "g_LoopConstants";
 
-  /** The reference layout with the loop constants of a draw in the shared block. */
   static rex::xenos::ShaderBindingLayout MakeLayout(bool is_exact, bool is_exact_vertex) {
     rex::xenos::ShaderBindingLayout layout = shader_test::MakeTestLayout();
     layout.alpha_test_variants = true;
@@ -313,17 +264,12 @@ class HLSLStageRunner {
     offset = (offset + 15) / 16 * 16;
     layout.shared_constants.push_back(
         {kLoopConstantsName, rex::xenos::SharedConstantType::kInt4, offset, 4});
-    // An array of the shared block is a macro with an argument for SPIR-V.
     layout.loop_constant_expression =
         std::string(kLoopConstantsName) +
         (kHLSLRunTarget == rexglue::cli::ShaderTarget::kSPIRV ? "({index})" : "[{index}]");
     return layout;
   }
 
-  /**
-   * A shared block with the alpha test, the loop constants and the texture of the draw, and with no
-   * vertex index limit.
-   */
   std::vector<rex::u8> MakeSharedConstants(const HLSLStageDraw& draw) const {
     HLSLSharedConstants shared(layout_);
     shared.Set("g_AlphaTestReference", draw.alpha_test_reference);
@@ -331,7 +277,6 @@ class HLSLStageRunner {
     shared.Set("g_VertexIndexMax", rex::u32{0xFFFFFF});
     shared.Set("g_PointSize", kOnePixelPointSize);
     for (rex::u32 i = 0; i < draw.loop_constants.size(); ++i) {
-      // The emitted code reads each byte as a signed number, as it does for a literal.
       const std::array<rex::u8, 3>& loop = draw.loop_constants[i];
       const std::array<rex::i32, 4> value = {static_cast<rex::i8>(loop[0]),
                                              static_cast<rex::i8>(loop[1]),
