@@ -41,7 +41,6 @@ namespace rexglue::cli {
 
 namespace {
 
-/** Closes a handle when it goes out of scope. */
 class Handle {
  public:
   Handle() = default;
@@ -90,8 +89,6 @@ ProcessResult RunProcess(const std::filesystem::path& executable,
     return result;
   }
 
-  // Only the two handles below are inherited, so a process started on another thread at the same
-  // time does not keep this pipe open.
   SIZE_T list_size = 0;
   InitializeProcThreadAttributeList(nullptr, 1, 0, &list_size);
   std::vector<char> list_storage(list_size);
@@ -168,8 +165,6 @@ ProcessResult RunProcess(const std::filesystem::path& executable,
     result.error = std::format("pipe failed ({})", std::strerror(errno));
     return result;
   }
-  // Close on exec, so a process started on another thread at the same time does not keep the pipe
-  // open. The duplicates below are not affected.
   fcntl(pipe_ends[0], F_SETFD, FD_CLOEXEC);
   fcntl(pipe_ends[1], F_SETFD, FD_CLOEXEC);
 
