@@ -24,13 +24,11 @@
 
 namespace rex::xbdm {
 
-/** The bodies REX_XBDM_BODY registered, served as IXBDMExports. */
 class XBDMExports final : public IXBDMExports {
  public:
   [[nodiscard]] std::span<const XBDMBody> GetBodies() const override;
 };
 
-/** Adds a body to the list XBDMExports serves. REX_XBDM_BODY creates one per body. */
 class XBDMBodyRegistrar {
  public:
   XBDMBodyRegistrar(std::string_view name, PPCFunc* function) noexcept;
@@ -44,16 +42,6 @@ class XBDMBodyRegistrar {
 
 }  // namespace rex::xbdm
 
-/**
- * Defines the body of an XBDM export that only logs that it was called. The kernel symbol of the
- * same name forwards to it.
- *
- * @param name The export symbol.
- *
- * @code
- * REX_XBDM_BODY(__imp__DmGo)
- * @endcode
- */
 #define REX_XBDM_BODY(name)                                                               \
   namespace {                                                                             \
   REX_FUNC(rex_xbdm_body_##name) {                                                        \
@@ -63,17 +51,6 @@ class XBDMBodyRegistrar {
   ::rex::xbdm::XBDMBodyRegistrar rex_xbdm_registrar_##name{#name, &rex_xbdm_body_##name}; \
   }
 
-/**
- * Defines the body of an XBDM export that logs that it was called and returns a fixed value. The
- * kernel symbol of the same name forwards to it.
- *
- * @param name The export symbol.
- * @param value The value returned in r3.
- *
- * @code
- * REX_XBDM_BODY_RETURN(__imp__DmRegisterCommandProcessorEx, 0)
- * @endcode
- */
 #define REX_XBDM_BODY_RETURN(name, value)                                                 \
   namespace {                                                                             \
   REX_FUNC(rex_xbdm_body_##name) {                                                        \
