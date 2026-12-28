@@ -48,13 +48,12 @@ u32 GetCallerSystemThreadID() {
   return static_cast<u32>(GetCurrentThreadId());
 }
 
-// https://msdn.microsoft.com/en-us/library/xcb2z8hs.aspx
 #pragma pack(push, 8)
 struct THREADNAME_INFO {
-  DWORD dwType;     /**< Must be 0x1000. */
-  LPCSTR szName;    /**< Pointer to the name in user address space. */
-  DWORD dwThreadID; /**< Thread ID, -1 for the caller thread. */
-  DWORD dwFlags;    /**< Reserved, must be zero. */
+  DWORD dwType;
+  LPCSTR szName;
+  DWORD dwThreadID;
+  DWORD dwFlags;
 };
 #pragma pack(pop)
 
@@ -349,13 +348,8 @@ std::pair<WaitResult, size_t> WaitMultiple(WaitHandle* wait_handles[], size_t wa
   }
 }
 
-/** An ntdll event call that writes the state the event had before it. */
 using NtEventCallFn = LONG(NTAPI*)(HANDLE event, PLONG previous_state);
 
-/**
- * The ntdll calls behind SetEvent, ResetEvent and PulseEvent. Unlike those, they report the
- * previous state, read atomically in the same system call.
- */
 struct NtEventCalls {
   NtEventCallFn set;
   NtEventCallFn reset;
