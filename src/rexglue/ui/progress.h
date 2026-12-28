@@ -24,7 +24,6 @@
 
 namespace rexglue::ui {
 
-/** Task list view of a codegen run. */
 class ProgressView final : public rex::codegen::IProgressReporter {
  public:
   explicit ProgressView(std::string_view title);
