@@ -40,7 +40,6 @@ constexpr int kRuns = kDebug ? 1 : 11;
 constexpr u32 kOpsPerThread = kDebug ? 1000 : 10000;
 constexpr u32 kLockCount = 16;
 
-/** Calls one kernel export through its entry point, resolved once outside the timed loops. */
 class Export {
  public:
   explicit Export(std::string_view name) {
@@ -74,20 +73,12 @@ struct Exports {
   Export wait{"KeWaitForSingleObject"};
 };
 
-/** One timed run of threads released together. */
 struct Run {
   std::chrono::nanoseconds elapsed{};
   u32 contended = 0;
   bool overlapped = true;
 };
 
-/**
- * Starts thread_count guest threads, parks them on a spin until all are ready, releases them
- * together and times from the release to the last finish. Thread start is outside the time.
- *
- * @param body Runs on each thread with its index, returns how many of its operations were
- *        contended.
- */
 Run TimeThreads(Caller& c, int thread_count, const std::function<u32(Caller&, int)>& body) {
   using clock = std::chrono::steady_clock;
   struct Shared {
@@ -137,10 +128,6 @@ std::optional<rex::platform::CounterID> LiveCounter(std::string_view name) {
   return rex::platform::FindCounter(name);
 }
 
-/**
- * Runs a case kRuns times and prints the median, minimum and maximum time per operation, the
- * contended operations and the waits that blocked over all runs.
- */
 void Report(std::string_view name, u64 ops_per_run, const std::function<Run()>& run_once) {
   const auto blocked = LiveCounter("critical_section_blocks");
   const i64 blocked_before = blocked ? rex::platform::GetCounter(*blocked) : 0;
@@ -165,7 +152,6 @@ void Report(std::string_view name, u64 ops_per_run, const std::function<Run()>& 
       ops_per_run * kRuns, counts, overlapped ? "overlapped" : "did not overlap");
 }
 
-/** Returns a body that enters and leaves a section kOpsPerThread times around a guarded count. */
 std::function<u32(Caller&, int)> CountUnder(const Exports& exports, u32 section,
                                             const std::shared_ptr<u32>& guarded) {
   return [&exports, guarded, section](Caller& t, int) -> u32 {
@@ -182,7 +168,6 @@ std::function<u32(Caller&, int)> CountUnder(const Exports& exports, u32 section,
   };
 }
 
-/** Reports threads counting under one critical section, after a run that checks the count. */
 void ReportCriticalSection(std::string_view name, int threads, u32 spin_count) {
   KernelFixture fixture;
   fixture.RunBenchmarkOnGuestThread([name, threads, spin_count](Caller& c) {
