@@ -29,7 +29,6 @@ struct XenosOwner : rex::gpu::XenosSettings {
   XenosOwner() = default;
 };
 
-/** Translates a shader for every render target path, with any result. */
 void TranslateEverywhere(const std::vector<u32>& ucode, rex::xenos::ShaderType type) {
   const XenosOwner settings;
   for (const bool interlock : {false, true}) {
@@ -63,7 +62,6 @@ TEST_CASE("shaders with random words don't read outside them", "[gpu]") {
 }
 
 TEST_CASE("a shader with an exec past its end doesn't translate", "[gpu]") {
-  // exec of one instruction at 1, which is missing.
   const std::vector<u32> ucode = {0x00001001, 0x00002000, 0x00000000};
   rex::test::PreparedSPIRV spirv(ucode);
   CHECK_FALSE(spirv.GetShader().IsUcodeValid());
