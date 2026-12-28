@@ -22,41 +22,31 @@
 
 namespace rex::codegen {
 
-/**
- * MSVC RTTI type descriptor. A char name[] holding the mangled class name such as
- * ".?AVClassName@@" follows the fields.
- */
 struct RTTITypeDescriptor {
-  be_u32 pVFTable; /**< Always points to the type_info vtable. */
+  be_u32 pVFTable;
   be_u32 spare;
 };
 
-/** MSVC RTTI Complete Object Locator, linking a vtable to its type info. */
 struct RTTICompleteObjectLocator {
-  be_u32 signature; /**< Always 0 for 32 bit. */
-  be_u32 offset;    /**< Offset of this vtable in the complete class. */
+  be_u32 signature;
+  be_u32 offset;
   be_u32 cd_offset;
-  be_u32 pTypeDescriptor; /**< Guest address of the RTTITypeDescriptor of the class. */
-  be_u32 pClassHierarchy; /**< Pointer to the class hierarchy descriptor. */
+  be_u32 pTypeDescriptor;
+  be_u32 pClassHierarchy;
 };
 REX_STATIC_ASSERT_SIZE(RTTICompleteObjectLocator, 20);
 
-/** Result of vtable scanning. */
 struct VTable {
-  u32 vtable_address;     /**< Address of vtable[0], after the locator pointer. */
-  u32 col_address;        /**< RTTI Complete Object Locator address. */
-  std::string class_name; /**< Demangled class name, optional. */
-  std::vector<u32> slots; /**< Function addresses in the vtable. */
+  u32 vtable_address;
+  u32 col_address;
+  std::string class_name;
+  std::vector<u32> slots;
 };
 
 class VTableScanner {
  public:
-  /**
-   * @param binary Binary to scan, which must outlive the scanner.
-   */
   explicit VTableScanner(const BinaryView& binary);
 
-  /** Scans for all vtables through RTTI traversal. */
   std::vector<VTable> Scan();
 
  private:
