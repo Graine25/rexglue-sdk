@@ -43,7 +43,6 @@ struct FixtureInt {
   std::vector<u32> values;
 };
 
-/** Field values of a container, assembled into bytes by Build. */
 struct Fixture {
   bool vertex = true;
   bool constant_table = true;
@@ -80,7 +79,6 @@ inline void PutU16(std::vector<u8>& out, u16 value) {
   std::memcpy(out.data() + at, &stored, sizeof(stored));
 }
 
-/** Header offsets of Build, for the tests that corrupt one field. */
 constexpr size_t kFlagsAt = 0x0;
 constexpr size_t kVirtualSizeAt = 0x4;
 constexpr size_t kPhysicalSizeAt = 0x8;
@@ -184,7 +182,6 @@ inline Built Build(const Fixture& f) {
   SetU32(v, shader + 0x14, static_cast<u32>(f.interpolators.size()) << 5);
   SetU32(v, shader + 0x18, f.list_skip);
   SetU32(v, shader + 0x1C, f.vertex ? static_cast<u32>(f.elements.size()) : f.pixel_outputs);
-  // Only a vertex shader has words to skip before its lists.
   for (u32 i = 0; f.vertex && i < f.list_skip; ++i) {
     PutU32(v, 0xFFFFFFFF);
   }
