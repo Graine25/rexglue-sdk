@@ -33,7 +33,6 @@ std::vector<u8> MakeContent(size_t size) {
   return content;
 }
 
-/** Compresses bytes into one frame whose header holds the decoded size. */
 std::vector<u8> MakeFrame(const std::vector<u8>& content) {
   std::vector<u8> frame(ZSTD_compressBound(content.size()));
   const size_t written =
@@ -43,7 +42,6 @@ std::vector<u8> MakeFrame(const std::vector<u8>& content) {
   return frame;
 }
 
-/** Compresses bytes with the streaming encoder. Its header holds no decoded size. */
 std::vector<u8> MakeStreamedFrame(const std::vector<u8>& content) {
   ZSTD_CStream* stream = ZSTD_createCStream();
   REQUIRE(stream != nullptr);
@@ -61,10 +59,6 @@ std::vector<u8> MakeStreamedFrame(const std::vector<u8>& content) {
   return frame;
 }
 
-/**
- * Reads the frame header descriptor. A frame has no decoded size when both its content size field
- * bits and its single segment bit are clear.
- */
 bool HasDecodedSize(const std::vector<u8>& frame) {
   REQUIRE(frame.size() > 4);
   return (frame[4] & 0xE0) != 0;
