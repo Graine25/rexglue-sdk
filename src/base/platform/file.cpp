@@ -36,7 +36,6 @@ namespace detail {
 std::string GetProgramName() {
 #if REX_PLATFORM_ANDROID
   if (IsPackagedApp()) {
-    // The zygote writes the package name over the first argument of an app process.
     std::string name;
     std::getline(std::ifstream("/proc/self/cmdline", std::ios::binary), name, '\0');
     name = name.substr(0, name.find(':'));
