@@ -74,12 +74,10 @@ REX_TEST_CASE("a guest float edge factor survives the tessellation endian swap a
               "[gpu]") {
   const float factor = 7.5f;
   const u32 bits = std::bit_cast<u32>(factor);
-  // 8-in-32 stores the factor big endian, 16-in-32 swaps its halves.
   CHECK(std::bit_cast<float>(TessellationEndianSwap32(
             rex::xenos::GPUSwap(bits, rex::xenos::Endian::k8in32), 2)) == factor);
   CHECK(std::bit_cast<float>(TessellationEndianSwap32(
             rex::xenos::GPUSwap(bits, rex::xenos::Endian::k16in32), 3)) == factor);
-  // An integer conversion of the same bits is not the factor.
   CHECK(static_cast<float>(bits) != factor);
 }
 
@@ -111,13 +109,11 @@ REX_TEST_CASE("the adaptive tessellation vertex shader reads the edge factor as 
   const std::string adaptive = GetTessellationAdaptiveVertexShaderGLSL();
   CHECK(adaptive.find("uintBitsToFloat(value) + 1.0") != std::string::npos);
   CHECK(adaptive.find("float(value)") == std::string::npos);
-  // NaN clamps to the minimum before max and min, as on Direct3D 12.
   const size_t nan_check = adaptive.find(
       "if (isnan(tessellation_factor)) {\n"
       "    tessellation_factor = xe_system_cbuffer.xe_tessellation_factor_range_min;");
   CHECK(nan_check != std::string::npos);
   CHECK(nan_check < adaptive.find("tessellation_factor = max("));
-  // The indexed shader still converts an integer control point index.
   CHECK(GetTessellationIndexedVertexShaderGLSL().find("xe_out_value = float(value);") !=
         std::string::npos);
 }
@@ -132,14 +128,12 @@ REX_TEST_CASE("the adaptive tessellation vertex shader decodes 24 bit factors be
             static_cast<u32>(SPIRVShaderTranslator::kSysFlagTessellationFactors24Bit))) !=
         std::string::npos);
   CHECK(adaptive.find("value = uint(gl_VertexIndex) << 8u;") != std::string::npos);
-  // The flag must not overlap the flags the translated shaders use.
   CHECK(SPIRVShaderTranslator::kSysFlagTessellationFactors24Bit ==
         (1u << (SPIRVShaderTranslator::kSysFlagCount - 1)));
 }
 
 namespace {
 
-// The spacing execution modes (SpacingEqual 1 to SpacingFractionalOdd 3) of a SPIR-V module.
 std::vector<u32> GetSpirvSpacingModes(const std::vector<u32>& words) {
   std::vector<u32> modes;
   for (size_t i = 5; i < words.size();) {
@@ -147,7 +141,6 @@ std::vector<u32> GetSpirvSpacingModes(const std::vector<u32>& words) {
     if (!word_count) {
       break;
     }
-    // OpExecutionMode.
     if ((words[i] & 0xFFFFu) == 16 && word_count >= 3 && words[i + 2] >= 1 && words[i + 2] <= 3) {
       modes.push_back(words[i + 2]);
     }
@@ -178,7 +171,6 @@ REX_TEST_CASE("the vulkan domain shader spacing follows the guest tessellation m
   for (HostType type : {HostType::kTriangleDomainCPIndexed, HostType::kTriangleDomainPatchIndexed,
                         HostType::kQuadDomainCPIndexed, HostType::kQuadDomainPatchIndexed}) {
     CAPTURE(static_cast<int>(type));
-    // Discrete is integer spacing of a whole factor, continuous adds segments in even pairs.
     CHECK(TranslateDomainShaderSpacing(type, TessellationMode::kDiscrete) ==
           std::vector<u32>{kSpacingEqual});
     CHECK(TranslateDomainShaderSpacing(type, TessellationMode::kContinuous) ==
@@ -205,7 +197,6 @@ REX_TEST_CASE("the discrete and continuous control shaders use the factor range 
         Shader::HostVertexShaderType::kQuadDomainCPIndexed, mode, 4, 4);
     CHECK(quad.find("gl_TessLevelOuter[3] = tessellation_factor;") != std::string::npos);
     CHECK(quad.find("gl_TessLevelInner[1] = tessellation_factor;") != std::string::npos);
-    // Spacing is declared by the domain shader only.
     CHECK(triangle.find("equal_spacing") == std::string::npos);
     CHECK(triangle.find("fractional_even_spacing") == std::string::npos);
   }
@@ -220,7 +211,6 @@ REX_TEST_CASE("tessellation patches take the control points the guest indices ho
     CHECK(GetTessellationOutputControlPointCount(HostType::kTriangleDomainCPIndexed, mode) == 3);
     CHECK(GetTessellationInputControlPointCount(HostType::kQuadDomainCPIndexed, mode) == 4);
     CHECK(GetTessellationOutputControlPointCount(HostType::kQuadDomainCPIndexed, mode) == 4);
-    // A patch is drawn from its index alone.
     for (HostType type :
          {HostType::kTriangleDomainPatchIndexed, HostType::kQuadDomainPatchIndexed}) {
       CAPTURE(static_cast<int>(type));
@@ -228,7 +218,6 @@ REX_TEST_CASE("tessellation patches take the control points the guest indices ho
       CHECK(GetTessellationOutputControlPointCount(type, mode) == 1);
     }
   }
-  // An adaptive patch reads the factor of each edge.
   CHECK(GetTessellationInputControlPointCount(HostType::kTriangleDomainPatchIndexed,
                                               TessellationMode::kAdaptive) == 3);
   CHECK(GetTessellationOutputControlPointCount(HostType::kTriangleDomainPatchIndexed,
