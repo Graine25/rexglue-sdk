@@ -46,12 +46,10 @@ using rex::test::CPUCodeEmitter;
 using rex::test::ReadConsoleRecords;
 namespace fetch = rex::gpu::fetch;
 
-/** The columns of a record of the T-UNNORM fixtures. */
 enum Column : u8 { kUnnormalized, kMode, kX, kSize, kFirst, kStep, kValue, kColumnCount };
 
 constexpr u32 kModeCount = 8;
 
-/** The word of a texel of the 32_FLOAT axis of a record, 0 for the border color. */
 u32 GetTexel(std::span<const u32> record,
              const fetch::TapIndexCodeEmitter<CPUCodeEmitter>::TapTexel& tap) {
   if (tap.is_border) {
@@ -60,7 +58,6 @@ u32 GetTexel(std::span<const u32> record,
   return std::bit_cast<u32>(static_cast<f32>(record[kFirst] + tap.index * record[kStep]));
 }
 
-/** The result word of the fetch of a record by the steps. */
 u32 Fetch(CPUCodeEmitter& e, std::span<const u32> record, bool is_linear) {
   const u32 size = record[kSize];
   const u32 mode = record[kMode];
@@ -84,10 +81,6 @@ u32 Fetch(CPUCodeEmitter& e, std::span<const u32> record, bool is_linear) {
       zero, zero, 0)[0];
 }
 
-/**
- * Scores a T-UNNORM fixture, for each coordinate form and each clamp mode. Every clamp mode holds
- * infinite or NaN coordinates.
- */
 void ScoreRecords(std::string_view name, bool is_linear) {
   const ConsoleRecords records = ReadConsoleRecords(name);
   REQUIRE(records.issue == "T-UNNORM");
@@ -122,7 +115,6 @@ void ScoreRecords(std::string_view name, bool is_linear) {
   }
 }
 
-/** The two taps of a fetch along one axis, twice the same tap for a point filter. */
 rex::test::LinearAxisTaps GetAxisTaps(CPUCodeEmitter& e, u32 bits, u32 size, u32 mode,
                                       bool is_unnormalized, u32 border_size, bool is_linear,
                                       bool is_layer_axis, bool is_volume) {
@@ -145,16 +137,8 @@ rex::test::LinearAxisTaps GetAxisTaps(CPUCodeEmitter& e, u32 bits, u32 size, u32
   return {first, second, taps.first_weight, taps.second_weight};
 }
 
-/** The taps along x, y and the layers of a fetch of one mip level. */
 using VolumeTaps = std::array<rex::test::LinearAxisTaps, 3>;
 
-/**
- * The result of a fetch of one mip level by the blend steps, before the exponent bias and the
- * swizzle.
- *
- * @param read_texel Returns the stored words of the texel or of its unit at a column, a row and a
- *     layer.
- */
 template <typename ReadTexel>
 std::array<u32, 4> BlendAxisTaps(CPUCodeEmitter& e, const fetch::TextureFormatRow& row_format,
                                  const VolumeTaps& axes, const ReadTexel& read_texel,
@@ -175,7 +159,6 @@ std::array<u32, 4> BlendAxisTaps(CPUCodeEmitter& e, const fetch::TextureFormatRo
                                             layer.second_weight};
   std::array<u32, 4> positions;
   for (size_t tap = 0; tap < 4; ++tap) {
-    // The texel in its block, and 0 in the formats of one texel for each unit.
     positions[tap] =
         row_format.unit_shift_y ? (rows[tap >> 1].index & 3) * 4 + (columns[tap & 1].index & 3) : 0;
   }
@@ -194,7 +177,6 @@ std::array<u32, 4> BlendAxisTaps(CPUCodeEmitter& e, const fetch::TextureFormatRo
                                 number_mode, border_color, 0);
 }
 
-/** The result of a fetch of T-BORDERSIZE by the steps. */
 std::array<u32, 4> Fetch(CPUCodeEmitter& e, const rex::test::BorderSizeFetch& record) {
   const bool is_volume = record.dimension == 3;
   VolumeTaps axes;
@@ -218,18 +200,11 @@ std::array<u32, 4> Fetch(CPUCodeEmitter& e, const rex::test::BorderSizeFetch& re
       read_texel, zero, 0, rex::test::kBorderSizeColor);
 }
 
-/**
- * The result of a fetch of T-BORDERPOINT or T-BORDERSIGN by the steps.
- *
- * @param words The words of the texture of the record, empty for a fetch that reads no texel.
- */
 std::array<u32, 4> FetchBorderRecord(CPUCodeEmitter& e, const rex::test::BorderFetch& record,
                                      std::span<const u32> words) {
   const fetch::TextureFormatRow& row_format = fetch::kTextureFormatRows[record.format];
-  /** Clamp to the border color, the clamp mode of every record. */
   constexpr u32 kClampBorder = 6;
   VolumeTaps axes = {};
-  // A 2D texture has one layer, which no fetch of it leaves.
   axes[2].first_weight = 64;
   for (size_t axis = 0; axis < (record.dimension == 0 ? 2u : 3u); ++axis) {
     const bool is_layer_axis = axis == 2;
@@ -259,7 +234,6 @@ std::array<u32, 4> FetchBorderRecord(CPUCodeEmitter& e, const rex::test::BorderF
   return fetch::TexelDecodeCodeEmitter(e).Finish(blended, 0, swizzle);
 }
 
-/** Scores every record of T-BORDERPOINT or T-BORDERSIGN, by format. */
 void ScoreBorderRecords(std::string_view issue) {
   const rex::test::BorderRecords records = rex::test::ReadBorderRecords(issue);
   CPUCodeEmitter msb_emitter(false);
