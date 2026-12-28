@@ -24,12 +24,6 @@ namespace rex::codegen {
 
 enum class WriteOutcome : u8 { kFailed, kUnchanged, kWritten };
 
-/**
- * Writes a file only when its bytes differ, so an unchanged output keeps its mtime and does not
- * retrigger a build.
- *
- * @return Unchanged, Written or Failed.
- */
 inline WriteOutcome WriteIfChanged(const std::filesystem::path& path, std::string_view content) {
   if (auto existing = rex::platform::ReadHostFile(path);
       existing && std::string_view(reinterpret_cast<const char*>(existing->data()),
@@ -40,11 +34,6 @@ inline WriteOutcome WriteIfChanged(const std::filesystem::path& path, std::strin
                                                      : WriteOutcome::kFailed;
 }
 
-/**
- * Converts a host path to UTF-8 with forward slashes.
- *
- * @return The path as UTF-8 text.
- */
 inline std::string PathToGenericUTF8(const std::filesystem::path& path) {
   std::string text = rex::string::PathToUTF8(path);
   std::ranges::replace(text, static_cast<char>(std::filesystem::path::preferred_separator), '/');
