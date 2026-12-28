@@ -25,7 +25,6 @@ using rex::i64;
 using rex::u32;
 using rex::u64;
 
-/** The bits of value / max rounded toward zero, for 0 <= value <= max. */
 u32 QuotientBits(u64 value, u64 max) {
   if (!value) {
     return 0;
@@ -35,7 +34,6 @@ u32 QuotientBits(u64 value, u64 max) {
     value <<= 1;
     --exponent;
   }
-  // The quotient is in [1, 2) now.
   u32 mantissa = 0;
   u64 remainder = value - max;
   for (u32 i = 0; i < 23; ++i) {
@@ -80,7 +78,6 @@ REX_TEST_CASE("Normalized vertex fetch components are quotients rounded toward z
     CAPTURE(width);
     CHECK(wrong == 0);
   }
-  // Around every power of two, where the precision changes.
   for (u32 bit = 0; bit <= 32; ++bit) {
     for (i64 offset = -3; offset <= 3; ++offset) {
       const i64 value = (i64{1} << bit) + offset;
@@ -114,13 +111,11 @@ REX_TEST_CASE("The exponent bias of a fetch is added to the exponent field", "[g
   CHECK(BiasExponent(std::bit_cast<u32>(-1.5f), -2) == std::bit_cast<u32>(-0.375f));
   for (i32 bias : {-32, -1, 1, 31}) {
     CAPTURE(bias);
-    // Zero, denormals, infinity and NaN stay.
     for (u32 bits : {0x00000000u, 0x80000000u, 0x00000001u, 0x807FFFFFu, 0x7F800000u, 0xFF800000u,
                      0x7FC12345u}) {
       CHECK(BiasExponent(bits, bias) == bits);
     }
   }
-  // The mantissa stays if the exponent doesn't fit.
   CHECK(BiasExponent(0x00812345, -1) == 0x00012345);
   CHECK(BiasExponent(0x80812345, -32) == 0x80012345);
   CHECK(BiasExponent(0x7F012345, 1) == 0x7F812345);
