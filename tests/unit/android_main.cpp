@@ -34,11 +34,6 @@ void LogLine(const std::string& text) {
 
 }  // namespace
 
-/**
- * Runs the Catch2 session with the given command line. SDL calls it on its main thread in an app,
- * and the unit_tests executable calls it from main. In an app the output of the run goes to
- * unit_tests.log in the app root, the exit code to unit_tests.exit, and both paths to logcat.
- */
 extern "C" __attribute__((visibility("default"))) int SDL_main(int argc, char** argv) {
   const bool app = rex::platform::IsPackagedApp();
   std::filesystem::path root;
