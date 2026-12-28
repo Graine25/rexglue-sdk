@@ -165,7 +165,6 @@ bool GuestHeap::AllocateSegmentLocked(u32 segment_size_bytes) {
   segment_size_bytes =
       rex::RoundUpPow2<u32>(std::max(segment_size_bytes, kMinSegmentSize), kHeaderSize);
 
-  // The system heap range is shared with kernel bookkeeping allocations and cannot hold a segment.
   auto segment = kernel::GuestAllocator::Create(*mem, segment_size_bytes, kHeaderSize, false,
                                                 kernel::kPageSize4KiB, 0, kernel::GuestPool::kHeap);
   if (!segment) {
