@@ -29,7 +29,6 @@ struct WatchedPage {
   rex::u64 faults = 0;
 };
 
-/** Allows writes to the page again after a fault inside it, as a write watch does. */
 bool AllowWrites(rex::platform::Exception* ex, void* data) {
   auto* watched = static_cast<WatchedPage*>(data);
   if (ex->GetCode() != rex::platform::Exception::Code::kAccessViolation) {
