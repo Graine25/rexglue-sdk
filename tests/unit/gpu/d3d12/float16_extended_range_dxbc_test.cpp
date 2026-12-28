@@ -37,7 +37,6 @@ struct XenosOwner : rex::gpu::XenosSettings {
 
 constexpr u32 kPosition = std::to_underlying(rex::xenos::ucode::ExportRegister::kVSPosition);
 
-/** A vfetch of four float16 values to the position. */
 std::vector<u32> Float16FetchVertexUcode() {
   corpus::Instruction fetch = corpus::VertexFetchPosition(4, 0);
   constexpr u32 k16x4Float = std::to_underlying(rex::xenos::VertexFormat::k_16_16_16_16_FLOAT);
@@ -53,10 +52,8 @@ REX_TEST_CASE("DXBC float16 vertex fetches convert the bits with integer operati
   const rex::test::DXBCShaderStats stats = rex::test::WalkDXBCShader(bytes);
   REQUIRE(stats.found);
   REQUIRE(stats.walked_dwords == stats.length_dwords);
-  // The host conversion may flush float16 denormals and read exponent 31 as infinity or NaN.
   CHECK(rex::test::CountOpcode(stats, dxbc::Opcode::kF16ToF32) == 0);
   CHECK(rex::test::CountOpcode(stats, dxbc::Opcode::kFirstBitHi) >= 1);
-  // Exponents 1 to 31 move to float32 with 127 - 15 added to the exponent field.
   CHECK(std::find(stats.code.begin(), stats.code.end(), u32{127 - 15} << 23) != stats.code.end());
 }
 
