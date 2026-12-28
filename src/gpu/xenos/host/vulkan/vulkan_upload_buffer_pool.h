@@ -20,16 +20,6 @@ namespace vulkan {
 
 class VulkanUploadBufferPool : public GraphicsUploadBufferPool {
  public:
-  /**
-   * Creates the pool.
-   *
-   * The page size is rounded up to nonCoherentAtomSize, so map and flush ranges must be clamped
-   * to the allocation size.
-   *
-   * @param vulkan_device The device to allocate on.
-   * @param usage The buffer usage flags.
-   * @param page_size The page size in bytes before rounding.
-   */
   VulkanUploadBufferPool(const VulkanDevice* vulkan_device, VkBufferUsageFlags usage,
                          size_t page_size = kDefaultPageSize);
 
@@ -45,14 +35,6 @@ class VulkanUploadBufferPool : public GraphicsUploadBufferPool {
 
  private:
   struct VulkanPage : public Page {
-    /**
-     * Creates the page and takes ownership of the buffer, memory and mapping.
-     *
-     * @param vulkan_device The owning device.
-     * @param buffer The page buffer.
-     * @param memory The buffer memory.
-     * @param mapping The mapped pointer of the memory.
-     */
     VulkanPage(const VulkanDevice* vulkan_device, VkBuffer buffer, VkDeviceMemory memory,
                void* mapping)
         : vulkan_device(vulkan_device), buffer(buffer), memory(memory), mapping(mapping) {}
