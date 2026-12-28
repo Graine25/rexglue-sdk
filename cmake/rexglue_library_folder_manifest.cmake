@@ -1,5 +1,3 @@
-# Writes the assembly manifest of a library folder on Windows. Run with cmake -DFOLDER=<folder> -P.
-# The assembly has the name of the folder and holds every DLL in it.
 cmake_minimum_required(VERSION 3.25)
 
 get_filename_component(folder_name "${FOLDER}" NAME)
