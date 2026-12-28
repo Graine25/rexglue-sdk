@@ -1,18 +1,3 @@
-# Runs the benchmark cases of unit_tests with full sampling and writes one CSV file. The
-# rextest_benchmark_all target runs it as
-#   cmake -DUNIT_TESTS=<unit_tests> -DCONFIG=<config> -DOUTPUT_DIR=<folder> -DSOURCE_DIR=<folder>
-#         -DFILTER=<Catch2 filter> -DSAMPLES=<count> -DSDK_VERSION=<version> -DCOMPILER=<text>
-#         [-DWARMUP_MS=<ms>] [-DHIGH_PRIORITY=ON] -P rextest_benchmark.cmake
-# WARMUP_MS is the warm up time of each benchmark and defaults to the 100 ms of Catch2.
-# HIGH_PRIORITY runs unit_tests in the high priority class on Windows and does nothing elsewhere.
-# Catch2 prints its table to the terminal and writes the same results as XML. The CSV has one row
-# per benchmark, in the order of the XML file, and its times are nanoseconds. Every row repeats the
-# columns of the host, so files of many machines can be appended as they are. A run writes new files
-# named after the commit, the configuration and the time, so runs never overwrite each other. The
-# cpu column is the registry value of the processor name on Windows, the first model name line of
-# /proc/cpuinfo on Linux and the sysctl brand string on macOS. The schema column is 2. Raise it
-# whenever a column is added, removed or renamed.
-
 if (NOT DEFINED CMAKE_SCRIPT_MODE_FILE)
   message(FATAL_ERROR "rextest_benchmark.cmake runs only as a script, with -P")
 endif ()
@@ -74,7 +59,6 @@ set(XML_FILE "${FILE_STEM}.xml")
 set(CSV_FILE "${FILE_STEM}.csv")
 file(MAKE_DIRECTORY "${OUTPUT_DIR}")
 
-# The CPU name comes from the system, since the query of CMake gives a core count and a family text
 set(HOST_CPU "")
 if (CMAKE_HOST_WIN32)
   cmake_host_system_information(
@@ -114,8 +98,6 @@ set(RUN_COMMAND
     "${WARMUP_MS}" --reporter console --reporter "xml::out=${XML_FILE}"
 )
 if (HIGH_PRIORITY AND CMAKE_HOST_WIN32)
-  # start waits for unit_tests in the console and passes on its exit code. Its first quoted argument
-  # is the window title.
   list(
     PREPEND
     RUN_COMMAND
@@ -192,7 +174,6 @@ function (read_attribute line attribute out_var)
   endif ()
 endfunction ()
 
-# A list holds the lines, so the characters CMake reads as list syntax are replaced for the loop
 file(READ "${XML_FILE}" XML_TEXT)
 string(REPLACE "\r" "" XML_TEXT "${XML_TEXT}")
 string(REPLACE ";" "<SEMI>" XML_TEXT "${XML_TEXT}")
