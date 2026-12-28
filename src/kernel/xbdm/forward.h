@@ -27,18 +27,10 @@
 
 namespace rex::kernel {
 
-/** One XBDM export symbol of the kernel and the body of rexxbdm it calls. */
 class XBDMForward {
  public:
-  /**
-   * Adds the forward to the list that BindXBDMForwards walks.
-   *
-   * @param name The export symbol.
-   * @param fallback What a call runs while no body is bound. It logs and returns as the body does.
-   */
   XBDMForward(std::string_view name, PPCFunc* fallback) noexcept;
 
-  /** Calls the body, or the fallback when rexxbdm is not loaded. */
   void Call(PPCContext& ctx, u8* base) const {
     PPCFunc* function = function_.load(std::memory_order_acquire);
     (function ? function : fallback_)(ctx, base);
@@ -54,27 +46,12 @@ class XBDMForward {
   XBDMForward* next_ = nullptr;
 };
 
-/**
- * Binds every forward to the body of the same name.
- *
- * @param bodies The bodies the XBDM module serves.
- * @return Ok, or the name of an export that has a forward and no body or a body and no forward.
- */
 [[nodiscard]] Result<void> BindXBDMForwards(std::span<const ::rex::xbdm::XBDMBody> bodies);
 
 void UnbindXBDMForwards();
 
 }  // namespace rex::kernel
 
-/**
- * Defines the kernel symbol of an XBDM export that calls the body rexxbdm registered under the
- * same name. Without rexxbdm the symbol logs that it was called, as the body does. A program that
- * defines the symbol itself replaces it.
- *
- * @code
- * REX_XBDM_FORWARD(__imp__DmGo)
- * @endcode
- */
 #define REX_XBDM_FORWARD(name)                                                          \
   namespace {                                                                           \
   REX_FUNC(rex_xbdm_fallback_##name) {                                                  \
@@ -87,14 +64,6 @@ void UnbindXBDMForwards();
     rex_xbdm_forward_##name.Call(ctx, base);                                            \
   }
 
-/**
- * Defines the kernel symbol of an XBDM export whose body returns a fixed value. Without rexxbdm
- * the symbol logs and returns that value, as the body does.
- *
- * @code
- * REX_XBDM_FORWARD_RETURN(__imp__DmRegisterCommandProcessorEx, 0)
- * @endcode
- */
 #define REX_XBDM_FORWARD_RETURN(name, value)                                            \
   namespace {                                                                           \
   REX_FUNC(rex_xbdm_fallback_##name) {                                                  \
