@@ -28,10 +28,6 @@ struct AVPacket;
 
 namespace rex::kernel {
 
-/**
- * Loop points as the title passes them, 12 big endian bytes. XMASetLoopData takes a pointer to
- * one and XMAInitializeContext reads the one embedded in XMA_CONTEXT_INIT.
- */
 struct XMA_LOOP_DATA {
   be_u32 loop_start;
   be_u32 loop_end;
@@ -41,64 +37,42 @@ struct XMA_LOOP_DATA {
 };
 REX_STATIC_ASSERT_SIZE(XMA_LOOP_DATA, 12);
 
-/**
- * XMA context as laid out in physical memory, 64 bytes of big endian bitfields.
- * Loaded byte swapped so the bitfields apply.
- */
 struct XMA_CONTEXT_DATA {
-  // DWORD 0
-  u32 input_buffer_0_packet_count : 12; /**< XMASetInputBuffer0, 2KB packets, max 4095 */
+  u32 input_buffer_0_packet_count : 12;
   u32 loop_count : 8;
   u32 input_buffer_0_valid : 1;
   u32 input_buffer_1_valid : 1;
-  u32 output_buffer_block_count : 5; /**< SizeWrite in 256 byte blocks */
-  /** XMAGetOutputBufferWriteOffset (OffsetWrite) */
+  u32 output_buffer_block_count : 5;
   u32 output_buffer_write_offset : 5;
 
-  // DWORD 1
-  u32 input_buffer_1_packet_count : 12; /**< XMASetInputBuffer1, 2KB packets, max 4095 */
-  /** XMAPlaybackSetLoop dwLoopSubframeEnd, the last loop frame plays subframes 0..end */
+  u32 input_buffer_1_packet_count : 12;
   u32 loop_subframe_end : 2;
   u32 unk_dword_1_a : 3;
-  /**
-   * XMAPlaybackSetLoop dwLoopSubframeSkip, subframes discarded at loop start.
-   * 4 means a whole warm up frame (frame aligned loops).
-   */
   u32 loop_subframe_skip : 3;
   u32 subframe_decode_count : 4;
-  /** Extra output blocks reserved per decoded frame */
   u32 output_buffer_padding : 3;
-  u32 sample_rate : 2; /**< Index into kIdToSampleRate */
+  u32 sample_rate : 2;
   u32 is_stereo : 1;
   u32 unk_dword_1_c : 1;
   u32 output_buffer_valid : 1;
 
-  // DWORD 2
-  u32 input_buffer_read_offset : 26; /**< XMAGetInputBufferReadOffset */
+  u32 input_buffer_read_offset : 26;
   u32 error_status : 5;
   u32 error_set : 1;
 
-  // DWORD 3
-  u32 loop_start : 26; /**< XMASetLoopData LoopStartOffset, frame offset in bits */
+  u32 loop_start : 26;
   u32 parser_error_status : 5;
   u32 parser_error_set : 1;
 
-  // DWORD 4
-  u32 loop_end : 26;       /**< XMASetLoopData LoopEndOffset, frame offset in bits */
-  u32 packet_metadata : 5; /**< XMAGetPacketMetadata */
+  u32 loop_end : 26;
+  u32 packet_metadata : 5;
   u32 current_buffer : 1;
 
-  // DWORD 5
-  u32 input_buffer_0_ptr; /**< Physical address */
-  // DWORD 6
-  u32 input_buffer_1_ptr; /**< Physical address */
-  // DWORD 7
-  u32 output_buffer_ptr; /**< Physical address */
-  // DWORD 8
+  u32 input_buffer_0_ptr;
+  u32 input_buffer_1_ptr;
+  u32 output_buffer_ptr;
   u32 work_buffer_ptr;
 
-  // DWORD 9
-  /** XMAGetOutputBufferReadOffset (WriteBufferOffsetRead) */
   u32 output_buffer_read_offset : 5;
   u32 : 25;
   u32 stop_when_done : 1;
@@ -116,7 +90,6 @@ struct XMA_CONTEXT_DATA {
                           sizeof(XMA_CONTEXT_DATA) / 4);
   }
 
-  /** Takes the five loop fields from the title's loop data, every other field keeps its value. */
   void SetLoopData(const XMA_LOOP_DATA& loop_data) {
     loop_start = loop_data.loop_start;
     loop_end = loop_data.loop_end;
@@ -161,10 +134,6 @@ struct PacketFrame {
 
 static constexpr int kIdToSampleRate[4] = {24000, 32000, 44100, 48000};
 
-/**
- * Decodes the stream of one XMA context.
- * XMA is based on WMA Pro and XMA2 is backward compatible with XMA1.
- */
 class XMAContext {
  public:
   static const u32 kBytesPerPacket = 2048;
@@ -184,21 +153,10 @@ class XMAContext {
   static const u32 kOutputMaxSizeBytes = 31 * kOutputBytesPerBlock;
   static const u32 kMaxFrameSizeInBits = 0x4000 - kBitsPerPacketHeader;
 
-  /**
-   * Start padding the bitstream declares, which the xmaframes decoder emits as output.
-   * Uncorrected, each loop wrap loses its final 192 samples.
-   */
   static const u32 kDecoderStartPadding = 192;
   static_assert(kDecoderStartPadding < kSamplesPerFrame,
                 "start padding must fit inside 1 decoded frame");
 
-  /**
-   * Reports whether the read offset sits on the loop end. A loop end below the packet header means
-   * the stream has none.
-   *
-   * @param data The context data.
-   * @return True when the context loops and the read offset equals the loop end.
-   */
   static bool IsAtLoopEnd(const XMA_CONTEXT_DATA& data) {
     return data.loop_count > 0 && data.loop_end >= kBitsPerPacketHeader &&
            data.input_buffer_read_offset == data.loop_end;
@@ -247,20 +205,10 @@ class XMAContext {
   u32 GetNextPacketReadOffset(u8* buffer, u32 next_packet_index, u32 current_input_packet_count);
   u8* GetCurrentInputBuffer(XMA_CONTEXT_DATA* data) const;
 
-  /**
-   * Decodes the stream. The decoder emits the start padding as output, so each block is realigned
-   * by carrying the tail of the previous decoded block into the head of the next one.
-   *
-   * @param data The context data.
-   */
   void Decode(XMA_CONTEXT_DATA* data);
   u8 Consume(memory::RingBuffer* output_rb, const XMA_CONTEXT_DATA* data);
   void UpdateLoopStatus(XMA_CONTEXT_DATA* data);
   void ClearLocked(XMA_CONTEXT_DATA* data);
-  /**
-   * Discards the MDCT overlap add tail so a freed or reinitialized context starts a new stream.
-   * A flush does not clear it because the xmaframes decoder declares no flush callback.
-   */
   void ResetDecoderState();
 
   memory::RingBuffer PrepareOutputRingBuffer(XMA_CONTEXT_DATA* data);
@@ -271,14 +219,6 @@ class XMAContext {
   void StoreContextMerged(const XMA_CONTEXT_DATA& data, const XMA_CONTEXT_DATA& initial_data,
                           u8* context_ptr);
 
-  /**
-   * Converts decoded float samples to byte swapped int16, interleaving two channels.
-   * Output saturates because decoder samples can exceed [-1, 1].
-   *
-   * @param samples The decoded channel sample pointers.
-   * @param is_two_channel True when the frame has two channels.
-   * @param output_buffer Receives the int16 samples.
-   */
   static void ConvertFrame(const u8** samples, bool is_two_channel, u8* output_buffer);
 
   kernel::GuestAddressSpace* memory_ = nullptr;
@@ -295,15 +235,10 @@ class XMAContext {
   AVCodecContext* av_context_ = nullptr;
   AVFrame* av_frame_ = nullptr;
 
-  /** Holds two packets of data for split frame handling. */
   std::array<u8, size_t{kBytesPerPacketData} * 2> input_buffer_;
-  /** First byte holds the bit offset */
   std::array<u8, 1 + 4096> xma_frame_;
-  /** Realigned output frame built from carry_frame_ and decoded_frame_, up to two channels. */
   std::array<u8, size_t{kBytesPerFrameChannel} * 2> raw_frame_;
-  /** Freshly decoded block, before start padding realignment */
   std::array<u8, size_t{kBytesPerFrameChannel} * 2> decoded_frame_;
-  /** Tail of the previous decoded block, awaiting the next block padding head */
   std::array<u8, size_t{kBytesPerFrameChannel} * 2> carry_frame_;
 
   i32 remaining_subframe_blocks_in_output_buffer_ = 0;
@@ -313,10 +248,6 @@ class XMAContext {
   bool loop_start_skip_pending_ = false;
 
   bool carry_valid_ = false;
-  /**
-   * Pending limit and skip belong to the frame being assembled,
-   * so they apply one decode after the frame they belong to.
-   */
   u8 pending_output_limit_ = 0;
   u8 pending_start_skip_ = 0;
 };
