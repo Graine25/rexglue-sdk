@@ -99,7 +99,6 @@ Ring Submit(rex::kernel::GuestAddressSpace& memory, rex::gpu::null::NullXenosGra
   return ring;
 }
 
-/** One range requested through RequestRange and through RequestRanges on fresh shared memory. */
 struct RequestOutcome {
   bool result = false;
   rex::u32 uploads = 0;
@@ -207,7 +206,6 @@ REX_TEST_CASE_METHOD(Fixture, "a watch removed under the lock does not fire", "[
   title.listeners[0]->OnPhysicalWrite({kStart, kLength}, true);
   CHECK(fired == 0);
 
-  // A watch left in place fires once, and the range it took from the free list is reused.
   {
     auto lock = shared.AcquireLock();
     REQUIRE(shared.WatchMemoryRange(lock, kStart, kLength, callback, &fired, nullptr, 0));
@@ -223,7 +221,6 @@ REX_TEST_CASE_METHOD(Fixture,
                      "[gpu][xenos][shared_memory]") {
   auto& memory = rex::test::GetTestMemory();
   FakeTitleContext title(memory);
-  // The shutdown of shared memory fires the watch left on page 32, so the counter outlives it.
   int fired = 0;
   const rex::gpu::SharedMemory::WatchCallback callback = [](void* context, void*, rex::u64, bool) {
     ++*static_cast<int*>(context);
@@ -272,7 +269,6 @@ REX_TEST_CASE_METHOD(Fixture,
                      "[gpu][xenos][shared_memory]") {
   auto& memory = rex::test::GetTestMemory();
   FakeTitleContext title(memory);
-  // The shutdown of shared memory fires the watches left, so the counter outlives it.
   int fired = 0;
   const rex::gpu::SharedMemory::WatchCallback callback = [](void* context, void*, rex::u64, bool) {
     ++*static_cast<int*>(context);
@@ -291,7 +287,6 @@ REX_TEST_CASE_METHOD(Fixture,
     auto lock = shared.AcquireLock();
     return shared.OnPhysicalWrite({kBlock + written_page * page + 8, 4}, false);
   };
-  // Checks the returned range and that only its pages lost their valid state.
   const auto check_invalidated = [&](rex::PhysicalRange invalidated, rex::u32 first_page,
                                      rex::u32 page_count) {
     CHECK(invalidated.address == kBlock + first_page * page);
@@ -346,7 +341,6 @@ REX_TEST_CASE_METHOD(Fixture,
   rex::test::KernelFixture fixture;
   rex::kernel::GuestAddressSpace& memory = *StateOf(fixture.GetRuntime()).GetAddressSpace();
   rex::kernel::TitleContext context(fixture.GetRuntime());
-  // The 0xA0000000 view has 64 KiB pages, so the range is whole host pages on every host.
   constexpr rex::u32 kSize = 0x10000;
   constexpr rex::u32 kReadWrite =
       rex::kernel::kMemoryProtectRead | rex::kernel::kMemoryProtectWrite;
@@ -361,7 +355,6 @@ REX_TEST_CASE_METHOD(Fixture,
   const rex::u32 physical = memory.GetPhysicalAddress(address);
 
   TestSharedMemory shared(context, context);
-  // A resolve into the read only range.
   shared.RangeWrittenByGPU(physical, kSize);
   REQUIRE(view->Protect(address, kSize, kReadWrite));
   {
@@ -430,7 +423,6 @@ REX_TEST_CASE_METHOD(Fixture, "RequestRange of valid and invalid ranges, with th
     return shared.RequestRange(kValidStart, kRange);
   };
   const rex::u32 valid_uploads = shared.uploads - valid_uploads_before;
-  // The uploaded pages stay invalid, so every request below uploads its range again.
   shared.mark_valid = false;
   rex::u64 invalid_calls = 0;
   rex::u64 invalid_succeeded = 0;
@@ -456,7 +448,6 @@ REX_TEST_CASE_METHOD(Fixture, "RequestRange of valid and invalid ranges, with th
   CHECK(valid_uploads == 0);
   CHECK(invalid_succeeded == invalid_calls);
   CHECK(invalid_pages == invalid_calls * (kRange >> shared.PageSizeLog2()));
-  // A request covers whole pages, so with 16 KiB host pages a 4 KiB range uploads one page.
   const rex::u32 page_size = rex::u32{1} << shared.PageSizeLog2();
   CHECK(small_pages == small_calls * ((0x1000 + page_size - 1) / page_size));
 }
@@ -488,7 +479,6 @@ REX_TEST_CASE_METHOD(Fixture,
   CHECK(shared.sparse_allocations == 2);
   CHECK(shared.uploads == 0);
 
-  // The invalid range comes first, so the resolved range after it must still be allocated.
   shared.RangeWrittenByGPU(0xA00000, 0x10000);
   const std::pair<rex::u32, rex::u32> mixed[] = {{0x800000, 0x10000}, {0xA00000, 0x10000}};
   REQUIRE(shared.RequestRanges(mixed, std::size(mixed)));
@@ -541,7 +531,6 @@ REX_TEST_CASE_METHOD(Fixture, "Disjoint ranges sharing pages upload each page on
   const rex::u32 page_size_log2 = shared.PageSizeLog2();
   const rex::u32 page_size = rex::u32{1} << page_size_log2;
   constexpr rex::u32 kStart = 0x100000;
-  // Three ranges in page 0, one crossing into page 1, one more in page 1 and one in page 4.
   const std::vector<std::pair<rex::u32, rex::u32>> ranges = {
       {kStart + 0x10, 0x10},
       {kStart + 0x100, 0x10},
@@ -568,7 +557,6 @@ REX_TEST_CASE_METHOD(Fixture,
   const rex::u32 page_size_log2 = shared.PageSizeLog2();
   constexpr rex::u32 kStart = 0x100000;
   const rex::u32 length = 2 << page_size_log2;
-  // The neighbor page shares the 64-page word of valid bits with the requested pages.
   const rex::PhysicalRange neighbor{kStart + (8 << page_size_log2), 1};
 
   REQUIRE(shared.RequestRange(kStart, length));
@@ -591,7 +579,6 @@ REX_TEST_CASE_METHOD(Fixture,
     }
   });
   const bool started = WaitFor([&] { return writes.load(std::memory_order_relaxed) != 0; });
-  // Keep requesting until enough writes have landed during the requests.
   const rex::u64 writes_before = writes.load(std::memory_order_relaxed);
   const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
   int requests = 0;
@@ -617,7 +604,6 @@ REX_TEST_CASE_METHOD(Fixture, "An all-valid RequestRanges takes no write-watch l
   title.SetLockingWriteWatches(true);
   TestSharedMemory shared(title);
 
-  // Overlapping, adjacent and empty ranges.
   const std::pair<rex::u32, rex::u32> ranges[] = {
       {0x110000, 0x10000}, {0x100000, 0x10000}, {0x108000, 0x10000}, {0x400000, 0}};
   REQUIRE(shared.RequestRanges(ranges, std::size(ranges)));
@@ -656,10 +642,6 @@ struct WaitRings {
 
 constexpr rex::u32 kReachedValue = 0x0F0F0F0F;
 
-// The first ring stores a reached marker, waits on memory the second step writes, then stores a
-// marker. The second ring only stores a marker. The processor runs a ring up to its write pointer
-// before it applies a pending ring change, so once the reached marker is stored the processor is
-// in the wait.
 WaitRings BuildWaitRings(rex::kernel::GuestAddressSpace& memory) {
   const rex::u32 block = memory.SystemHeapAlloc(0x2000, 0x1000, rex::kernel::kSystemHeapPhysical);
   WaitRings rings;
@@ -798,15 +780,12 @@ REX_TEST_CASE_METHOD(Fixture, "IsRangeValid is false for a requested range after
 
 namespace {
 
-// 1 << (9 + 3) bytes, 1024 dwords.
 constexpr rex::u32 kPacketRingSizeLog2 = 9;
 constexpr rex::u32 kPacketRingDwords = (1u << (kPacketRingSizeLog2 + 3)) / 4;
 
 constexpr rex::u32 kShaderConstant =
     std::to_underlying(rex::xenos::Register::SHADER_CONSTANT_000_X) + 8;
 
-// Packets written one after another into a ring, wrapping at its end. Run hands the new packets
-// to the processor and waits until it executed them.
 class PacketRing {
  public:
   PacketRing(rex::kernel::GuestAddressSpace& memory,
@@ -817,7 +796,6 @@ class PacketRing {
     driver.InitializeRingBuffer(base_, kPacketRingSizeLog2);
   }
 
-  /** Guest memory after the ring, for the packets to store to. */
   rex::u32 Results() const { return base_ + 0x1000; }
 
   void Append(std::initializer_list<rex::u32> packets) {
@@ -827,14 +805,12 @@ class PacketRing {
     }
   }
 
-  /** Appends type 2 packets until `position` dwords from the start of the ring. */
   void PadTo(rex::u32 position) {
     while (position_ < position) {
       Append({rex::xenos::BuildPacketType2()});
     }
   }
 
-  /** Stores the register `index` at Results() + 4 * `slot`. */
   void ReadBack(rex::u32 index, rex::u32 slot) {
     Append({rex::xenos::BuildPacketType3(rex::xenos::PM4_REG_TO_MEM, 2), index,
             (Results() + slot * 4) | std::to_underlying(rex::xenos::Endian::k8in32)});
@@ -912,8 +888,6 @@ REX_TEST_CASE_METHOD(Fixture, "a type 0 packet across the end of the ring writes
   REQUIRE(driver.AttachTitle(rex::TitleInfo{}, title, title, title));
 
   PacketRing ring(memory, driver);
-  // Run appends three dwords, so the header lands four dwords before the end and the last value
-  // wraps.
   ring.PadTo(kPacketRingDwords - 7);
   REQUIRE(ring.Run());
   ring.Append({rex::xenos::BuildPacketType0(kShaderConstant, 4), 1, 2, 3, 4});
@@ -939,8 +913,6 @@ REX_TEST_CASE_METHOD(Fixture,
   REQUIRE(driver.AttachTitle(rex::TitleInfo{}, title, title, title));
 
   PacketRing ring(memory, driver);
-  // Run appends three dwords, so the header lands five dwords before the end and the last value
-  // is the last dword of the ring.
   ring.PadTo(kPacketRingDwords - 8);
   REQUIRE(ring.Run());
   ring.Append({rex::xenos::BuildPacketType0(kShaderConstant, 4), 1, 2, 3, 4});
@@ -1012,7 +984,6 @@ struct WritebackRing {
   rex::u32 target = 0;
 };
 
-// A ring with room for 1024 dwords, the write-back address and the MEM_WRITE targets.
 WritebackRing AllocateWritebackRing(rex::kernel::GuestAddressSpace& memory, rex::u32 size_log2) {
   const rex::u32 block = memory.SystemHeapAlloc(0x2000, 0x1000, rex::kernel::kSystemHeapPhysical);
   WritebackRing ring;
@@ -1023,7 +994,6 @@ WritebackRing AllocateWritebackRing(rex::kernel::GuestAddressSpace& memory, rex:
   return ring;
 }
 
-// Writes `count` three-dword MEM_WRITE packets from dword `first`, wrapping at the ring end.
 void PutMemWrites(rex::kernel::GuestAddressSpace& memory, const WritebackRing& ring, rex::u32 first,
                   rex::u32 count) {
   const auto swap = std::to_underlying(rex::xenos::Endian::k8in32);
@@ -1046,7 +1016,6 @@ std::vector<rex::u32> WritebackValues(FakeTitleContext& title, rex::u32 address)
   return values;
 }
 
-// Runs 40 MEM_WRITE packets, 120 dwords, in one burst and returns the write-back stores.
 std::vector<rex::u32> RunMemWrites(rex::u32 block_size_log2) {
   auto& memory = rex::test::GetTestMemory();
   FakeTitleContext title(memory);
@@ -1069,7 +1038,6 @@ std::vector<rex::u32> RunMemWrites(rex::u32 block_size_log2) {
 
 REX_TEST_CASE_METHOD(Fixture, "the read pointer is written back every RB_BLKSZ block of a burst",
                      "[gpu][xenos]") {
-  // Block log2 4 is 16 quadwords, 32 dwords: each store is at the first packet end 32 dwords on.
   CHECK(RunMemWrites(4) == std::vector<rex::u32>{0, 33, 66, 99, 120});
 }
 
@@ -1085,7 +1053,6 @@ REX_TEST_CASE_METHOD(Fixture, "the read pointer write-back steps across the end 
   rex::gpu::null::NullXenosGraphicsDriver driver;
   REQUIRE(driver.Connect(REX_SETTINGS(), nullptr));
   REQUIRE(driver.AttachTitle(rex::TitleInfo{}, title, title, title));
-  // 128 dwords.
   const WritebackRing ring = AllocateWritebackRing(memory, 6);
   PutMemWrites(memory, ring, 0, 30);
   driver.InitializeRingBuffer(ring.base, 6);
@@ -1117,8 +1084,6 @@ REX_TEST_CASE_METHOD(Fixture, "a new ring buffer restarts the read pointer write
   REQUIRE(WaitFor([&] { return Get(memory, first.writeback) == 120; }));
   const size_t first_stores = WritebackValues(title, first.writeback).size();
 
-  // The write pointer stays at 120, so the new ring runs as soon as it is set up. Write-back stays
-  // enabled at the same address.
   const WritebackRing second = AllocateWritebackRing(memory, 9);
   PutMemWrites(memory, second, 0, 40);
   driver.InitializeRingBuffer(second.base, 9);
@@ -1133,9 +1098,6 @@ REX_TEST_CASE_METHOD(Fixture, "a new ring buffer restarts the read pointer write
 
 namespace {
 
-// MEM_WRITE of the reached marker at dwords 0-2, a NOP up to dword `wait`, a WAIT_REG_MEM on the
-// gate at `wait` to `wait` + 5, then `tail` MEM_WRITEs of the first marker. Returns the dword
-// count.
 rex::u32 BuildGateRing(rex::kernel::GuestAddressSpace& memory, const WaitRings& rings,
                        rex::u32 wait, rex::u32 tail) {
   const auto swap = std::to_underlying(rex::xenos::Endian::k8in32);
@@ -1180,7 +1142,6 @@ REX_TEST_CASE_METHOD(Fixture,
   REQUIRE(WaitFor([&] { return !WritebackValues(title, writeback).empty(); }));
   driver.WriteRegister(kWritePointerRegister, count);
 
-  // The guest frees ring space only once the processor has read past the wait, dword 46.
   const bool released = WaitFor([&] { return Get(memory, writeback) >= 46; });
   CHECK(released);
   CHECK(Get(memory, writeback) >= 46);
@@ -1221,7 +1182,6 @@ REX_TEST_CASE_METHOD(Fixture,
   for (rex::u32 i = 0; i < std::size(list_packets); ++i) {
     Put(memory, list + i * 4, list_packets[i]);
   }
-  // A NOP to dword 40, the INDIRECT_BUFFER at 40-42, then a MEM_WRITE at 43-45.
   std::vector<rex::u32> packets = {rex::xenos::BuildPacketType3(rex::xenos::PM4_NOP, 39)};
   packets.resize(40, 0);
   packets.insert(packets.end(), {rex::xenos::BuildPacketType3(rex::xenos::PM4_INDIRECT_BUFFER, 2),
@@ -1234,7 +1194,6 @@ REX_TEST_CASE_METHOD(Fixture,
   const auto count = static_cast<rex::u32>(packets.size());
   const rex::u32 writeback = rings.first + 0x1300;
   driver.InitializeRingBuffer(rings.first, 9);
-  // Block log2 6 is 128 dwords, so only the wait writes back inside the burst.
   driver.EnableReadPointerWriteBack(writeback, 6);
   REQUIRE(WaitFor([&] { return !WritebackValues(title, writeback).empty(); }));
   driver.WriteRegister(kWritePointerRegister, count);
@@ -1270,7 +1229,6 @@ REX_TEST_CASE_METHOD(Fixture,
   driver.WriteRegister(kWritePointerRegister, count);
   REQUIRE(WaitFor([&] { return Get(memory, rings.reached_marker) == kReachedValue; }));
 
-  // The processor is still blocked in the wait, yet the read pointer equals the write pointer.
   CHECK(WaitFor([&] { return Get(memory, writeback) == count; }));
   Put(memory, rings.gate, 1);
 
