@@ -29,7 +29,6 @@
 namespace rex::kernel::xboxkrnl {
 using namespace rex::kernel;
 
-/** Privilege 6 selects the flag 0x40 (kXEXSystemInsecureSockets). */
 u32 XexCheckExecutablePrivilege_entry(u32 privilege) {
   REXKRNL_TRACE(
       "XexCheckExecutablePrivilege "
@@ -138,7 +137,6 @@ u32 XexUnloadImage_entry(MappedVoid hmodule) {
     return X_STATUS_SUCCESS;
   }
 
-  // Decrement and check under the lock so concurrent unloads cannot both see 0 and double free.
   bool last_ref;
   {
     std::lock_guard lock(kernel::GetCurrent().GetModuleRegistry().GetLoadCountMutex());
