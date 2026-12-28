@@ -40,18 +40,14 @@ class DXBCShader : public Shader {
     xenos::FetchOpDimension dimension;
     bool is_signed;
   };
-  /** Returns the texture bindings, safe to hash and compare with memcmp. */
   const std::vector<TextureBinding>& GetTextureBindingsAfterTranslation() const {
     return translated_texture_bindings_;
   }
   u32 GetUsedTextureMaskAfterTranslation() const { return used_texture_mask_; }
-  /** The fetch constants that a 3D or stacked texture fetch of the shader samples. */
   u32 GetStackedFetchTextureMaskAfterTranslation() const { return stacked_fetch_texture_mask_; }
-  /** The fetch constants that a texture fetch of the shader filters, see IsFilteringForced. */
   u32 GetForcedFilteringTextureMaskAfterTranslation() const {
     return forced_filtering_texture_mask_;
   }
-  /** The fetch constants that a texture fetch of the shader reads with the base map mip filter. */
   u32 GetBaseMapFetchTextureMaskAfterTranslation() const { return base_map_fetch_texture_mask_; }
 
   static constexpr u32 kMaxSamplerBindingIndexBits =
@@ -69,12 +65,7 @@ class DXBCShader : public Shader {
     return sampler_bindings_;
   }
 
-  /**
-   * Whether a translation has finished writing the bindings. Every valid translation waits for
-   * this before returning, so it is true once any valid translation is translated.
-   */
   bool AreBindingsPublished() const { return bindings_published_.load(std::memory_order_acquire); }
-  /** Binding counts, 0 until published, safe to call while another thread translates. */
   u32 GetPublishedTextureBindingCount() const {
     return AreBindingsPublished() ? static_cast<u32>(translated_texture_bindings_.size()) : 0;
   }
