@@ -15,14 +15,6 @@
 
 namespace rex::gpu {
 
-/**
- * Writes the HLSL functions of the steps that a host sampler read takes, generated from
- * texture_host_coordinate_code.h, texture_host_value_code.h and the shared steps of the fetch
- * constant. The names start with `rexHost`. They need the text of RenderTextureLODFunctions before
- * them.
- *
- * @return The text, inside an include guard of its own.
- */
 std::string RenderTextureHostFunctions();
 
 }  // namespace rex::gpu
