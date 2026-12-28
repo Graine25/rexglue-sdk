@@ -23,7 +23,6 @@ using namespace rex::codegen;
 
 namespace {
 
-/** Returns the index of the bucket holding the address, or SIZE_MAX when absent. */
 size_t BucketOf(const std::vector<std::vector<size_t>>& buckets,
                 std::span<const FunctionSize> entries, u32 address) {
   for (size_t b = 0; b < buckets.size(); ++b) {
