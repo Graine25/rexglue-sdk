@@ -66,7 +66,6 @@ class BindingShader final : public rex::gpu::Shader {
 
 constexpr std::array<rex::u32, 2> kUcode{0, 0};
 
-/** exec_end of one fetch at address 1 with the given fetch opcode, as big-endian guest ucode. */
 std::array<rex::u32, 6> FetchProgram(rex::u32 fetch_opcode) {
   constexpr rex::u32 kExecEnd = std::to_underlying(rex::xenos::ucode::ControlFlowOpcode::kExecEnd);
   std::array<rex::u32, 6> ucode{};
@@ -79,11 +78,6 @@ std::array<rex::u32, 6> FetchProgram(rex::u32 fetch_opcode) {
   return ucode;
 }
 
-/**
- * A vertex shader of 8 control flow instructions: alloc position, cond_exec b0 of a serialized ALU
- * instruction, cond_exec_pred, cond_call b1 to L6, cond_jmp b2 to L5, exec_end, exec and return.
- * Every exec runs the ALU add at address 4. Native endian.
- */
 std::vector<rex::u32> ControlFlowProgram() {
   namespace detail = rex::test::ucode_corpus_detail;
   using rex::u32;
@@ -109,7 +103,6 @@ std::vector<rex::u32> ControlFlowProgram() {
   return ucode;
 }
 
-/** Checks that two analyzed shaders gathered the same information. */
 void CheckSameAnalysis(const CountedShader& a, const CountedShader& b) {
   REQUIRE(a.IsUcodeAnalyzed());
   REQUIRE(b.IsUcodeAnalyzed());
@@ -205,7 +198,6 @@ REX_TEST_CASE("Analysis gathers the texture fetch constants of each instruction 
 }
 
 REX_TEST_CASE("An undefined fetch opcode makes the ucode invalid", "[gpu]") {
-  // 0 is a vertex fetch; 1, 16 to 19 and 24 to 26 are the defined texture fetch opcodes.
   for (rex::u32 fetch_opcode : {2u, 15u, 20u, 31u}) {
     CAPTURE(fetch_opcode);
     const auto ucode = FetchProgram(fetch_opcode);
@@ -274,7 +266,6 @@ REX_TEST_CASE("AnalyzeUcode disassembles only for a dump path or the GPU dev log
                        std::endian::native);
   rex::string::StringBuffer disasm;
 
-  // The gpu category may already be added by another test.
   const rex::log::LogCategory* const gpu_log[] = {&rex::log::gpu};
   rex::ScopeGuard remove_category;
   if (REX_LOGGER().AddCategories(gpu_log)) {
@@ -341,8 +332,6 @@ REX_TEST_CASE("An eA write without a c# addend marks the memexport stream unknow
 
 REX_TEST_CASE("A vertex fetch not bound to a declaration analyzes to a binding with stride 0",
               "[gpu][shader]") {
-  // An exece of the one fetch after it, and a full vertex fetch to r0.xyzw with format, stride and
-  // offset all 0.
   constexpr std::array<rex::u32, 6> kUnbound{0x00011001, 0x00002000, 0, 0x00080000, 0x00000688, 0};
   BindingShader shader(rex::xenos::ShaderType::kVertex, 3, kUnbound.data(), kUnbound.size(),
                        std::endian::native);
