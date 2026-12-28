@@ -24,12 +24,6 @@ namespace rex::hid {
 
 class BindingSet final : public IBindingSet {
  public:
-  /**
-   * Parses the defaults of every binding. The descriptions must outlive the set.
-   *
-   * @param configs Bindings, referred to by index elsewhere.
-   * @param scope The setting scope, one name without a dot.
-   */
   explicit BindingSet(std::span<const BindingConfig> configs, std::string_view scope = "bind");
   ~BindingSet() override;
   BindingSet(const BindingSet&) = delete;
