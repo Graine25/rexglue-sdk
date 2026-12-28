@@ -24,8 +24,6 @@ namespace rex {
 
 namespace {
 
-// Setting text is UTF-8. On Windows, path::generic_string() and path(std::string) convert with
-// the ANSI code page instead, which mangles or throws on characters outside it.
 std::string GenericPathText(const std::filesystem::path& value) {
   std::string text = string::PathToUTF8(value);
   if constexpr (std::filesystem::path::preferred_separator != '/') {
@@ -153,7 +151,6 @@ std::filesystem::path ResolveSettingPath(const std::filesystem::path& value) {
     if (auto found = settings.Find(name)) {
       replacement = (*found)->GetText();
     } else if (name == "app.root") {
-      // A process without an App has no app.root setting.
       replacement = GenericPathText(platform::detail::GetProgramRoot());
     } else {
       break;
