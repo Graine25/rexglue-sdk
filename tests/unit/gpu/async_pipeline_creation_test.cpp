@@ -28,7 +28,6 @@ using rex::u32;
 using rex::gpu::AsyncPipelineCreation;
 using State = AsyncPipelineCreation::State;
 
-/** Creation threads over a queue, as both pipeline caches run them. */
 struct FakeCreationQueue {
   struct Pipeline {
     AsyncPipelineCreation creation;
@@ -94,7 +93,6 @@ struct FakeCreationQueue {
     pipeline.created.fetch_add(1);
     pipeline.ready.store(true, std::memory_order_release);
   }
-  /** What a draw that cannot be skipped does. */
   bool AwaitForDraw(Pipeline& pipeline) {
     return rex::gpu::AwaitAsyncPipelineForDraw(pipeline.creation, lock, done,
                                                [&pipeline]() { Create(pipeline); });
@@ -107,7 +105,6 @@ REX_TEST_CASE("A queued pipeline goes to whichever side takes it first", "[gpu]"
   AsyncPipelineCreation creation;
   CHECK(creation.GetState() == State::kDone);
   CHECK_FALSE(creation.IsPending());
-  // Nothing to take before it is queued.
   CHECK_FALSE(creation.TakeForWorker());
   CHECK_FALSE(creation.ClaimForDrawThread());
 
@@ -128,7 +125,6 @@ REX_TEST_CASE("A queued pipeline goes to whichever side takes it first", "[gpu]"
   creation.MarkDone();
   CHECK(creation.GetState() == State::kDone);
 
-  // The Vulkan cache copies pipeline entries.
   creation.MarkQueued();
   AsyncPipelineCreation copy(creation);
   CHECK(copy.GetState() == State::kQueued);
@@ -146,12 +142,10 @@ REX_TEST_CASE("A draw creates a pipeline no creation thread has taken", "[gpu]")
   CHECK(pipeline.created.load() == 1);
   CHECK_FALSE(pipeline.creation.IsPending());
 
-  // A creation thread that pops it later drops it.
   creation_queue.Start(1);
   creation_queue.Stop();
   CHECK(pipeline.created.load() == 1);
 
-  // Nothing to wait for once it is done.
   CHECK_FALSE(creation_queue.AwaitForDraw(pipeline));
   CHECK(pipeline.created.load() == 1);
 }
@@ -169,7 +163,6 @@ REX_TEST_CASE("A draw waits for the creation thread that has its pipeline", "[gp
   });
 
   CHECK(creation_queue.AwaitForDraw(pipeline));
-  // The draw sees the worker's result and never creates it twice.
   CHECK(pipeline.ready.load(std::memory_order_acquire));
   CHECK(pipeline.created.load() == 1);
   worker.join();
@@ -187,7 +180,6 @@ REX_TEST_CASE("Each pipeline is created once when draws race creation threads", 
   for (auto& pipeline : pipelines) {
     creation_queue.Push(*pipeline);
   }
-  // Draws need every third pipeline, from the back of the queue where workers have not reached.
   for (u32 i = kPipelineCount; i-- > 0;) {
     if (i % 3 == 0) {
       creation_queue.AwaitForDraw(*pipelines[i]);
