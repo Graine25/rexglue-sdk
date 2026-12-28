@@ -18,11 +18,6 @@ class App;
 
 namespace rexglue::cli {
 
-/**
- * Registers the list shim command, which lists the functions a project can replace with a shim.
- *
- * @param pending Receives the action when the command is chosen.
- */
 void RegisterList(CLI::App& parent, const CLIContext& ctx, DeferredAction& pending);
 
 }  // namespace rexglue::cli
