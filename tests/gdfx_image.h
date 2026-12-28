@@ -22,15 +22,8 @@
 
 namespace rex::test {
 
-/** A file of a disc image, in the root folder. */
 using GDFXFile = std::pair<std::string, std::vector<u8>>;
 
-/**
- * Builds a GDFX image that holds files in its root folder.
- *
- * @param files The files, named without a folder.
- * @return The image bytes, with the volume descriptor at the first game offset.
- */
 inline std::vector<u8> BuildGDFXImage(const std::vector<GDFXFile>& files) {
   constexpr u32 kSector = 0x800;
   constexpr u32 kVolumeSector = 32;
