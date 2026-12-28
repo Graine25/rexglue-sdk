@@ -21,10 +21,8 @@ using rex::test::KernelFixture;
 
 namespace {
 
-/** An export that does nothing, for the baseline of the call path. */
 REX_FUNC(NoOp) {}
 
-/** The lock_count of a free X_ERWLOCK. */
 constexpr u32 kFree = 0xFFFFFFFF;
 
 }  // namespace
