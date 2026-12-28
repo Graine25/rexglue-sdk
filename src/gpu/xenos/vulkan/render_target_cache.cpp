@@ -109,32 +109,24 @@ const VulkanRenderTargetCache::ResolveCopyShaderCode
 const VulkanRenderTargetCache::TransferPipelineLayoutInfo
     VulkanRenderTargetCache::kTransferPipelineLayoutInfos[static_cast<size_t>(
         TransferPipelineLayoutIndex::kCount)] = {
-        // kColor
         {kTransferUsedDescriptorSetColorTextureBit, kTransferUsedPushConstantDwordAddressBit},
-        // kDepth
         {kTransferUsedDescriptorSetDepthStencilTexturesBit,
          kTransferUsedPushConstantDwordAddressBit},
-        // kColorToStencilBit
         {kTransferUsedDescriptorSetColorTextureBit,
          kTransferUsedPushConstantDwordAddressBit | kTransferUsedPushConstantDwordStencilMaskBit},
-        // kDepthToStencilBit
         {kTransferUsedDescriptorSetDepthStencilTexturesBit,
          kTransferUsedPushConstantDwordAddressBit | kTransferUsedPushConstantDwordStencilMaskBit},
-        // kColorAndHostDepthTexture
         {kTransferUsedDescriptorSetHostDepthStencilTexturesBit |
              kTransferUsedDescriptorSetColorTextureBit,
          kTransferUsedPushConstantDwordHostDepthAddressBit |
              kTransferUsedPushConstantDwordAddressBit},
-        // kColorAndHostDepthBuffer
         {kTransferUsedDescriptorSetHostDepthBufferBit | kTransferUsedDescriptorSetColorTextureBit,
          kTransferUsedPushConstantDwordHostDepthAddressBit |
              kTransferUsedPushConstantDwordAddressBit},
-        // kDepthAndHostDepthTexture
         {kTransferUsedDescriptorSetHostDepthStencilTexturesBit |
              kTransferUsedDescriptorSetDepthStencilTexturesBit,
          kTransferUsedPushConstantDwordHostDepthAddressBit |
              kTransferUsedPushConstantDwordAddressBit},
-        // kDepthAndHostDepthBuffer
         {kTransferUsedDescriptorSetHostDepthBufferBit |
              kTransferUsedDescriptorSetDepthStencilTexturesBit,
          kTransferUsedPushConstantDwordHostDepthAddressBit |
@@ -143,21 +135,13 @@ const VulkanRenderTargetCache::TransferPipelineLayoutInfo
 
 const VulkanRenderTargetCache::TransferModeInfo
     VulkanRenderTargetCache::kTransferModes[static_cast<size_t>(TransferMode::kCount)] = {
-        // kColorToDepth
         {TransferOutput::kDepth, TransferPipelineLayoutIndex::kColor},
-        // kColorToColor
         {TransferOutput::kColor, TransferPipelineLayoutIndex::kColor},
-        // kDepthToDepth
         {TransferOutput::kDepth, TransferPipelineLayoutIndex::kDepth},
-        // kDepthToColor
         {TransferOutput::kColor, TransferPipelineLayoutIndex::kDepth},
-        // kColorToStencilBit
         {TransferOutput::kStencilBit, TransferPipelineLayoutIndex::kColorToStencilBit},
-        // kDepthToStencilBit
         {TransferOutput::kStencilBit, TransferPipelineLayoutIndex::kDepthToStencilBit},
-        // kColorAndHostDepthToDepth
         {TransferOutput::kDepth, TransferPipelineLayoutIndex::kColorAndHostDepthTexture},
-        // kDepthAndHostDepthToDepth
         {TransferOutput::kDepth, TransferPipelineLayoutIndex::kDepthAndHostDepthTexture},
 };
 
@@ -442,7 +426,6 @@ bool VulkanRenderTargetCache::Initialize(u32 shared_memory_binding_count) {
           vulkan_device, 256, 1, &descriptor_set_layout_size,
           descriptor_set_layout_sampled_image_x2_);
 
-  // 90 MB at 9x resolution scaling, within the minimum maxStorageBufferRange.
   if (!gpu::vulkan::objects::CreateDedicatedAllocationBuffer(
           vulkan_device,
           VkDeviceSize{xenos::kEDRAMSizeBytes} * GetDrawResolutionScaleX() *
@@ -525,7 +508,6 @@ bool VulkanRenderTargetCache::Initialize(u32 shared_memory_binding_count) {
   VkPushConstantRange resolve_copy_push_constant_range;
   resolve_copy_push_constant_range.stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
   resolve_copy_push_constant_range.offset = 0;
-  // Unscaled resolve may bind all of shared memory, scaled resolve only portions of it.
   resolve_copy_push_constant_range.size =
       draw_resolution_scaled ? sizeof(draw_state::ResolveCopyShaderConstants::DestRelative)
                              : sizeof(draw_state::ResolveCopyShaderConstants);
@@ -610,7 +592,6 @@ bool VulkanRenderTargetCache::Initialize(u32 shared_memory_binding_count) {
 
     VkDescriptorSetLayout host_depth_store_descriptor_set_layouts[] = {
         descriptor_set_layout_storage_buffer_,
-        // Only depth is used.
         descriptor_set_layout_sampled_image_x2_,
     };
     VkPushConstantRange host_depth_store_push_constant_range;
@@ -658,7 +639,6 @@ bool VulkanRenderTargetCache::Initialize(u32 shared_memory_binding_count) {
       host_depth_store_pipelines_[i] = host_depth_store_pipeline;
     }
 
-    // Transfer and clear vertex buffer, for quads of up to tile granularity.
     transfer_vertex_buffer_pool_ = std::make_unique<gpu::vulkan::VulkanUploadBufferPool>(
         vulkan_device, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
         std::max(
@@ -775,14 +755,11 @@ bool VulkanRenderTargetCache::Initialize(u32 shared_memory_binding_count) {
       return false;
     }
   } else if (path_ == Path::kPixelShaderInterlock) {
-    // This path emulates 2x as 4x like D3D12 ROV.
     msaa_2x_attachments_supported_ = false;
     msaa_2x_no_attachments_supported_ = false;
 
-    // Blending is done in linear space in shaders.
     gamma_render_target_as_unorm16_ = false;
 
-    // float24 depth is always rounded to the nearest, ties up.
     depth_float24_round_ = true;
     depth_float24_convert_in_pixel_shader_ = true;
 
@@ -936,7 +913,6 @@ void VulkanRenderTargetCache::Shutdown(bool from_destructor) {
   const gpu::vulkan::VulkanDevice::Functions& dfn = vulkan_device->GetFunctions();
   const VkDevice device = vulkan_device->GetDevice();
 
-  // Must precede pool destruction, as ShutdownCommon runs too late from the destructor.
   DestroyAllRenderTargets();
 
   gpu::vulkan::objects::DestroyAndNullHandle(dfn.vkDestroyPipeline, device,
@@ -1043,7 +1019,6 @@ void VulkanRenderTargetCache::ClearCache() {
   const gpu::vulkan::VulkanDevice::Functions& dfn = vulkan_device->GetFunctions();
   const VkDevice device = vulkan_device->GetDevice();
 
-  // Framebuffers reference attachment image views, which the common ClearCache may remove.
   last_update_framebuffer_ = VK_NULL_HANDLE;
   for (const auto& framebuffer_pair : framebuffers_) {
     dfn.vkDestroyFramebuffer(device, framebuffer_pair.second.framebuffer, nullptr);
@@ -1132,8 +1107,6 @@ bool VulkanRenderTargetCache::Resolve(IPhysicalMemory& memory, VulkanSharedMemor
         resolve_info.GetCopyEDRAMTileSpan(dump_base, dump_row_length_used, dump_rows, dump_pitch);
         PrepareResolveCopyStencilRestores(dump_base, dump_row_length_used, dump_rows, dump_pitch);
         PerformStencilRestores();
-        // Read the render targets straight into shared memory where the copy would not convert
-        // anything, otherwise dump the ones owning the source to edram_buffer_ for the copy.
         if (command_processor_.GetXenosSettings().direct_host_resolve.Get()) {
           if (GetDirectResolveEligibility(resolve_info, copy_shader, dump_rectangles_) ==
               DirectResolveEligibility::kEligible) {
@@ -1150,7 +1123,6 @@ bool VulkanRenderTargetCache::Resolve(IPhysicalMemory& memory, VulkanSharedMemor
       }
 
       if (direct_resolved) {
-        // The direct shaders only write the unscaled layout.
         texture_cache.MarkRangeAsResolved(resolve_info.copy_dest_extent_start,
                                           resolve_info.copy_dest_extent_length);
         written_address_out = resolve_info.copy_dest_extent_start;
@@ -1246,7 +1218,6 @@ bool VulkanRenderTargetCache::Resolve(IPhysicalMemory& memory, VulkanSharedMemor
                                                 sizeof(copy_shader_constants.dest_relative),
                                                 &copy_shader_constants.dest_relative);
             } else {
-              // dest_base stays absolute with the whole buffer bound.
               if (!dest_whole_shared_memory) {
                 copy_shader_constants.dest_base -= static_cast<u32>(copy_dest_base);
               }
@@ -1278,7 +1249,6 @@ bool VulkanRenderTargetCache::Resolve(IPhysicalMemory& memory, VulkanSharedMemor
       case Path::kHostRenderTargets: {
         Transfer::Rectangle clear_rectangle;
         RenderTarget* clear_render_targets[2];
-        // False means an empty region (success) or an error, and both are ignored.
         if (PrepareHostRenderTargetsResolveClear(resolve_info, clear_rectangle,
                                                  clear_render_targets[0], clear_transfers_[0],
                                                  clear_render_targets[1], clear_transfers_[1])) {
@@ -1293,7 +1263,6 @@ bool VulkanRenderTargetCache::Resolve(IPhysicalMemory& memory, VulkanSharedMemor
       } break;
       case Path::kPixelShaderInterlock: {
         UseEDRAMBuffer(EDRAMBufferUsage::kComputeWrite);
-        // The depth and color ranges are assumed not to overlap, so committing once is enough.
         CommitEDRAMBufferShaderWrites();
         command_buffer.CmdVkBindDescriptorSets(VK_PIPELINE_BIND_POINT_COMPUTE,
                                                resolve_fsi_clear_pipeline_layout_, 0, 1,
@@ -1318,7 +1287,6 @@ bool VulkanRenderTargetCache::Resolve(IPhysicalMemory& memory, VulkanSharedMemor
           draw_state::ResolveClearShaderConstants color_clear_constants;
           resolve_info.GetColorClearShaderConstants(color_clear_constants);
           if (clear_depth) {
-            // The depth clear already pushed the shared constants.
             command_buffer.CmdVkPushConstants(
                 resolve_fsi_clear_pipeline_layout_, VK_SHADER_STAGE_COMPUTE_BIT,
                 static_cast<u32>(offsetof(draw_state::ResolveClearShaderConstants, rt_specific)),
@@ -1356,7 +1324,6 @@ bool VulkanRenderTargetCache::Update(bool is_rasterization_done,
   auto rb_surface_info = GetRegisterFile().Get<xenos::reg::RB_SURFACE_INFO>();
 
   RenderPassKey render_pass_key;
-  // Needed on the interlock path too, to pass the sample count to the pipeline cache.
   render_pass_key.msaa_samples = rb_surface_info.msaa_samples;
 
   switch (GetPath()) {
@@ -1459,7 +1426,6 @@ bool VulkanRenderTargetCache::Update(bool is_rasterization_done,
 
     case Path::kPixelShaderInterlock: {
       UseEDRAMBuffer(EDRAMBufferUsage::kFragmentReadWrite);
-      // Unordered writes like clears are not synchronized with FSI accesses, so commit them.
       CommitEDRAMBufferShaderWrites(EDRAMBufferModificationStatus::kViaUnordered);
       MarkEDRAMBufferModified(EDRAMBufferModificationStatus::kViaFragmentShaderInterlock);
       last_update_render_pass_key_ = render_pass_key;
@@ -1678,7 +1644,6 @@ VkFormat VulkanRenderTargetCache::GetColorOwnershipTransferVulkanFormat(
   VkSampleCountFlagBits transfer_sample_count =
       static_cast<VkSampleCountFlagBits>(static_cast<u32>(1) << static_cast<u32>(msaa_samples));
   if (transfer_sample_count == VK_SAMPLE_COUNT_2_BIT && !msaa_2x_attachments_supported_) {
-    // 2x guest color render targets are allocated as 4x host render targets in this mode.
     transfer_sample_count = VK_SAMPLE_COUNT_4_BIT;
   }
   const gpu::vulkan::VulkanDevice::Properties& device_properties =
@@ -1994,7 +1959,6 @@ u64 VulkanRenderTargetCache::GetRenderTargetUseFrame() const {
 
 void VulkanRenderTargetCache::RenderTargetReused([[maybe_unused]] RenderTarget& render_target,
                                                  [[maybe_unused]] RenderTargetKey old_key) {
-  // Framebuffers are keyed by EDRAM bases, so one at the old base would bind the reused image.
   if (command_processor_.IsSubmissionOpen()) {
     command_processor_.EndRenderPass();
   }
@@ -2023,7 +1987,6 @@ bool VulkanRenderTargetCache::IsGammaFormatHostStorageSeparate() const {
 }
 
 void VulkanRenderTargetCache::RequestPixelShaderInterlockBarrier() {
-  // Commit all pending EDRAM shader writes, not only FSI writes, like D3D12 ROV.
   CommitEDRAMBufferShaderWrites();
 }
 
@@ -2081,7 +2044,6 @@ void VulkanRenderTargetCache::MarkEDRAMBufferModified(
   REX_ASSERT(modification_status != EDRAMBufferModificationStatus::kUnmodified);
   switch (edram_buffer_usage_) {
     case EDRAMBufferUsage::kFragmentReadWrite:
-      // Unordered modification needs stricter synchronization than interlock, hence max.
       edram_buffer_modification_status_ =
           std::max(edram_buffer_modification_status_, modification_status);
       break;
@@ -2194,11 +2156,9 @@ VulkanRenderTargetCache::GetHostRenderTargetsFramebuffer(
     host_extent.height = GetRenderTargetHeight(pitch_tiles_at_32bpp, render_pass_key.msaa_samples);
   } else {
     REX_ASSERT(render_pass_key.depth_and_color_used == 0);
-    // Needed for occlusion queries.
     host_extent.width = xenos::kTexture2DCubeMaxWidthHeight;
     host_extent.height = xenos::kTexture2DCubeMaxWidthHeight;
   }
-  // Clamp to the device limit, as no attachments impose one when there are none.
   host_extent.width = std::min(host_extent.width * GetDrawResolutionScaleX(),
                                device_properties.maxFramebufferWidth);
   host_extent.height = std::min(host_extent.height * GetDrawResolutionScaleY(),
@@ -2211,7 +2171,6 @@ VulkanRenderTargetCache::GetHostRenderTargetsFramebuffer(
       VK_SUCCESS) {
     return nullptr;
   }
-  // unordered_map node addresses are stable, so returned pointers stay valid.
   return &framebuffers_
               .emplace(std::piecewise_construct, std::forward_as_tuple(key),
                        std::forward_as_tuple(framebuffer, host_extent))
@@ -2277,11 +2236,9 @@ VkShaderModule VulkanRenderTargetCache::GetTransferShader(TransferShaderKey key)
         xenos::GetColorRenderTargetFormatComponentCount(source_color_format);
     if (mode.output == TransferOutput::kStencilBit) {
       if (source_is_64bpp && !dest_is_64bpp) {
-        // One component, chosen from the two 32bpp halves of the 64bpp sample.
         source_color_texture_component_mask =
             0b1 | (0b1 << (source_color_format_component_count >> 1));
       } else {
-        // Red is at least 8 bits per component in all formats.
         source_color_texture_component_mask = 0b1;
       }
     } else {
@@ -2349,7 +2306,6 @@ VkShaderModule VulkanRenderTargetCache::GetTransferShader(TransferShaderKey key)
       break;
   }
 
-  // SPIR-V 1.0 needs no bindings in the entry point interface until SPIR-V 1.4.
   bool source_is_multisampled = key.source_msaa_samples != xenos::MSAASamples::k1X;
   spv::Id source_color_texture = spv::NoResult;
   if (pipeline_layout_info.used_descriptor_sets & kTransferUsedDescriptorSetColorTextureBit) {
@@ -2371,7 +2327,6 @@ VkShaderModule VulkanRenderTargetCache::GetTransferShader(TransferShaderKey key)
     u32 source_depth_stencil_descriptor_set =
         rex::BitCount(pipeline_layout_info.used_descriptor_sets &
                       (kTransferUsedDescriptorSetDepthStencilTexturesBit - 1));
-    // depth is false in makeImageType, as other values cause driver issues.
     if (mode.output != TransferOutput::kStencilBit) {
       source_depth_texture = builder.createVariable(
           spv::NoPrecision, spv::StorageClass::UniformConstant,
@@ -2397,16 +2352,13 @@ VkShaderModule VulkanRenderTargetCache::GetTransferShader(TransferShaderKey key)
   if (pipeline_layout_info.used_descriptor_sets & kTransferUsedDescriptorSetHostDepthBufferBit) {
     id_vector_temp.clear();
     id_vector_temp.push_back(builder.makeRuntimeArray(type_uint));
-    // Storage buffers use std430 packing, so there is no vec4 padding.
     builder.addDecoration(id_vector_temp.back(), spv::Decoration::ArrayStride, sizeof(u32));
     spv::Id type_host_depth_source_buffer =
         builder.makeStructType(id_vector_temp, {}, "XeTransferHostDepthBuffer");
     builder.addMemberName(type_host_depth_source_buffer, 0, "host_depth");
     builder.addMemberDecoration(type_host_depth_source_buffer, 0, spv::Decoration::NonWritable);
     builder.addMemberDecoration(type_host_depth_source_buffer, 0, spv::Decoration::Offset, 0);
-    // BufferBlock rather than Block, as SPIR-V 1.0 is generated.
     builder.addDecoration(type_host_depth_source_buffer, spv::Decoration::BufferBlock);
-    // Uniform rather than StorageBuffer, as SPIR-V 1.0 is generated.
     host_depth_source_buffer =
         builder.createVariable(spv::NoPrecision, spv::StorageClass::Uniform,
                                type_host_depth_source_buffer, "xe_transfer_host_depth_buffer");
@@ -2416,7 +2368,6 @@ VkShaderModule VulkanRenderTargetCache::GetTransferShader(TransferShaderKey key)
                                        (kTransferUsedDescriptorSetHostDepthBufferBit - 1))));
     builder.addDecoration(host_depth_source_buffer, spv::Decoration::Binding, 0);
   }
-  // The depth and stencil descriptor set is reused here, without stencil.
   spv::Id host_depth_source_texture = spv::NoResult;
   if (pipeline_layout_info.used_descriptor_sets &
       kTransferUsedDescriptorSetHostDepthStencilTexturesBit) {
@@ -2501,7 +2452,6 @@ VkShaderModule VulkanRenderTargetCache::GetTransferShader(TransferShaderKey key)
   spv::Id spec_const_sample_id = spv::NoResult;
   if (key.dest_msaa_samples != xenos::MSAASamples::k1X) {
     if (device_properties.sampleRateShading) {
-      // One draw for all samples.
       builder.addCapability(spv::Capability::SampleRateShading);
       input_sample_id = builder.createVariable(spv::NoPrecision, spv::StorageClass::Input, type_int,
                                                "gl_SampleID");
@@ -2510,7 +2460,6 @@ VkShaderModule VulkanRenderTargetCache::GetTransferShader(TransferShaderKey key)
                             static_cast<int>(spv::BuiltIn::SampleId));
       main_interface.push_back(input_sample_id);
     } else {
-      // One sample per draw, with different sample masks.
       spec_const_sample_id = builder.makeUintConstant(0, true);
       builder.addName(spec_const_sample_id, "xe_transfer_sample_id");
       builder.addDecoration(spec_const_sample_id, spv::Decoration::SpecId, 0);
@@ -2523,8 +2472,6 @@ VkShaderModule VulkanRenderTargetCache::GetTransferShader(TransferShaderKey key)
   spv::Function* main_function =
       builder.makeFunctionEntry(spv::NoPrecision, type_void, "main", spv::LinkageType::Max,
                                 main_param_types, main_precisions, &main_entry);
-
-  // Unsigned numbers are used throughout, with bitcasting to signed at texture fetch.
 
   u32 tile_width_samples = xenos::kEDRAMTileWidthSamples * GetDrawResolutionScaleX();
   u32 tile_height_samples = xenos::kEDRAMTileHeightSamples * GetDrawResolutionScaleY();
@@ -2766,7 +2713,6 @@ VkShaderModule VulkanRenderTargetCache::GetTransferShader(TransferShaderKey key)
       static_cast<u32>(source_is_64bpp);
 
   if (source_is_color != dest_is_color) {
-    // Color and depth or stencil swap 40 sample columns within the source 32bpp tile.
     u32 source_32bpp_tile_half_pixels = tile_width_samples >> (1 + source_pixel_width_dwords_log2);
     source_tile_pixel_x = builder.createUnaryOp(
         spv::Op::OpBitcast, type_uint,
@@ -2931,8 +2877,6 @@ VkShaderModule VulkanRenderTargetCache::GetTransferShader(TransferShaderKey key)
   spv::Id const_float_1 = builder.makeFloatConstant(1.0f);
   spv::Id const_float_minus_1 = builder.makeFloatConstant(-1.0f);
   spv::Id const_float_32767 = builder.makeFloatConstant(32767.0f);
-  // Decodes a gamma byte to linear, raised by 1/8 of a 10 bit step so UNORM16 storage encodes back
-  // to the same byte, as in xenos::PWLGammaByteToRoundTripLinear.
   auto gamma_byte_to_round_trip_linear = [&](spv::Id gamma_byte) -> spv::Id {
     spv::Id is_piece_at_least_3 = builder.createBinOp(spv::Op::OpUGreaterThanEqual, type_bool,
                                                       gamma_byte, builder.makeUintConstant(192));
@@ -2954,7 +2898,6 @@ VkShaderModule VulkanRenderTargetCache::GetTransferShader(TransferShaderKey key)
                                         scale_3_or_2, scale_1_or_0);
     spv::Id offset = builder.createTriOp(spv::Op::OpSelect, type_float, is_piece_at_least_2,
                                          offset_3_or_2, offset_1_or_0);
-    // Exact in 10 bit units until the final multiplication.
     spv::Id linear = builder.createBinOp(
         spv::Op::OpFAdd, type_float,
         builder.createBinOp(spv::Op::OpFMul, type_float,
@@ -3016,13 +2959,11 @@ VkShaderModule VulkanRenderTargetCache::GetTransferShader(TransferShaderKey key)
   };
 
   if (dest_is_64bpp) {
-    // packed holds two uints for the generic unpack path. Other paths write the output themselves.
     spv::Id packed[2] = {};
     if (source_is_color) {
       switch (source_color_format) {
         case xenos::ColorRenderTargetFormat::k_8_8_8_8_GAMMA: {
           if (gamma_render_target_as_unorm16_) {
-            // 8_8_8_8_GAMMA is stored as linear in R16G16B16A16_UNORM.
             for (u32 i = 0; i < 2; ++i) {
               for (u32 j = 0; j < 3; ++j) {
                 source_color[i][j] = SPIRVShaderTranslator::LinearToPWLGamma(
@@ -3094,7 +3035,6 @@ VkShaderModule VulkanRenderTargetCache::GetTransferShader(TransferShaderKey key)
           spv::Id offset_a = builder.makeUintConstant(30);
           spv::Id width_a = builder.makeUintConstant(2);
           for (u32 i = 0; i < 2; ++i) {
-            // Float16 has a wider range for color and alpha, and NaNs, so clamp and convert.
             packed[i] = SPIRVShaderTranslator::UnclampedFloat32To7e3(builder, source_color[i][0],
                                                                      ext_inst_glsl_std_450);
             for (u32 j = 1; j < 3; ++j) {
@@ -3118,7 +3058,6 @@ VkShaderModule VulkanRenderTargetCache::GetTransferShader(TransferShaderKey key)
                 offset_a, width_a);
           }
         } break;
-        // 16 bit pairs go through packed uint32 words, which handles mixed integer and float types.
         case xenos::ColorRenderTargetFormat::k_16_16:
         case xenos::ColorRenderTargetFormat::k_16_16_FLOAT: {
           for (u32 i = 0; i < 2; ++i) {
@@ -3132,7 +3071,6 @@ VkShaderModule VulkanRenderTargetCache::GetTransferShader(TransferShaderKey key)
                                                      source_color[0][(i << 1) + 1]);
           }
         } break;
-        // Float32 goes as uint32 to keep NaN encodings, though integer MSAA images are optional.
         case xenos::ColorRenderTargetFormat::k_32_FLOAT: {
           for (u32 i = 0; i < 2; ++i) {
             packed[i] = source_color[i][0];
@@ -3159,7 +3097,6 @@ VkShaderModule VulkanRenderTargetCache::GetTransferShader(TransferShaderKey key)
         spv::Id depth24 = spv::NoResult;
         switch (source_depth_format) {
           case xenos::DepthRenderTargetFormat::kD24S8: {
-            // Nearest even rounding, as +0.5 with truncation makes black red in a clear shader.
             depth24 = builder.createUnaryOp(
                 spv::Op::OpConvertFToU, type_uint,
                 builder.CreateUnaryBuiltinCall(
@@ -3183,7 +3120,6 @@ VkShaderModule VulkanRenderTargetCache::GetTransferShader(TransferShaderKey key)
         id_vector_temp.clear();
         id_vector_temp.push_back(packed[0]);
         id_vector_temp.push_back(packed[1]);
-        // Without integer transfer formats for this sample count, raw bits go via float bitcasts.
         if (!dest_color_is_uint) {
           for (spv::Id& float32 : id_vector_temp) {
             float32 = builder.createUnaryOp(spv::Op::OpBitcast, type_float, float32);
@@ -3201,7 +3137,6 @@ VkShaderModule VulkanRenderTargetCache::GetTransferShader(TransferShaderKey key)
       }
     }
   } else {
-    // packed holds the generic unpack path value. Other paths write the output themselves.
     spv::Id packed = spv::NoResult;
     bool packed_only_depth = false;
     if (source_is_color) {
@@ -3271,7 +3206,6 @@ VkShaderModule VulkanRenderTargetCache::GetTransferShader(TransferShaderKey key)
                               builder.makeFloatConstant(0.5f)))),
                   output_fragment_stencil_ref);
             }
-            // Depth goes in bits 0 to 23.
             packed = builder.createUnaryOp(
                 spv::Op::OpConvertFToU, type_uint,
                 builder.createBinOp(
@@ -3376,7 +3310,6 @@ VkShaderModule VulkanRenderTargetCache::GetTransferShader(TransferShaderKey key)
                 builder.createCompositeConstruct(type_fragment_data, id_vector_temp),
                 output_fragment_data);
           } else {
-            // Float16 has a wider range for color and alpha, and NaNs, so clamp and convert.
             packed = SPIRVShaderTranslator::UnclampedFloat32To7e3(builder, source_color[0][0],
                                                                   ext_inst_glsl_std_450);
             if (mode.output != TransferOutput::kStencilBit) {
@@ -3408,7 +3341,6 @@ VkShaderModule VulkanRenderTargetCache::GetTransferShader(TransferShaderKey key)
         case xenos::ColorRenderTargetFormat::k_16_16_16_16:
         case xenos::ColorRenderTargetFormat::k_16_16_FLOAT:
         case xenos::ColorRenderTargetFormat::k_16_16_16_16_FLOAT: {
-          // Packing through uint32 reconstructs the destination transfer type (integer or float).
           packed = pack_source16_component_to_uint(source_color[0][0]);
           if (mode.output != TransferOutput::kStencilBit) {
             packed = builder.CreateQuadOp(spv::Op::OpBitFieldInsert, type_uint, packed,
@@ -3416,7 +3348,6 @@ VkShaderModule VulkanRenderTargetCache::GetTransferShader(TransferShaderKey key)
                                           const_uint_16, const_uint_16);
           }
         } break;
-        // Float32 goes as uint32 to keep NaN encodings, though integer MSAA images are optional.
         case xenos::ColorRenderTargetFormat::k_32_FLOAT:
         case xenos::ColorRenderTargetFormat::k_32_32_FLOAT: {
           packed = source_color[0][0];
@@ -3431,7 +3362,6 @@ VkShaderModule VulkanRenderTargetCache::GetTransferShader(TransferShaderKey key)
       } else {
         switch (source_depth_format) {
           case xenos::DepthRenderTargetFormat::kD24S8: {
-            // Nearest even rounding, as +0.5 with truncation makes black red in a clear shader.
             packed = builder.createUnaryOp(
                 spv::Op::OpConvertFToU, type_uint,
                 builder.CreateUnaryBuiltinCall(
@@ -3454,8 +3384,6 @@ VkShaderModule VulkanRenderTargetCache::GetTransferShader(TransferShaderKey key)
         }
       }
     }
-    // A stencil bit transfer from a depth source binds no depth texture, so the stencil is the
-    // tested value.
     if (packed == spv::NoResult && mode.output == TransferOutput::kStencilBit &&
         source_stencil[0] != spv::NoResult) {
       packed = source_stencil[0];
@@ -3469,7 +3397,6 @@ VkShaderModule VulkanRenderTargetCache::GetTransferShader(TransferShaderKey key)
               spv::Id component_width = builder.makeUintConstant(8);
               spv::Id unorm_scale = builder.makeFloatConstant(1.0f / 255.0f);
               id_vector_temp.clear();
-              // 8_8_8_8_GAMMA is stored as linear in R16G16B16A16_UNORM.
               bool dest_is_linear_gamma =
                   dest_color_format == xenos::ColorRenderTargetFormat::k_8_8_8_8_GAMMA &&
                   gamma_render_target_as_unorm16_;
@@ -3539,7 +3466,6 @@ VkShaderModule VulkanRenderTargetCache::GetTransferShader(TransferShaderKey key)
                   output_fragment_data);
             } break;
             case xenos::ColorRenderTargetFormat::k_32_FLOAT: {
-              // uint32 keeps NaN encodings, bitcast when the transfer format is float.
               spv::Id float32 = packed;
               if (!dest_color_is_uint) {
                 float32 = builder.createUnaryOp(spv::Op::OpBitcast, type_float, float32);
@@ -3547,7 +3473,6 @@ VkShaderModule VulkanRenderTargetCache::GetTransferShader(TransferShaderKey key)
               builder.createStore(float32, output_fragment_data);
             } break;
             default:
-              // A 64bpp format (handled separately) or an invalid one.
               REX_UNHANDLED_CASE(dest_color_format);
           }
         }
@@ -3742,12 +3667,10 @@ VkShaderModule VulkanRenderTargetCache::GetTransferShader(TransferShaderKey key)
             spv::Id dest_tile_sample_y = dest_tile_pixel_y;
             if (key.dest_msaa_samples >= xenos::MSAASamples::k2X) {
               if (key.dest_msaa_samples >= xenos::MSAASamples::k4X) {
-                // Horizontal sample index in bit 0.
                 dest_tile_sample_x = builder.CreateQuadOp(
                     spv::Op::OpBitFieldInsert, type_uint, dest_sample_id, dest_tile_pixel_x,
                     builder.makeUintConstant(1), builder.makeUintConstant(31));
               }
-              // Vertical sample is in bit 0 (1 or 0) for native 2x, else in bit 1 (0 or 1).
               dest_tile_sample_y = builder.CreateQuadOp(
                   spv::Op::OpBitFieldInsert, type_uint,
                   builder.createBinOp((key.dest_msaa_samples == xenos::MSAASamples::k2X &&
@@ -3770,11 +3693,9 @@ VkShaderModule VulkanRenderTargetCache::GetTransferShader(TransferShaderKey key)
                                         dest_tile_sample_y),
                     dest_tile_sample_x));
             id_vector_temp.clear();
-            // The only SSBO structure member.
             id_vector_temp.push_back(builder.makeIntConstant(0));
             id_vector_temp.push_back(
                 builder.createUnaryOp(spv::Op::OpBitcast, type_int, host_depth_offset));
-            // Uniform rather than StorageBuffer, as SPIR-V 1.0 is generated.
             host_depth32 = builder.createUnaryOp(
                 spv::Op::OpBitcast, type_float,
                 builder.createLoad(
@@ -3788,7 +3709,6 @@ VkShaderModule VulkanRenderTargetCache::GetTransferShader(TransferShaderKey key)
           if (host_depth32 != spv::NoResult) {
             switch (dest_depth_format) {
               case xenos::DepthRenderTargetFormat::kD24S8: {
-                // Nearest even rounding, as +0.5 with truncation makes black red in a clear shader.
                 host_depth24 = builder.createUnaryOp(
                     spv::Op::OpConvertFToU, type_uint,
                     builder.CreateUnaryBuiltinCall(
@@ -3803,7 +3723,6 @@ VkShaderModule VulkanRenderTargetCache::GetTransferShader(TransferShaderKey key)
               } break;
             }
             REX_ASSERT(host_depth24 != spv::NoResult);
-            // The conversion may branch, so refresh the header block pointer.
             depth24_to_depth32_header = builder.getBuildPoint();
             spv::Id host_depth_outdated =
                 builder.createBinOp(spv::Op::OpINotEqual, type_bool, guest_depth24, host_depth24);
@@ -3818,7 +3737,6 @@ VkShaderModule VulkanRenderTargetCache::GetTransferShader(TransferShaderKey key)
                                             depth24_to_depth32_merge);
             builder.setBuildPoint(&depth24_to_depth32_convert_entry);
           }
-          // Runs inside the open conditional when the host depth is loaded.
           spv::Id guest_depth32 = spv::NoResult;
           switch (dest_depth_format) {
             case xenos::DepthRenderTargetFormat::kD24S8: {
@@ -3878,7 +3796,6 @@ VkShaderModule VulkanRenderTargetCache::GetTransferShader(TransferShaderKey key)
                                   builder.makeUintConstant(0)),
               spv::SelectionControlMask::MaskNone, builder);
           builder.createNoResultOp(spv::Op::OpKill);
-          // OpKill terminates the block.
           stencil_kill_if.MakeEndIf(false);
         }
       } break;
@@ -3907,7 +3824,6 @@ VkShaderModule VulkanRenderTargetCache::GetTransferShader(TransferShaderKey key)
                                      shader_code);
   }
 
-  // The handle is stored even on failure, so creation is not retried.
   VkShaderModule shader_module = gpu::vulkan::objects::CreateShaderModule(
       vulkan_device, reinterpret_cast<const u32*>(shader_code.data()),
       sizeof(u32) * shader_code.size());
@@ -4009,7 +3925,6 @@ VkPipeline const* VulkanRenderTargetCache::GetTransferPipelines(TransferPipeline
   input_assembly_state.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
   input_assembly_state.primitiveRestartEnable = VK_FALSE;
 
-  // Dynamic viewport stays within maxViewportDimensions and keeps the NDC factor a power of two.
   VkPipelineViewportStateCreateInfo viewport_state;
   viewport_state.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
   viewport_state.pNext = nullptr;
@@ -4036,7 +3951,6 @@ VkPipeline const* VulkanRenderTargetCache::GetTransferPipelines(TransferPipeline
       multisample_state.sampleShadingEnable = VK_TRUE;
       multisample_state.minSampleShading = 1.0f;
       if (dest_sample_count == 2 && !msaa_2x_attachments_supported_) {
-        // 2x is emulated as samples 0 and 3 of 4x when native 2x is unsupported.
         sample_mask = 0b1001;
       }
     } else {
@@ -4047,7 +3961,6 @@ VkPipeline const* VulkanRenderTargetCache::GetTransferPipelines(TransferPipeline
     }
   }
 
-  // Valid depth and stencil state is set up unconditionally, as attachments depend on the pass.
   VkPipelineDepthStencilStateCreateInfo depth_stencil_state = {};
   depth_stencil_state.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
   if (mode.output == TransferOutput::kDepth) {
@@ -4065,14 +3978,12 @@ VkPipeline const* VulkanRenderTargetCache::GetTransferPipelines(TransferPipeline
     depth_stencil_state.front.failOp = VK_STENCIL_OP_KEEP;
     depth_stencil_state.front.passOp = VK_STENCIL_OP_REPLACE;
     depth_stencil_state.front.depthFailOp = VK_STENCIL_OP_REPLACE;
-    // ALWAYS rather than NOT_EQUAL, so depth writing is unaffected by a differing stencil.
     depth_stencil_state.front.compareOp = VK_COMPARE_OP_ALWAYS;
     depth_stencil_state.front.writeMask = UINT8_MAX;
     depth_stencil_state.front.reference = UINT8_MAX;
     depth_stencil_state.back = depth_stencil_state.front;
   }
 
-  // Valid color blend state is set up unconditionally, as attachments depend on the pass.
   VkPipelineColorBlendAttachmentState color_blend_attachments[xenos::kMaxColorRenderTargets] = {};
   VkPipelineColorBlendStateCreateInfo color_blend_state = {};
   color_blend_state.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
@@ -4163,7 +4074,6 @@ VkPipeline const* VulkanRenderTargetCache::GetTransferPipelines(TransferPipeline
         VK_PIPELINE_CREATE_DERIVATIVE_BIT;
     pipeline_create_info.basePipelineHandle = pipelines[0];
     for (u32 i = 1; i < dest_sample_count; ++i) {
-      // 2x is emulated as samples 0 and 3 of 4x when native 2x is unsupported.
       u32 host_sample_index =
           (dest_sample_count == 2 && !msaa_2x_attachments_supported_ && i == 1) ? 3 : i;
       sample_id_specialization_constant = host_sample_index;
@@ -4258,9 +4168,7 @@ void VulkanRenderTargetCache::PerformTransfersAndResolveClears(
             static_cast<u32>(offsetof(HostDepthStoreConstants, render_target)),
             sizeof(host_depth_store_render_target_constant),
             &host_depth_store_render_target_constant);
-        // Barriers stay separate as the shader read to attachment write one is needed anyway.
         UseEDRAMBuffer(EDRAMBufferUsage::kComputeWrite);
-        // Depth and stencil always transition together, as usage flags are not stored separately.
         command_processor_.PushImageMemoryBarrier(
             dest_vulkan_rt.GetImage(),
             gpu::vulkan::objects::BuildSubresourceRange(VK_IMAGE_ASPECT_DEPTH_BIT |
@@ -4298,7 +4206,6 @@ void VulkanRenderTargetCache::PerformTransfersAndResolveClears(
   constexpr VkAccessFlags kSourceAccessMask = VK_ACCESS_SHADER_READ_BIT;
   constexpr VkImageLayout kSourceLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
 
-  // Barriers are merged here, using the destination state when its use precedes the source use.
   ForEachTransferBarrierTarget(
       {render_targets, render_target_count}, {render_target_transfers, render_target_count},
       resolve_clear_needed,
@@ -4360,7 +4267,6 @@ void VulkanRenderTargetCache::PerformTransfersAndResolveClears(
     auto& dest_vulkan_rt = *static_cast<VulkanRenderTarget*>(dest_rt);
     RenderTargetKey dest_rt_key = dest_vulkan_rt.GetKey();
 
-    // Barriers for cross copies that could not be merged earlier.
     {
       VkPipelineStageFlags dest_dst_stage_mask;
       VkAccessFlags dest_dst_access_mask;
@@ -4399,7 +4305,6 @@ void VulkanRenderTargetCache::PerformTransfersAndResolveClears(
     if (!transfer_framebuffer) {
       continue;
     }
-    // The render pass is entered later, as source barriers may be inserted.
     VkImageView transfer_dest_view = dest_rt_key.is_depth ? dest_vulkan_rt.GetViewDepthStencil()
                                                           : dest_vulkan_rt.GetViewColorTransfer();
 
@@ -4486,7 +4391,6 @@ void VulkanRenderTargetCache::PerformTransfersAndResolveClears(
         }
       }
 
-      // Power of two viewports allow exact division by biasing the exponent.
       VkViewport transfer_viewport;
       transfer_viewport.x = 0.0f;
       transfer_viewport.y = 0.0f;
@@ -4750,7 +4654,6 @@ VkPipeline VulkanRenderTargetCache::GetDumpPipeline(EDRAMDumpShaderKey key) {
   }
 
   EDRAMDumpShaderOptions shader_options;
-  // The direct resolve layouts bind shared memory where the dumps bind the EDRAM buffer.
   shader_options.descriptor_set_dest = kDumpDescriptorSetEDRAM;
   shader_options.descriptor_set_source = kDumpDescriptorSetSource;
   shader_options.resolution_scale_x = GetDrawResolutionScaleX();
@@ -4770,7 +4673,6 @@ VkPipeline VulkanRenderTargetCache::GetDumpPipeline(EDRAMDumpShaderKey key) {
                                      shader_code);
   }
 
-  // The handle is stored even on failure, so creation is not retried.
   VkPipeline pipeline = VK_NULL_HANDLE;
   if (!shader_code.empty()) {
     VkPipelineLayout pipeline_layout =
@@ -4810,8 +4712,6 @@ bool VulkanRenderTargetCache::DirectResolveRenderTargets(
   REX_PROFILE_GPU_SCOPE(command_processor_.GetDeferredCommandBuffer().GetProfileZones(),
                         "Direct resolve");
 
-  // Every pipeline must exist before anything is recorded, as falling back after the first
-  // dispatch would resolve part of the range twice.
   dump_invocations_.clear();
   dump_invocations_.reserve(dump_rectangles_.size());
   for (const ResolveCopyDumpRectangle& rectangle : dump_rectangles_) {
@@ -4834,8 +4734,6 @@ bool VulkanRenderTargetCache::DirectResolveRenderTargets(
     return false;
   }
 
-  // As in the copy, the whole buffer keeps dest_base absolute, otherwise the descriptor starts at
-  // the destination base.
   u32 dest_base = copy_shader_constants.dest_base;
   bool dest_whole_shared_memory = UseWholeSharedMemoryDescriptor(
       false, texture_cache.GetSharedMemoryDescriptorSet() != VK_NULL_HANDLE);
@@ -4899,7 +4797,6 @@ bool VulkanRenderTargetCache::DirectResolveRenderTargets(
 
   std::sort(dump_invocations_.begin(), dump_invocations_.end());
 
-  // One destination and one rectangle for every invocation of the resolve.
   u32 resolve_constants[kEDRAMDumpShaderPushConstantCount] = {};
   resolve_constants[kEDRAMDumpShaderPushConstantResolveEDRAMInfo] =
       copy_shader_constants.dest_relative.edram_info.packed;
@@ -5064,7 +4961,6 @@ bool VulkanRenderTargetCache::DumpRenderTargets(u32 dump_base, u32 dump_row_leng
     VkPipelineLayout pipeline_layout =
         rt_key.is_depth ? dump_pipeline_layout_depth_ : dump_pipeline_layout_color_;
 
-    // Pipeline layout compatibility keeps the EDRAM buffer bound, so it is bound once.
     if (!edram_buffer_bound) {
       edram_buffer_bound = true;
       command_buffer.CmdVkBindDescriptorSets(VK_PIPELINE_BIND_POINT_COMPUTE, pipeline_layout,
