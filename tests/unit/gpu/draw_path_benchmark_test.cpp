@@ -53,7 +53,6 @@ void Write(rex::xenos::RegisterFile& regs, const T& value) {
   regs[T::kRegisterIndex] = value.value;
 }
 
-/** A 1280x720 viewport with a window offset, a depth range and a D24S8 depth buffer. */
 std::unique_ptr<rex::xenos::RegisterFile> MakeViewportRegisters() {
   namespace reg = rex::xenos::reg;
   using rex::xenos::Register;
@@ -194,7 +193,6 @@ REX_TEST_CASE("Computing the host viewport of a draw", "[gpu][draw_state][benchm
   BENCHMARK("baseline: an empty loop body") {
     return 0;
   };
-  // The arguments of the Vulkan driver with host render targets.
   BENCHMARK("GetHostViewport on every draw") {
     ++computes;
     draw_state::GetHostViewport(settings, *regs, 1, 1, false, 16384, 16384, true, depth_control,
@@ -212,7 +210,6 @@ REX_TEST_CASE("Computing the host viewport of a draw", "[gpu][draw_state][benchm
                                 : 0;
     return viewport.xy_extent[0];
   };
-  // Two draws with other window offsets take turns: every call misses.
   auto other_regs = std::make_unique<rex::xenos::RegisterFile>(*regs);
   rex::xenos::reg::PA_SC_WINDOW_OFFSET other_window_offset{};
   other_window_offset.window_x_offset = 32;
