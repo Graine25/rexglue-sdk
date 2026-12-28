@@ -35,14 +35,12 @@ namespace {
 
 struct Empty {};
 
-/** The translator and disassembly buffer of one thread. */
 struct TranslatorState {
   rex::gpu::SPIRVShaderTranslator translator{rex::gpu::SPIRVShaderTranslator::Features(true), true,
                                              true, false};
   rex::string::StringBuffer disassembly;
 };
 
-/** Translates every corpus shader on thread_count threads and returns the words of each. */
 std::vector<std::vector<u32>> TranslateCorpus(const std::vector<rex::test::CorpusShader>& corpus,
                                               size_t thread_count) {
   std::vector<std::vector<u32>> words(corpus.size());
