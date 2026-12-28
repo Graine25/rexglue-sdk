@@ -36,13 +36,6 @@ void Copy128Aligned(void* dest, const void* src, size_t count) {
   std::memcpy(dest, src, count * 16);
 }
 
-/**
- * Returns early when x is a compile time true constant, working around GCC bug 100801.
- *
- * @code
- * REX_WORKAROUND_CONSTANT_RETURN_IF(count % 8 == 0);
- * @endcode
- */
 #if REX_COMPILER_GNUC
 #define REX_WORKAROUND_CONSTANT_RETURN_IF(x) \
   if (__builtin_constant_p(x) && (x))        \
