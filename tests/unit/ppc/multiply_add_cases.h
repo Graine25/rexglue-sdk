@@ -12,7 +12,6 @@
 
 #include <rex/types.h>
 
-/** The two multipliers, the addend and the expected result bits of one lane. */
 struct MultiplyAddCase {
   u32 a;
   u32 b;
