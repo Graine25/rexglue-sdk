@@ -23,26 +23,6 @@
 
 namespace rex::kernel::xboxkrnl {
 
-/**
- * Reads a console configuration setting.
- *
- * Category 0x0002 (secured) supports setting 0x0002 (AV region), reported as 0x1000 (USA/Canada).
- * Category 0x0003 (user) supports the settings
- * - 0x0001 to 0x0007 (time zone), reported as 0
- * - 0x0009 (language)
- * - 0x000A (video flags)
- * - 0x000B (audio flags)
- * - 0x000C (retail flags)
- * - 0x000E (country)
- * - 0x0019 (PC flags), reported as 0x03 (XBLAllowed | XBLMembershipCreationAllowed)
- *
- * @param category The setting category.
- * @param setting The setting within the category.
- * @param buffer Receives the value, may be null to query the size.
- * @param buffer_size The size of buffer in bytes.
- * @param required_size Receives the size of the value in bytes, may be null.
- * @return X_STATUS_SUCCESS, or an error status for an unknown category or setting or a bad buffer.
- */
 X_STATUS ExGetXConfigSetting(u16 category, u16 setting, void* buffer, u16 buffer_size,
                              u16* required_size) {
   u16 setting_size = 0;
