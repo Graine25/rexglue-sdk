@@ -38,7 +38,6 @@ struct VertexFormatInfo {
   VertexFormat format;
   std::string_view name;
   u32 component_count;
-  /** The bits of one component, or 0 for a format whose components differ in bits. */
   u32 component_bits;
   bool is_float;
 };
@@ -96,10 +95,6 @@ constexpr std::string_view kReferenceShaderArithmetic =
 #include "reference_shader_arithmetic.inc"
     ;
 
-/**
- * The descriptor heaps of the exact texture file, integer views of the stored bits. A cube is an
- * array of its six faces.
- */
 constexpr std::string_view kExactTextureHeaps = R"(
 #ifndef REXGLUE_SHADER_EXACT_TEXTURE_HEAPS
 #define REXGLUE_SHADER_EXACT_TEXTURE_HEAPS
@@ -132,7 +127,6 @@ constexpr std::string_view kReferenceShaderExactTexture =
 #include "reference_shader_exact_texture.inc"
     ;
 
-/** The DXGI_FORMAT and the VkFormat value of one host format. */
 struct HostFormat {
   u32 dxgi = 0;
   u32 vk = 0;
