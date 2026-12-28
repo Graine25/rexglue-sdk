@@ -17,11 +17,6 @@
 
 namespace rex::test {
 
-/**
- * Encodes instruction words as big endian bytes.
- *
- * @return 4 bytes per word, in order.
- */
 inline std::vector<u8> Encode(std::initializer_list<u32> words) {
   std::vector<u8> data;
   for (const u32 word : words) {
