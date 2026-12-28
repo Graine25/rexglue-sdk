@@ -13,13 +13,6 @@
 
 #include <rex/kernel/types/status.h>
 
-/**
- * Returns X_STATUS_INVALID_PARAMETER when a pointer argument is null.
- *
- * @code
- * REX_XAM_REQUIRE_NONNULL(stats_ptr);
- * @endcode
- */
 #define REX_XAM_REQUIRE_NONNULL(PTR)                \
   if (!(PTR)) {                                     \
     return rex::kernel::X_STATUS_INVALID_PARAMETER; \
