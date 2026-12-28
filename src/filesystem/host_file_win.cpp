@@ -36,7 +36,7 @@ rex::Error HostError(std::string_view what, const std::filesystem::path& path) {
 
 }  // namespace
 
-HostFile::HostFile(Key /*key*/, std::filesystem::path path, NativeHandle native)
+HostFile::HostFile(Key, std::filesystem::path path, NativeHandle native)
     : path_(std::move(path)), native_(native) {}
 
 HostFile::~HostFile() {
