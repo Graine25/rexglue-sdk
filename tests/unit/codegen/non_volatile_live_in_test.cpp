@@ -47,7 +47,6 @@ constexpr u32 BranchLink(u32 from_index, u32 to_index) {
 struct Run {
   std::vector<std::string> lines;
 
-  /** True when a log line says the function at index reads the registers. */
   bool Reports(u32 index, std::string_view registers) const {
     const std::string text = std::format("0x{:08X} reads {} before", Address(index), registers);
     return std::ranges::any_of(
