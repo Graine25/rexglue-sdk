@@ -59,15 +59,9 @@ struct XenosOwner : rex::gpu::XenosSettings {
   ~XenosOwner() { REX_SETTINGS().Unregister(*this); }
 };
 
-/**
- * Exports c0 + r0.x * c1 + r0.y * c2 + r0.z * c3 as the position and r0 and r1 as interpolators.
- *
- * @param relative Reads r0 through aL, which puts the registers in an indexable array.
- */
 std::vector<u32> RegistersUcode(bool relative) {
   std::vector<corpus::Instruction> instructions = {
       corpus::Alu(Vector::kMax, 2, false, 0b1111, {0, false}, {0, false}, {0, true})};
-  // Splats of the lanes X, Y and Z, each component relative to its own lane.
   constexpr u32 kSplats[] = {0b01'10'11'00, 0b10'11'00'01, 0b11'00'01'10};
   for (u32 i = 0; i < 3; ++i) {
     instructions.push_back(corpus::Alu(Vector::kMad, 2, false, 0b1111,
@@ -91,13 +85,11 @@ std::vector<u8> TranslateDomainShader(HostType type, bool relative) {
       });
 }
 
-/** One isoline made of segments, from r0.x of 0 to 1. */
 struct Isoline {
   std::vector<f32> u;
   Float4 r0;
 };
 
-/** Checks the registers and the positions of the output, and joins its segments. */
 std::vector<Isoline> GetIsolines(const std::vector<std::vector<Float4>>& vertices) {
   REQUIRE(vertices.size() % 2 == 0);
   std::vector<Isoline> lines;
@@ -161,7 +153,6 @@ std::vector<f32> EqualSpacing(u32 segments) {
   return u;
 }
 
-/** The tessellator works in 16 bit fixed point. */
 void CheckSpacing(const std::vector<f32>& actual, const std::vector<f32>& expected) {
   CAPTURE(actual, expected);
   REQUIRE(actual.size() == expected.size());
@@ -210,7 +201,6 @@ REX_TEST_CASE("The hull shaders take as many control points as their patch topol
 
 REX_TEST_CASE("DXBC draws tessellated lines as the segments of one isoline", "[gpu]") {
   REQUIRE_WARP(device);
-  // Big endian indices, with the offset and the limits of the draw.
   const std::vector<u32> guest_indices = {10, 11, 12, 0xFF00000D, 200, 1};
   std::vector<u32> indices;
   indices.reserve(guest_indices.size());
@@ -243,7 +233,6 @@ REX_TEST_CASE("DXBC draws tessellated lines as the segments of one isoline", "[g
         CheckSpacing(lines[i].u, EqualSpacing(4));
       }
 
-      // r0 is (u, 0, i0) for line patches.
       const std::vector<Isoline> patches =
           DrawLines(device, {HostType::kLineDomainPatchIndexed, mode, PrimitiveType::kLinePatch,
                              indices, relative, set(2.0f)});
@@ -278,7 +267,6 @@ REX_TEST_CASE("DXBC spaces the segments of lines by the tessellation mode", "[gp
     CheckSpacing(draw(TessellationMode::kDiscrete, 5.0f), EqualSpacing(5));
     CheckSpacing(draw(TessellationMode::kDiscrete, 64.0f), EqualSpacing(64));
     CheckSpacing(draw(TessellationMode::kContinuous, 64.0f), EqualSpacing(64));
-    // Halfway from 4 to 6 segments, the two new ones in a symmetric place.
     const std::vector<f32> fractional = draw(TessellationMode::kContinuous, 5.0f);
     REQUIRE(fractional.size() == 7);
     std::vector<f32> lengths;
@@ -295,7 +283,6 @@ REX_TEST_CASE("DXBC spaces the segments of lines by the tessellation mode", "[gp
 
 REX_TEST_CASE("DXBC splits adaptive line patches by the factor of each", "[gpu]") {
   REQUIRE_WARP(device);
-  // The host adds 1 to the factors and clamps them.
   std::vector<u32> factors;
   for (const f32 factor : {1.0f, 3.0f, 0.0f, 30.0f}) {
     factors.push_back(std::byteswap(std::bit_cast<u32>(factor)));
