@@ -166,7 +166,6 @@ class CoreModule final : public rex::Module {
   bool connected = false;
 };
 
-/** The private control interfaces, taken at plugin selection. */
 struct Controls {
   rex::ISettingsRegistryControl* settings = nullptr;
   rex::ILoggerControl* logger = nullptr;
@@ -783,7 +782,6 @@ REX_TEST_CASE("REX_INTERFACE lookup cost", "[base][init][benchmark]") {
 
 namespace {
 
-/** A UI system that counts the calls it takes. */
 class CountingUIModule final : public rex::Module, public rex::IUIThread {
  public:
   REX_MODULE_NAME(rex::ModuleName("counting_ui"))
