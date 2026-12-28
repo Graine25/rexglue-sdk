@@ -72,20 +72,12 @@ struct ParsedException {
   std::vector<u32> discovered_funcs;
 };
 
-/** Frame size and calls read from a function prologue for SEH unwinding. */
 struct Prolog {
-  u32 frame_size = 0;            /**< Frame size from addi r31, r1, -N. */
-  std::vector<u32> call_targets; /**< Targets of the calls in the prologue, in order. */
+  u32 frame_size = 0;
+  std::vector<u32> call_targets;
   bool valid = false;
 };
 
-/**
- * Scans the prologue of a function with handler data for its frame size and calls. valid may be
- * false for handler functions that receive the frame in r12.
- *
- * @param prolog_length Prolog length in instructions from PDATA.
- * @return The prologue info.
- */
 Prolog ScanProlog(const BinaryView& binary, u32 func_addr, u32 prolog_length) {
   Prolog info;
 
@@ -127,16 +119,6 @@ Prolog ScanProlog(const BinaryView& binary, u32 func_addr, u32 prolog_length) {
   return info;
 }
 
-/**
- * A __finally scope holds the handler in word 2 and 0 in word 3. An
- * __except scope holds the filter in word 2 and the handler in word 3. Finally handlers and except
- * filters are separate functions, and except handlers are inline.
- *
- * @param rdata_base Host pointer to the start of .rdata.
- * @param rdata_start Address of the start of .rdata.
- * @param discovered_funcs Receives the functions the table names.
- * @return The parsed info, or nullopt when the table is outside .rdata.
- */
 std::optional<ParsedException> ParseSEHScopeTable(u32 handler_thunk, u32 scope_table_addr,
                                                   u32 count, const u8* rdata_base, u32 rdata_start,
                                                   u32 rdata_size, u32 function_begin_addr,
@@ -359,12 +341,6 @@ std::optional<ParsedException> ParseExceptionInfo(const BinaryView& binary, cons
   }
 }
 
-/**
- * Measures an import thunk, which runs from its address through the bctr that follows an mtctr. A
- * thunk that does not end that way within eight words counts as 1 word.
- *
- * @return The size of the thunk in bytes.
- */
 u32 GetImportThunkSize(const BinaryView& binary, u32 address) {
   constexpr u32 kMaxThunkWords = 8;
   constexpr u32 kFallbackSize = 4;
@@ -385,7 +361,6 @@ u32 GetImportThunkSize(const BinaryView& binary, u32 address) {
   return kFallbackSize;
 }
 
-/** Instruction of a millicode entry or tail as the disassembler prints it. */
 struct MillicodeWord {
   std::string_view name;
   std::string operands;
@@ -510,13 +485,6 @@ std::optional<MillicodeRun> ValidateMillicodeRun(const BinaryView& binary, u32 h
   return std::nullopt;
 }
 
-/**
- * Reports whether two runs are the same class, a type and either the standard or the extended
- * vector range.
- *
- * @param first First register of the other run.
- * @return True when both belong to the same class.
- */
 bool IsSameRunClass(const MillicodeRun& run, MillicodeType type, u32 first) {
   return run.type == type && (run.first >= kVMXExtendedFirst) == (first >= kVMXExtendedFirst);
 }
@@ -569,13 +537,6 @@ void DetectMillicodeRuns(const BinaryView& binary, AnalysisState& state) {
             [](const MillicodeRun& a, const MillicodeRun& b) { return a.head < b.head; });
 }
 
-/**
- * Finds the restore helper that undoes a save helper call.
- *
- * @param state Analysis state holding the runs.
- * @param entry The save helper that was called.
- * @return The restore entry address, or 0 when no restore run covers the register.
- */
 u32 FindRestoreHelper(const AnalysisState& state, const MillicodeEntry& entry) {
   const auto restore_type = static_cast<MillicodeType>(static_cast<u8>(entry.type) + 1);
   for (const auto& run : state.millicode_runs) {
@@ -587,10 +548,6 @@ u32 FindRestoreHelper(const AnalysisState& state, const MillicodeEntry& entry) {
   return 0;
 }
 
-/**
- * Registers imports, millicode helpers, config functions and PDATA functions. An __except handler
- * is inline and becomes a label.
- */
 [[nodiscard]] Result<void> RegisterEntryPoints(CodegenContext& ctx) {
   REXCG_TRACE("Analyze: registering entry points...");
 
