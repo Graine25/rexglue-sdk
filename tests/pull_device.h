@@ -60,10 +60,8 @@ class PullDevice {
     }
   }
 
-  /** Sets the sample frames asked for on every pull. */
   void SetRequest(u32 frames) { request_ = frames; }
 
-  /** Pauses or resumes the pulls. A pull under way finishes. */
   void SetPaused(bool paused) { paused_ = paused; }
 
  private:
