@@ -34,7 +34,7 @@ struct InitOptions {
   std::string project_root;
   bool scan_dlls = false;
   std::string template_dir;
-  std::string library_folder; /**< Folder beside the executable that holds the libraries. */
+  std::string library_folder;
   bool force = false;
 };
 
@@ -48,8 +48,7 @@ struct InitModuleOptions {
 struct InitAchievementsOptions {
   std::string xex_path;
   std::string output_dir;
-  u32 language =
-      1; /**< rex::kernel::XLanguage ID to extract strings for, English (1) by default. */
+  u32 language = 1;
 };
 
 [[nodiscard]] Result<void> InitProject(const InitOptions& opts, const CLIContext& ctx);
