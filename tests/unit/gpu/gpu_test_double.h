@@ -34,7 +34,6 @@
 
 namespace rex::test {
 
-/** A tiled 2D 8_8_8_8 texture with one level. */
 inline rex::xenos::TextureFetch MakeTextureFetch2D(rex::u32 address, rex::u32 width,
                                                    rex::u32 height) {
   rex::xenos::TextureFetch fetch{};
@@ -61,7 +60,6 @@ inline void SetTextureFetch(rex::xenos::RegisterFile& registers, rex::u32 index,
 
 class TestSharedMemory final : public rex::gpu::SharedMemory {
  public:
-  /** A sparse_granularity_log2 other than UINT32_MAX makes the host memory sparse. */
   explicit TestSharedMemory(FakeTitleContext& title, rex::u32 sparse_granularity_log2 = UINT32_MAX)
       : SharedMemory(title, title) {
     InitializeCommon();
@@ -69,7 +67,6 @@ class TestSharedMemory final : public rex::gpu::SharedMemory {
       InitializeSparseHostGPUMemory(sparse_granularity_log2);
     }
   }
-  /** Shared memory on another title context, such as the kernel one with real write watches. */
   TestSharedMemory(rex::IPhysicalMemory& memory, rex::IPhysicalWriteWatch& watch)
       : SharedMemory(memory, watch) {
     InitializeCommon();
@@ -80,10 +77,8 @@ class TestSharedMemory final : public rex::gpu::SharedMemory {
   rex::u32 uploads = 0;
   rex::u64 pages = 0;
   bool record = false;
-  /** False leaves the uploaded pages invalid, so the next request uploads them again. */
   bool mark_valid = true;
   std::vector<std::pair<rex::u32, rex::u32>> recorded;
-  /** The sparse allocations made, in allocations. */
   rex::u64 sparse_allocations = 0;
 
  protected:
@@ -140,7 +135,6 @@ class RecordingPrimitiveProcessor final : public rex::gpu::PrimitiveProcessor {
     return indices;
   }
 
-  /** The 32 bit indices of a converted index buffer. */
   std::vector<rex::u32> ReadConvertedIndices32(const ProcessingResult& result) const {
     std::vector<rex::u32> indices(result.host_draw_vertex_count);
     std::memcpy(indices.data(), converted_[result.host_index_buffer_handle].data(),
@@ -148,12 +142,9 @@ class RecordingPrimitiveProcessor final : public rex::gpu::PrimitiveProcessor {
     return indices;
   }
 
-  /** Index buffers converted so far. */
   size_t Conversions() const { return converted_.size(); }
 
-  /** Called when a converted index buffer is requested, before the conversion writes it. */
   std::function<void()> on_convert;
-  /** Accepts 32 bit converted index buffers, read with ReadConvertedIndices32. */
   bool allow_32bit_conversions = false;
 
  protected:
@@ -183,7 +174,6 @@ class RecordingPrimitiveProcessor final : public rex::gpu::PrimitiveProcessor {
   std::vector<std::vector<rex::u8>> converted_;
 };
 
-/** Counts texture loads and logs binding updates without any host textures. */
 class TestTextureCache final : public rex::gpu::TextureCache {
  public:
   TestTextureCache(const rex::xenos::RegisterFile& register_file,
@@ -205,28 +195,19 @@ class TestTextureCache final : public rex::gpu::TextureCache {
   rex::u32 loads = 0;
   rex::u64 load_bytes = 0;
   std::vector<rex::u32> binding_masks;
-  /** Fetch constant slots passed to UpdateHostTextureBindings, summed over all calls. */
   rex::u64 binding_slots = 0;
-  /** False stops binding_masks from growing, for benchmarks. */
   bool record_binding_masks = true;
   bool scaled_resolve_supported = false;
-  /** The swizzle from the host format's components to the guest format's. */
   rex::u32 host_format_swizzle = rex::xenos::REXGPU_SWIZZLE_RGBA;
-  /** Calls of CreateTexture, failed ones included. */
   rex::u32 creates = 0;
-  /** True makes CreateTexture fail. */
   bool fail_creation = false;
-  /** True gives every format a separate signed texture, as formats with their own host data have.
-   */
   bool signed_separate = false;
 
-  /** The texture bound to the fetch constant by the latest request, or null. */
   const Texture* BoundTexture(rex::u32 index) const {
     const TextureBinding* binding = GetValidTextureBinding(index);
     return binding ? binding->texture : nullptr;
   }
 
-  /** The signed version bound to the fetch constant by the latest request, or null. */
   const Texture* BoundSignedTexture(rex::u32 index) const {
     const TextureBinding* binding = GetValidTextureBinding(index);
     return binding ? binding->texture_signed : nullptr;
@@ -244,7 +225,6 @@ class TestTextureCache final : public rex::gpu::TextureCache {
   };
 
  public:
-  /** A texture the cache does not own, like a backend's 3D as 2D wrapper. */
   std::unique_ptr<Texture> CreateUntrackedTexture(const TextureKey& key) {
     return std::make_unique<TestTexture>(*this, key, false);
   }
@@ -257,7 +237,6 @@ class TestTextureCache final : public rex::gpu::TextureCache {
     return signed_separate || key.linear_components != 0;
   }
   rex::u32 GetHostFormatSwizzle(TextureKey) const override { return host_format_swizzle; }
-  /** The largest guest limits, so no guest texture is reduced. */
   rex::u32 GetMaxHostTextureWidthHeight(rex::xenos::DataDimension) const override {
     return rex::xenos::kTexture2DCubeMaxWidthHeight;
   }
