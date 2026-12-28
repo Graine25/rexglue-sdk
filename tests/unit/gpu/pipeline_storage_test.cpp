@@ -27,7 +27,6 @@ namespace {
 constexpr std::array<u32, 3> kHeader = {0x53504558, 1, 14};
 constexpr rex::gpu::MathAccuracy kExact = rex::gpu::MathAccuracy::kExact;
 
-/** Writes the header and the descriptions to a new storage file. */
 void WriteStorage(std::fstream& file, const std::filesystem::path& path,
                   std::span<const u64> descriptions) {
   REQUIRE(rex::platform::OpenStorageFile(file, path));
@@ -44,7 +43,6 @@ REX_TEST_CASE("Rewriting pipeline storage keeps the header and the given descrip
   std::fstream file;
   constexpr std::array<u64, 4> kStored = {10, 11, 12, 13};
   WriteStorage(file, path, kStored);
-  // Kept at load after skipping the first and the third.
   constexpr std::array<u64, 2> kKept = {11, 13};
   rex::gpu::pipeline_storage::RewriteDescriptions(file, path, sizeof(kHeader),
                                                   std::span<const u64>(kKept));
