@@ -1,9 +1,3 @@
-# cmake/ppc_test_pipeline.cmake
-# PPC assembly test build pipeline
-# Provides ppc_add_test_binary() for assembling, linking, and generating
-# symbol maps from PPC assembly test files.
-
-# Locate PPC toolchain in tools/ directory
 set(REXGLUE_PPC_BINUTILS_DIR
     "${PROJECT_SOURCE_DIR}/tools/binutils"
     CACHE PATH "Directory holding the powerpc-none-elf binutils for the PPC instruction tests"
@@ -20,7 +14,6 @@ else ()
   set(PPC_NM "${PPC_TOOLS_DIR}/powerpc-none-elf-nm")
 endif ()
 
-# Verify toolchain exists
 if (NOT EXISTS "${PPC_ASSEMBLER}")
   message(FATAL_ERROR "PPC assembler not found at ${PPC_ASSEMBLER}")
 endif ()
@@ -82,7 +75,6 @@ function (ppc_add_test_binary asm_file obj_dir bin_dir)
   _ppc_convert_to_cygwin_path("${map_file}" map_file_cygwin)
   _ppc_convert_to_cygwin_path("${asm_file}" asm_file_cygwin)
 
-  # Assemble .s to .o
   add_custom_command(
     OUTPUT ${obj_file}
     COMMAND ${PPC_ASSEMBLER} -a32 -be -mregnames -mpower7 -maltivec -mvsx -mvmx128 -R -o
@@ -92,7 +84,6 @@ function (ppc_add_test_binary asm_file obj_dir bin_dir)
     VERBATIM
   )
 
-  # Link .o to .bin
   add_custom_command(
     OUTPUT ${bin_file}
     COMMAND ${PPC_LINKER} -A powerpc:common32 -melf32ppc -EB -nostdlib --oformat=binary
@@ -102,7 +93,6 @@ function (ppc_add_test_binary asm_file obj_dir bin_dir)
     VERBATIM
   )
 
-  # Generate symbol map
   add_custom_command(
     OUTPUT ${map_file}
     COMMAND ${PPC_NM} --numeric-sort ${obj_file_cygwin} > ${map_file}
