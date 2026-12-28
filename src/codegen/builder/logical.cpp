@@ -21,13 +21,6 @@ namespace rex::codegen {
 
 namespace {
 
-/**
- * Returns the 64 bit mask of the rotate and mask instructions, with bits mstart through mstop set.
- * The mask wraps when mstart is above mstop.
- *
- * @param mstart First bit, 0 to 63
- * @param mstop Last bit, 0 to 63
- */
 u64 ComputeMask(u32 mstart, u32 mstop) {
   mstart &= 0x3F;
   mstop &= 0x3F;
@@ -35,12 +28,6 @@ u64 ComputeMask(u32 mstart, u32 mstop) {
   return mstart <= mstop ? value : ~value;
 }
 
-/**
- * Emits the CR bit operation `crD = crA <op> crB` on bit indexes 0 to 31.
- *
- * @param op The operator, such as "|", "&" or "^"
- * @param invert_result True to invert the result before storing it in crD
- */
 void EmitCRBitOperation(BuilderContext& ctx, std::string_view op, bool invert_a = false,
                         bool invert_b = false, bool invert_result = false) {
   u32 cr_d = ctx.insn.operands[0];
@@ -379,7 +366,6 @@ bool Build<PPC_INST_SRAD>(BuilderContext& ctx) {
   ctx.Println("\t{}.ca = ({}.s64 < 0) & ((({}.s64 >> {}.u64) << {}.u64) != {}.s64);", ctx.XER(),
               ctx.R(ctx.insn.operands[1]), ctx.R(ctx.insn.operands[1]), ctx.Temp(), ctx.Temp(),
               ctx.R(ctx.insn.operands[1]));
-  // Shift amount of 64 or more: CA is the sign bit
   ctx.Println("\tif ({}.u8 & 0x40) {}.ca = {}.s64 < 0;", ctx.R(ctx.insn.operands[2]), ctx.XER(),
               ctx.R(ctx.insn.operands[1]));
   ctx.Println("\t{}.s64 = {}.s64 >> {}.u64;", ctx.R(ctx.insn.operands[0]),
@@ -411,7 +397,6 @@ bool Build<PPC_INST_SRAW>(BuilderContext& ctx) {
   ctx.Println("\t{}.ca = ({}.s32 < 0) & ((({}.s32 >> {}.u32) << {}.u32) != {}.s32);", ctx.XER(),
               ctx.R(ctx.insn.operands[1]), ctx.R(ctx.insn.operands[1]), ctx.Temp(), ctx.Temp(),
               ctx.R(ctx.insn.operands[1]));
-  // Shift amount of 32 or more: CA is the sign bit
   ctx.Println("\tif ({}.u8 & 0x20) {}.ca = {}.s32 < 0;", ctx.R(ctx.insn.operands[2]), ctx.XER(),
               ctx.R(ctx.insn.operands[1]));
   ctx.Println("\t{}.s64 = {}.s32 >> {}.u32;", ctx.R(ctx.insn.operands[0]),
