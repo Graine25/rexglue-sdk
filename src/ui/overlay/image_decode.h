@@ -16,13 +16,6 @@
 
 namespace rex::ui {
 
-/**
- * Decodes a PNG to tightly packed R8G8B8A8 pixels.
- *
- * @param out_width Receives the width in pixels on success.
- * @param out_height Receives the height in pixels on success.
- * @return width * height * 4 bytes on success, an empty vector on failure.
- */
 std::vector<u8> DecodeImageRGBA(const u8* data, size_t size, int& out_width, int& out_height);
 
 }  // namespace rex::ui
