@@ -19,12 +19,10 @@
 
 namespace rex::string {
 
-/** Encodes a code point as UTF-8. */
 std::string ToString(char32_t c);
 
 std::pair<CodePointIterator, CodePointIterator> BuildIterators(const std::string_view view);
 
-/** Returns code point iterators over the range between two iterators. */
 std::pair<CodePointIterator, CodePointIterator> BuildIterators(const CodePointIterator begin,
                                                                const CodePointIterator end);
 
