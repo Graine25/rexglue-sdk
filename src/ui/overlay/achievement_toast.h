@@ -26,7 +26,6 @@ class AchievementToastDialog : public AchievementNotificationDialog {
   explicit AchievementToastDialog(const ModuleOverlayContext& context);
   ~AchievementToastDialog() override;
 
-  /** Queues a toast. Safe to call from any thread. */
   void Push(const Achievement& achievement) override;
 
   bool NeedsContinuousPaint() const override;
