@@ -24,22 +24,15 @@
 
 namespace rex::test {
 
-/** The records of one draw. Record k of a draw writes component k of export register 0. */
 inline constexpr size_t kRecordsPerDraw = 4;
 
-/** How the records of an operation reach the instruction as float constants. */
 enum class OpForm : rex::u8 {
-  /** One vector instruction. Record k is component k of c0, c1 and c2. */
   kVector,
-  /** Four scalar instructions. Record k is a, b in c[k].xy. */
   kScalar,
-  /** As kScalar, after a scalar move of c[k].z into the previous scalar. */
   kScalarPrevious,
-  /** Four dot products. Record k is the vectors c[2k] and c[2k + 1]. */
   kDot,
 };
 
-/** An operation and the instruction form that runs it. */
 struct Op {
   std::string_view name;
   OpForm form;
@@ -94,7 +87,6 @@ inline constexpr Op kOps[] = {
      shader_test::AluScalarOpcode::kMulsPrev2},
 };
 
-/** @return The operation with a name of the console files. An unknown name fails the test. */
 inline const Op& FindOp(std::string_view name) {
   for (const Op& op : kOps) {
     if (op.name == name) {
@@ -105,14 +97,12 @@ inline const Op& FindOp(std::string_view name) {
   return kOps[0];
 }
 
-/** @return A program of ALU instructions with its control flow. */
 inline shader_test::Program MakeProgram(std::span<const shader_test::Alu> instructions) {
   shader_test::Program program;
   AddEndingExecs(program, instructions);
   return program;
 }
 
-/** The program of one operation, with the saturate bit of its result set or clear. */
 inline shader_test::Program MakeOpProgram(const Op& op, bool is_saturated = false) {
   std::vector<shader_test::Alu> instructions;
   switch (op.form) {
@@ -138,17 +128,14 @@ inline shader_test::Program MakeOpProgram(const Op& op, bool is_saturated = fals
       break;
   }
   for (shader_test::Alu& alu : instructions) {
-    // The move into the previous scalar writes a register.
     alu.vector_clamp = is_saturated && alu.export_data && alu.vector_mask;
     alu.scalar_clamp = is_saturated && alu.export_data && alu.scalar_mask;
   }
   return MakeProgram(instructions);
 }
 
-/** The inputs of one result. A dot product holds two vectors, any other operation a, b and c. */
 using OpInputs = std::array<rex::u32, 8>;
 
-/** @return The draws whose constants hold the inputs of the records. */
 inline std::vector<HLSLStageDraw> MakeOpDraws(OpForm form, std::span<const OpInputs> records) {
   std::vector<HLSLStageDraw> draws((records.size() + kRecordsPerDraw - 1) / kRecordsPerDraw);
   for (size_t i = 0; i < draws.size(); ++i) {
@@ -180,7 +167,6 @@ inline std::vector<HLSLStageDraw> MakeOpDraws(OpForm form, std::span<const OpInp
   return draws;
 }
 
-/** A read of component x of c[a0 + offset] into the components of `mask`. */
 inline shader_test::Alu MakeAddressedRead(rex::u32 destination, bool is_export, rex::u32 offset,
                                           rex::u32 mask) {
   shader_test::Alu alu = MakeMove(destination, is_export, offset, false, mask);
