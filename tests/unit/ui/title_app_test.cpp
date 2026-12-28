@@ -395,7 +395,6 @@ class Watchdog {
 
 namespace {
 
-/** Joins a thread that draws overlays from OnTitleUnload, where the UI thread serves no posts. */
 class DrawingFooApp final : public FooApp {
  public:
   DrawingFooApp(const rex::ppc::PPCImage& image) : FooApp(true, image) {}
@@ -438,7 +437,6 @@ REX_TEST_CASE("UnloadTitle finishes while a thread draws overlays and waits on t
   Watchdog watchdog(std::chrono::seconds(30));
   REQUIRE(app.LaunchTitle());
   {
-    // A dialog the test holds survives CancelPrompts, so DrawOverlays has a frame to build.
     CountedDialog dialog;
     const rex::ScopeGuard added = app.GetUI().AddDialog(dialog);
     REQUIRE(app.GetUI().HasDialogs());
@@ -487,20 +485,17 @@ class CountingExitApp final : public FooApp {
 
  protected:
   void OnTitleExit(rex::kernel::TitleExitReason) override {
-    // TitleApp::OnTitleExit ignores an exit while the title unloads.
     if (GetPhase() == rex::app::AppPhase::kTitleRunning) {
       ++exits;
     }
   }
 };
 
-/** Waits until the exit of the running title is reported, and until its callback returns. */
 bool WaitForExitPost(CountingExitApp& app) {
   rex::kernel::TitleRuntime& runtime = app.GetTitleRuntime();
   if (!rex::test::WaitFor([&] { return !rex::kernel::StateOf(runtime).IsTitleLaunched(); })) {
     return false;
   }
-  // Registering a callback waits for the one in progress to queue the exit.
   auto barrier = runtime.OnTitleExit([](rex::kernel::TitleExitReason) {});
   return true;
 }
@@ -561,7 +556,6 @@ class StepApp : public rex::test::ObjectApp<rex::app::TitleApp> {
 
   rex::Result<void> Start() { return Init(rex::CLIArgList::Parse(std::span<const std::string>{})); }
 
-  /** What the game folder holds, a readable executable, one that cannot be read, or none. */
   enum class Game : rex::u8 { kReadable, kUnreadable, kMissing };
 
   StepApp(std::span<rex::kernel::RecompiledModule* const> variants,
@@ -1042,7 +1036,6 @@ rex::ppc::PPCImage VariantImage(const char* name, rex::u8 digest) {
   return image;
 }
 
-/** Two variants that differ in their section digest. */
 struct TwoVariants {
   CountedCode first{VariantImage("alpha", 0x11)};
   CountedCode second{VariantImage("beta", 0x22)};
@@ -1166,7 +1159,6 @@ REX_TEST_CASE_METHOD(StepFixture, "TitleApp refuses another variant after a Load
 
 namespace {
 
-/** Records the title events of a title app in the steps. */
 class StepEvents final : public rex::Module, public rex::kernel::ITitleEvents {
  public:
   REX_MODULE_NAME(rex::ModuleName("step_events"))
@@ -1267,7 +1259,6 @@ REX_TEST_CASE_METHOD(StepFixture,
 
 namespace {
 
-/** Unloads the title again from its own OnTitleUnload and records the phase around it. */
 class NestedUnloadApp final : public StepApp {
  public:
   using StepApp::StepApp;
