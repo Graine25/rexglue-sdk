@@ -47,7 +47,6 @@ u32 GetBig(rex::kernel::GuestAddressSpace& memory, u32 physical) {
   return memory.TranslatePhysical<const be_u32*>(physical)->Load(std::memory_order_acquire);
 }
 
-/** The value of a counter, or nothing when the counter is not registered. */
 std::optional<rex::i64> ReadCounter(const char* name) {
   const auto id = rex::platform::FindCounter(name);
   if (!id) {
@@ -73,7 +72,6 @@ REX_TEST_CASE_METHOD(Fixture, "Query and extent packets write the guest and coun
   const u32 sample_counts = ring + 0x2000;
   const u32 extents = ring + 0x2100;
 
-  // D3D marks the end of a query with 0xFFFFFEED in ZPass.
   Put(memory, sample_counts + 4 * 4, 0xFFFFFEED);
   driver.WriteRegister(std::to_underlying(rex::xenos::Register::RB_SAMPLE_COUNT_ADDR),
                        sample_counts);
@@ -105,10 +103,8 @@ REX_TEST_CASE_METHOD(Fixture, "Query and extent packets write the guest and coun
   }
   REQUIRE(GetBig(memory, writeback) == packets.size());
 
-  // The fake sample count lands in Total_A and ZPass_A, little-endian.
   CHECK(*memory.TranslatePhysical<const u32*>(sample_counts) == 1000);
   CHECK(*memory.TranslatePhysical<const u32*>(sample_counts + 4 * 4) == 1000);
-  // Max x and max y of the full-screen extent, in 8-pixel units.
   CHECK(memory.TranslatePhysical<const be_u16*>(extents + 2)->Load(std::memory_order_acquire) ==
         rex::xenos::kTexture2DCubeMaxWidthHeight >> 3);
   CHECK(memory.TranslatePhysical<const be_u16*>(extents + 6)->Load(std::memory_order_acquire) ==
