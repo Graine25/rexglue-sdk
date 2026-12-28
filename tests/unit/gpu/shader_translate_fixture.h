@@ -32,27 +32,18 @@ namespace rex::test {
 
 struct SPIRVTranslateOptions {
   rex::xenos::ShaderType type = rex::xenos::ShaderType::kPixel;
-  /** Translates for the fragment shader interlock, where 2x MSAA is emulated as 4x. */
   bool fsi = false;
-  /** Used only when features is empty. */
   bool demote_to_helper_invocation = true;
-  /** The default modification for the type when empty. */
   std::optional<rex::u64> modification;
-  /** All features on when empty. */
   std::optional<rex::gpu::SPIRVShaderTranslator::Features> features;
-  /** Changes the chosen modification when set. */
   std::function<void(rex::gpu::SPIRVShaderTranslator::Modification&)> edit_modification;
-  /** Draw resolution scale on both axes. */
   rex::u32 draw_resolution_scale = 1;
-  /** Texture offsets and getWeights in host texels for resolution scaled textures. */
   bool scaled_texture_offsets = true;
-  /** The console's results by default, which the tests expect. */
   rex::gpu::MathAccuracy vertex_math = rex::gpu::MathAccuracy::kExact;
   rex::gpu::MathAccuracy pixel_math = rex::gpu::MathAccuracy::kExact;
   rex::gpu::MathAccuracy texture_fetch = rex::gpu::MathAccuracy::kExact;
 };
 
-/** Selects the math of the options, for a test that builds its translator. */
 inline void SetMathAccuracy(rex::gpu::SPIRVShaderTranslator& translator,
                             const SPIRVTranslateOptions& options = {}) {
   translator.SetVertexMath(options.vertex_math);
@@ -60,7 +51,6 @@ inline void SetMathAccuracy(rex::gpu::SPIRVShaderTranslator& translator,
   translator.SetTextureFetch(options.texture_fetch);
 }
 
-/** A translator, an analyzed shader and its translation, built once and translated many times. */
 class PreparedSPIRV {
  public:
   explicit PreparedSPIRV(std::span<const rex::u32> ucode, const SPIRVTranslateOptions& options = {})
@@ -87,15 +77,12 @@ class PreparedSPIRV {
   PreparedSPIRV(const PreparedSPIRV&) = delete;
   PreparedSPIRV& operator=(const PreparedSPIRV&) = delete;
 
-  /** Translates the analyzed shader again, with no early return for a done translation. */
   bool Translate() { return translator_.TranslateAnalyzedShader(*translation_); }
 
-  /** Translates with another translator, which MakeTranslator built with the same options. */
   bool Translate(rex::gpu::SPIRVShaderTranslator& translator) {
     return translator.TranslateAnalyzedShader(*translation_);
   }
 
-  /** Builds a translator with the options of a PreparedSPIRV. */
   static std::unique_ptr<rex::gpu::SPIRVShaderTranslator> MakeTranslator(
       const SPIRVTranslateOptions& options) {
     auto translator = std::make_unique<rex::gpu::SPIRVShaderTranslator>(
@@ -106,7 +93,6 @@ class PreparedSPIRV {
     return translator;
   }
 
-  /** Returns the words of the last translation. */
   std::vector<rex::u32> Words() const {
     const std::vector<rex::u8>& binary = translation_->GetTranslatedBinary();
     std::vector<rex::u32> words(binary.size() / sizeof(rex::u32));
@@ -136,7 +122,6 @@ class PreparedSPIRV {
   rex::gpu::Shader::Translation* translation_ = nullptr;
 };
 
-/** Translates ucode once and returns the SPIR-V words, requiring success. */
 inline std::vector<rex::u32> TranslateSPIRV(std::span<const rex::u32> ucode,
                                             const SPIRVTranslateOptions& options = {}) {
   PreparedSPIRV prepared(ucode, options);
