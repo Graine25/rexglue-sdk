@@ -58,10 +58,6 @@ using rex::xenos::ShaderUsage;
 constexpr u32 kConstantsPerRecord = 3;
 constexpr u32 kRecordsPerDraw = 256 / kConstantsPerRecord;
 
-/**
- * One vertex for each fetch. The constants of a fetch hold the fetch constant, the coordinates,
- * the texture, the point mark and the unnormalized mark.
- */
 constexpr const char* kFetchShader = R"(
 #include "rexglue_shader.hlsli"
 #include "stage_constants.hlsli"
@@ -81,7 +77,6 @@ void main(
     fetch.words[4] = second.x;
     fetch.words[5] = second.y;
     oPos = float4(0.0, 0.0, 0.0, 1.0);
-    // The base level, with the point or the linear filter.
     uint filter = third.y != 0u ? 0u : 1u;
     uint2 zero = uint2(0u, 0u);
     o0 = rexFetch2D(third.x, fetch, asfloat(second.zw), third.z != 0u, zero,
@@ -89,23 +84,17 @@ void main(
 }
 )";
 
-/** One fetch of a run. */
 struct Fetch {
   std::array<u32, 6> constant = {};
-  /** The float32 bits of the coordinates. */
   u32 x = 0;
   u32 y = 0;
-  /** The descriptor index of the texture. */
   u32 texture = 0;
   bool is_point = false;
   bool is_unnormalized = true;
-  /** The float32 bits of the result components that the fetch must return. */
   std::array<u32, 4> expected = {};
-  /** Bit k is set when the fetch checks result component k. */
   u32 mask = 0xF;
 };
 
-/** The fetch constant of a 2D texture with one sign mode in every component. */
 std::array<u32, 6> MakeFetchConstant(u32 format, u32 width, u32 height, u32 clamp_mode, u32 sign,
                                      u32 number_mode,
                                      u32 swizzle_word = rex::test::kIdentitySwizzleWord,
@@ -114,7 +103,6 @@ std::array<u32, 6> MakeFetchConstant(u32 format, u32 width, u32 height, u32 clam
   for (u32 component = 0; component < 4; ++component) {
     signs |= sign << (2 + component * 2);
   }
-  // Dword 5 marks the 2D dimension in bits 9 and 10.
   return {signs | clamp_mode << 10 | clamp_mode << 13,
           format,
           (width - 1) | (height - 1) << 13,
@@ -123,7 +111,6 @@ std::array<u32, 6> MakeFetchConstant(u32 format, u32 width, u32 height, u32 clam
           border_color | force_alpha << 2 | 1 << 9};
 }
 
-/** A texture of 32, 64 or 128 bit view elements, row by row. */
 HLSLTexture MakeTexture(u32 descriptor, u32 width, u32 height, u32 element_words,
                         std::span<const u32> words) {
   HLSLTexture texture;
@@ -139,7 +126,6 @@ HLSLTexture MakeTexture(u32 descriptor, u32 width, u32 height, u32 element_words
   return texture;
 }
 
-/** Runs the fetches through the reference header. */
 std::vector<Bits4> RunFetches(std::vector<HLSLTexture> textures,
                               const std::vector<Fetch>& fetches) {
   REQUIRE(!fetches.empty());
@@ -180,7 +166,6 @@ std::vector<Bits4> RunFetches(std::vector<HLSLTexture> textures,
   return results;
 }
 
-/** Checks every component of the masks of the fetches. */
 void CheckResults(std::string_view name, std::span<const Fetch> fetches,
                   std::span<const Bits4> results) {
   size_t matched = 0;
@@ -214,14 +199,12 @@ void CheckResults(std::string_view name, std::span<const Fetch> fetches,
   CHECK(matched == components);
 }
 
-/** Runs the fetches through the reference header and checks every component of the masks. */
 void CheckFetches(std::string_view name, std::vector<HLSLTexture> textures,
                   const std::vector<Fetch>& fetches) {
   const std::vector<Bits4> results = RunFetches(std::move(textures), fetches);
   CheckResults(name, fetches, results);
 }
 
-/** The fetches of a T-FILTER record file over the textures of the texel file. */
 void AddFilterFetches(std::string_view name, std::span<const FilterTexture> textures, u32 format,
                       u32 wide_format, std::vector<Fetch>& fetches) {
   const ConsoleRecords records = ReadConsoleRecords(name);
@@ -245,7 +228,6 @@ void AddFilterFetches(std::string_view name, std::span<const FilterTexture> text
   }
 }
 
-/** The view formats of the stored bits, by the 32 bit words of a view element. */
 struct ViewFormat {
   rex::test::HLSLHostFormat format;
   u32 bytes;
@@ -259,7 +241,6 @@ constexpr std::array<ViewFormat, 5> kViewFormats = {{
     {rex::test::kHLSLR32G32B32A32Uint, 16},
 }};
 
-/** The float32 bits of an unnormalized coordinate, a whole number plus a fraction in 64ths. */
 u32 GetCoordinate(u32 whole, u32 sixty_fourths) {
   return std::bit_cast<u32>(static_cast<f32>(whole) + static_cast<f32>(sixty_fourths) / 64.0f);
 }
@@ -291,8 +272,6 @@ REX_TEST_CASE(
 REX_TEST_CASE(
     "T-GAMMAFILT a bilinear fetch of the reference header equals the console for gamma textures",
     "[gpu][hlsl][dxc]") {
-  // Each format has one texture two texels high, with the four texels of fetch i at columns 2 i
-  // and 2 i + 1.
   std::array<std::vector<std::array<u32, 8>>, 64> texels;
   std::vector<Fetch> fetches;
   for (const bool is_wide : {false, true}) {
@@ -356,8 +335,6 @@ REX_TEST_CASE(
   const ConsoleRecords records = ReadConsoleRecords("T-VIDEOFILT.txt");
   REQUIRE(records.issue == "T-VIDEOFILT");
   REQUIRE(records.column_count == 11);
-  // One row of two texel pairs for each record. The fetch reads the texels t0 and t1 at columns
-  // t0 & 1 and t0 & 1 + 1, where the pair of t0 holds w0 and the next pair w1.
   const u32 height = static_cast<u32>(records.count);
   std::vector<u32> words(size_t{height} * 2);
   std::vector<Fetch> fetches;
@@ -429,8 +406,6 @@ REX_TEST_CASE(
     "A bilinear fetch of the reference header at a texel center equals the point fetch in every "
     "format, sign mode and number mode",
     "[gpu][hlsl][dxc]") {
-  // Each format has a texture of 8 by 8 view elements of random bits. A fetch at the center of a
-  // texel gives the first tap of each axis the full weight.
   constexpr u32 kUnits = 8;
   constexpr u32 kTexelsPerMode = 5;
   u32 state = 0x9E3779B9;
