@@ -90,7 +90,6 @@ bool PrimitiveProcessor::InitializeCommon(bool full_32bit_vertex_indices_support
                   if (i) {
                     *(two_triangle_strip_ptr++) = UINT32_MAX;
                   }
-                  // Host vertex index in the low 2 bits, guest primitive index above.
                   u32 two_triangle_strip_first_index = i << 2;
                   for (u32 j = 0; j < 4; ++j) {
                     *(two_triangle_strip_ptr++) = two_triangle_strip_first_index + j;
@@ -159,17 +158,14 @@ bool PrimitiveProcessor::Process(ProcessingResult& result_out,
   const xenos::RegisterFile& regs = register_file_;
   auto vgt_draw_initiator = regs.Get<xenos::reg::VGT_DRAW_INITIATOR>();
 
-  // VGT_OUTPUT_PATH_CNTL only applies in the explicit major mode, titles leave it set otherwise.
   bool tessellation_enabled =
       xenos::IsMajorModeExplicit(vgt_draw_initiator.major_mode, vgt_draw_initiator.prim_type) &&
       regs.Get<xenos::reg::VGT_OUTPUT_PATH_CNTL>().path_select ==
           xenos::VGTOutputPath::kTessellationEnable;
-  // The type the guest indices are processed as.
   xenos::PrimitiveType guest_primitive_type = vgt_draw_initiator.prim_type;
   if (!tessellation_enabled) {
     switch (guest_primitive_type) {
       case xenos::PrimitiveType::kPolygon:
-        // A convex polygon, drawn as a fan.
         guest_primitive_type = xenos::PrimitiveType::kTriangleFan;
         break;
       case xenos::PrimitiveType::k2DLineStrip:
@@ -182,7 +178,6 @@ bool PrimitiveProcessor::Process(ProcessingResult& result_out,
         break;
     }
   }
-  // The order of converted triangles gives the flat color, from the first vertex on the host.
   const xenos::PrimitiveType conversion_primitive_type =
       vgt_draw_initiator.prim_type == xenos::PrimitiveType::kPolygon
           ? xenos::PrimitiveType::kPolygon
@@ -281,7 +276,6 @@ bool PrimitiveProcessor::Process(ProcessingResult& result_out,
       case xenos::PrimitiveType::kLineStrip:
       case xenos::PrimitiveType::kTriangleList:
       case xenos::PrimitiveType::kTriangleStrip:
-        // Supported natively on all drivers.
         break;
       case xenos::PrimitiveType::kRectangleList:
         if (expand_rectangle_lists_in_vs_) {
@@ -398,7 +392,6 @@ bool PrimitiveProcessor::Process(ProcessingResult& result_out,
       }
       cacheable.host_shader_index_endian = guest_index_endian;
       u32 index_size_log2 = guest_index_format == xenos::IndexFormat::kInt16 ? 1 : 2;
-      // The base is aligned, masked here for safety. Mirrors above 512 MB are physical memory too.
       guest_index_base =
           ToPhysicalAddress(regs[std::to_underlying(xenos::Register::VGT_DMA_BASE)]) &
           ~static_cast<u32>((1 << index_size_log2) - 1);
@@ -501,7 +494,6 @@ bool PrimitiveProcessor::Process(ProcessingResult& result_out,
           }
           break;
         case xenos::PrimitiveType::kLineLoop:
-          // The extra closing index counts as 0 in the vertex shaders.
           REX_ASSERT(host_primitive_type == xenos::PrimitiveType::kLineStrip);
           cacheable.host_draw_vertex_count =
               GetLineLoopStripIndexCount(cacheable.host_draw_vertex_count);
@@ -578,7 +570,6 @@ bool PrimitiveProcessor::Process(ProcessingResult& result_out,
     }
     xenos::IndexFormat guest_index_format = vgt_draw_initiator.index_size;
     cacheable.host_index_format = guest_index_format;
-    // Immediate indices are in host endian.
     xenos::Endian guest_index_endian = is_immediate ? xenos::Endian::kNone : vgt_dma_size.swap_mode;
     if (guest_index_format == xenos::IndexFormat::kInt16 &&
         (guest_index_endian != xenos::Endian::kNone &&
@@ -597,7 +588,6 @@ bool PrimitiveProcessor::Process(ProcessingResult& result_out,
     bool guest_primitive_reset_enabled = false;
     u32 guest_primitive_reset_index_guest_endian = 0;
     if (tessellation_enabled && tessellation_mode == xenos::TessellationMode::kAdaptive) {
-      // Adaptive tessellation holds 32 bit float edge factors, not indices, so there is no reset.
       if (guest_index_format != xenos::IndexFormat::kInt32) {
         REXGPU_ERROR(
             "Primitive processor: Adaptive tessellation requires 32-bit "
@@ -626,7 +616,6 @@ bool PrimitiveProcessor::Process(ProcessingResult& result_out,
                     : true;
             break;
           default:
-            // Vulkan forbids primitive restart for lists and Direct3D 12 leaves it undefined.
             break;
         }
       }
@@ -634,7 +623,6 @@ bool PrimitiveProcessor::Process(ProcessingResult& result_out,
 
     u32 index_size_log2 = guest_index_format == xenos::IndexFormat::kInt16 ? 1 : 2;
     guest_index_buffer_needed_bytes = guest_draw_vertex_count << index_size_log2;
-    // The base is aligned, masked here for safety. Mirrors above 512 MB are physical memory too.
     if (!is_immediate) {
       guest_index_base =
           ToPhysicalAddress(regs[std::to_underlying(xenos::Register::VGT_DMA_BASE)]) &
@@ -660,7 +648,6 @@ bool PrimitiveProcessor::Process(ProcessingResult& result_out,
     const u32 coalignment_address =
         is_immediate ? static_cast<u32>(reinterpret_cast<uintptr_t>(immediate_indices.data()))
                      : guest_index_base;
-    // A count of 0 leaves the cache, which is keyed by the guest address, unused.
     const u32 cached_index_count = is_immediate ? 0 : guest_draw_vertex_count;
 
     cacheable.host_index_format = guest_index_format;
@@ -669,7 +656,6 @@ bool PrimitiveProcessor::Process(ProcessingResult& result_out,
                                             ? UINT16_MAX
                                             : GPUSwap(xenos::kVertexIndexMask, guest_index_endian);
     if (host_primitive_type != guest_primitive_type) {
-      // Reset and swap happen in conversion, as indirection only reads shared memory.
       CacheTransaction cache_transaction(
           *this,
           CacheKey(guest_index_base, cached_index_count, guest_index_format, guest_index_endian,
@@ -804,9 +790,7 @@ bool PrimitiveProcessor::Process(ProcessingResult& result_out,
       cacheable.host_primitive_reset_enabled = guest_primitive_reset_enabled;
       if (guest_primitive_reset_enabled) {
         if (guest_index_format == xenos::IndexFormat::kInt16) {
-          // 16 bit indices need no indirection even without full 32 bit index support.
           if (guest_primitive_reset_index_guest_endian != UINT16_MAX) {
-            // The cache key omits the primitive type, as only the reset index is replaced.
             CacheTransaction cache_transaction(
                 *this, CacheKey(guest_index_base, cached_index_count, guest_index_format,
                                 guest_index_endian, guest_primitive_reset_enabled));
@@ -847,7 +831,6 @@ bool PrimitiveProcessor::Process(ProcessingResult& result_out,
             }
           }
         } else {
-          // The cache key omits the primitive type, as only the reset index is replaced.
           CacheTransaction cache_transaction(
               *this, CacheKey(guest_index_base, cached_index_count, guest_index_format,
                               guest_index_endian, guest_primitive_reset_enabled));
@@ -898,7 +881,6 @@ bool PrimitiveProcessor::Process(ProcessingResult& result_out,
         }
       }
 
-      // Drivers like Vulkan without fullDrawIndexUint32 cannot fetch 32 bit DMA indices here.
       if (cacheable.index_buffer_type == ProcessedIndexBufferType::kGuestDMA &&
           guest_index_format == xenos::IndexFormat::kInt32 && !full_32bit_vertex_indices_used_ &&
           host_vertex_shader_type != Shader::HostVertexShaderType::kVertex) {
@@ -920,7 +902,6 @@ bool PrimitiveProcessor::Process(ProcessingResult& result_out,
             return false;
           }
           if (adaptive_tessellation) {
-            // Masking would drop the sign and the exponent of the float factors.
             for (u32 i = 0; i < guest_draw_vertex_count; ++i) {
               host_indices[i] =
                   TessellationFactorTo24Bit(xenos::GPUSwap(guest_indices[i], guest_index_endian));
@@ -1000,16 +981,6 @@ bool PrimitiveProcessor::Process(ProcessingResult& result_out,
   template void PrimitiveProcessor::ConverterName(                                           \
       u32* dest, const u32* source, u32 source_index_count,                                  \
       const To24Swapping16In32IndexTransform& index_transform __VA_OPT__(, ) __VA_ARGS__);
-/**
- * Instantiates an index converter for 16 bit and 32 bit sources with every index transform.
- *
- * @param ConverterName Name of the PrimitiveProcessor converter member template to instantiate.
- * @param ... The types of its parameters after the transform.
- *
- * @code
- * REXGPU_PRIMITIVE_PROCESSOR_INSTANTIATE_CONVERSION(TriangleFanToList)
- * @endcode
- */
 #define REXGPU_PRIMITIVE_PROCESSOR_INSTANTIATE_CONVERSION(ConverterName, ...)                   \
   template void PrimitiveProcessor::ConverterName(                                              \
       u16* dest, const u16* source, u32 source_index_count,                                     \
@@ -1033,7 +1004,6 @@ void PrimitiveProcessor::LineLoopToStrip(
     u16* dest, const u16* source, u32 source_index_count,
     [[maybe_unused]] const PassthroughIndexTransform& index_transform) {
   if (source_index_count <= 1) {
-    // To match GetLineLoopStripIndexCount.
     return;
   }
   std::memcpy(dest, source, sizeof(*source) * source_index_count);
@@ -1043,7 +1013,6 @@ void PrimitiveProcessor::LineLoopToStrip(
     u32* dest, const u32* source, u32 source_index_count,
     [[maybe_unused]] const PassthroughIndexTransform& index_transform) {
   if (source_index_count <= 1) {
-    // To match GetLineLoopStripIndexCount.
     return;
   }
   std::memcpy(dest, source, sizeof(*source) * source_index_count);
@@ -1131,13 +1100,11 @@ PrimitiveProcessor::CacheTransaction::CacheTransaction(PrimitiveProcessor& proce
       result_ = processor_.cache_entry_pool_[cache_map_it->second].result;
       result_type_ = ResultType::kExisting;
     } else {
-      // Inhibits storing the result if the range is modified during processing outside the lock.
       processor_.cache_pending_base_ = key_.base;
       processor_.cache_pending_size_bytes_ = size_bytes;
     }
   }
   if (result_type_ != ResultType::kExisting) {
-    // Enable the invalidation callback before reading indices, only when processing is needed.
     if (!processor_.write_listener_registered_) {
       processor_.write_listener_ = processor_.write_watch_.AddWriteListener(processor_);
       processor_.write_listener_registered_ = true;
@@ -1153,7 +1120,6 @@ void PrimitiveProcessor::CacheTransaction::Commit() {
 
   std::lock_guard<std::mutex> cache_lock(processor_.cache_mutex_);
 
-  // A write during the conversion zeroed the pending size, so the result is not stored.
   const bool written = !processor_.cache_pending_size_bytes_;
   processor_.cache_pending_base_ = 0;
   processor_.cache_pending_size_bytes_ = 0;
@@ -1186,7 +1152,6 @@ void PrimitiveProcessor::CacheTransaction::Commit() {
       if (bucket_non_empty_l1_ref & bucket_non_empty_l1_bit) {
         new_entry.buckets_next[link_index] = bucket_first_entry_ref;
         CacheEntry& bucket_first_entry = processor_.cache_entry_pool_[bucket_first_entry_ref];
-        // An entry spans at most 2 buckets, so bucket_index is its [0] bucket or its [1].
         bucket_first_entry.buckets_prev[static_cast<size_t>(
             (bucket_first_entry.key.base >> kCacheBucketSizeBytesLog2) != bucket_index)] =
             new_entry_index;
@@ -1221,7 +1186,6 @@ PhysicalRange PrimitiveProcessor::OnPhysicalWrite(PhysicalRange range, bool exac
   length = std::min(length, SharedMemory::kBufferSize - physical_address_start);
   u32 physical_address_end = physical_address_start + length;
   if (!exact_range) {
-    // Invalidate whole buckets for access callbacks, which cuts access violation handling.
     physical_address_start &= ~(kCacheBucketSizeBytes - 1);
     physical_address_end = rex::RoundUpPow2(physical_address_end, kCacheBucketSizeBytes);
   }
@@ -1247,7 +1211,6 @@ PhysicalRange PrimitiveProcessor::OnPhysicalWrite(PhysicalRange range, bool exac
         (bucket_l1_bits_index_last & 63) != 63) {
       bucket_l2_bits_mask &= (static_cast<u64>(1) << ((bucket_l1_bits_index_last & 63) + 1)) - 1;
     }
-    // L2 bits are not cached, as unlinking may modify them.
     while (bucket_l2_bits_mask) {
       u32 bucket_l2_bit_shift;
       if (!rex::bit_scan_forward(
@@ -1264,7 +1227,6 @@ PhysicalRange PrimitiveProcessor::OnPhysicalWrite(PhysicalRange range, bool exac
       if (bucket_l1_bits_index == bucket_l1_bits_index_last && (bucket_index_last & 63) != 63) {
         bucket_l1_bits_mask &= (static_cast<u64>(1) << ((bucket_index_last & 63) + 1)) - 1;
       }
-      // L1 bits are not cached, as unlinking may modify them.
       while (bucket_l1_bits_mask) {
         u32 bucket_l1_bit_shift;
         if (!rex::bit_scan_forward(
@@ -1278,12 +1240,10 @@ PhysicalRange PrimitiveProcessor::OnPhysicalWrite(PhysicalRange range, bool exac
         do {
           CacheEntry& entry = cache_entry_pool_[entry_index];
           CacheKey entry_key = entry.key;
-          // An entry spans at most 2 buckets, so bucket_index is its [0] bucket or its [1].
           u32 entry_bucket_index_first = entry_key.base >> kCacheBucketSizeBytesLog2;
           REX_ASSERT((bucket_index - entry_bucket_index_first) <= 1,
                      "Cache entries only store list links within 2 buckets");
           size_t next_entry_index = entry.buckets_next[bucket_index - entry_bucket_index_first];
-          // For exact_range, entries outside the range are not invalidated.
           if (entry_key.base < physical_address_end) {
             u32 entry_end = entry_key.base + entry_key.GetSizeBytes();
             if (entry_end > physical_address_start) {
@@ -1332,7 +1292,6 @@ PhysicalRange PrimitiveProcessor::OnPhysicalWrite(PhysicalRange range, bool exac
       }
     }
   }
-  // Nothing in the widened buckets needs a watch now, so the kernel must not unwatch past them.
   return any_invalidated || !exact_range
              ? PhysicalRange{physical_address_start, physical_address_end - physical_address_start}
              : PhysicalRange{0, UINT32_MAX};
