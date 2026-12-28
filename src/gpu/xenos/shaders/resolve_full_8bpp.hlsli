@@ -12,7 +12,6 @@ struct XeResolveReds {
   float4 pixels_4567;
 };
 
-// The red components of 8 pixels, which are in the low bits. They are blue ones with the swap.
 XeResolveReds XeResolveLoadReds(uint source) {
   uint stride = XeResolvePixelStride();
   uint4 dwords_0123 = XeResolveLoadDwords(source, stride);
@@ -79,7 +78,6 @@ XeResolveReds XeResolveAdd(XeResolveReds a, XeResolveReds b) {
   return a;
 }
 
-// A thread copies 8 pixels.
 XE_RESOLVE_MAIN {
   XE_BRANCH if (XE_RESOLVE_THREAD.x >= XeResolveWidthDiv8()) {
     return;
@@ -88,7 +86,6 @@ XE_RESOLVE_MAIN {
   uint is_64bpp = XeResolveIs64BPP();
   uint source = XeResolveSourceDword(pixel, XeResolveMSAASamples(), false, is_64bpp);
   if (XeResolveDestSwap()) {
-    // Blue is in the high dword of 64 bits.
     source += is_64bpp;
   }
   XeResolveReds reds = XeResolveLoadReds(source);
