@@ -30,7 +30,6 @@ using rex::gpu::vulkan::BuildGeometryShader;
 
 namespace {
 
-/** Execution mode operands of the module, each mode followed by its literals. */
 std::vector<u32> GetExecutionModes(const std::vector<unsigned int>& words) {
   std::vector<u32> modes;
   for (size_t i = 5; i < words.size();) {
@@ -48,7 +47,6 @@ std::vector<u32> GetExecutionModes(const std::vector<unsigned int>& words) {
   return modes;
 }
 
-/** The execution model of the only entry point, or UINT32_MAX. */
 u32 GetExecutionModel(const std::vector<unsigned int>& words) {
   for (size_t i = 5; i < words.size();) {
     const u32 word_count = words[i] >> 16;
@@ -73,7 +71,6 @@ bool Contains(const std::vector<u32>& values, T value) {
   return false;
 }
 
-/** Count of an opcode in the module. */
 u32 CountOpcode(const std::vector<unsigned int>& words, spv::Op opcode) {
   u32 count = 0;
   for (size_t i = 5; i < words.size();) {
@@ -87,7 +84,6 @@ u32 CountOpcode(const std::vector<unsigned int>& words, spv::Op opcode) {
   return count;
 }
 
-/** Storage classes of the variables in the interface of the only entry point. */
 std::vector<u32> GetInterfaceStorageClasses(const std::vector<unsigned int>& words) {
   std::vector<u32> interface_ids;
   std::vector<std::pair<u32, u32>> variables;
@@ -98,7 +94,6 @@ std::vector<u32> GetInterfaceStorageClasses(const std::vector<unsigned int>& wor
     }
     const auto opcode = static_cast<spv::Op>(words[i] & 0xFFFFu);
     if (opcode == spv::Op::OpEntryPoint) {
-      // The name is null-terminated, padded to whole words.
       size_t operand = i + 3;
       while (operand < i + word_count && (words[operand] >> 24)) {
         ++operand;
@@ -174,7 +169,6 @@ REX_TEST_CASE("Vulkan built-in geometry shaders pass the flat interpolator copie
           count_interface(smooth, spv::StorageClass::Input) + 2);
     CHECK(count_interface(flat, spv::StorageClass::Output) ==
           count_interface(smooth, spv::StorageClass::Output) + 2);
-    // Both copies are written again for every vertex.
     CHECK(CountOpcode(flat, spv::Op::OpStore) == CountOpcode(smooth, spv::Op::OpStore) + 2 * 4);
     CHECK(CountOpcode(flat, spv::Op::OpEmitVertex) == CountOpcode(smooth, spv::Op::OpEmitVertex));
     key.provoking_vertex_last = 1;
@@ -202,7 +196,6 @@ REX_TEST_CASE("Vulkan built-in geometry shaders follow the SPIR-V version and fl
 REX_TEST_CASE(
     "Vulkan built-in geometry shaders list their uniforms in the interface from SPIR-V 1.4",
     "[gpu]") {
-  // Point list expansion reads the system constants.
   const GeometryShaderKey key = MakeKey(PipelineGeometryShader::kPointList, 1, 0);
   for (u32 spirv_version : {0x00010000u, 0x00010300u, 0x00010400u, 0x00010500u}) {
     CAPTURE(spirv_version);
