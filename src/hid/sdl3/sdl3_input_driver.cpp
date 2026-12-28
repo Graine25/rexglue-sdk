@@ -209,7 +209,6 @@ bool SDL3InputDriver::State::EventWatch(void* userdata, SDL_Event* event) {
 }
 
 void SDL3InputDriver::State::HandleEvent(const SDL_Event& event) {
-  // SDL's queue is never polled and can reach 3.5 MB, so flush it every 64 events.
   if (++unflushed > kMaxEventsBeforeFlush) {
     SDL_FlushEvents(SDL_EVENT_JOYSTICK_AXIS_MOTION, SDL_EVENT_FINGER_DOWN - 1);
     unflushed = 0;
@@ -400,8 +399,6 @@ void SDL3InputDriver::State::Pump() const {
   if (!running || !events_up) {
     return;
   }
-  // The UI thread can wait for the input system mutex that Pump holds. The pump is posted to
-  // prevent a deadlock, and the pads are polled on the calling thread.
   if (ui->IsUIThread()) {
     SDL_PumpEvents();
   } else {
@@ -466,10 +463,7 @@ Result<void> SDL3InputDriver::Init() {
           mappings.is_relative()
               ? rex::detail::ResolveSettingPath(std::filesystem::path("{app.root}")) / mappings
               : mappings;
-      // A resolved setting path uses '/' and the join adds the native separator. The log
-      // line and SDL get the native form.
       path.make_preferred();
-      // SDL reads file names as UTF-8.
       const std::string file_name = rex::string::PathToUTF8(path);
       std::error_code exists_ec;
       if (!std::filesystem::exists(path, exists_ec)) {
