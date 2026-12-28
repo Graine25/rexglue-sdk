@@ -19,7 +19,6 @@
 
 namespace rex::gpu::vulkan {
 
-/** The Vulkan graphics driver owns one. */
 class VulkanSettings : public SettingOwner {
  public:
   VulkanSettings() : SettingOwner("gpu.vulkan") {}
