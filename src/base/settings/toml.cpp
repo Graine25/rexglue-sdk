@@ -247,7 +247,6 @@ Result<void> SettingsRegistry::Save(const std::filesystem::path& file) const {
 Result<void> SettingsRegistry::Load(const std::filesystem::path& file, SettingLayer layer) {
   toml::table parsed;
   try {
-    // toml++ reads a narrow file name as UTF-8 (it widens it on Windows).
     parsed = toml::parse_file(string::PathToUTF8(file));
   } catch (const toml::parse_error& error) {
     return Err(ErrorCategory::kConfig, DescribeParseError(file, error));
