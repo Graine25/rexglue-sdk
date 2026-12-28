@@ -7,7 +7,6 @@
 #include "guest_output_dither.hlsli"
 #endif
 
-// Presenter::BilinearConstants, after the constants of guest_output_triangle_strip_rect.vs in GLSL.
 #ifdef XESL_LANGUAGE_GLSL
 layout(push_constant) uniform BilinearConstants {
   layout(offset = 16) int2 xe_bilinear_output_offset;
@@ -29,13 +28,10 @@ SamplerState xe_bilinear_sampler : register(s0);
   xe_bilinear_source.SampleLevel(xe_bilinear_sampler, position, 0.0f)
 #endif
 
-// The colors are not converted to linear for the filter, which would make bright text on a dark
-// background too thick.
 float4 XeGetBilinearColor(float2 position) {
   uint2 pixel = uint2(int2(position) - xe_bilinear_output_offset);
   float3 color = XE_SAMPLE_SOURCE((float2(pixel) + 0.5) * xe_bilinear_output_size_inv).rgb;
 #if XE_GUEST_OUTPUT_DITHER
-  // The target can have a float format.
   color = saturate(color + XeDitherOffset(pixel));
 #endif
   return float4(color, 1.0);
