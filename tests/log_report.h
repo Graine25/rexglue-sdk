@@ -23,26 +23,17 @@
 
 namespace rex::test {
 
-/** Keeps the newest log lines in memory and prints them under a header on request. */
 class LogReport final : public rex::log::ILogSink {
  public:
   static constexpr size_t kMaxLines = 2000;
 
-  /** Starts receiving the lines of the process logger. */
   void Attach() { guard_ = REX_LOGGER().AddSink(*this); }
 
-  /** Drops every kept line. */
   void Clear() {
     std::lock_guard lock(mutex_);
     lines_.clear();
   }
 
-  /**
-   * Prints the kept lines under a header that names the test, then drops them.
-   *
-   * @param out The stream that receives the report.
-   * @param test_name The name of the test case.
-   */
   void Print(std::ostream& out, std::string_view test_name) {
     std::deque<std::string> lines;
     {
@@ -52,13 +43,6 @@ class LogReport final : public rex::log::ILogSink {
     WriteReport(out, test_name, lines);
   }
 
-  /**
-   * Prints the kept lines like Print, without waiting for a thread that holds the buffer. Never
-   * waits for the lock, for use when a test stops the run.
-   *
-   * @param out The stream that receives the report.
-   * @param test_name The name of the test case.
-   */
   void TryPrint(std::ostream& out, std::string_view test_name) {
     std::unique_lock lock(mutex_, std::try_to_lock);
     if (!lock.owns_lock()) {
@@ -73,13 +57,6 @@ class LogReport final : public rex::log::ILogSink {
     WriteReport(out, test_name, lines);
   }
 
-  /**
-   * Ends a test case. Prints the kept lines when it failed and drops them.
-   *
-   * @param failed True when the test case failed.
-   * @param out The stream that receives the report.
-   * @param test_name The name of the test case.
-   */
   void EndCase(bool failed, std::ostream& out, std::string_view test_name) {
     if (failed) {
       Print(out, test_name);
