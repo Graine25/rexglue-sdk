@@ -54,10 +54,8 @@ namespace {
 
 thread_local std::unique_ptr<rex::platform::Thread> t_exiting_thread;
 
-// The console stops counting suspensions at 127 and leaves the count there.
 constexpr u8 kMaxSuspendCount = 0x7F;
 
-/** Frees a KAPC from the kernel pool, or from the system heap for an APC that EnqueueAPC made. */
 void FreeAPC(GuestAddressSpace* memory, u32 address) {
   if (!memory->GetPool().Free(address)) {
     memory->SystemHeapFree(address);
@@ -83,7 +81,6 @@ KernelThread::KernelThread(TitleRuntime& runtime, u32 stack_size, u32 xapi_threa
   creation_params_.start_address = start_address;
   creation_params_.start_context = start_context;
 
-  // Bits 24..29 hold the processor mask and bit 0 creates suspended.
   creation_params_.creation_flags = creation_flags;
   creation_params_.title_process = title_process;
 }
@@ -257,7 +254,6 @@ void KernelThread::InitializeGuestObject() {
   auto kthread = GetGuestObject<X_KTHREAD>();
   u32 guest_ptr = GetGuestObject();
 
-  // Dispatch header type 6 is a thread object.
   kthread->header.type = 6;
   kthread->header.wait_list_flink = guest_ptr + offsetof(X_DISPATCH_HEADER, wait_list_flink);
   kthread->header.wait_list_blink = kthread->header.wait_list_flink;
@@ -309,7 +305,6 @@ void KernelThread::InitializeGuestObject() {
   }
 
   kthread->msr_mask = 0xFDFFD7FF;
-  // current_cpu is set by SetActiveCPU.
   kthread->stack_alloc_base = stack_base_;
   kthread->create_time = Clock::QueryGuestSystemTime();
 
@@ -352,13 +347,6 @@ void KernelThread::FreeStack() {
   stack_limit_ = 0;
 }
 
-/**
- * Allocates the stack, TLS and thread state block and creates the suspended host thread.
- *
- * The thread state block is the X_KPCR that r13 points at.
- *
- * @return X_STATUS_SUCCESS, or an error status when allocation or thread creation fails.
- */
 X_STATUS KernelThread::Create() {
   const u32 process_address = GetProcessAddress();
   const auto* process =
@@ -393,8 +381,6 @@ X_STATUS KernelThread::Create() {
   }
   tls_slot_count_.store(slot_count, std::memory_order_release);
 
-  // The console has no per thread PCR, its KPCR is per processor, so no pool or budget count
-  // matches this block.
   pcr_address_ = GetAddressSpace()->SystemHeapAlloc(0x2D8);
   if (!pcr_address_) {
     REXSYS_WARN("Unable to allocate thread state block");
@@ -442,7 +428,6 @@ X_STATUS KernelThread::Create() {
 
   pcr->prcb_data.dpc_active = 0;
 
-  // The thread owns itself until it exits.
   {
     IObjectTable& table = runtime_->GetObjectTable();
     ObjectPin self = table.GetByAddress(guest_object_ptr_);
@@ -463,8 +448,6 @@ X_STATUS KernelThread::Create() {
   host_slot_ = std::make_shared<HostSlot>(registry_->GetHostFence());
   auto thread = rex::platform::Thread::Create(params, [this, slot = host_slot_]() {
     slot->MarkEntered();
-    // The last statement of the host thread, after the KernelThread may be deleted, so the guard
-    // owns a copy of the slot.
     struct Leave {
       std::shared_ptr<HostSlot> slot;
       ~Leave() { slot->Leave(); }
@@ -709,7 +692,6 @@ int KernelThread::Execute() {
   if (args.size() > 7)
     ctx->r10.u64 = args[7];
 
-  // Windows requires the thread to be a fiber before CreateFiber.
   main_fiber_ = rex::platform::Fiber::ConvertCurrentThread();
 
   REXSYS_DEV("KernelThread::Execute - Calling function at {:08X}", address);
@@ -729,9 +711,7 @@ void KernelThread::EnterCriticalRegion() {
 void KernelThread::LeaveCriticalRegion() {
   auto kthread = GetGuestObject<X_KTHREAD>();
   auto apc_disable_count = ++kthread->apc_disable_count;
-  if (apc_disable_count == 0) {
-    // APCs are not delivered here because they could fire in the wrong context.
-  }
+  if (apc_disable_count == 0) {}
 }
 
 void KernelThread::EnqueueAPC(u32 normal_routine, u32 normal_context, u32 arg1, u32 arg2) {
@@ -743,8 +723,7 @@ void KernelThread::EnqueueAPC(u32 normal_routine, u32 normal_context, u32 arg1, 
   }
   auto apc = GetAddressSpace()->TranslateVirtual<XAPC*>(apc_ptr);
   kernel::xboxkrnl::KeInitializeApc(apc, GetGuestObject(), XAPC::kDummyKernelRoutine,
-                                    XAPC::kDummyRundownRoutine, normal_routine,
-                                    1 /* user APC mode */, normal_context);
+                                    XAPC::kDummyRundownRoutine, normal_routine, 1, normal_context);
 
   kernel::ThreadState* caller = kernel::ThreadState::Get();
   if (!caller) {
@@ -760,7 +739,6 @@ void KernelThread::EnqueueAPC(u32 normal_routine, u32 normal_context, u32 arg1, 
         thread_id_, normal_routine, normal_context, arg1, arg2);
     return;
   }
-  // The user callback only wakes the thread. Alertable waits deliver APCs.
   thread_->QueueUserCallback([]() {});
 }
 
@@ -944,7 +922,6 @@ bool KernelThread::SetAffinity(u32 affinity) {
 }
 
 u8 KernelThread::GetActiveCPU() const {
-  // pcr_address_ may be unset, so read the guest KTHREAD.
   if (IsGuestThread()) {
     auto* kthread = GetAddressSpace()->TranslateVirtual<const X_KTHREAD*>(GetGuestObject());
     return kthread->current_cpu;
@@ -957,8 +934,6 @@ u8 KernelThread::GetActiveCPU() const {
 }
 
 void KernelThread::SetActiveCPU(u8 cpu_index) {
-  // Called during thread creation, so it must not skip when the CPU is unchanged.
-
   REX_ASSERT(cpu_index < 6);
 
   if (IsGuestThread()) {
@@ -1120,8 +1095,6 @@ X_STATUS KernelThread::Delay([[maybe_unused]] u32 processor_mode, u32 alertable,
     }
   } else {
     if (duration == std::chrono::microseconds::zero()) {
-      // A thread below the normal guest priority sleeps instead of yielding. The guest scale puts
-      // normal at 0, unlike the host values of rex::platform::ThreadPriority.
       if (priority_ < 0) {
         rex::platform::SleepFor(std::chrono::microseconds(100));
       } else {
