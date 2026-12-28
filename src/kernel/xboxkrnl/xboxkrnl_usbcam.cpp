@@ -18,16 +18,11 @@
 
 namespace rex::kernel::xboxkrnl {
 
-/**
- * Reports success without creating a camera, because titles that see a failure skip their
- * initialization and then run on uninitialized data.
- */
 u32 XUsbcamCreate_entry([[maybe_unused]] u32 buffer, [[maybe_unused]] u32 buffer_size,
                         [[maybe_unused]] MappedVoid unk3_ptr) {
   return X_STATUS_SUCCESS;
 }
 
-/** Reports the camera as not connected. */
 u32 XUsbcamGetState_entry() {
   return 0;
 }
