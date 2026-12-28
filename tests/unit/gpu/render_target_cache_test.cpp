@@ -59,7 +59,6 @@ void Write(RegisterFile& regs, const T& value) {
   regs[T::kRegisterIndex] = value.value;
 }
 
-/** Sets color render target index to a base and format. */
 void SetColor(RegisterFile& regs, u32 index, u32 base_tiles, ColorRenderTargetFormat format) {
   reg::RB_COLOR_INFO color_info{};
   color_info.color_base = base_tiles;
@@ -70,7 +69,6 @@ void SetColor(RegisterFile& regs, u32 index, u32 base_tiles, ColorRenderTargetFo
 constexpr std::array<u32, 6> kUcode{0, 0, 0, 0, 0, 0};
 constexpr u64 kRenderTargetBytes = 4096;
 
-/** Base render target cache with device-free render targets that only count themselves. */
 class TestRenderTargetCache final : public rex::gpu::RenderTargetCache {
  public:
   TestRenderTargetCache(const RegisterFile& regs, const rex::gpu::XenosSettings& settings,
@@ -109,14 +107,10 @@ class TestRenderTargetCache final : public rex::gpu::RenderTargetCache {
 
   u32 created = 0;
   u32 live = 0;
-  /** Makes depth ownership track a host depth source. */
   bool host_depth_differs = false;
-  /** Makes the driver transfer stencil by bit draws, which lets it be deferred. */
   bool stencil_bit_draws = false;
-  /** When false, the frame is left to the base class, which does not track it. */
   bool track_frames = true;
   u64 frame = 1;
-  /** Old and new EDRAM base of each reused render target. */
   std::vector<std::pair<u32, u32>> reused;
 
  protected:
@@ -151,7 +145,6 @@ class TestRenderTargetCache final : public rex::gpu::RenderTargetCache {
   };
 };
 
-/** Owns the registers, settings and memory a TestRenderTargetCache reads. */
 struct CacheFixture {
   XenosOwner settings;
   rex::test::FakeTitleContext memory{rex::test::GetTestMemory()};
@@ -160,10 +153,6 @@ struct CacheFixture {
   AnalyzedShader shader{rex::xenos::ShaderType::kVertex, 1, kUcode.data(), kUcode.size()};
   TestRenderTargetCache cache{*regs, settings, memory, shared};
 
-  /**
-   * Draws to the color render targets in color_mask with a 1280 pixel pitch, 16 tiles. Clipping
-   * is disabled so the extent of the draw is the scissor, height pixels tall.
-   */
   bool Draw(u32 height, u32 color_mask) {
     reg::RB_SURFACE_INFO surface{};
     surface.surface_pitch = 1280;
@@ -185,7 +174,6 @@ struct CacheFixture {
     return cache.Update(true, reg::RB_DEPTHCONTROL{}, color_mask, shader, nullptr);
   }
 
-  /** Draws one color render target at a base and returns it. */
   TestRenderTargetCache::RenderTarget* DrawColor(u32 base_tiles, ColorRenderTargetFormat format,
                                                  u32 height) {
     SetColor(*regs, 0, base_tiles, format);
@@ -193,10 +181,8 @@ struct CacheFixture {
     return cache.GetLastUpdateAccumulatedRenderTargets()[1];
   }
 
-  /** Draws a 2_10_10_10 render target over all of EDRAM, so no other one owns tiles. */
   void DrawCovering() { REQUIRE(DrawColor(0, ColorRenderTargetFormat::k_2_10_10_10, 2048)); }
 
-  /** Moves an 8888 surface 16 tiles further each frame for 32 frames, covering EDRAM after it. */
   void MoveSurfaceEachFrame() {
     for (u32 f = 0; f < 32; ++f) {
       cache.frame = f + 1;
@@ -212,7 +198,6 @@ REX_TEST_CASE("The render target memory follows creation and ClearCache", "[gpu]
   CacheFixture fixture;
   TestRenderTargetCache& cache = fixture.cache;
 
-  // At 16 tiles a row, 720 rows take 720 tiles, and 2048 rows take all of EDRAM.
   REQUIRE(fixture.DrawColor(0, ColorRenderTargetFormat::k_8_8_8_8, 720) != nullptr);
   REQUIRE(fixture.DrawColor(720, ColorRenderTargetFormat::k_8_8_8_8, 720) != nullptr);
   REQUIRE(fixture.DrawColor(0, ColorRenderTargetFormat::k_2_10_10_10, 2048) != nullptr);
@@ -220,7 +205,6 @@ REX_TEST_CASE("The render target memory follows creation and ClearCache", "[gpu]
   CHECK(cache.live == 3);
   CHECK(cache.GetRenderTargetsHostMemoryUsage() == 3 * kRenderTargetBytes);
 
-  // Only the last render target owns EDRAM tiles.
   cache.ClearCache();
   CHECK(cache.live == 1);
   CHECK(cache.GetRenderTargetsHostMemoryUsage() == kRenderTargetBytes);
@@ -231,7 +215,6 @@ REX_TEST_CASE("A surface moved to a new EDRAM base each frame reuses an idle ren
   CacheFixture fixture;
   TestRenderTargetCache& cache = fixture.cache;
   fixture.MoveSurfaceEachFrame();
-  // Four 8888 render targets cover the frames in which one is too recent to reuse.
   CHECK(cache.created == 5);
   CHECK(cache.live == 5);
   CHECK(cache.reused.size() == 28);
@@ -247,7 +230,6 @@ REX_TEST_CASE("A render target that owns EDRAM tiles is not reused", "[gpu][rend
   TestRenderTargetCache::RenderTarget* owner =
       fixture.DrawColor(0, ColorRenderTargetFormat::k_8_8_8_8, 720);
   REQUIRE(owner != nullptr);
-  // Replaces the last bound render targets, so only the ownership of tiles 0-719 keeps it.
   cache.frame = 6;
   REQUIRE(fixture.DrawColor(1900, ColorRenderTargetFormat::k_2_10_10_10, 16) != nullptr);
   cache.frame = 11;
@@ -299,7 +281,6 @@ REX_TEST_CASE("One draw never gets the same reused target twice", "[gpu][render_
     CHECK(bound[2]->GetKey().base_tiles == base + 720);
     fixture.DrawCovering();
   }
-  // Frames 1 to 4 create two render targets each, frames 5 to 8 reuse two each.
   CHECK(cache.created == 9);
   CHECK(cache.reused.size() == 8);
 }
@@ -343,7 +324,6 @@ REX_TEST_CASE("A render target hit every frame is not reused", "[gpu][render_tar
   TestRenderTargetCache::RenderTarget* fixed = nullptr;
   for (u32 f = 0; f < 10; ++f) {
     cache.frame = f + 1;
-    // Covering leaves the fixed target unbound and owning no tiles when the moved one misses.
     TestRenderTargetCache::RenderTarget* render_target =
         fixture.DrawColor(16, ColorRenderTargetFormat::k_8_8_8_8, 720);
     REQUIRE(render_target != nullptr);
@@ -364,8 +344,6 @@ REX_TEST_CASE("A render target hit every frame is not reused", "[gpu][render_tar
 }
 
 REX_TEST_CASE("The render target idle the longest is reused first", "[gpu][render_target]") {
-  // Both creation orders, each with and without a later hit on the first, so neither the order of
-  // the map nor the order of creation decides.
   constexpr std::array<std::array<u32, 2>, 2> kBases{{{16, 32}, {32, 16}}};
   for (const std::array<u32, 2>& bases : kBases) {
     for (bool hit_first : {false, true}) {
@@ -378,7 +356,6 @@ REX_TEST_CASE("The render target idle the longest is reused first", "[gpu][rende
                 nullptr);
         fixture.DrawCovering();
       }
-      // Both are idle at frame 8.
       cache.frame = 8;
       REQUIRE(fixture.DrawColor(48, ColorRenderTargetFormat::k_8_8_8_8, 720) != nullptr);
       REQUIRE(cache.reused.size() == 1);
@@ -390,7 +367,6 @@ REX_TEST_CASE("The render target idle the longest is reused first", "[gpu][rende
 
 namespace {
 
-/** A color resolve of an 8888 surface with a 16 tile pitch. */
 rex::gpu::draw_state::ResolveRequest ColorResolve(u32 base_tiles, u32 width_div_8, u32 height_div_8,
                                                   bool is_64bpp = false) {
   rex::gpu::draw_state::ResolveRequest request{};
@@ -411,7 +387,6 @@ REX_TEST_CASE("Direct resolve eligibility follows the render targets owning the 
   using rex::gpu::DirectResolveEligibility;
   using CopyShader = rex::gpu::draw_state::ResolveCopyShaderIndex;
   CacheFixture f;
-  // 1280x64 pixels own the first 4 rows of 16 tiles.
   REQUIRE(f.DrawColor(0, ColorRenderTargetFormat::k_8_8_8_8, 64));
   std::vector<TestRenderTargetCache::ResolveCopyDumpRectangle> rectangles;
 
@@ -427,14 +402,12 @@ REX_TEST_CASE("Direct resolve eligibility follows the render targets owning the 
                                             rectangles) ==
         DirectResolveEligibility::kConvertingCopyShader);
   CHECK(rectangles.empty());
-  // Rows past the drawn ones are owned by nothing.
   CHECK(f.cache.GetDirectResolveEligibility(ColorResolve(0, 160, 16),
                                             CopyShader::kFast32bpp1x2xMSAA, rectangles) ==
         DirectResolveEligibility::kPartialOwnership);
   CHECK(f.cache.GetDirectResolveEligibility(ColorResolve(1024, 160, 8),
                                             CopyShader::kFast32bpp1x2xMSAA,
                                             rectangles) == DirectResolveEligibility::kNoOwnership);
-  // Reading the 32bpp render target as 64bpp needs the round trip.
   CHECK(f.cache.GetDirectResolveEligibility(ColorResolve(0, 80, 8, true),
                                             CopyShader::kFast64bpp1x2xMSAA, rectangles) ==
         DirectResolveEligibility::kSourceLayoutMismatch);
@@ -446,10 +419,8 @@ REX_TEST_CASE("Render targets of an earlier draw stay bound until unbound after 
   SetColor(*fixture.regs, 0, 0, ColorRenderTargetFormat::k_8_8_8_8);
   SetColor(*fixture.regs, 1, 720, ColorRenderTargetFormat::k_8_8_8_8);
 
-  // Bit 0 is depth, bit 1 RT0 and bit 2 RT1.
   REQUIRE(fixture.Draw(720, 0xFF));
   CHECK(cache.GetLastUpdateBoundRenderTargets() == 0b110);
-  // RT1 is not written but stays bound, which dual-source blending does not allow.
   REQUIRE(fixture.Draw(720, 0xF));
   CHECK(cache.GetLastUpdateBoundRenderTargets() == 0b110);
   TestRenderTargetCache::RenderTarget* rt0 = cache.GetLastUpdateAccumulatedRenderTargets()[1];
@@ -459,7 +430,6 @@ REX_TEST_CASE("Render targets of an earlier draw stay bound until unbound after 
   CHECK(cache.GetLastUpdateBoundRenderTargets() == 0b10);
   CHECK(cache.GetLastUpdateAccumulatedRenderTargets()[1] == rt0);
 
-  // With RT0 alone bound it changes nothing.
   cache.UnbindRenderTargetsAfterRT0();
   REQUIRE(fixture.Draw(720, 0xF));
   CHECK(cache.GetLastUpdateBoundRenderTargets() == 0b10);
@@ -469,7 +439,6 @@ REX_TEST_CASE("Render targets of an earlier draw stay bound until unbound after 
 
 namespace {
 
-/** The position fetched by vf0, fetch constant 95. */
 std::vector<u32> PositionUcode() {
   namespace detail = rex::test::ucode_corpus_detail;
   return detail::AssembleExecs(
@@ -477,7 +446,6 @@ std::vector<u32> PositionUcode() {
        detail::Export(std::to_underlying(rex::xenos::ucode::ExportRegister::kVSPosition), 1)});
 }
 
-/** A kill if r0.x is equal to itself, and a color export. */
 std::vector<u32> KillPixelUcode() {
   namespace detail = rex::test::ucode_corpus_detail;
   return detail::AssembleExecs(
@@ -503,7 +471,6 @@ struct AnalyzedUcodeShader {
 
 constexpr u32 kRectangleVertexBase = 0x300000;
 
-/** Draws of 1280x720 to EDRAM base 0, as 16 tiles a row and 45 rows. */
 struct OverwriteFixture : CacheFixture {
   AnalyzedUcodeShader vertex{rex::xenos::ShaderType::kVertex, PositionUcode()};
   AnalyzedUcodeShader pixel{rex::xenos::ShaderType::kPixel, rex::test::BuildTrivialPixelUcode()};
@@ -556,7 +523,6 @@ struct OverwriteFixture : CacheFixture {
     (*regs)[reg::RB_BLENDCONTROL::kRTRegisterIndices[0]] = blend.value;
   }
 
-  /** A rectangle, from the origin unless a top left corner is given. */
   void SetRectangle(rex::f32 right, rex::f32 bottom, rex::f32 left = 0.0f, rex::f32 top = 0.0f) {
     const std::array<rex::f32, 12> vertices{left, top,  0.0f, 1.0f,   right, top,
                                             0.0f, 1.0f, left, bottom, 0.0f,  1.0f};
@@ -576,15 +542,12 @@ struct OverwriteFixture : CacheFixture {
     return cache.Update(true, depth_control, color_mask, vertex.shader, pixel_shader);
   }
 
-  /** Gives the tiles to an 8888 color render target. */
   void OwnAsColor() { REQUIRE(DrawColor(0, ColorRenderTargetFormat::k_8_8_8_8, 720)); }
 
-  /** The transfers of the last draw into color render target 0. */
   const std::vector<TestRenderTargetCache::Transfer>& ColorTransfers() const {
     return cache.GetLastUpdateTransfers()[1];
   }
 
-  /** Draws the rectangle to a 2_10_10_10 target over tiles of an 8888 one. */
   size_t OverwriteColor() {
     OwnAsColor();
     SetColor(*regs, 0, 0, ColorRenderTargetFormat::k_2_10_10_10);
@@ -592,7 +555,6 @@ struct OverwriteFixture : CacheFixture {
     return ColorTransfers().size();
   }
 
-  /** Draws the rectangle to the depth target over tiles of an 8888 color one. */
   size_t OverwriteDepth() {
     OwnAsColor();
     color_mask = 0;
@@ -601,7 +563,6 @@ struct OverwriteFixture : CacheFixture {
     return cache.GetLastUpdateTransfers()[0].size();
   }
 
-  /** Depth and stencil written by every pixel, whatever their old values are. */
   void SetDepthOverwrite() {
     depth_control = {};
     depth_control.z_enable = 1;
@@ -623,7 +584,6 @@ REX_TEST_CASE("A draw that overwrites a whole range takes it without a transfer"
   OverwriteFixture fixture;
   CHECK(fixture.OverwriteColor() == 0);
   CHECK(fixture.cache.IsLastUpdateTransferSkipped());
-  // The ownership moved, so the next 8888 draw copies from the 2_10_10_10 target.
   REQUIRE(fixture.DrawColor(0, ColorRenderTargetFormat::k_8_8_8_8, 720));
   REQUIRE(fixture.ColorTransfers().size() == 1);
   CHECK(fixture.ColorTransfers()[0].source->GetKey().resource_format ==
@@ -749,7 +709,6 @@ REX_TEST_CASE("A depth overwrite without a transfer becomes the host depth sourc
   CHECK(fixture.cache.GetLastUpdateTransfers()[0].empty());
   auto* depth_target = fixture.cache.GetLastUpdateAccumulatedRenderTargets()[0];
 
-  // Color takes the tiles, then a 2X depth target takes them back.
   fixture.color_mask = 0xF;
   fixture.depth_control = {};
   REQUIRE(fixture.DrawColor(0, ColorRenderTargetFormat::k_8_8_8_8, 720));
@@ -776,7 +735,6 @@ REX_TEST_CASE("The area cut from a transfer shrinks to whole 8x8 pixel blocks",
   REQUIRE(fixture.DrawRectangle());
   auto* depth_target = fixture.cache.GetLastUpdateAccumulatedRenderTargets()[0];
 
-  // Color takes the tiles, and the depth target takes them back as its own host depth source.
   fixture.color_mask = 0xF;
   fixture.depth_control = {};
   REQUIRE(fixture.DrawColor(0, ColorRenderTargetFormat::k_8_8_8_8, 720));
@@ -795,10 +753,6 @@ REX_TEST_CASE("The area cut from a transfer shrinks to whole 8x8 pixel blocks",
 
 namespace {
 
-/**
- * Draws of 1280 pixel wide depth and color surfaces to EDRAM base 0 with a driver that transfers
- * stencil by bit draws. A 4x depth target and a 1x one share the base.
- */
 struct StencilFixture : OverwriteFixture {
   using Transfer = TestRenderTargetCache::Transfer;
   using RenderTarget = TestRenderTargetCache::RenderTarget;
@@ -816,7 +770,6 @@ struct StencilFixture : OverwriteFixture {
     Write(*regs, surface);
   }
 
-  /** Writes depth with every test passing and stencil off, as a depth clear does. */
   RenderTarget* ClearDepth(rex::xenos::MSAASamples samples, rex::f32 right = 1280.0f) {
     SetSamples(samples);
     SetRectangle(right, 720.0f);
@@ -830,7 +783,6 @@ struct StencilFixture : OverwriteFixture {
     return cache.GetLastUpdateAccumulatedRenderTargets()[0];
   }
 
-  /** Draws depth with a test, so nothing is overwritten. */
   RenderTarget* DrawDepth(rex::xenos::MSAASamples samples, bool stencil) {
     SetSamples(samples);
     SetRectangle(1280.0f, 720.0f);
@@ -845,7 +797,6 @@ struct StencilFixture : OverwriteFixture {
     return cache.GetLastUpdateAccumulatedRenderTargets()[0];
   }
 
-  /** Draws 1x depth at depth_base beside color 0 at base 1024, over height rows. */
   void DrawBesideColor(u32 depth_base, u32 height, bool stencil) {
     SetSamples(rex::xenos::MSAASamples::k1X);
     SetRectangle(1280.0f, 720.0f);
@@ -874,7 +825,6 @@ struct StencilFixture : OverwriteFixture {
                                [](const Transfer& transfer) { return transfer.has_stencil; });
   }
 
-  /** The source of the stencil-only restore into dest, null when there is none. */
   RenderTarget* RestoreSource(const RenderTarget* dest) const {
     for (size_t i = 0; i < cache.GetStencilRestoreTransfers().size(); ++i) {
       if (cache.GetStencilRestoreRenderTargets()[i] == dest) {
@@ -887,7 +837,6 @@ struct StencilFixture : OverwriteFixture {
     return nullptr;
   }
 
-  /** Makes color the first owner, then clears 4x and draws 1x depth without stencil. */
   std::pair<RenderTarget*, RenderTarget*> Defer() {
     OwnAsColor();
     RenderTarget* holder = ClearDepth(rex::xenos::MSAASamples::k4X);
@@ -905,7 +854,6 @@ REX_TEST_CASE("Depth passed between two targets without stencil leaves the stenc
   StencilFixture fixture;
   fixture.OwnAsColor();
   auto* holder = fixture.ClearDepth(rex::xenos::MSAASamples::k4X);
-  // The first draw takes depth and stencil from color.
   REQUIRE(!fixture.DepthTransfers().empty());
   CHECK(fixture.HasStencilPart());
   for (u32 cycle = 0; cycle < 2; ++cycle) {
@@ -915,7 +863,6 @@ REX_TEST_CASE("Depth passed between two targets without stencil leaves the stenc
     fixture.ClearDepth(rex::xenos::MSAASamples::k4X);
     CHECK_FALSE(fixture.HasStencilPart());
   }
-  // The 1x target gets the stencil from the holder.
   fixture.DrawDepth(rex::xenos::MSAASamples::k1X, true);
   REQUIRE(fixture.HasStencilPart());
   for (const auto& transfer : fixture.DepthTransfers()) {
@@ -943,7 +890,6 @@ REX_TEST_CASE("Stencil used by the taking draw moves with the depth or from the 
   fixture.OwnAsColor();
   auto* four = fixture.ClearDepth(rex::xenos::MSAASamples::k4X);
   auto* one = fixture.DrawDepth(rex::xenos::MSAASamples::k1X, true);
-  // The drawn target holds the stencil of the first 720 tiles from here on.
   fixture.ClearDepth(rex::xenos::MSAASamples::k4X);
   CHECK_FALSE(fixture.HasStencilPart());
   CHECK(fixture.DrawDepth(rex::xenos::MSAASamples::k1X, true) == one);
@@ -951,7 +897,6 @@ REX_TEST_CASE("Stencil used by the taking draw moves with the depth or from the 
   CHECK_FALSE(fixture.HasStencilPart());
   fixture.ClearDepth(rex::xenos::MSAASamples::k4X);
 
-  // A 2x target takes 1440 tiles, the first 720 with the stencil held apart.
   fixture.DrawDepth(rex::xenos::MSAASamples::k2X, true);
   REQUIRE(fixture.DepthTransfers().size() == 3);
   for (const auto& transfer : fixture.DepthTransfers()) {
@@ -1002,7 +947,6 @@ REX_TEST_CASE("Stencil held by a depth target bound at a shared base moves to th
   fixture.OwnAsColor();
   auto* bound = fixture.DrawDepth(rex::xenos::MSAASamples::k1X, true);
   auto* owner = fixture.ClearDepth(rex::xenos::MSAASamples::k4X);
-  // Only the first 16 rows go back to the 1x target. It holds the stencil of the others.
   fixture.DrawBesideColor(0, 16, false);
   fixture.DrawBesideColor(1024, 720, true);
   CHECK(fixture.cache.GetLastUpdateAccumulatedRenderTargets()[0] == bound);
@@ -1060,7 +1004,6 @@ REX_TEST_CASE("A color resolve clear restores the deferred stencil first", "[gpu
   CHECK(fixture.RestoreSource(owner) == holder);
   REQUIRE(fixture.cache.GetStencilRestoreTransfers().size() == 1);
   REQUIRE(fixture.cache.GetStencilRestoreTransfers()[0].size() == 1);
-  // The clear reaches tile 7 of the last of 45 rows.
   CHECK(fixture.cache.GetStencilRestoreTransfers()[0][0].end_tiles == 712);
   REQUIRE(color_transfers.size() == 1);
   CHECK(color_transfers[0].source == owner);
@@ -1072,7 +1015,6 @@ REX_TEST_CASE("Ranges with different stencil holders keep their own", "[gpu][ren
   fixture.OwnAsColor();
   auto* first = fixture.ClearDepth(rex::xenos::MSAASamples::k4X);
   auto* owner = fixture.DrawDepth(rex::xenos::MSAASamples::k1X, false);
-  // Stencil over the upper half only, so the lower half keeps the first holder.
   reg::PA_SC_WINDOW_SCISSOR_BR window_br{};
   window_br.br_x = 1280;
   window_br.br_y = 360;
@@ -1091,7 +1033,6 @@ REX_TEST_CASE("A render target holding stencil is not reused or destroyed",
   StencilFixture fixture;
   TestRenderTargetCache& cache = fixture.cache;
   fixture.OwnAsColor();
-  // The 4x target takes 704 tiles, all of which the 1x one takes over.
   reg::PA_SC_WINDOW_SCISSOR_BR window_br{};
   window_br.br_x = 1280;
   window_br.br_y = 176;
@@ -1102,10 +1043,8 @@ REX_TEST_CASE("A render target holding stencil is not reused or destroyed",
   fixture.DrawDepth(rex::xenos::MSAASamples::k1X, false);
   const u32 live = cache.live;
   cache.ClearCache();
-  // The color target owns nothing.
   CHECK(cache.live == live - 1);
 
-  // A 4x depth target at another base finds the holder idle and unbound.
   cache.frame = 20;
   reg::RB_DEPTH_INFO depth_info{};
   depth_info.depth_base = 1024;
@@ -1135,7 +1074,6 @@ REX_TEST_CASE("A driver with stencil reference output does not defer stencil",
   for (const auto& transfer : fixture.DepthTransfers()) {
     CHECK(transfer.has_stencil);
   }
-  // A clear without stencil overwrites depth alone, which the draw cannot use.
   fixture.ClearDepth(rex::xenos::MSAASamples::k4X);
   REQUIRE(!fixture.DepthTransfers().empty());
   CHECK_FALSE(fixture.cache.IsLastUpdateTransferSkipped());
@@ -1237,7 +1175,6 @@ REX_TEST_CASE("Transfer barriers keep the first use of a render target", "[gpu][
   CHECK(sources == std::vector<Cache::RenderTarget*>{color.get()});
   CHECK(destinations == std::vector<Cache::RenderTarget*>{depth.get()});
 
-  // A resolve clear also transitions a destination without transfers.
   sources.clear();
   destinations.clear();
   Cache::ForEachTransferBarrierTarget(render_targets, transfers, true, use_source, use_destination);
