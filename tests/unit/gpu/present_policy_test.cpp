@@ -211,7 +211,6 @@ namespace {
 using rex::u32;
 using rex::xenos::TextureFormat;
 
-/** A swap texture of 1280x720 guest pixels, at a draw resolution scale. */
 SwapTexture Source(u32 scale, TextureFormat format = TextureFormat::k_8_8_8_8) {
   return {1280, 720, 1280 * scale, 720 * scale, format};
 }
@@ -236,7 +235,6 @@ REX_TEST_CASE("A swap scales the packet region to a scaled swap texture", "[gpu]
   CHECK(frame.width == 1920);
   CHECK(frame.height == 1440);
   CHECK(frame.source_scaled);
-  // 2 of 3 guest pixels of 10 host pixels round to 7.
   const SwapTexture uneven{3, 3, 10, 10, TextureFormat::k_8_8_8_8};
   CHECK(GetGuestOutputFrame(2, 1, uneven, 1280, 720, "").width == 7);
   CHECK(GetGuestOutputFrame(2, 1, uneven, 1280, 720, "").height == 3);
