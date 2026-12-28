@@ -43,11 +43,6 @@ constexpr bool IsPatchIndexedHostVertexShaderType(
          host_vertex_shader_type == Shader::HostVertexShaderType::kQuadDomainPatchIndexed;
 }
 
-/**
- * Returns the control points the tessellation control shader writes per patch.
- *
- * @return 0 when the domain is not drawn with the mode.
- */
 constexpr u32 GetTessellationOutputControlPointCount(
     Shader::HostVertexShaderType host_vertex_shader_type,
     xenos::TessellationMode tessellation_mode) {
@@ -63,8 +58,6 @@ constexpr u32 GetTessellationOutputControlPointCount(
   return input_control_points;
 }
 
-// Guest index endian swap, shared by the GLSL helper (stringized) and the C++ reference below.
-// 8-in-16 for 8-in-16 and 8-in-32, 16-in-32 for 8-in-32 and 16-in-32.
 #define REXGPU_TESSELLATION_ENDIAN_SWAP_32_BODY                            \
   if (endian == 1u || endian == 2u) {                                      \
     value = ((value << 8u) & 0xFF00FF00u) | ((value >> 8u) & 0x00FF00FFu); \
@@ -74,40 +67,20 @@ constexpr u32 GetTessellationOutputControlPointCount(
   }                                                                        \
   return value;
 
-/**
- * C++ form of the swap the tessellation vertex shaders apply to the raw guest index.
- */
 // clang-format off
 constexpr u32 TessellationEndianSwap32(u32 value, u32 endian) {
   REXGPU_TESSELLATION_ENDIAN_SWAP_32_BODY
 }
 // clang-format on
 
-/**
- * Returns the GLSL function uint xe_endian_swap_32(uint value, uint endian).
- */
 std::string GetTessellationEndianSwapGLSL();
 
-/**
- * @return The GLSL source.
- */
 std::string GetTessellationSystemConstantsBlockGLSL();
 
-/**
- * Returns the vertex shader that passes the endian swapped, biased and clamped control point index.
- */
 std::string GetTessellationIndexedVertexShaderGLSL();
 
-/**
- * Returns the vertex shader that passes the endian swapped float edge factor plus 1, clamped.
- */
 std::string GetTessellationAdaptiveVertexShaderGLSL();
 
-/**
- * @param input_control_points Control points the shader reads per patch.
- * @param output_control_points Control points the shader writes per patch.
- * @return The GLSL source.
- */
 std::string GetTessellationControlShaderGLSL(Shader::HostVertexShaderType host_vertex_shader_type,
                                              xenos::TessellationMode tessellation_mode,
                                              u32 input_control_points, u32 output_control_points);
