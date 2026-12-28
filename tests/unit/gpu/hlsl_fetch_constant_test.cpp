@@ -44,7 +44,6 @@ constexpr size_t kSlotCount = 16;
 constexpr size_t kWordsPerSlot = sizeof(TextureFetch) / sizeof(u32);
 constexpr size_t kDrawCount = 12;
 
-/** The next word of the xorshift32 sequence, which is the same on every host. */
 u32 GetNextWord(u32& state) {
   state ^= state << 13;
   state ^= state >> 17;
@@ -52,7 +51,6 @@ u32 GetNextWord(u32& state) {
   return state;
 }
 
-/** One vertex for each slot reads every field of its fetch constant through the accessors. */
 constexpr const char* kAccessorShader = R"(
 #include "rexglue_shader.hlsli"
 #include "stage_constants.hlsli"
@@ -89,12 +87,10 @@ void main(
 }
 )";
 
-/** The value of a signed field as the bits the shader returns. */
 u32 ToBits(i32 value) {
   return static_cast<u32>(value);
 }
 
-/** The outputs of the shader for the fetch constant, read through the C++ struct. */
 std::vector<Bits4> GetExpectedOutputs(const TextureFetch& fetch) {
   using rex::xenos::DataDimension;
   u32 size[3] = {1, 1, 1};
