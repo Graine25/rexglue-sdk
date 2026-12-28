@@ -40,8 +40,6 @@ REX_TEST_CASE(
 
 REX_TEST_CASE("A Vulkan guest pipeline with rasterizer discard has no fragment dynamic state",
               "[gpu]") {
-  // Blend constants and stencil masks and references belong to the fragment output and fragment
-  // shader states, which a pipeline with rasterizer discard does not have.
   const GuestDynamicStates dynamic_states = GetGuestDynamicStates(false, true);
   CHECK(List(dynamic_states) == std::vector<VkDynamicState>{VK_DYNAMIC_STATE_VIEWPORT,
                                                             VK_DYNAMIC_STATE_SCISSOR,
