@@ -22,7 +22,6 @@ struct SDL_AudioStream;
 
 namespace rex::apu::sdl3 {
 
-/** Plays through one SDL3 audio stream bound to the default playback device. */
 class SDL3AudioDriver final : public Module, public IAudioDriver {
  public:
   REX_MODULE_NAME(rex::modules::kAudioSDL3)
@@ -38,7 +37,6 @@ class SDL3AudioDriver final : public Module, public IAudioDriver {
   void CloseDevice() override;
   bool IsDeviceLost() const override;
 
-  /** Runs on the SDL audio thread when the stream needs more data. */
   void Pull(SDL_AudioStream* stream, int additional_amount);
 
  private:
