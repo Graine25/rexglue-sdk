@@ -31,8 +31,7 @@ DynamicLibrary& DynamicLibrary::operator=(DynamicLibrary&& other) noexcept {
   return *this;
 }
 
-bool DynamicLibrary::Load(const std::filesystem::path& path, SymbolResolution /*mode*/) {
-  // Windows resolves all imports at load time, so mode has no effect.
+bool DynamicLibrary::Load(const std::filesystem::path& path, SymbolResolution) {
   Close();
   handle_ = static_cast<void*>(LoadLibraryW(path.c_str()));
   if (!handle_) {
