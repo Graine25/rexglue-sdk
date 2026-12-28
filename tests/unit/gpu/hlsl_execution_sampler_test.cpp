@@ -53,21 +53,14 @@ using rex::xenos::TextureFilter;
 using rex::xenos::TextureFormat;
 using rex::xenos::TextureSign;
 
-/** The largest difference of a result that no filter weight rounds, as in the run-time tests. */
 constexpr f32 kExactMargin = 1.0f / (1 << 22);
 
-/** The mips of the textures of the heap case. */
 constexpr u32 kMipCount = 3;
-/** The size of level 0 of the textures of the heap case. */
 constexpr u32 kSize = 8;
 
-/** The inputs of the pixel block of one case, as the shaders below read them. */
 struct SampleCase {
-  /** The coordinate and the LOD of SampleLevel. */
   Float4 coordinate = {};
-  /** The gradient along x, and the index of the result or of the texture. */
   Float4 horizontal = {};
-  /** The gradient along y, and the index of the sampler. */
   Float4 vertical = {};
 };
 
@@ -79,7 +72,6 @@ float4 main(uint index : SV_VertexID) : SV_Position
 }
 )";
 
-/** The declarations and the inputs that every pixel shader of this file starts with. */
 constexpr const char* kSampleShaderHead = R"(
 #include "stage_constants.hlsli"
 
@@ -97,10 +89,6 @@ TEST_BINDING(0, 3) SamplerState g_SamplerDescriptorHeap[] : register(s0, space3)
 TEST_BINDING(1, 0) Texture2D<uint4> g_ExactTexture2DDescriptorHeap[] : register(t0, space5);
 )";
 
-/**
- * Every sample of every heap, and a load of an integer view. The pixel block of a case reads the
- * coordinate at its first pixel and steps by the gradients, so the derivatives are the gradients.
- */
 constexpr const char* kHeapShader = R"(
 float4 main(float4 position : SV_Position) : SV_Target0
 {
@@ -129,7 +117,6 @@ float4 main(float4 position : SV_Position) : SV_Target0
 }
 )";
 
-/** A SampleLevel of a 2D texture with the texture and the sampler of the case. */
 constexpr const char* kLevelShader = R"(
 float4 main(float4 position : SV_Position) : SV_Target0
 {
@@ -142,7 +129,6 @@ float4 main(float4 position : SV_Position) : SV_Target0
 }
 )";
 
-/** Draws the cases in one target, a block of 2 by 2 pixels for each, and returns their results. */
 class SampleRunner {
  public:
   SampleRunner()
@@ -193,13 +179,11 @@ void CheckResult(const Float4& expected, const Float4& actual, f32 margin) {
   }
 }
 
-/** The color of one level of one layer or face of a texture of the heap case. */
 std::array<u8, 4> GetHeapColor(u32 heap, u32 layer, u32 level) {
   return {static_cast<u8>(10 + 60 * heap), static_cast<u8>(30 * layer),
           static_cast<u8>(20 + 80 * level), 255};
 }
 
-/** A float 8_8_8_8 texture of one heap with a solid color in every level of every layer. */
 HLSLTexture MakeHeapTexture(u32 heap, HLSLViewDimension dimension, u32 depth_or_array_size) {
   HLSLTexture texture;
   texture.descriptor_index = heap;
@@ -225,7 +209,6 @@ HLSLTexture MakeHeapTexture(u32 heap, HLSLViewDimension dimension, u32 depth_or_
   return texture;
 }
 
-/** The fetch constant of a 2D texture of console memory with clamp to edge and point filters. */
 TextureFetch MakeFetch(const ConsoleTexture& texture) {
   TextureFetch fetch = {};
   fetch.type = rex::xenos::FetchConstantType::kTexture;
@@ -235,7 +218,6 @@ TextureFetch MakeFetch(const ConsoleTexture& texture) {
   fetch.tiled = texture.is_tiled;
   fetch.format = texture.format;
   fetch.endianness = texture.endian;
-  // The addresses stand for memory that the test passes on its own.
   fetch.base_address = 1;
   fetch.size_2d.width = texture.width - 1;
   fetch.size_2d.height = texture.height - 1;
@@ -246,7 +228,6 @@ TextureFetch MakeFetch(const ConsoleTexture& texture) {
   return fetch;
 }
 
-/** The memory of a 2D texture, written one unit at a time. */
 struct ConsoleBytes {
   std::vector<u8> base;
   std::vector<u8> mips;
@@ -270,7 +251,6 @@ struct ConsoleBytes {
   ConsoleTexture texture_;
 };
 
-/** A case that reads level `level` of a 2D texture at a normalized coordinate. */
 SampleCase MakeLevelCase(u32 texture, u32 sampler, f32 u, f32 v, f32 level = 0.0f) {
   return {{u, v, 0.0f, level},
           {0.0f, 0.0f, 0.0f, static_cast<f32>(texture)},
@@ -291,13 +271,11 @@ REX_TEST_CASE("The HLSL harness samples every float heap beside an integer view"
                                        MakeHeapTexture(2, HLSLViewDimension::kCube, 6),
                                        MakeHeapTexture(3, HLSLViewDimension::k2DArray, 2)};
 
-  // Level 1 of each heap, by an explicit level and by gradients of 2 texels of level 0.
   constexpr f32 kStep = 2.0f / kSize;
   constexpr std::array<Float4, 4> kCoordinates = {{{0.3125f, 0.3125f, 0.0f, 1.0f},
                                                    {0.3125f, 0.3125f, 0.3125f, 1.0f},
                                                    {1.0f, 0.1f, 0.1f, 1.0f},
                                                    {0.3125f, 0.3125f, 1.0f, 1.0f}}};
-  // A face coordinate of a cube is half of the direction over its major axis.
   constexpr std::array<Float4, 4> kHorizontal = {{{kStep, 0.0f, 0.0f, 0.0f},
                                                   {kStep, 0.0f, 0.0f, 0.0f},
                                                   {0.0f, 0.0f, 2.0f * kStep, 0.0f},
@@ -321,7 +299,6 @@ REX_TEST_CASE("The HLSL harness samples every float heap beside an integer view"
 
   const std::vector<Float4> results =
       runner.Run(kHeapShader, std::move(textures), {HLSLSampler{}}, cases);
-  // The cube reads face +X and the array reads layer 1.
   constexpr std::array<u32, 4> kLayers = {0, 0, 0, 1};
   for (u32 i = 0; i < 12; ++i) {
     CAPTURE(i);
@@ -347,9 +324,7 @@ REX_TEST_CASE("The HLSL harness builds float views of console memory in the host
     u32 texel_y;
     Float4 expected;
   };
-  // Red and blue 5_6_5 endpoints, and index 1 for texel 1.
   const std::vector<u8> dxt1 = {0x00, 0xF8, 0x1F, 0x00, 0x04, 0x00, 0x00, 0x00};
-  // x 8, y 21 and z 31 of a 5_6_5 texel, x in the low bits.
   constexpr u16 kPacked = 8 | 21 << 5 | 31 << 11;
   const std::vector<View> views = {
       {TextureFormat::k_8_8_8_8,
@@ -380,7 +355,6 @@ REX_TEST_CASE("The HLSL harness builds float views of console memory in the host
        1,
        2,
        {8 / 31.0f, 21 / 63.0f, 1.0f, 8 / 31.0f}},
-      // 1, -2, 0.5 and exponent 31, big endian.
       {TextureFormat::k_16_16_16_16_FLOAT,
        TextureSign::kUnsigned,
        Endian::k8in16,
@@ -482,7 +456,6 @@ REX_TEST_CASE(
     return Float4{static_cast<f32>(value) / 255.0f, 0.0f, 0.0f, 1.0f};
   };
 
-  // The centers of texels 4 and -2.
   constexpr f32 kAbove = 4.5f / 4;
   constexpr f32 kBelow = -1.5f / 4;
   struct Clamp {
@@ -508,7 +481,6 @@ REX_TEST_CASE(
     add(fetch, kBelow, clamp.below, kExactMargin);
   }
 
-  // A device may hold a border color in the precision of the texture format.
   constexpr f32 kBorderMargin = 1.0f / 255;
   for (u32 color = 0; color < 4; ++color) {
     TextureFetch fetch = MakeFetch(texture);
@@ -522,7 +494,6 @@ REX_TEST_CASE(
   add(white_w, kAbove, {0.0f, 0.0f, 0.0f, 1.0f}, kBorderMargin);
 
   SampleRunner runner;
-  // Halfway between texels 1 and 2, with a weight in the subtexel precision of the device.
   TextureFetch linear = MakeFetch(texture);
   linear.mag_filter = TextureFilter::kLinear;
   linear.min_filter = TextureFilter::kLinear;
@@ -564,7 +535,6 @@ REX_TEST_CASE("The HLSL harness sampler of a fetch constant reads no level below
   SampleRunner runner;
   const std::vector<Float4> results =
       runner.Run(kLevelShader, textures, {rex::test::MakeConsoleSampler(0, fetch)}, cases);
-  // The levels below, at and above the lowest mip limit.
   constexpr std::array<u32, 3> kLevels = {1, 1, 2};
   for (u32 i = 0; i < kLevels.size(); ++i) {
     CAPTURE(i);
