@@ -401,22 +401,18 @@ struct Plane16 {
   u8 bytes[16];
 };
 
-/** Packs the base and the slope magnitude of a vrefp cell. */
 constexpr u32 ReciprocalCell(u32 i) {
   return (kReciprocalBase[i] >> 9) << 10 | static_cast<u32>(-kReciprocalSlope[i] / 4);
 }
 
-/** Packs the base and the slope magnitude of a vrsqrtefp cell. */
 constexpr u32 ReciprocalSqrtCell(u32 i) {
   return (kReciprocalSqrtBase[i] >> 8) << 11 | static_cast<u32>(-kReciprocalSqrtSlope[i]);
 }
 
-/** Packs the base and the slope of a vlogefp cell. */
 constexpr u32 Log2Cell(u32 i) {
   return static_cast<u32>(kLog2Base[i]) << 4 | static_cast<u32>(kLog2Slope[i]);
 }
 
-/** Finds the base and the slope of the line that reproduces 128 entries of the exp2 table. */
 constexpr u32 Exp2Cell(u32 i) {
   for (u32 slope = 0; slope < 16; ++slope) {
     i32 lowest = -0x7FFFFFFF;
@@ -490,7 +486,6 @@ inline Controls MakeControls(simde__m128i index) {
   return {lo, simde_mm_xor_si128(lo, Set(0x80))};
 }
 
-/** Reads one plane of a 32 entry table into byte 0 of each lane. */
 template <const Plane32& Plane>
 inline simde__m128i Fetch32(const Controls& controls) {
   const auto lo = simde_mm_loadu_si128(reinterpret_cast<const simde__m128i*>(Plane.lo));
@@ -499,14 +494,12 @@ inline simde__m128i Fetch32(const Controls& controls) {
                            simde_mm_shuffle_epi8(hi, controls.hi));
 }
 
-/** Reads one plane of a 16 entry table into byte 0 of each lane. */
 template <const Plane16& Plane>
 inline simde__m128i Fetch16(simde__m128i control) {
   const auto bytes = simde_mm_loadu_si128(reinterpret_cast<const simde__m128i*>(Plane.bytes));
   return simde_mm_shuffle_epi8(bytes, control);
 }
 
-/** Reads the cell of a 32 entry table for the index of each lane. */
 template <u32 (*Cell)(u32), u32 Planes>
 inline simde__m128i Lookup32(simde__m128i index) {
   const auto controls = MakeControls(index);
@@ -522,7 +515,6 @@ inline simde__m128i Lookup32(simde__m128i index) {
   return cell;
 }
 
-/** Reads the cell of a 16 entry table for the index of each lane. */
 template <u32 (*Cell)(u32)>
 inline simde__m128i Lookup16(simde__m128i index) {
   const auto control = simde_mm_or_si128(index, Set(0x80808000u));
@@ -533,7 +525,6 @@ inline simde__m128i Lookup16(simde__m128i index) {
   return simde_mm_or_si128(cell, simde_mm_slli_epi32(byte2, 16));
 }
 
-/** Reports whether any lane of the value is below the lowest or above the highest bound. */
 inline bool AnyOutside(simde__m128i value, u32 lowest, u32 highest) {
   const auto offset = simde_mm_add_epi32(value, Set(kSign32 - lowest));
   const auto outside = simde_mm_cmpgt_epi32(offset, Set(kSign32 + (highest - lowest)));
@@ -675,34 +666,16 @@ inline bool AnyOutside(simde__m128i value, u32 lowest, u32 highest) {
 
 namespace detail {
 
-/**
- * Reads lane 0 of a vector estimate applied to an operand.
- *
- * @param bits The operand bits.
- * @return The estimate bits.
- */
 template <simde__m128 (*Estimate)(simde__m128)>
 inline u32 EstimateOne(u32 bits) {
   return static_cast<u32>(simde_mm_cvtsi128_si32(simde_mm_castps_si128(
       Estimate(simde_mm_castsi128_ps(simde_mm_set1_epi32(static_cast<i32>(bits)))))));
 }
 
-/**
- * Reports whether an operand is a denormal other than zero.
- *
- * @param bits The operand bits.
- * @return True when the magnitude is nonzero and below the smallest normal.
- */
 inline bool IsDenormal(u32 bits) {
   return (bits & kInfinity32) == 0 && (bits & 0x7FFFFFu) != 0;
 }
 
-/**
- * Rewrites a denormal operand as the normal operand of the same value scaled by 2^64.
- *
- * @param bits The denormal operand bits.
- * @return The scaled normal operand bits.
- */
 inline u32 ScaleDenormal(u32 bits) {
   const u32 mantissa = bits & 0x7FFFFFu;
   const i32 shift = std::countl_zero(mantissa) - 8;
@@ -710,14 +683,6 @@ inline u32 ScaleDenormal(u32 bits) {
   return (bits & kSign32) | (biased << 23) | ((mantissa << shift) & 0x7FFFFFu);
 }
 
-/**
- * Applies a scalar rule to the lanes of a vector that the fast estimate cannot handle.
- *
- * @tparam Rule The scalar rule, taking an operand and giving the result bits.
- * @tparam Needs True for a lane that takes the rule.
- * @param fast The result of the fast estimate.
- * @return The results with the special lanes replaced.
- */
 template <u32 (*Rule)(u32), bool (*Needs)(u32)>
 inline simde__m128 ReplaceLanes(simde__m128 v, simde__m128 fast) {
   alignas(16) std::array<u32, 4> in;
@@ -875,21 +840,12 @@ namespace rex::ppc::simd {
 
 namespace detail {
 
-/** The product of two operands as an aligned fixed point term. */
 struct DotTerm {
   bool negative;
   u64 mantissa;
   i32 exponent;
 };
 
-/**
- * Splits two operands into the signed product term. A denormal operand is zero when flush is set.
- *
- * @param a The first operand bits.
- * @param b The second operand bits.
- * @param flush True to take a denormal operand as a zero.
- * @return The term, with a zero mantissa when either operand is zero.
- */
 inline DotTerm MakeDotTerm(u32 a, u32 b, bool flush) {
   const auto split = [flush](u32 bits, u32& mantissa, i32& exponent) {
     const u32 biased = (bits >> 23) & 0xFFu;
@@ -910,14 +866,6 @@ inline DotTerm MakeDotTerm(u32 a, u32 b, bool flush) {
   return {((a ^ b) & kSign32) != 0, u64{mantissa_a} * mantissa_b, exponent_a + exponent_b - 46};
 }
 
-/**
- * Normalizes the fixed point sum of a dot product to the result bits.
- *
- * @param sum The sum of the aligned terms.
- * @param majority_negative True when the majority sign is negative.
- * @param lowest The exponent of the lowest fixed point bit.
- * @return The result bits.
- */
 inline u32 FinishDot(i64 sum, bool majority_negative, i32 lowest) {
   const i64 flip = sum >> 63;
   const u32 sign = (majority_negative ? kSign32 : 0u) ^ (static_cast<u32>(flip) & kSign32);
@@ -943,16 +891,6 @@ inline u32 FinishDot(i64 sum, bool majority_negative, i32 lowest) {
   return sign | (static_cast<u32>(exponent + 127) << 23) | (top & 0x7FFFFFu);
 }
 
-/**
- * Computes the dot product of the first terms of two operand arrays as the 128 bit dot product
- * instructions do. Terms add as truncated fixed point with 29 fractional bits below the largest.
- *
- * @tparam Terms The number of terms, 3 or 4.
- * @param a The first operand words.
- * @param b The second operand words.
- * @param flush True to flush a denormal operand to a zero, as VSCR NJ set does.
- * @return The result bits.
- */
 template <u32 Terms>
 inline u32 DotProductReference(const std::array<u32, Terms>& a, const std::array<u32, Terms>& b,
                                bool flush = true) {
@@ -1015,16 +953,6 @@ inline u32 DotProductReference(const std::array<u32, Terms>& a, const std::array
   return FinishDot(sum, majority_negative, lowest);
 }
 
-/**
- * Computes the dot product of host lanes with no NaN or infinity, matching DotProductReference.
- *
- * @tparam Terms The number of terms, 3 or 4, taken from the highest host lanes.
- * @param words_a The first operand bits.
- * @param words_b The second operand bits.
- * @param biased_a The biased exponent fields of the first operand.
- * @param biased_b The biased exponent fields of the second operand.
- * @return The result bits.
- */
 template <u32 Terms>
 inline u32 DotProductFinite(simde__m128i words_a, simde__m128i words_b, simde__m128i biased_a,
                             simde__m128i biased_b) {
@@ -1088,13 +1016,6 @@ inline u32 DotProductFinite(simde__m128i words_a, simde__m128i words_b, simde__m
 #endif
 }
 
-/**
- * Computes the dot product of the first elements of two vectors and broadcasts it to all lanes.
- *
- * @tparam Terms The number of elements, 3 or 4.
- * @param flush True to flush a denormal operand to a zero, as VSCR NJ set does.
- * @return The result in all 4 lanes.
- */
 template <u32 Terms>
 inline simde__m128 DotProductVector(simde__m128 a, simde__m128 b, bool flush) {
   const auto words_a = simde_mm_castps_si128(a);
@@ -1181,21 +1102,11 @@ namespace rex::ppc::simd {
 
 namespace detail {
 
-/**
- * Replaces each denormal lane with a zero of the same sign.
- *
- * @return The lanes with the denormals flushed.
- */
 inline simde__m128i FlushDenormals(simde__m128i v) {
   const auto denormal = Equal(simde_mm_and_si128(v, Set(kInfinity32)), 0);
   return Select(denormal, simde_mm_and_si128(v, Set(kSign32)), v);
 }
 
-/**
- * Adds two f64 lanes and rounds the sum to odd, so that a later narrowing rounds once.
- *
- * @return The sum with an inexact result forced to an odd last bit.
- */
 inline simde__m128d SumToOdd(simde__m128d p, simde__m128d c) {
   const auto s = simde_mm_add_pd(p, c);
   const auto virtual_c = simde_mm_sub_pd(s, p);
@@ -1213,35 +1124,18 @@ inline simde__m128d SumToOdd(simde__m128d p, simde__m128d c) {
   return simde_mm_castsi128_pd(simde_mm_add_epi64(bits, adjust));
 }
 
-/**
- * Replaces each f64 lane below the smallest f32 normal with a zero of the same sign.
- *
- * @return The lanes with the tiny magnitudes flushed.
- */
 inline simde__m128d FlushTiny(simde__m128d s) {
   const auto sign = simde_mm_castsi128_pd(simde_mm_set1_epi64x(static_cast<i64>(kSign64)));
   const auto tiny = simde_mm_cmplt_pd(simde_mm_andnot_pd(sign, s), simde_mm_set1_pd(0x1p-126));
   return simde_mm_blendv_pd(s, simde_mm_and_pd(s, sign), tiny);
 }
 
-/**
- * Computes a * b + c with a single rounding on the two low lanes.
- *
- * @param flush True to flush a result below the smallest f32 normal to a zero.
- * @return The two rounded f32 results in the low half.
- */
 inline simde__m128 MultiplyAddHalf(simde__m128 a, simde__m128 b, simde__m128 c, bool flush) {
   const auto product = simde_mm_mul_pd(simde_mm_cvtps_pd(a), simde_mm_cvtps_pd(b));
   const auto sum = SumToOdd(product, simde_mm_cvtps_pd(c));
   return simde_mm_cvtpd_ps(flush ? FlushTiny(sum) : sum);
 }
 
-/**
- * Computes the fused multiply add of 4 lanes, or its negated subtract form, for any operands.
- *
- * @tparam Negate True for -(a * b - c).
- * @param flush True for VSCR NJ set, which flushes denormal operands and results to a zero.
- */
 template <bool Negate>
 inline simde__m128 MultiplyAddFull(simde__m128 a, simde__m128 b, simde__m128 c, bool flush) {
   const auto bits_a = simde_mm_castps_si128(a);
@@ -1273,13 +1167,6 @@ inline simde__m128 MultiplyAddFull(simde__m128 a, simde__m128 b, simde__m128 c, 
   return simde_mm_castsi128_ps(result);
 }
 
-/**
- * Computes the fused multiply add of 4 lanes, or its negated subtract form, with f64 sums when VSCR
- * NJ is set and every lane sums exactly in f64. Every other case takes MultiplyAddFull.
- *
- * @tparam Negate True for -(a * b - c).
- * @param flush True for VSCR NJ set, which flushes denormal operands and results to a zero.
- */
 template <bool Negate>
 inline simde__m128 MultiplyAddWide(simde__m128 a, simde__m128 b, simde__m128 c, bool flush) {
   if (!flush) [[unlikely]] {
@@ -1335,13 +1222,6 @@ inline simde__m128 MultiplyAddWide(simde__m128 a, simde__m128 b, simde__m128 c, 
 }
 
 #if defined(__FMA__)
-/**
- * Computes the fused multiply add of 4 lanes, or its negated subtract form, with the host fused
- * instruction. A NaN result lane and a result of exactly the smallest normal take MultiplyAddFull,
- * since the host detects a tiny result after rounding and the guest before it.
- *
- * @tparam Negate True for -(a * b - c).
- */
 template <bool Negate>
 inline simde__m128 MultiplyAddFused(simde__m128 a, simde__m128 b, simde__m128 c) {
   const auto flushed_a = simde_mm_castsi128_ps(FlushDenormals(simde_mm_castps_si128(a)));
@@ -1365,12 +1245,6 @@ inline simde__m128 MultiplyAddFused(simde__m128 a, simde__m128 b, simde__m128 c)
 }
 #endif
 
-/**
- * Computes the fused multiply add of 4 lanes, or its negated subtract form, for any operands.
- *
- * @tparam Negate True for -(a * b - c).
- * @param flush True for VSCR NJ set, which flushes denormal operands and results to a zero.
- */
 template <bool Negate>
 inline simde__m128 MultiplyAdd(simde__m128 a, simde__m128 b, simde__m128 c, bool flush) {
 #if defined(__FMA__)
