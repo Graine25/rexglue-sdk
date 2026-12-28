@@ -31,18 +31,16 @@
 
 namespace rex::log {
 
-/** Lines kept for sinks that join later. */
 inline constexpr size_t kReplayLines = 4096;
 
-/** Lines kept until the log file opens. The oldest are discarded beyond this limit. */
 inline constexpr size_t kPreFileLines = 65536;
 
 struct LogFileConfig {
   bool enabled = false;
-  std::filesystem::path path;   /**< Explicit file, or empty for a sequential file in folder. */
-  std::filesystem::path folder; /**< Folder of sequential files, or empty for the logs folder. */
-  std::string name;             /**< Base name of sequential files, or empty for the executable. */
-  u64 folder_budget = 0;        /**< Bytes of older runs kept in folder, 0 for no limit. */
+  std::filesystem::path path;
+  std::filesystem::path folder;
+  std::string name;
+  u64 folder_budget = 0;
 };
 
 class SinkLogger;
@@ -62,30 +60,15 @@ struct Logger::State {
 
   void Write(const log::Message& message) const;
 
-  /** Keeps a message and hands it to every sink. */
   void Dispatch(const spdlog::details::log_msg& message, u64 message_sequence);
 
-  /** Flushes every sink. Called by the engine, also from the periodic flusher. */
   void FlushSinks();
 
-  /**
-   * Writes a message without the level check. Gives up when the sink mutex stays held past the
-   * timeout or the thread is inside a sink.
-   *
-   * @param timeout The longest wait for the sink mutex.
-   * @return True when a sink took the message.
-   */
   bool TryWrite(const log::LogCategory& category, log::Level severity, std::string_view text,
                 std::chrono::milliseconds timeout);
 
-  /**
-   * Flushes every sink under the rules of TryWrite.
-   *
-   * @param timeout The longest wait for the sink mutex.
-   */
   bool TryFlush(std::chrono::milliseconds timeout);
 
-  /** Returns the log file descriptor, or -1 when none is open. Reads without locking. */
   int GetCrashFD() const { return crash_fd.load(std::memory_order_acquire); }
 
   std::chrono::system_clock::time_point GetStartTime() const { return start_time; }
@@ -106,7 +89,6 @@ struct Logger::State {
     std::shared_ptr<spdlog::sinks::sink> adapter;
   };
 
-  /** The settings a sink rebuild reads, compared with the ones last applied. */
   struct SinkInputs {
     std::string flush_level;
     std::string pattern;
@@ -176,26 +158,14 @@ namespace rex::log {
 
 Logger::State& GetLoggerInstance();
 
-/** True when the calling thread is inside a log sink. */
 bool IsInSinks();
 
-/** Returns the logs folder of the application root, without creating it. */
 std::filesystem::path DefaultLogFolder();
 
-/**
- * Picks the log file of a policy, creating its folder and pruning older runs.
- *
- * @return The file, or empty when the policy is disabled.
- */
 std::filesystem::path ResolveLogFile(const LogFileConfig& config);
 
 std::tm ToLocalTime(std::time_t time);
 
-/**
- * Opens an append descriptor on a log file for the crash report.
- *
- * @return The descriptor, or -1 where the platform reports through the logger.
- */
 int OpenCrashFile(const std::filesystem::path& path);
 
 void CloseCrashFile(int fd);
