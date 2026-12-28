@@ -272,12 +272,10 @@ int RunStackPushEmptyBytes() {
   return 0;
 }
 
-/** Stands for the unbound call function that codegen writes, which tail calls the report. */
 void CrashChildUnbound(PPCContext& ctx, u8* base) {
   REX_MUSTTAIL return rex::ppc::ReportUnboundCall(ctx, base);
 }
 
-/** Stands for the host function that a slot call comes from. The barrier prevents a tail call. */
 __attribute__((noinline)) void CrashChildUnboundCaller(PPCContext& ctx, u8* base) {
   CrashChildUnbound(ctx, base);
   asm volatile("" ::: "memory");
