@@ -19,10 +19,6 @@ namespace rex::codegen {
 
 namespace {
 
-/**
- * Records settings as they are and returns a guard that puts them back. A setting at its default is
- * reset, and any other gets its text again at the layer it came from.
- */
 ScopeGuard KeepSettings(std::initializer_list<SettingBase*> settings) {
   struct Kept {
     SettingBase* setting;
@@ -63,7 +59,6 @@ ToolRuntime& ToolRuntime::operator=(ToolRuntime&& other) noexcept {
       runtime_->Unload(rex::kernel::TitleUnloadReason::kAppStop);
     }
     runtime_ = std::move(other.runtime_);
-    // Runs this runtime's restore before taking the other's.
     restore_paths_ = std::move(other.restore_paths_);
   }
   return *this;
@@ -103,7 +98,6 @@ Result<ToolRuntime> ToolApp::Open(const std::filesystem::path& game_root, std::s
   REX_TRY_VOID(Start());
   auto runtime = std::make_unique<rex::kernel::TitleRuntime>();
   rex::kernel::TitlePaths& title = runtime->GetTitlePaths();
-  // Back as they were when the runtime ends, or now when the open fails.
   ScopeGuard restore_paths = KeepSettings({&title.game_root, &title.entry, &title.imports});
   REX_TRY_VOID(title.game_root.Set(game_root));
   std::string joined;
