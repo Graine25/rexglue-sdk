@@ -181,7 +181,6 @@ std::vector<unsigned int> BuildGeometryShader(GeometryShaderKey key,
                           static_cast<int>(SPIRVShaderTranslator::kDescriptorSetConstants));
     builder.addDecoration(uniform_system_constants, spv::Decoration::Binding,
                           static_cast<int>(SPIRVShaderTranslator::kConstantBufferSystem));
-    // Before SPIR-V 1.4, the entry point interface lists only Input and Output variables.
     if (spirv_version >= spv::Spv_1_4) {
       main_interface.push_back(uniform_system_constants);
     }
@@ -233,7 +232,6 @@ std::vector<unsigned int> BuildGeometryShader(GeometryShaderKey key,
   spv::Id in_gl_per_vertex = builder.createVariable(spv::NoPrecision, spv::StorageClass::Input,
                                                     type_array_in_gl_per_vertex, "gl_in");
   main_interface.push_back(in_gl_per_vertex);
-  // The input clip distances that clip, as the output gl_ClipDistance type.
   auto load_input_clip_distances = [&](spv::Id vertex_index) {
     if (input_clip_distance_count == clip_distance_count) {
       id_vector_temp.clear();
@@ -400,9 +398,6 @@ std::vector<unsigned int> BuildGeometryShader(GeometryShaderKey key,
     builder.addExecutionMode(main_function, spv::ExecutionMode::RoundingModeRTE, 32);
   }
 
-  // After every OpEmitVertex all output variables are undefined.
-
-  // Discard the primitive when any vertex position is NaN, which emulates vertex kill with OR.
   for (u32 i = 0; i < input_primitive_vertex_count; ++i) {
     id_vector_temp.clear();
     id_vector_temp.push_back(builder.makeIntConstant(static_cast<i32>(i)));
@@ -435,11 +430,7 @@ std::vector<unsigned int> BuildGeometryShader(GeometryShaderKey key,
     builder.setBuildPoint(&discard_merge_block);
   }
 
-  // Cull if any one cull distance is < 0 at every vertex. Point lists with ps_ucp_mode 3 compute
-  // user cull plane distances per expanded vertex later. Rectangle lists test only their 3 input
-  // vertices, not the derived v3, so one inside a user plane only at v3 is culled (as on D3D12).
   if (cull_distance_count) {
-    // With cull_distances_as_clip they follow the clip distances in gl_ClipDistance.
     spv::Id const_member_in_gl_per_vertex_cull_distance =
         builder.makeIntConstant(input_cull_distance_count ? member_in_gl_per_vertex_cull_distance
                                                           : member_in_gl_per_vertex_clip_distance);
@@ -485,7 +476,6 @@ std::vector<unsigned int> BuildGeometryShader(GeometryShaderKey key,
     }
   }
 
-  // After every OpEmitVertex all output variables are undefined, so the copies are written again.
   auto emit_vertex = [&]() {
     const spv::Id flat_vertex_index = builder.makeIntConstant(
         key.provoking_vertex_last ? static_cast<i32>(input_primitive_vertex_count - 1) : 0);
@@ -503,8 +493,6 @@ std::vector<unsigned int> BuildGeometryShader(GeometryShaderKey key,
 
   switch (key.type) {
     case PipelineGeometryShader::kPointList: {
-      // Expand the point sprite with left to right, top to bottom UVs.
-
       spv::Id const_int_0 = builder.makeIntConstant(0);
       spv::Id const_int_1 = builder.makeIntConstant(1);
       spv::Id const_float_0 = builder.makeFloatConstant(0.0f);
@@ -523,7 +511,6 @@ std::vector<unsigned int> BuildGeometryShader(GeometryShaderKey key,
                                                        uniform_system_constants, id_vector_temp),
                              spv::NoPrecision);
       if (key.has_point_size) {
-        // Nonnegative means the translated vertex shader wrote it, the header default is -1.0.
         id_vector_temp.clear();
         id_vector_temp.push_back(const_int_0);
         spv::Id point_vertex_diameter = builder.createLoad(
@@ -539,7 +526,6 @@ std::vector<unsigned int> BuildGeometryShader(GeometryShaderKey key,
                                 point_vertex_diameter, point_guest_diameter_y);
       }
 
-      // Zero size points are discarded early, point lists may run as compute with memexport.
       spv::Id point_size_not_zero =
           builder.createBinOp(spv::Op::OpLogicalAnd, type_bool,
                               builder.createBinOp(spv::Op::OpFOrdGreaterThan, type_bool,
@@ -567,7 +553,6 @@ std::vector<unsigned int> BuildGeometryShader(GeometryShaderKey key,
       builder.createNoResultOp(spv::Op::OpReturn);
       builder.setBuildPoint(&point_size_zero_merge_block);
 
-      // Convert the diameter in guest screen coordinates to NDC radius, then to clip space by W.
       id_vector_temp.clear();
       id_vector_temp.push_back(
           builder.makeIntConstant(static_cast<i32>(kPointConstantScreenDiameterToNdcRadius)));
@@ -738,7 +723,6 @@ std::vector<unsigned int> BuildGeometryShader(GeometryShaderKey key,
         for (u32 j = 0; j < key.interpolator_count; ++j) {
           builder.createStore(point_interpolators[j], out_interpolators[j]);
         }
-        // Top left, bottom left, top right, bottom right order, face winding is ignored for points.
         u32 point_vertex_x = i >> 1;
         u32 point_vertex_y = i & 1;
         if (key.has_point_coordinates) {
@@ -761,7 +745,6 @@ std::vector<unsigned int> BuildGeometryShader(GeometryShaderKey key,
                             builder.CreateAccessChain(spv::StorageClass::Output, out_gl_per_vertex,
                                                       id_vector_temp));
         if (point_recalculate_clip_distances) {
-          // Convert host clip space back to guest clip space before applying user clip planes.
           id_vector_temp.clear();
           id_vector_temp.push_back(
               builder.createCompositeExtract(point_vertex_position, type_float, 0));
@@ -810,14 +793,11 @@ std::vector<unsigned int> BuildGeometryShader(GeometryShaderKey key,
     } break;
 
     case PipelineGeometryShader::kRectangleList: {
-      // The longest edge picks the strip order 0123, 1203 or 2013 with v3 = -v0 + v1 + v2.
-
       spv::Id const_int_0 = builder.makeIntConstant(0);
       spv::Id const_int_1 = builder.makeIntConstant(1);
       spv::Id const_int_2 = builder.makeIntConstant(2);
       spv::Id const_int_3 = builder.makeIntConstant(3);
 
-      // Squared edge lengths, [0] is 12, [1] is 20, [2] is 01.
       spv::Id edge_lengths[3];
       id_vector_temp.resize(3);
       id_vector_temp[1] = const_member_in_gl_per_vertex_position;
