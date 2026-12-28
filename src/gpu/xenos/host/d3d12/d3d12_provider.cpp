@@ -320,7 +320,6 @@ Result<void> D3D12Provider::Initialize(i32 adapter_index_wanted) {
     };
     D3D12_MESSAGE_ID d3d12_info_queue_denied_messages[] = {
         D3D12_MESSAGE_ID_CREATEINPUTLAYOUT_EMPTY_LAYOUT,
-        // Older debug layers wrongly report a format mismatch for gaps in render target bindings.
         D3D12_MESSAGE_ID_RENDER_TARGET_FORMAT_MISMATCH_PIPELINE_STATE,
         D3D12_MESSAGE_ID_CREATEGRAPHICSPIPELINESTATE_RENDERTARGETVIEW_NOT_SET,
         D3D12_MESSAGE_ID_DRAW_EMPTY_SCISSOR_RECTANGLE,
@@ -391,7 +390,6 @@ Result<void> D3D12Provider::Initialize(i32 adapter_index_wanted) {
         device->GetDescriptorHandleIncrementSize(static_cast<D3D12_DESCRIPTOR_HEAP_TYPE>(i));
   }
 
-  // D3D12_HEAP_FLAG_CREATE_NOT_ZEROED requires Windows 10 2004 (ID3D12Device8 or OPTIONS7).
   heap_flag_create_not_zeroed_ = D3D12_HEAP_FLAG_NONE;
   D3D12_FEATURE_DATA_D3D12_OPTIONS7 options7;
   if (SUCCEEDED(
@@ -423,7 +421,6 @@ Result<void> D3D12Provider::Initialize(i32 adapter_index_wanted) {
                                             sizeof(options13)))) {
     alpha_blend_factor_supported_ = static_cast<bool>(options13.AlphaBlendFactorSupported);
   }
-  // OMSetFrontAndBackStencilRef (ID3D12GraphicsCommandList8).
   independent_front_and_back_stencil_ref_mask_supported_ = false;
   D3D12_FEATURE_DATA_D3D12_OPTIONS14 options14;
   if (SUCCEEDED(device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS14, &options14,
@@ -431,7 +428,6 @@ Result<void> D3D12Provider::Initialize(i32 adapter_index_wanted) {
     independent_front_and_back_stencil_ref_mask_supported_ =
         static_cast<bool>(options14.IndependentFrontAndBackStencilRefMaskSupported);
   }
-  // RSSetDepthBias (ID3D12GraphicsCommandList9). Older runtimes fail the query.
   dynamic_depth_bias_supported_ = false;
   D3D12_FEATURE_DATA_D3D12_OPTIONS16 options16;
   if (SUCCEEDED(device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS16, &options16,
