@@ -65,22 +65,15 @@
 
 #if REX_PLATFORM_WIN32
 #include <intrin.h>
-#endif  // REX_PLATFORM_WIN32
+#endif
 
 #if REX_PLATFORM_MAC
 #include <libkern/OSByteOrder.h>
-#endif  // REX_PLATFORM_MAC
+#endif
 
 #include <bit>
 #include <cstdint>
 
-/**
- * Wraps a declaration in 1 byte packing.
- *
- * @code
- * REX_DETAIL_PACKED_SCOPE(struct Header { u8 tag; u32 size; })
- * @endcode
- */
 // NOLINTBEGIN(bugprone-macro-parentheses): body is a whole declaration
 #define REX_DETAIL_PACKED_SCOPE(body) \
   _Pragma("pack(push, 1)") body;      \
@@ -277,28 +270,12 @@
 #define REX_XAM_API __attribute__((visibility("default")))
 #endif
 
-/**
- * Marks a translation entry point definition for export. It expands to nothing outside rexkernel,
- * so a hook a consumer defines stays local to it.
- *
- * @code
- * extern "C" REX_DETAIL_ENTRY_EXPORT REX_FUNC(__imp__NtClose) {}
- * @endcode
- */
 #if defined(REX_BUILDING_KERNEL)
 #define REX_DETAIL_ENTRY_EXPORT REX_KERNEL_API
 #else
 #define REX_DETAIL_ENTRY_EXPORT
 #endif
 
-/**
- * Marks a C symbol that a module binary exports, such as the entry points REX_DECLARE_MODULE
- * generates.
- *
- * @code
- * extern "C" REX_DETAIL_EXPORT void rexmod_test_set_sink(ReXModTestSink sink);
- * @endcode
- */
 #if REX_PLATFORM_WIN32
 #define REX_DETAIL_EXPORT __declspec(dllexport)
 #else
@@ -316,6 +293,6 @@ inline constexpr bool kPosix = kLinux || kMac;
 inline constexpr char kPathSeparator = '\\';
 #else
 inline constexpr char kPathSeparator = '/';
-#endif  // REX_PLATFORM_WIN32
+#endif
 
 }  // namespace rex::platform
