@@ -123,8 +123,6 @@ rex::Result<DxcTool> FindDxc(const fs::path& directory) {
 }
 
 std::vector<fs::path> ParseDependencies(std::string_view text) {
-  // The first colon followed by white space ends the target, which keeps the colon of a
-  // Windows volume letter out of it.
   size_t at = 0;
   for (; at < text.size(); ++at) {
     if (text[at] == ':' &&
@@ -168,7 +166,6 @@ std::vector<fs::path> ParseDependencies(std::string_view text) {
 
 namespace {
 
-/** States why a finished process did not succeed, or returns an empty string. */
 std::string DescribeFailure(const ProcessResult& run, std::chrono::milliseconds timeout) {
   if (!run.started) {
     return run.error;
@@ -198,8 +195,6 @@ DxcOutput RunDxc(const DxcTool& tool, const DxcRequest& request,
   arguments.push_back(PathToGenericUTF8(request.source));
   arguments.insert(arguments.end(), request.arguments.begin(), request.arguments.end());
 
-  // dxc writes only the dependency file when -MF is given, so the object and the included files
-  // come from two runs of the same command line.
   std::vector<std::string> compile = arguments;
   compile.push_back("-Fo");
   compile.push_back(PathToGenericUTF8(request.object));
