@@ -33,7 +33,6 @@
 
 namespace rex::test {
 
-/** Keeps the first color export of an interpreted pixel shader. */
 class ColorSink : public rex::gpu::ShaderInterpreter::ExportSink {
  public:
   void Export(rex::xenos::ucode::ExportRegister export_register, const rex::f32* value,
@@ -50,12 +49,6 @@ class ColorSink : public rex::gpu::ShaderInterpreter::ExportSink {
   texture_rules::Float4 color = {};
 };
 
-/**
- * Returns the first color output of a pixel shader in the shader interpreter.
- *
- * @param words The ucode of the shader.
- * @param draw The float constants and the fetch constant of the draw.
- */
 template <typename Draw>
 texture_rules::Float4 Interpret(const std::vector<rex::u32>& words, const Draw& draw) {
   using rex::u32;
@@ -82,19 +75,16 @@ texture_rules::Float4 Interpret(const std::vector<rex::u32>& words, const Draw& 
   return sink.color;
 }
 
-/** Equal bits, or both NaN. */
 inline bool SameFloat(rex::f32 a, rex::f32 b) {
   return std::bit_cast<rex::u32>(a) == std::bit_cast<rex::u32>(b) ||
          (std::isnan(a) && std::isnan(b));
 }
 
-/** Sets the swizzle of source 1, 2 or 3, each component relative to its own lane. */
 inline void SetSwizzle(ucode_corpus_detail::Instruction& instruction, rex::u32 source,
                        rex::u32 swizzle) {
   instruction.words[1] |= swizzle << (8 * (3 - source));
 }
 
-/** cube r<dest>.<mask>, r0.zzxy, r0.yxzz, which the D3D compiler always writes. */
 inline ucode_corpus_detail::Instruction CubeInstruction(rex::u32 dest, rex::u32 mask) {
   ucode_corpus_detail::Instruction cube =
       ucode_corpus_detail::Alu(rex::xenos::ucode::AluVectorOpcode::kCube, dest, false, mask,
@@ -104,12 +94,10 @@ inline ucode_corpus_detail::Instruction CubeInstruction(rex::u32 dest, rex::u32 
   return cube;
 }
 
-/** Draws with the direction in c0, its major axis each of X, Y and Z with each sign. */
 template <typename Draw>
 std::vector<Draw> MakeCubeDraws() {
   constexpr rex::f32 kInf = std::numeric_limits<rex::f32>::infinity();
   std::vector<Draw> draws;
-  // Only the lane of the major axis is special, as the order of NaNs is not the point here.
   for (rex::u32 axis = 0; axis < 3; ++axis) {
     for (rex::f32 value :
          {0.0f, -0.0f, 1.5f, -1.5f, FLT_MAX, -FLT_MAX, FLT_MAX / 2.0f, kInf, -kInf}) {
