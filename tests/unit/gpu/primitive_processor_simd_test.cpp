@@ -291,7 +291,6 @@ namespace {
 constexpr u32 kFanBase = 0x1000;
 constexpr u32 kFanCount = 5;
 
-/** The list a 5 index fan from first converts to. */
 std::vector<u16> FanList(u16 first) {
   return {static_cast<u16>(first + 1), static_cast<u16>(first + 2), first,
           static_cast<u16>(first + 2), static_cast<u16>(first + 3), first,
@@ -302,16 +301,9 @@ struct FanDraws {
   std::vector<u16> first;
   std::vector<u16> second;
   size_t conversions = 0;
-  /** What the processor returned for the fault as needing no watch. */
   rex::PhysicalRange unwatch{0, UINT32_MAX};
 };
 
-/**
- * Draws a 16 bit DMA fan at base twice, with its indices from first_index and then second_index. A
- * write_address other than UINT32_MAX notifies the listeners of a fault there during the first
- * conversion, before the indices are read. A writeback_address other than UINT32_MAX writes the
- * second indices there as GPU output instead of at base, through GetPhysicalForWriteback.
- */
 FanDraws DrawFanTwice(u16 first_index, u16 second_index, u32 write_address, u32 base = kFanBase,
                       u32 writeback_address = UINT32_MAX) {
   XenosOwner settings;
@@ -378,8 +370,6 @@ FanDraws DrawFanTwice(u16 first_index, u16 second_index, u32 write_address, u32 
 REX_TEST_CASE_METHOD(MemoryFixture,
                      "A converted index buffer written during its conversion is converted again",
                      "[gpu]") {
-  // The fault fires before the store lands, so the first draw still sees the old indices. A fault
-  // elsewhere in the 256 KB bucket also unwatches the indices.
   for (const u32 write_address : {kFanBase, 0x10000u}) {
     INFO("write at " << write_address);
     const FanDraws draws = DrawFanTwice(100, 200, write_address);
@@ -404,8 +394,6 @@ REX_TEST_CASE_METHOD(MemoryFixture,
 REX_TEST_CASE_METHOD(MemoryFixture,
                      "A write in another bucket does not unwatch a pending index conversion",
                      "[gpu]") {
-  // The kernel unwatches at most what each listener returns. Shared memory returns its 64 page
-  // block, which is 1 MB on 16 KiB pages, so the processor has to stop at the written bucket.
   const FanDraws draws = DrawFanTwice(100, 100, 0x1000, 0x41000);
   CHECK(draws.unwatch.address == 0);
   CHECK(draws.unwatch.length == 0x40000);
@@ -415,14 +403,12 @@ REX_TEST_CASE_METHOD(MemoryFixture,
 
 REX_TEST_CASE_METHOD(MemoryFixture,
                      "A GPU writeback over a converted index buffer converts it again", "[gpu]") {
-  // Resolve and memexport readback write guest memory without a write watch firing.
   for (const u32 writeback_address : {kFanBase, 0xC0000000u | kFanBase, kFanBase + 4}) {
     INFO("writeback at " << writeback_address);
     const FanDraws draws = DrawFanTwice(100, 200, UINT32_MAX, kFanBase, writeback_address);
     CHECK(draws.first == FanList(100));
     CHECK(draws.conversions == 2);
     if (writeback_address == kFanBase + 4) {
-      // Overlapping the tail: the indices are 100, 101, 200, 201, 202.
       CHECK(draws.second == std::vector<u16>{101, 200, 100, 200, 201, 100, 201, 202, 100});
     } else {
       CHECK(draws.second == FanList(200));
@@ -441,10 +427,6 @@ struct PatchDraw {
   std::vector<u32> host_indices;
 };
 
-/**
- * Draws 32 bit DMA quad patches at kPatchBase once per tessellation mode without full 32 bit
- * indices, with guest words holding host_words swapped by endian.
- */
 std::vector<PatchDraw> DrawQuadPatches(const std::vector<u32>& host_words,
                                        rex::xenos::Endian endian,
                                        const std::vector<rex::xenos::TessellationMode>& modes,
@@ -516,10 +498,8 @@ REX_TEST_CASE("a 24 bit tessellation factor keeps the sign, the exponent and NaN
   for (const float factor : {0.0f, 1.0f, 4.0f, 7.5f, 14.0f, 63.0f, -2.0f}) {
     CHECK(round_trip(factor) == factor);
   }
-  // Only the low 8 mantissa bits are dropped.
   CHECK(round_trip(std::bit_cast<float>(0x3F8000FFu)) == 1.0f);
   CHECK(std::isinf(round_trip(std::bit_cast<float>(0x7F800000u))));
-  // A NaN with only low mantissa bits must not turn into infinity.
   CHECK(std::isnan(round_trip(std::bit_cast<float>(0x7F800001u))));
   CHECK(std::isnan(round_trip(std::bit_cast<float>(0xFFC00000u))));
 }
@@ -549,7 +529,6 @@ REX_TEST_CASE_METHOD(MemoryFixture,
 
 REX_TEST_CASE_METHOD(MemoryFixture, "A GPU writeback elsewhere keeps a converted index buffer",
                      "[gpu]") {
-  // The writeback range is exact, so a write next to the indices in the same bucket keeps them.
   for (const u32 writeback_address : {kFanBase + kFanCount * 2, kFanBase - 0x10, 0x80000u}) {
     INFO("writeback at " << writeback_address);
     const FanDraws draws = DrawFanTwice(100, 200, UINT32_MAX, kFanBase, writeback_address);
@@ -560,8 +539,6 @@ REX_TEST_CASE_METHOD(MemoryFixture, "A GPU writeback elsewhere keeps a converted
 
 REX_TEST_CASE_METHOD(MemoryFixture, "A converted index buffer in a mirror reads physical memory",
                      "[gpu]") {
-  // 0xC0000000 and up is the tail writeback and XPS range, which mirrors physical memory. A write
-  // to the physical indices converts them again.
   const FanDraws draws = DrawFanTwice(100, 200, kFanBase, 0xC0000000u | kFanBase);
   CHECK(draws.first == FanList(100));
   CHECK(draws.second == FanList(200));
@@ -601,7 +578,6 @@ REX_TEST_CASE_METHOD(MemoryFixture, "A guest index buffer in a mirror has its ph
           rex::gpu::PrimitiveProcessor::ProcessedIndexBufferType::kGuestDMA);
     CHECK(result.guest_index_base == 0x2000);
   }
-  // Only the first draw uploads, the others find the physical pages valid.
   REQUIRE(shared.recorded.size() == 1);
   CHECK(shared.recorded[0].first == 0x2000u >> shared.PageSizeLog2());
 }
