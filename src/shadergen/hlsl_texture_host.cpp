@@ -33,7 +33,6 @@ using Value = Emitter::Value;
 using Coordinates = fetch::HostCoordinateCodeEmitter<Emitter>;
 using Values = fetch::HostValueCodeEmitter<Emitter>;
 
-/** Writes a function whose body is the statements of the steps and the return of their result. */
 template <typename Emit>
 std::string RenderFunction(std::string_view signature, const Emit& emit,
                            std::string_view float_type = "precise float") {
@@ -43,7 +42,6 @@ std::string RenderFunction(std::string_view signature, const Emit& emit,
   return std::format("\n{}\n{{\n{}\treturn {};\n}}\n", signature, lines, result);
 }
 
-/** The function of the direction that a cube map reads a face coordinate at. */
 std::string RenderCubeDirection() {
   std::string lines;
   Emitter e(lines, "float");
@@ -54,7 +52,6 @@ std::string RenderCubeDirection() {
       lines, direction[0], direction[1], direction[2]);
 }
 
-/** The function of the texel and the border mark of one layer of a stacked texture. */
 std::string RenderLayerTap() {
   std::string lines;
   Emitter e(lines);
@@ -66,7 +63,6 @@ std::string RenderLayerTap() {
       lines, tap.is_border, tap.index);
 }
 
-/** The function of the border color of a fetch constant. */
 std::string RenderBorderColor() {
   std::string lines;
   Emitter e(lines);
