@@ -49,7 +49,6 @@ Fixture FullPixel() {
   f.vertex = false;
   f.elements.clear();
   f.pixel_outputs = kPixelOutputColor0 | kPixelOutputDepth;
-  // A pixel shader stores its float literals with a base of 256.
   f.floats[0].register_index += 256;
   f.floats[1].register_index += 256;
   return f;
@@ -62,7 +61,6 @@ void ExpectFailure(const std::vector<u8>& bytes, const char* field) {
   CHECK(result.error().message.find(field) != std::string::npos);
 }
 
-/** Cuts the container at an offset and lets the header size state the cut. */
 std::vector<u8> CutAt(const std::vector<u8>& bytes, size_t length) {
   std::vector<u8> cut(bytes.begin(), bytes.begin() + static_cast<std::ptrdiff_t>(length));
   SetU32(cut, kVirtualSizeAt, static_cast<u32>(length));
