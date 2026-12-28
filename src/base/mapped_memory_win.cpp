@@ -283,7 +283,6 @@ class Win32ChunkedMappedMemoryWriter : public ChunkedMappedMemoryWriter {
             successful = true;
           }
 #else
-          // VirtualAlloc2FromApp and MapViewOfFile3FromApp require 10.0.17134.0.
           if (VirtualAlloc2FromApp(process, data_, capacity_, MEM_RESERVE | MEM_RESERVE_PLACEHOLDER,
                                    PAGE_NOACCESS, nullptr, 0)) {
             if (MapViewOfFile3FromApp(mapping_handle_, process, data_, 0, capacity_,
