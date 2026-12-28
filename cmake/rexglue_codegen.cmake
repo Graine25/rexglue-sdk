@@ -46,9 +46,6 @@ function (rexglue_add_codegen target_name)
     PARSE_ARGV 1 ARG "" "MANIFEST;OUTPUT_DIR;WORKING_DIRECTORY;MAX_FILE_SIZE;LISTS_RECORD"
     "TOOL;SOURCES;BYPRODUCTS"
   )
-  # In a function, CMAKE_CURRENT_LIST_FILE is the file of the caller. rexglue_project calls this
-  # function from the project's CMakeLists.txt, and only the earlier file calls it from a file
-  # named generated/rexglue.cmake, so a project that follows the current layout never matches.
   cmake_path(GET CMAKE_CURRENT_LIST_FILE FILENAME _list_name)
   cmake_path(GET CMAKE_CURRENT_LIST_DIR FILENAME _list_folder)
   if (_list_name STREQUAL "rexglue.cmake" AND _list_folder STREQUAL "generated")
@@ -124,8 +121,6 @@ function (rexglue_add_codegen target_name)
     COMMENT "Checking recompiled code for ${target_name}"
     DEPENDS "${stamp}" ${lists_stamp}
   )
-  # The step lists only sources.cmake as an output, so a change of dll_targets.cmake or of a DLL
-  # module's sources.cmake regenerates the build files on the next ninja invocation.
   set_property(
     DIRECTORY
     APPEND
