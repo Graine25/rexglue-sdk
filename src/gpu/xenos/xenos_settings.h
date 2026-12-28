@@ -17,7 +17,6 @@
 
 namespace rex::gpu {
 
-/** The gpu.xenos settings. The Xenos graphics driver derives from it. */
 class XenosSettings : public SettingOwner {
  public:
   REX_SETTING(bool, present_letterbox, true, "Keep the title's aspect ratio when presenting");
