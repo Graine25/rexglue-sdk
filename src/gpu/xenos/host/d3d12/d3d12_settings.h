@@ -18,7 +18,6 @@
 
 namespace rex::gpu::d3d12 {
 
-/** The gpu.d3d12 settings. The D3D12 graphics driver owns one. */
 class D3D12Settings : public SettingOwner {
  public:
   D3D12Settings() : SettingOwner("gpu.d3d12") {}
