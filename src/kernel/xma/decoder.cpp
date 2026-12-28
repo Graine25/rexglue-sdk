@@ -28,7 +28,7 @@
 
 extern "C" {
 #include "libavutil/log.h"
-}  // extern "C"
+}
 
 namespace rex::kernel {
 
@@ -247,7 +247,6 @@ void XMADecoder::WriteRegister(u32 addr, u32 value) {
   register_file_[r] = value;
 
   if (r >= XMARegister::Context0Kick && r <= XMARegister::Context9Kick) {
-    // XMAEnableContext writes the kick registers.
     u32 base_context_id = (r - XMARegister::Context0Kick) * 32;
     u32 kicked_value = value;
     for (int i = 0; value && i < 32; ++i, value >>= 1) {
@@ -257,7 +256,6 @@ void XMADecoder::WriteRegister(u32 addr, u32 value) {
         context.Enable();
       }
     }
-    // Decode inline, a worker sweep would stall the audio thread 50 to 100ms in kick bursts.
     for (int i = 0; kicked_value && i < 32; ++i, kicked_value >>= 1) {
       if (kicked_value & 1) {
         u32 context_id = base_context_id + i;
@@ -269,14 +267,12 @@ void XMADecoder::WriteRegister(u32 addr, u32 value) {
     }
     work_event_->Set();
   } else if (r >= XMARegister::Context0Lock && r <= XMARegister::Context9Lock) {
-    // XMADisableContext writes the lock registers.
     u32 base_context_id = (r - XMARegister::Context0Lock) * 32;
     for (int i = 0; value && i < 32; ++i, value >>= 1) {
       if (value & 1) {
         u32 context_id = base_context_id + i;
         auto& context = contexts_[context_id];
         context.Disable();
-        // Block until an in flight decode finishes before the guest may modify the context.
         context.WaitIdle(false);
       }
     }
@@ -290,7 +286,6 @@ void XMADecoder::WriteRegister(u32 addr, u32 value) {
       }
     }
   } else {
-    // Register 0x0601 receives 0x02000000 and 0x03000000 around a lock operation.
     const auto register_info = register_file_.GetRegisterInfo(r);
     if (register_info) {
       REXAPU_WARN_ONCE(unhandled_write_once_, r,
