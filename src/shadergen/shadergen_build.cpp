@@ -31,7 +31,6 @@ namespace fs = std::filesystem;
 using rex::codegen::PathToGenericUTF8;
 using rex::xenos::ShaderContainerType;
 
-/** One compile of a shader for a target. */
 struct Job {
   size_t shader = 0;
   ShaderTarget target = ShaderTarget::kDXIL;
@@ -95,10 +94,8 @@ std::vector<std::string> MakeCompileArguments(const rex::xenos::ShaderBindingLay
 
 namespace {
 
-/** The longest one run of dxc may take. */
 constexpr std::chrono::minutes kCompileTimeout{10};
 
-/** A folder for the files of one build, removed with its content when the build ends. */
 class WorkFolder {
  public:
   explicit WorkFolder(const fs::path& parent) {
@@ -134,7 +131,6 @@ bool WriteFile(const fs::path& path, std::string_view text) {
   return static_cast<bool>(out);
 }
 
-/** Reports whether a path is inside a folder, comparing the paths as written. */
 bool IsInside(const fs::path& path, const fs::path& folder) {
   const fs::path relative = path.lexically_normal().lexically_relative(folder.lexically_normal());
   return !relative.empty() && *relative.begin() != "..";
@@ -183,9 +179,6 @@ rex::Result<void> CompileShaders(const BuildInput& input, BuildOutput& output) {
     return rex::Err<void>(rex::ErrorCategory::kIO, std::format("the folder {} cannot be created",
                                                                PathToGenericUTF8(work.GetPath())));
   }
-  // The shaders are in one folder and the reference header in another, which comes last in the
-  // include search. A file of an include directory wins over the header of the tool, and dxc does
-  // not find the header next to the shader first.
   const fs::path source_folder = work.GetPath() / "source";
   const fs::path header_folder = work.GetPath() / "header";
   const fs::path object_folder = work.GetPath() / "object";
@@ -193,8 +186,6 @@ rex::Result<void> CompileShaders(const BuildInput& input, BuildOutput& output) {
     fs::create_directories(folder, error);
   }
 
-  // The tool always serves the files of the reference header under their own names. A file of that
-  // name in an include directory wins.
   for (const rex::xenos::ReferenceShaderFile& file : rex::xenos::GetReferenceShaderFiles()) {
     if (!WriteFile(header_folder / std::string(file.name), file.text)) {
       return rex::Err<void>(
