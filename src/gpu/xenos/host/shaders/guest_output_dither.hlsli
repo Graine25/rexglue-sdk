@@ -3,8 +3,6 @@
 // src/xenia/ui/shaders/noise.xesli
 // Copyright 2022 Ben Vanik, BSD license in LICENSE
 
-// Blue noise of 0 to 255 as an offset of (noise + 0.5) / 256 - 0.5 steps of 8 bits. The host rounds
-// to the nearest step, and a color that is a step stays the same.
 #define XE_NOISE(value) (value / 256.0f / 255.0f + (-0.5f + 0.5f / 256.0f) / 255.0f)
 #define XE_NOISE_4(a, b, c, d) XE_NOISE(a), XE_NOISE(b), XE_NOISE(c), XE_NOISE(d)
 
