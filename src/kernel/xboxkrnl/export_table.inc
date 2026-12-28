@@ -9,8 +9,6 @@
  * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
  */
 
-// Partial file included by other files to construct tables.
-
 // clang-format off
 
 REX_EXPORT(xboxkrnl, 0x00000001, DbgBreakPoint,                                              kFunction),
