@@ -44,17 +44,11 @@ inline constexpr u32 kPageSize16MiB = 16 * 1024 * 1024;
 
 namespace rex::kernel::detail {
 
-/**
- * The alignment a guest pointer to T must have, 1 for void and function types.
- *
- * @tparam IsOpaque True when T has no alignment.
- */
 template <typename T, bool IsOpaque = std::is_void_v<T> || std::is_function_v<T>>
 struct PointeeAlignment {
   static constexpr u32 kValue = 1;
 };
 
-/** The alignment a guest pointer to T must have. */
 template <typename T>
 struct PointeeAlignment<T, false> {
   static constexpr u32 kValue = static_cast<u32>(alignof(T));
@@ -926,17 +920,8 @@ class REX_KERNEL_API GuestAddressSpace : public ISystemHeap {
 
   bool AccessViolationCallback(void* host_address, bool is_write);
 
-  /**
-   * Counts pages against the budget.
-   *
-   * @param pages Count in 4 KB units.
-   * @return True when the budget had room.
-   */
   bool ReserveBudgetPages(u32 pages);
 
-  /**
-   * @param pages Count in 4 KB units.
-   */
   void ReleaseBudgetPages(u32 pages);
 
   std::filesystem::path file_name_;
@@ -995,8 +980,8 @@ class REX_KERNEL_API GuestAddressSpace : public ISystemHeap {
   std::unique_ptr<KernelPool> pool_;
   std::atomic<u32> budget_pages_{0};
   std::mutex allocators_mutex_;
-  std::vector<GuestAllocator*> allocators_;      /**< Every live guest allocator, for the plots. */
-  std::vector<const WorkspaceHeap*> workspaces_; /**< Every live workspace, for the plots. */
+  std::vector<GuestAllocator*> allocators_;
+  std::vector<const WorkspaceHeap*> workspaces_;
 };
 
 }  // namespace rex::kernel
