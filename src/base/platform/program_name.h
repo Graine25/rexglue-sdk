@@ -18,18 +18,8 @@
 
 namespace rex::platform::detail {
 
-/**
- * Returns the name of the running program. It is the stem of GetExecutablePath, and in an Android
- * app the package name of the process, as the executable there is the system app_process.
- *
- * @return The name, or empty when the host reports neither.
- */
 [[nodiscard]] std::string GetProgramName();
 
-/**
- * Returns the folder the running program keeps its files in when no app sets app.root. It is
- * GetAppRoot for GetProgramName, or GetExecutableFolder when GetAppRoot is empty.
- */
 [[nodiscard]] REX_API std::filesystem::path GetProgramRoot();
 
 }  // namespace rex::platform::detail
