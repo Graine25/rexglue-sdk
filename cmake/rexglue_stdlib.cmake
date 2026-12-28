@@ -1,6 +1,3 @@
-# rexglue_stdlib.cmake
-#   rexglue_detect_stdlib(<name_var> <release_var>) - which C++ standard library the compiler uses
-#   rexglue_check_stdlib() - fails the consumer's configure on a library the SDK was not built with
 include_guard(GLOBAL)
 
 # rexglue_detect_stdlib(<name_var> <release_var>)
