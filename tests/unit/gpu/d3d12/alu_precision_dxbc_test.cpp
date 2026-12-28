@@ -41,7 +41,6 @@ constexpr u32 kInterpolator0 =
     std::to_underlying(rex::xenos::ucode::ExportRegister::kVSInterpolator0);
 constexpr u32 kColor0 = std::to_underlying(rex::xenos::ucode::ExportRegister::kPSColor0);
 
-/** The operation of r0 and r1 into r2, written to an interpolator or the color. */
 std::vector<u32> Ucode(Vector opcode, rex::xenos::ShaderType type) {
   if (type == rex::xenos::ShaderType::kPixel) {
     return corpus::AssembleExecs({
@@ -99,7 +98,6 @@ REX_TEST_CASE("DXBC cuts products toward zero only in a stage with exact math", 
   }
 }
 
-/** sge r2, r0, r1, then max r3, r0, r1 with setp_eq of r0, written to the position or the color. */
 std::vector<u32> CompareUcode(rex::xenos::ShaderType type) {
   return corpus::AssembleExecs({
       corpus::Alu(Vector::kSge, 2, false, 0b1111, {0, true}, {1, true}, {0, true}),
@@ -109,10 +107,6 @@ std::vector<u32> CompareUcode(rex::xenos::ShaderType type) {
   });
 }
 
-/**
- * Counts the flushes of compare operands. A flush is an and with the exponent mask, its compare
- * with 0, an and with the sign bit and the select between the sign and the value.
- */
 u32 CountCompareFlushes(const rex::test::DXBCShaderStats& stats) {
   const auto is = [&](size_t index, dxbc::Opcode opcode) {
     return stats.sequence[index] == u32{std::to_underlying(opcode)};
@@ -135,14 +129,12 @@ u32 CountCompareFlushes(rex::xenos::ShaderType type, rex::gpu::MathAccuracy vert
 }
 
 REX_TEST_CASE("DXBC compares read flushed operands only in a stage with exact math", "[gpu]") {
-  // Both operands of sge and of max, and the operand of setp_eq.
   CHECK(CountCompareFlushes(rex::xenos::ShaderType::kVertex, kExact, kFast) == 5);
   CHECK(CountCompareFlushes(rex::xenos::ShaderType::kPixel, kExact, kFast) == 0);
   CHECK(CountCompareFlushes(rex::xenos::ShaderType::kPixel, kFast, kExact) == 5);
   CHECK(CountCompareFlushes(rex::xenos::ShaderType::kVertex, kFast, kExact) == 0);
 }
 
-/** 4 dp4 of r0 with c0 to c3 into r2, or max of r0 alone without the dp4, then to the position. */
 std::vector<u32> TransformUcode(bool dp4) {
   return corpus::AssembleExecs({
       corpus::Alu(dp4 ? Vector::kDp4 : Vector::kMax, 2, false, 0b0001, {0, true}, {0, !dp4},
@@ -177,7 +169,6 @@ REX_TEST_CASE("DXBC 4 dp4 transform with fast vertex math is host float math", "
   const auto added = [&base](const rex::test::DXBCShaderStats& stats, dxbc::Opcode opcode) {
     return rex::test::CountOpcode(stats, opcode) - rex::test::CountOpcode(base, opcode);
   };
-  // Per dp4, 4 products with a zero operand test each, and 3 sums.
   CHECK(added(off, dxbc::Opcode::kMul) == 16);
   CHECK(added(off, dxbc::Opcode::kAdd) == 12);
   CHECK(added(off, dxbc::Opcode::kMin) == 16);
