@@ -70,7 +70,6 @@ struct alignas(void*) PipelineStreamSubobject {
   T value;
 };
 
-/** Creates the pipeline with other stencil masks for back faces (D3D12 options 14). */
 HRESULT CreatePipelineWithBackStencilMasks(ID3D12Device* device,
                                            const D3D12_GRAPHICS_PIPELINE_STATE_DESC& desc,
                                            UINT8 back_read_mask, UINT8 back_write_mask,
@@ -240,7 +239,6 @@ bool PipelineCache::Initialize() {
   if (!logical_processor_count) {
     logical_processor_count = 6;
   }
-  // Needed even without creation threads, as loading from the storage may start them.
   creation_threads_busy_ = 0;
   creation_completion_event_ = rex::platform::Event::CreateManualResetEvent(true);
   REX_ASSERT(creation_completion_event_ != nullptr);
@@ -267,7 +265,6 @@ bool PipelineCache::Initialize() {
 }
 
 void PipelineCache::Shutdown() {
-  // Threads may be creating pipelines, so shut them down before destroying the pipelines.
   if (!creation_threads_.empty()) {
     {
       std::lock_guard<std::mutex> lock(creation_request_lock_);
@@ -312,7 +309,6 @@ void PipelineCache::InitializeShaderStorage(const std::filesystem::path& cache_r
   ShutdownShaderStorage();
 
   auto shader_storage_root = cache_root / "shaders";
-  // Shareable files can move between hosts, host PSO blobs belong in shaders/local/.
   auto shader_storage_shareable_root = shader_storage_root / "shareable";
   std::error_code storage_ec;
   if (!std::filesystem::exists(shader_storage_shareable_root, storage_ec) && !storage_ec) {
@@ -346,9 +342,7 @@ void PipelineCache::InitializeShaderStorage(const std::filesystem::path& cache_r
     return;
   }
   storage_.pipeline_file_flush_needed = false;
-  // 'XEPS'.
   const u32 pipeline_storage_magic = 0x53504558;
-  // 'DXRO' or 'DXRT'.
   const u32 pipeline_storage_magic_api = edram_rov_used ? 0x4F525844 : 0x54525844;
   const u32 pipeline_storage_version = pipeline_storage::CombineVersions(
       PipelineDescription::kVersion, DXBCShaderTranslator::Modification::kVersion,
@@ -424,7 +418,6 @@ void PipelineCache::InitializeShaderStorage(const std::filesystem::path& cache_r
     u32 magic;
     be_u32 version;
   } shader_storage_file_header;
-  // 'XESH'.
   const u32 shader_storage_magic = 0x48534558;
   if (platform::ReadStorageFile(storage_.shader_file, &shader_storage_file_header,
                                 sizeof(shader_storage_file_header)) ==
@@ -489,7 +482,6 @@ void PipelineCache::InitializeShaderStorage(const std::filesystem::path& cache_r
              ++modification_it) {
           D3D12Shader::D3D12Translation* translation = static_cast<D3D12Shader::D3D12Translation*>(
               shader_to_translate->GetOrCreateTranslation(modification_it->second));
-          // Only new translations are removed on failure, so earlier failures are not retried.
           if (!translation->IsTranslated() &&
               !TranslateAnalyzedShader(translator, *translation, dxbc_converter, dxc_utils,
                                        dxc_compiler)) {
@@ -534,7 +526,6 @@ void PipelineCache::InitializeShaderStorage(const std::filesystem::path& cache_r
       D3D12Shader* shader = LoadShader(shader_header.type, ucode_dwords.data(),
                                        shader_header.ucode_dword_count, ucode_data_hash);
       if (shader->GetUcodeStorageIndex() == storage_.shader_index) {
-        // A duplicate in the file, translating it twice in parallel would race.
         continue;
       }
       shader->SetUcodeStorageIndex(storage_.shader_index);
@@ -606,8 +597,6 @@ void PipelineCache::InitializeShaderStorage(const std::filesystem::path& cache_r
       creation_threads_.push_back(std::move(creation_thread));
     }
 
-    // With the dynamic depth bias the runtime key has no bias, so stored biased keys are loaded as
-    // that key. Storage from a dynamic device has zero bias, so a device without it misses those.
     const bool normalize_depth_bias =
         !edram_rov_used && command_processor_.GetD3D12Provider().IsDynamicDepthBiasSupported();
     size_t pipelines_created = 0;
@@ -736,7 +725,6 @@ void PipelineCache::InitializeShaderStorage(const std::filesystem::path& cache_r
         {
           std::lock_guard<std::mutex> lock(creation_request_lock_);
           creation_threads_shutdown_from_ = creation_thread_original_count;
-          // The queue is empty after CreateQueuedPipelinesOnProcessorThread.
         }
         creation_request_cond_.notify_all();
         while (creation_threads_.size() > creation_thread_original_count) {
@@ -823,7 +811,6 @@ D3D12Shader* PipelineCache::LoadShader(xenos::ShaderType shader_type, const u32*
   if (it != shaders_.end()) {
     return it->second.get();
   }
-  // Failed translations stay tracked so they are not retried.
   auto shader = std::make_unique<D3D12Shader>(shader_type, data_hash, host_address, dword_count);
   D3D12Shader* raw = shader.get();
   shaders_.emplace(data_hash, std::move(shader));
@@ -846,7 +833,6 @@ DXBCShaderTranslator::Modification PipelineCache::GetCurrentVertexShaderModifica
   modification.vertex.interpolator_mask = interpolator_mask;
 
   auto pa_cl_clip_cntl = regs.Get<xenos::reg::PA_CL_CLIP_CNTL>();
-  // Direct3D 12 has both clip and cull distances.
   const VertexDistanceModes distance_modes = GetVertexDistanceModes(
       draw_state::GetUserClipPlanes(regs), pa_cl_clip_cntl.ucp_cull_only_ena != 0,
       (shader.GetWritesPointSizeEdgeFlagKillVertex() & 0b100) != 0,
@@ -897,7 +883,6 @@ DXBCShaderTranslator::Modification PipelineCache::GetCurrentPixelShaderModificat
     modification.pixel.param_gen_interpolator = 0;
     modification.pixel.param_gen_point = 0;
   }
-  // The inputs are declared constant, without copies.
   modification.SetFlatInterpolators(
       draw_state::GetFlatInterpolators(regs, modification.pixel.interpolator_mask));
 
@@ -906,7 +891,6 @@ DXBCShaderTranslator::Modification PipelineCache::GetCurrentPixelShaderModificat
         regs, shader, normalized_depth_control,
         render_target_cache_.IsDepthFloat24ConvertedInPixelShader(),
         render_target_cache_.IsDepthFloat24Rounded());
-    // The command processor divides 16-bit fixed colors by 32 under the same condition.
     const bool fixed16_remapped = !render_target_cache_.IsFixed16TruncatedToMinus1To1();
     const draw_state::MinMaxSourceAlphaPremultiplyMasks premultiply =
         draw_state::GetMinMaxSourceAlphaPremultiplyMasks(
@@ -915,7 +899,6 @@ DXBCShaderTranslator::Modification PipelineCache::GetCurrentPixelShaderModificat
     modification.pixel_rtv.premultiply_color_by_source_alpha = premultiply.color;
     modification.pixel_rtv.premultiply_alpha_by_source_alpha = premultiply.alpha;
     modification.pixel_rtv.premultiply_source_alpha_fixed16_scaled = premultiply.fixed16_scaled;
-    // Direct3D 12 has no MIN and MAX with a second source.
     const auto rt0_blend_control =
         regs.Get<xenos::reg::RB_BLENDCONTROL>(xenos::reg::RB_BLENDCONTROL::kRTRegisterIndices[0]);
     const bool times_32 =
@@ -928,7 +911,6 @@ DXBCShaderTranslator::Modification PipelineCache::GetCurrentPixelShaderModificat
     modification.SetAlpha2BitOutputs(
         draw_state::GetAlpha2BitOutputs(regs, shader.GetWritesColorTargets(), true));
   } else if (render_target_cache_.GetPath() == RenderTargetCache::Path::kPixelShaderInterlock) {
-    // The command processor computes the same mask after the modification.
     const draw_state::InterlockPixelShaderSpecialization specialization =
         draw_state::GetInterlockPixelShaderSpecialization(
             regs, normalized_depth_control,
@@ -961,20 +943,16 @@ bool PipelineCache::ConfigurePipeline(
   REX_ASSERT(root_signature_out != nullptr);
 
   const XenosSettings& xenos_settings = command_processor_.GetXenosSettings();
-  // The command processor analyzed the ucode of both shaders for their memexport use.
   bool async_allowed = draw_state::IsAsyncPipelineCreationAllowed(
       vertex_shader->GetShader(), pixel_shader ? &pixel_shader->GetShader() : nullptr,
       transfer_skipped);
-  // A draw that cannot be skipped translates its shaders and creates its pipeline now.
   bool use_async = xenos_settings.async_shader_compilation.Get() && !creation_threads_.empty() &&
                    pixel_shader != nullptr && async_allowed;
 
-  // Edge flags are not supported as polygon primitives are not.
   REX_ASSERT(register_file_.Get<xenos::reg::SQ_PROGRAM_CNTL>().vs_export_mode !=
                  xenos::VertexShaderExportMode::kPosition2VectorsEdge &&
              register_file_.Get<xenos::reg::SQ_PROGRAM_CNTL>().vs_export_mode !=
                  xenos::VertexShaderExportMode::kPosition2VectorsEdgeKill);
-  // Ucode analysis runs on the main thread, translation may be deferred to background threads.
   if (!vertex_shader->GetShader().IsUcodeAnalyzed()) {
     vertex_shader->GetShader().AnalyzeUcode(
         ucode_disasm_buffer_, command_processor_.GetXenosSettings().dump_shaders.Get());
@@ -1039,11 +1017,7 @@ bool PipelineCache::ConfigurePipeline(
   }
   PipelineDescription& description = runtime_description.description;
 
-  // A failed pipeline keeps its null state and its draws are skipped, except that a stored one is
-  // created once more from the current state.
   Pipeline* rebuild_pipeline = nullptr;
-  // A pipeline queued before must not skip a draw that needs it now, nor any draw once
-  // asynchronous creation is turned off.
   const bool await_queued = !async_allowed || !xenos_settings.async_shader_compilation.Get();
   auto await_if_queued = [&](Pipeline& queued) {
     if (await_queued) {
@@ -1091,7 +1065,6 @@ bool PipelineCache::ConfigurePipeline(
     pipelines_.emplace(hash, std::move(new_pipeline_owner));
     REX_PROFILE_PLOT("gpu/pipeline_cache/pipelines", pipelines_.size());
   }
-  // Not pending and not queued, so no other thread reads the description while it is replaced.
   std::memcpy(&new_pipeline->description, &runtime_description, sizeof(runtime_description));
   new_pipeline->root_signature.store(runtime_description.root_signature, std::memory_order_release);
 
@@ -1121,7 +1094,6 @@ bool PipelineCache::ConfigurePipeline(
     new_pipeline->state.store(state, std::memory_order_release);
   }
 
-  // A rebuilt pipeline is in the storage already.
   if (storage_.pipeline_file.is_open() && !rebuild_pipeline) {
     REX_ASSERT(storage_.write_thread != nullptr);
     storage_.pipeline_file_flush_needed = true;
@@ -1146,7 +1118,6 @@ bool PipelineCache::TranslateAnalyzedShader(DXBCShaderTranslator& translator,
                                             IDxbcConverter* dxbc_converter, IDxcUtils* dxc_utils,
                                             IDxcCompiler* dxc_compiler) {
   REX_PROFILE_SCOPE("Shader translation");
-  // Every return path must call MarkTranslated, or the shader is translated again on every draw.
   D3D12Shader& shader = static_cast<D3D12Shader&>(translation.GetShader());
 
   translator.SetOptions(GetDXBCOptions());
@@ -1217,7 +1188,6 @@ bool PipelineCache::TranslateAnalyzedShader(DXBCShaderTranslator& translator,
       bindless_sampler_layout_hash = XXH3_64bits_digest(&hash_state);
     }
     size_t texture_binding_layout_uid = kLayoutUIDEmpty;
-    // For bindful, only the sampler count must match for layouts to be compatible.
     static_assert(kLayoutUIDEmpty == 0,
                   "Empty layout UID is assumed to be 0 because for bindful samplers, the "
                   "UID is their count");
@@ -1323,7 +1293,6 @@ bool PipelineCache::GetCurrentStateDescription(
     u32 bound_depth_and_color_render_target_bits,
     const u32* bound_depth_and_color_render_target_formats,
     PipelineRuntimeDescription& runtime_description_out, bool for_placeholder) {
-  // Translated shaders are required for the root signature unless for_placeholder defers them.
   REX_ASSERT(for_placeholder || (vertex_shader->IsTranslated() && vertex_shader->IsValid()));
   REX_ASSERT(for_placeholder || !pixel_shader ||
              (pixel_shader->IsTranslated() && pixel_shader->IsValid()));
@@ -1332,7 +1301,6 @@ bool PipelineCache::GetCurrentStateDescription(
 
   const auto& regs = register_file_;
 
-  // Unused fields must be zero for comparison and hashing.
   std::memset(&runtime_description_out, 0, sizeof(runtime_description_out));
 
   REX_ASSERT(DXBCShaderTranslator::Modification(vertex_shader->GetModification())
@@ -1342,7 +1310,6 @@ bool PipelineCache::GetCurrentStateDescription(
   bool primitive_polygonal = draw_state::IsPrimitivePolygonal(regs);
   bool rasterization_enabled = draw_state::IsRasterizationDone(
       regs, primitive_polygonal, pixel_shader && pixel_shader->GetShader().GetMemExportEMWritten());
-  // With rasterization off the caller omits the pixel shader so texture binding layouts match.
   if (!rasterization_enabled) {
     REX_ASSERT(pixel_shader == nullptr);
     if (pixel_shader) {
@@ -1387,7 +1354,6 @@ bool PipelineCache::GetCurrentStateDescription(
         break;
       case xenos::PrimitiveType::kLineList:
       case xenos::PrimitiveType::kLineStrip:
-      // Quads are emulated as line lists with adjacency.
       case xenos::PrimitiveType::kQuadList:
       case xenos::PrimitiveType::k2DLineStrip:
         description_out.primitive_topology_type_or_tessellation_mode =
@@ -1416,7 +1382,6 @@ bool PipelineCache::GetCurrentStateDescription(
           ? &GetGeometryShader(geometry_shader_key)
           : nullptr;
 
-  // The rest is irrelevant with rasterization disabled, nothing is written or counted.
   if (!rasterization_enabled) {
     description_out.cull_mode = PipelineCullMode::kDisableRasterization;
     return true;
@@ -1432,7 +1397,6 @@ bool PipelineCache::GetCurrentStateDescription(
       draw_state::GetRasterizerState(regs, primitive_polygonal);
   description_out.front_counter_clockwise = primitive_polygonal && !rasterizer.front_face_clockwise;
   if (rasterizer.cull_front) {
-    // Culling both faces is handled by disabling rasterization.
     REX_ASSERT(!rasterizer.cull_back);
     description_out.cull_mode = PipelineCullMode::kFront;
   } else if (rasterizer.cull_back) {
@@ -1443,8 +1407,6 @@ bool PipelineCache::GetCurrentStateDescription(
   description_out.fill_mode_wireframe =
       rasterizer.front_polygon_type != xenos::PolygonType::kTriangles ||
       rasterizer.back_polygon_type != xenos::PolygonType::kTriangles;
-  // With ROV the depth bias is applied in the pixel shader, as MSAA needs per sample depth. With
-  // the dynamic depth bias, the command processor sets it and the key keeps zero.
   if (!edram_rov_used && !command_processor_.GetD3D12Provider().IsDynamicDepthBiasSupported()) {
     const draw_state::D3D10DepthBias depth_bias =
         draw_state::GetD3D10DepthBias(regs, primitive_polygonal, normalized_depth_control,
@@ -1458,7 +1420,6 @@ bool PipelineCache::GetCurrentStateDescription(
   description_out.depth_clip = draw_state::IsClippedByPlanes(regs);
   bool depth_stencil_bound_and_used = false;
   if (!edram_rov_used) {
-    // No stencil, an always passing depth test and no depth writes mean depth is disabled.
     if (bound_depth_and_color_render_target_bits & 1) {
       const draw_state::DepthStencilState depth_stencil =
           draw_state::GetDepthStencilState(normalized_depth_control, primitive_polygonal);
@@ -1483,7 +1444,6 @@ bool PipelineCache::GetCurrentStateDescription(
         description_out.stencil_back_read_mask = masks.back.stencilmask;
         description_out.stencil_back_write_mask = masks.back.stencilwritemask;
       }
-      // The format is set only when depth or stencil is used.
       if (description_out.depth_func != xenos::CompareFunction::kAlways ||
           description_out.depth_write || description_out.stencil_enable) {
         description_out.depth_format = static_cast<xenos::DepthRenderTargetFormat>(
@@ -1494,25 +1454,16 @@ bool PipelineCache::GetCurrentStateDescription(
       description_out.depth_func = xenos::CompareFunction::kAlways;
     }
 
-    // 32 entries because of the 0x1F mask, unknown values map to 0.
     static const PipelineBlendFactor kBlendFactorMap[32] = {
-        /*  0 */ PipelineBlendFactor::kZero,
-        /*  1 */ PipelineBlendFactor::kOne,
-        /*  2 */ PipelineBlendFactor::kZero,
-        /*  3 */ PipelineBlendFactor::kZero,
-        /*  4 */ PipelineBlendFactor::kSrcColor,
-        /*  5 */ PipelineBlendFactor::kInvSrcColor,
-        /*  6 */ PipelineBlendFactor::kSrcAlpha,
-        /*  7 */ PipelineBlendFactor::kInvSrcAlpha,
-        /*  8 */ PipelineBlendFactor::kDestColor,
-        /*  9 */ PipelineBlendFactor::kInvDestColor,
-        /* 10 */ PipelineBlendFactor::kDestAlpha,
-        /* 11 */ PipelineBlendFactor::kInvDestAlpha,
-        /* 12 */ PipelineBlendFactor::kBlendFactor,
-        /* 13 */ PipelineBlendFactor::kInvBlendFactor,
-        /* 14 */ PipelineBlendFactor::kAlphaFactor,
-        /* 15 */ PipelineBlendFactor::kInvAlphaFactor,
-        /* 16 */ PipelineBlendFactor::kSrcAlphaSat,
+        PipelineBlendFactor::kZero,        PipelineBlendFactor::kOne,
+        PipelineBlendFactor::kZero,        PipelineBlendFactor::kZero,
+        PipelineBlendFactor::kSrcColor,    PipelineBlendFactor::kInvSrcColor,
+        PipelineBlendFactor::kSrcAlpha,    PipelineBlendFactor::kInvSrcAlpha,
+        PipelineBlendFactor::kDestColor,   PipelineBlendFactor::kInvDestColor,
+        PipelineBlendFactor::kDestAlpha,   PipelineBlendFactor::kInvDestAlpha,
+        PipelineBlendFactor::kBlendFactor, PipelineBlendFactor::kInvBlendFactor,
+        PipelineBlendFactor::kAlphaFactor, PipelineBlendFactor::kInvAlphaFactor,
+        PipelineBlendFactor::kSrcAlphaSat,
     };
     for (u32 i = 0; i < 4; ++i) {
       if (!(bound_depth_and_color_render_target_bits & (static_cast<u32>(1) << (1 + i)))) {
@@ -1547,13 +1498,11 @@ bool PipelineCache::GetCurrentStateDescription(
   xenos::MSAASamples host_msaa_samples = regs.Get<xenos::reg::RB_SURFACE_INFO>().msaa_samples;
   if (edram_rov_used) {
     if (host_msaa_samples == xenos::MSAASamples::k2X) {
-      // 2 is not supported in ForcedSampleCount on Nvidia.
       host_msaa_samples = xenos::MSAASamples::k4X;
     }
   } else {
     if (!(bound_depth_and_color_render_target_bits & ~static_cast<u32>(1)) &&
         !depth_stencil_bound_and_used) {
-      // Direct3D 12 requires a sample count of 1 when no render targets are bound.
       host_msaa_samples = xenos::MSAASamples::k1X;
     }
   }
@@ -1575,7 +1524,6 @@ bool PipelineCache::GetGeometryShaderKey(
       GetCommonGeometryShaderKey(geometry_shader_type, provoking_vertex_last,
                                  vertex_shader_modification.vertex.output_point_size != 0,
                                  vertex_shader_modification, pixel_shader_modification);
-  // The inputs of the pixel shader are packed.
   const u32 interpolators_flat = pixel_shader_modification.GetFlatInterpolators();
   u32 interpolators_remaining = pixel_shader_modification.pixel.interpolator_mask;
   u32 interpolator_index;
@@ -1728,7 +1676,6 @@ ID3D12PipelineState* PipelineCache::CreateD3D12Pipeline(
       description.front_counter_clockwise ? TRUE : FALSE;
   state_desc.RasterizerState.DepthBias = description.depth_bias;
   state_desc.RasterizerState.DepthBiasClamp = 0.0f;
-  // Non square resolution scaling takes the larger scale, as too much bias beats Z fighting.
   state_desc.RasterizerState.SlopeScaledDepthBias =
       description.depth_bias_slope_scaled *
       static_cast<f32>(std::max(render_target_cache_.GetDrawResolutionScaleX(),
@@ -1768,7 +1715,6 @@ ID3D12PipelineState* PipelineCache::CreateD3D12Pipeline(
       state_desc.DepthStencilState.DepthEnable = TRUE;
       state_desc.DepthStencilState.DepthWriteMask =
           description.depth_write ? D3D12_DEPTH_WRITE_MASK_ALL : D3D12_DEPTH_WRITE_MASK_ZERO;
-      // Comparison functions map to the Direct3D 12 ones plus 1.
       state_desc.DepthStencilState.DepthFunc = static_cast<D3D12_COMPARISON_FUNC>(
           static_cast<u32>(D3D12_COMPARISON_FUNC_NEVER) + static_cast<u32>(description.depth_func));
     }
@@ -1776,7 +1722,6 @@ ID3D12PipelineState* PipelineCache::CreateD3D12Pipeline(
       state_desc.DepthStencilState.StencilEnable = TRUE;
       state_desc.DepthStencilState.StencilReadMask = description.stencil_read_mask;
       state_desc.DepthStencilState.StencilWriteMask = description.stencil_write_mask;
-      // Stencil operations map to the Direct3D 12 ones plus 1.
       state_desc.DepthStencilState.FrontFace.StencilFailOp =
           static_cast<D3D12_STENCIL_OP>(static_cast<u32>(D3D12_STENCIL_OP_KEEP) +
                                         static_cast<u32>(description.stencil_front_fail_op));
@@ -1827,13 +1772,10 @@ ID3D12PipelineState* PipelineCache::CreateD3D12Pipeline(
         alpha_blend_factor_supported ? D3D12_BLEND_ALPHA_FACTOR : D3D12_BLEND_BLEND_FACTOR,
         alpha_blend_factor_supported ? D3D12_BLEND_INV_ALPHA_FACTOR : D3D12_BLEND_INV_BLEND_FACTOR,
     };
-    // 8 entries because 3 bits from the guest index the map directly.
     static const D3D12_BLEND_OP kBlendOpMap[] = {
         D3D12_BLEND_OP_ADD, D3D12_BLEND_OP_SUBTRACT,     D3D12_BLEND_OP_MIN,
         D3D12_BLEND_OP_MAX, D3D12_BLEND_OP_REV_SUBTRACT, D3D12_BLEND_OP_ADD,
         D3D12_BLEND_OP_ADD, D3D12_BLEND_OP_ADD};
-    // RT0's source factors read the pixel shader's o1 when RT0 is the only bound target. With
-    // others bound, o1 goes to RT1, which has no writes, and the factors stay unchanged.
     u32 bound_color_rts = 0;
     for (u32 i = 0; i < xenos::kMaxColorRenderTargets; ++i) {
       bound_color_rts |= static_cast<u32>(description.render_targets[i].used) << i;
@@ -1850,7 +1792,6 @@ ID3D12PipelineState* PipelineCache::CreateD3D12Pipeline(
     for (u32 i = 0; i < xenos::kMaxColorRenderTargets; ++i) {
       const PipelineRenderTarget& rt = description.render_targets[i];
       if (!rt.used) {
-        // Null RTV descriptors are valid for DXGI_FORMAT_UNKNOWN slots.
         state_desc.RTVFormats[i] = DXGI_FORMAT_UNKNOWN;
         continue;
       }
@@ -1881,7 +1822,6 @@ ID3D12PipelineState* PipelineCache::CreateD3D12Pipeline(
     }
   }
 
-  // Rasterization is disabled the Direct3D way, with no pixel shader and no depth or stencil.
   if (description.cull_mode == PipelineCullMode::kDisableRasterization) {
     state_desc.PS.pShaderBytecode = nullptr;
     state_desc.PS.BytecodeLength = 0;
@@ -1925,7 +1865,6 @@ ID3D12PipelineState* PipelineCache::CreateD3D12Pipeline(
 
 void PipelineCache::StorageWriteThread() {
   pipeline_storage::ShaderStoredHeader shader_header;
-  // Zero the unused bits so nothing leaks into the file.
   std::memset(&shader_header, 0, sizeof(shader_header));
 
   std::vector<u32> ucode_guest_endian;
@@ -1984,7 +1923,6 @@ void PipelineCache::StorageWriteThread() {
       platform::AppendStorageFile(storage_.shader_file, &shader_header, sizeof(shader_header));
       if (shader_header.ucode_dword_count) {
         ucode_guest_endian.resize(shader_header.ucode_dword_count);
-        // Swap back, as the hash is calculated over the guest endian ucode.
         memory::copy_and_swap(ucode_guest_endian.data(), shader->GetUcodeDwords(),
                               shader_header.ucode_dword_count);
         platform::AppendStorageFile(storage_.shader_file, ucode_guest_endian.data(),
@@ -2084,10 +2022,8 @@ void PipelineCache::CreationThread(size_t thread_index) {
         creation_request_cond_.wait(lock);
         continue;
       }
-      // The busy count stays raised until creation completes so the event is not set early.
       pipeline_to_create = creation_queue_.top();
       creation_queue_.pop();
-      // A draw that could not wait already created it.
       if (!pipeline_to_create->creation.TakeForWorker()) {
         continue;
       }
@@ -2112,7 +2048,6 @@ ID3D12PipelineState* PipelineCache::CreateQueuedPipeline(Pipeline* pipeline) {
     state = CreateD3D12Pipeline(runtime_description);
   }
   if (!state) {
-    // Before the creation is marked done, so a draw seeing it done sees the failure.
     pipeline->failure.MarkFailed();
   }
   pipeline->state.store(state, std::memory_order_release);
@@ -2120,7 +2055,6 @@ ID3D12PipelineState* PipelineCache::CreateQueuedPipeline(Pipeline* pipeline) {
 }
 
 bool PipelineCache::TakeFailedPipelineRebuild(Pipeline& pipeline) {
-  // Pending first: the failure is marked before the creation is marked done.
   bool pending = pipeline.creation.IsPending();
   bool created = pipeline.state.load(std::memory_order_acquire) != nullptr;
   return pipeline.failure.Resolve(pending, created) == FailedPipelineAction::kRebuild;
