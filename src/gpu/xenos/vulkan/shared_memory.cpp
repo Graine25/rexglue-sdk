@@ -72,7 +72,6 @@ bool VulkanSharedMemory::Initialize() {
             std::max(static_cast<u64>(buffer_memory_requirements.alignment), static_cast<u64>(1)),
             &allocation_size_log2);
         if (allocation_size_log2 < kBufferSizeLog2) {
-          // Windows drivers cap allocations at 4096 in total, so use at most 1024 here.
           InitializeSparseHostGPUMemory(
               std::max(allocation_size_log2, std::max(kHostGPUMemoryOptimalSparseAllocationLog2,
                                                       kBufferSizeLog2 - static_cast<u32>(10))));
@@ -265,7 +264,6 @@ bool VulkanSharedMemory::UploadRanges(const std::vector<std::pair<u32, u32>>& up
   if (upload_page_ranges.empty()) {
     return true;
   }
-  // The ranges are sorted, so front and back bound the barrier.
   Use(Usage::kTransferDestination,
       std::make_pair(upload_page_ranges.front().first << GetPageSizeLog2(),
                      (upload_page_ranges.back().first + upload_page_ranges.back().second -
