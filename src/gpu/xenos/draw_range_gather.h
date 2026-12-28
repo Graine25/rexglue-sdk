@@ -25,18 +25,6 @@
 
 namespace rex::gpu {
 
-/**
- * Appends the byte ranges of the vertex fetch constants in the bitmaps that are not in sync,
- * without requesting them. A constant is read as a vertex constant whatever its type. A range is
- * limited to the end of physical memory.
- *
- * @param bitmap The vertex fetch constants the vertex shader reads, 32 per word.
- * @param pixel_bitmap The vertex fetch constants the pixel shader reads, 32 per word.
- * @param in_sync The constants whose ranges are already requested, 64 per word.
- * @param get_fetch Returns the vertex fetch constant of an index.
- * @param ranges_out The ranges as start and length pairs in bytes, appended to.
- * @param gathered_out The constants whose ranges were appended, 64 per word.
- */
 template <typename GetFetch>
 void GatherVertexFetchRanges(const u32 (&bitmap)[3], const u32 (&pixel_bitmap)[3],
                              const u64 (&in_sync)[2], GetFetch&& get_fetch,
@@ -54,7 +42,6 @@ void GatherVertexFetchRanges(const u32 (&bitmap)[3], const u32 (&pixel_bitmap)[3
         continue;
       }
       xenos::VertexFetch fetch = get_fetch(index);
-      // The shaders mask the address too.
       const u32 address = ToPhysicalAddressDwords(fetch.address) << 2;
       const u32 size = std::min(u32{fetch.size} << 2, kPhysicalAddressMask + 1 - address);
       ranges_out.emplace_back(address, size);
@@ -63,7 +50,6 @@ void GatherVertexFetchRanges(const u32 (&bitmap)[3], const u32 (&pixel_bitmap)[3
   }
 }
 
-/** GatherVertexFetchRanges for a draw whose pixel shader fetches no vertices. */
 template <typename GetFetch>
 void GatherVertexFetchRanges(const u32 (&bitmap)[3], const u64 (&in_sync)[2], GetFetch&& get_fetch,
                              std::vector<std::pair<u32, u32>>& ranges_out, u64 (&gathered_out)[2]) {
@@ -72,17 +58,6 @@ void GatherVertexFetchRanges(const u32 (&bitmap)[3], const u64 (&in_sync)[2], Ge
                           ranges_out, gathered_out);
 }
 
-/**
- * Clears the in sync bits when guest memory was invalidated since they were set, so the next gather
- * requests the ranges again. A CPU write under a vertex buffer whose fetch constant is not
- * rewritten otherwise leaves stale data on the host until the frame ends.
- *
- * @param in_sync The constants whose ranges are already requested, 64 per word.
- * @param synced_generation The invalidation generation the bits were set under, updated.
- * @param generation The current invalidation generation of the shared memory, read before the
- *     ranges of the draw are requested.
- * @return True when the bits were cleared.
- */
 inline bool RevalidateVertexFetchSync(u64 (&in_sync)[2], u64& synced_generation, u64 generation) {
   if (synced_generation == generation) {
     return false;
