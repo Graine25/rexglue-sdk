@@ -28,11 +28,8 @@ namespace {
 constexpr u32 kWordCount = sizeof(xenos::TextureFetch) / sizeof(u32);
 static_assert(kHLSLFetchWords.size() == kWordCount);
 
-/** One function of the header. The function reads one of its fields, or the one that `index`
- * selects. */
 struct Row {
   std::string_view function;
-  /** What the function returns, and what `index` selects when it has more than one field. */
   std::string_view comment;
   std::span<const fetch::TextureFetchField> fields;
 };
@@ -82,14 +79,12 @@ constexpr Row kRows[] = {
      {&fetch::kTextureDimensionField, 1}},
 };
 
-/** The expression that reads a field, with `offset` as the text of the first bit. */
 std::string GetFieldExpression(const fetch::TextureFetchField& field, std::string_view offset) {
   return std::format("{}(fetch.words[{}], {}, {}u)",
                      field.is_signed ? "rexExtractSignedBits" : "rexExtractBits", field.word,
                      offset, field.width);
 }
 
-/** The body of the function of a row. */
 std::string GetRowExpression(const Row& row) {
   const std::span<const fetch::TextureFetchField> fields = row.fields;
   if (fields.size() == 1) {
