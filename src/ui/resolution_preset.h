@@ -41,14 +41,6 @@ inline bool TryParsePositiveInt32(std::string_view value, i32& value_out) {
 
 }  // namespace detail
 
-/**
- * Parses a resolution preset, ignoring spaces, underscores, hyphens and case.
- *
- * @param resolution_value Text such as "1920x1080", "1080p" or "4k".
- * @param width_out Receives the width.
- * @param height_out Receives the height.
- * @return True when the text names a size.
- */
 inline bool TryParseResolutionPreset(std::string_view resolution_value, i32& width_out,
                                      i32& height_out) {
   std::string normalized;
