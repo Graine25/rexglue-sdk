@@ -15,15 +15,9 @@
 
 namespace rex::test {
 
-/** The width in texels of every view the shader reads. */
 inline constexpr rex::u32 kViewReadWidth = 4;
-/** The height in texels of every view the shader reads. */
 inline constexpr rex::u32 kViewReadHeight = 2;
 
-/**
- * Vertex n reads texel n % 8 of the view at descriptor index n / 8, row after row, and writes the
- * bits of the four components to the first texture coordinate.
- */
 inline constexpr const char* kViewReadVertexShader = R"(
 #ifdef __spirv__
 [[vk::binding(1, 0)]]
