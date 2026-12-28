@@ -34,18 +34,10 @@ class REX_GPU_XENOS_API RenderDocAPI : public rex::NonCopyable {
  public:
   explicit RenderDocAPI(Key) {}
 
-  /**
-   * Creates the API object when RenderDoc is attached to the process.
-   *
-   * Always returns null on macOS, where the vendored header exposes no API.
-   *
-   * @return The API object, or null when RenderDoc is not connected.
-   */
   static std::unique_ptr<RenderDocAPI> CreateIfConnected();
 
   ~RenderDocAPI();
 
-  /** Always present when this object exists. */
   const RENDERDOC_API_1_0_0* GetAPI100() const { return api_1_0_0_; }
 
  private:
