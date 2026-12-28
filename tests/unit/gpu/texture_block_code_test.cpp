@@ -43,7 +43,6 @@ using rex::xenos::TextureFormat;
 namespace fetch = rex::gpu::fetch;
 using Decoder = fetch::TexelDecodeCodeEmitter<CPUCodeEmitter>;
 
-/** The result of the fetch of a texel of a block by the steps, from its fetch constant fields. */
 std::array<u32, 4> Fetch(CPUCodeEmitter& e, const TexelFetchRecord& record) {
   const auto read = [&e, &record](const fetch::TextureFetchField& field) {
     return fetch::EmitTextureFetchField(e, record.fetch[field.word], field);
@@ -66,22 +65,14 @@ std::array<u32, 4> Fetch(CPUCodeEmitter& e, const TexelFetchRecord& record) {
   return decoder.Finish(decoded, read(fetch::kTextureExponentBiasField), swizzle);
 }
 
-/** What a fixture was scored on. */
 struct Score {
   size_t records = 0;
   size_t components = 0;
-  /** The records of each format. */
   std::array<size_t, 64> by_format = {};
-  /** The records with each sign mode in component x. */
   std::array<size_t, 4> by_sign = {};
-  /** The records of each texel of a block. */
   std::array<size_t, 16> by_texel = {};
 };
 
-/**
- * Scores every component that a fixture holds, on an emitter of each rule for the highest bit of
- * 0.
- */
 Score ScoreRecords(std::string_view name, std::string_view issue) {
   const std::vector<TexelFetchRecord> records = rex::test::ReadTexelFetchRecords(name, issue);
   CPUCodeEmitter msb_emitter(false);
@@ -124,7 +115,6 @@ size_t CountFormats(const Score& score) {
   return count;
 }
 
-/** True when the fixture holds every texel of rows 0 and 1 of a block. */
 bool HasFirstTwoRows(const Score& score) {
   for (u32 texel = 0; texel < 8; ++texel) {
     if (!score.by_texel[texel]) {
@@ -134,11 +124,6 @@ bool HasFirstTwoRows(const Score& score) {
   return true;
 }
 
-/**
- * The fetch of a texel of a block, by default in sign mode 0 and fraction number mode.
- *
- * @param signs The sign fields of components x to w, 2 bits each from bit 0.
- */
 std::array<u32, 4> FetchTexel(TextureFormat format, const std::array<u32, 4>& words, u32 texel,
                               u32 signs = 0, u32 number_mode = 0,
                               bool zero_highest_bit_32 = false) {
@@ -155,7 +140,6 @@ std::array<u32, 4> FetchTexel(TextureFormat format, const std::array<u32, 4>& wo
   return result;
 }
 
-/** Sets the field of texel t of the 64 bits of a half that start at word first_word. */
 void SetField(std::array<u32, 4>& words, u32 first_word, u32 first_bit, u32 bits, u32 texel,
               u32 value) {
   u64 half = u64{words[first_word]} | u64{words[first_word + 1]} << 32;
@@ -166,7 +150,6 @@ void SetField(std::array<u32, 4>& words, u32 first_word, u32 first_bit, u32 bits
   words[first_word + 1] = static_cast<u32>(half >> 32);
 }
 
-/** XeGammaToLinear10 of texture_load.hlsli, a 10 bit code to 16ths of a 255th. */
 u32 LoadGammaToLinear10(u32 gamma) {
   if (gamma < 384) {
     return gamma < 256 ? gamma : gamma * 2 - 255;
@@ -174,18 +157,11 @@ u32 LoadGammaToLinear10(u32 gamma) {
   return (gamma < 768 ? gamma * 4 - 1020 : gamma * 8 - 4080) & 0xFFF;
 }
 
-/** XeLinearToUNorm16 of texture_load.hlsli, 16ths of a 255th to a UNORM16 value. */
 u32 LoadLinearToUNorm16(u32 linear) {
   const u32 fraction = std::min((linear * 257 + (linear >= 2048 ? 16 : 8)) >> 4, u32{65536});
   return fraction - (fraction > 32768 ? 1 : 0);
 }
 
-/**
- * The console result of a component of a block format in the gamma sign mode, from the reference
- * curves above. DXT1, DXT2_3 and DXT4_5 read the 8 bit curve, and the others the linear value L of
- * the 10 bit code in 16ths, which integer number mode returns exactly. DXT3A_AS_1_1_1_1 reads 0,
- * and 64 for a set bit in integer number mode.
- */
 u32 ConsoleGamma(TextureFormat format, u32 channel, u32 number_mode) {
   rex::f32 value;
   switch (format) {
@@ -259,13 +235,11 @@ REX_TEST_CASE(
 REX_TEST_CASE("Every texel of a block reads the index or value of its own field", "[gpu]") {
   struct Layout {
     TextureFormat format;
-    /** The words of a block whose indices are all 0. */
     std::array<u32, 4> words;
     u32 first_word;
     u32 first_bit;
     u32 bits;
   };
-  // Endpoints that give a distinct value at every index.
   const std::array<Layout, 6> layouts = {{
       {TextureFormat::k_DXT1, {0x0841F81F, 0, 0, 0}, 0, 32, 2},
       {TextureFormat::k_DXT2_3, {0, 0, 0xF81F0841, 0}, 0, 0, 4},
@@ -288,7 +262,6 @@ REX_TEST_CASE("Every texel of a block reads the index or value of its own field"
         SetField(words, layout.first_word, layout.first_bit, layout.bits, texel, value);
         CHECK(FetchTexel(layout.format, words, texel) == expected);
         if (value) {
-          // The other texels keep index 0.
           const u32 other = (texel + 1) & 15;
           CHECK(FetchTexel(layout.format, words, other) == FetchTexel(layout.format, words, 0));
         }
@@ -315,8 +288,6 @@ REX_TEST_CASE(
       TextureFormat::k_CTX1,
   };
   std::vector<std::array<u32, 4>> blocks;
-  // DXT5A endpoints 192 and 188 at index 2 give 6124 32nds, the linear value 2040 16ths, whose
-  // UNORM16 value is 32768.
   std::array<u32, 4> half_block = {192 | 188 << 8, 0, 0, 0};
   for (u32 texel = 0; texel < 16; ++texel) {
     SetField(half_block, 0, 16, 3, texel, 2);
