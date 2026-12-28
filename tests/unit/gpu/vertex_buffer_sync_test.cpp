@@ -40,7 +40,6 @@ struct Fixture {
 constexpr u32 kBufferAddress = 0x00100000;
 constexpr u32 kBufferBytes = 0x1000;
 
-/** A CPU write of exactly the range, as from a write fault. */
 void WriteFromCpu(TestSharedMemory& shared, u32 address, u32 length) {
   auto lock = shared.AcquireLock();
   shared.OnPhysicalWrite({address, length}, true);
@@ -51,7 +50,6 @@ bool IsValid(TestSharedMemory& shared, u32 address, u32 length) {
   return shared.IsRangeValid(lock, address, length);
 }
 
-/** The vertex buffer state of a command processor, drawing with fetch constant 0. */
 struct Draws {
   TestSharedMemory& shared;
   rex::xenos::VertexFetch fetch{};
@@ -65,7 +63,6 @@ struct Draws {
     synced_generation = shared.GetInvalidationGeneration();
   }
 
-  /** Gathers and requests the ranges like a backend draw, and returns the gathered ranges. */
   Ranges Draw(bool revalidate) {
     if (revalidate) {
       RevalidateVertexFetchSync(in_sync, synced_generation, shared.GetInvalidationGeneration());
@@ -142,7 +139,6 @@ REX_TEST_CASE_METHOD(Fixture,
   CHECK(draws.Draw(false).empty());
 
   WriteFromCpu(shared, kBufferAddress + 0x100, 4);
-  // The fetch constant was not rewritten, so the draw skips the buffer and its page stays stale.
   CHECK(draws.Draw(false).empty());
   CHECK(shared.uploads == uploads);
   CHECK_FALSE(IsValid(shared, kBufferAddress, kBufferBytes));
@@ -158,7 +154,6 @@ REX_TEST_CASE_METHOD(Fixture,
 
   CHECK(draws.Draw(true) == Ranges{{kBufferAddress, kBufferBytes}});
   const u32 uploads = shared.uploads;
-  // No write since, so the buffer stays in sync.
   CHECK(draws.Draw(true).empty());
   CHECK(shared.uploads == uploads);
 
