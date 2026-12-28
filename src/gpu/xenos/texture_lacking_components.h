@@ -16,7 +16,6 @@
 
 namespace rex::gpu {
 
-/** How many components a format stores when the console fills the rest from its own. */
 constexpr u32 GetLackingComponentFormatComponentCount(xenos::TextureFormat format) {
   switch (format) {
     case xenos::TextureFormat::k_8_8:
@@ -46,7 +45,6 @@ constexpr u32 GetLackingComponentFormatComponentCount(xenos::TextureFormat forma
   }
 }
 
-/** Returns which component that the format stores is read as a component before the swizzle. */
 constexpr u32 GetStoredTextureComponent(xenos::TextureFormat format, u32 component) {
   switch (format) {
     case xenos::TextureFormat::k_8:
@@ -75,13 +73,6 @@ constexpr u32 GetStoredTextureComponent(xenos::TextureFormat format, u32 compone
   }
 }
 
-/**
- * Returns the host swizzle of a format with the components it lacks filled from its own, as the
- * console reads them: a 2-component format as its first, second, first and second, and a
- * 3-component one with its first in the fourth. Formats not listed keep the host swizzle.
- *
- * @param host_swizzle The swizzle of the host format table, REXGPU_SWIZZLE components.
- */
 constexpr u32 FillLackingComponents(xenos::TextureFormat format, u32 host_swizzle) {
   const u32 x = host_swizzle & 0b111;
   const u32 y = (host_swizzle >> 3) & 0b111;
