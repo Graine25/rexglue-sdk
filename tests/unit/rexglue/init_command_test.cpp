@@ -152,7 +152,6 @@ constexpr const char* kVariantManifest =
     "[variant.global.entrypoint]\nfile_path = \"global.xex\"\n"
     "[variant.asia.entrypoint]\nfile_path = \"asia.xex\"\n";
 
-/** Writes a XEX the tool runtime loads, with no XDBF resource. */
 void WriteLoadableXex(const std::filesystem::path& path) {
   const std::vector<u32> words = {0x4E800020};
   const std::vector<rex::test::PDataEntry> pdata = {
@@ -168,7 +167,6 @@ void WriteLoadableXex(const std::filesystem::path& path) {
       .write(reinterpret_cast<const char*>(file.data()), static_cast<std::streamsize>(file.size()));
 }
 
-/** Runs init achievements from a folder with the given arguments, and restores the folder. */
 rex::Result<void> RunAchievements(const std::filesystem::path& cwd, std::vector<std::string> args,
                                   rex::codegen::ToolApp* tools = nullptr) {
   const auto original = std::filesystem::current_path();
