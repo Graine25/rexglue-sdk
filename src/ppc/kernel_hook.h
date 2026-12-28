@@ -15,13 +15,6 @@
 
 namespace rex::ppc::detail {
 
-/**
- * Writes the text of a debug print service trap through the kernel hooks. Does nothing when no
- * kernel hooks are set.
- *
- * @param address The guest address of the text.
- * @param length The length of the text in bytes.
- */
 void WriteDebugText(u32 address, u32 length);
 
 }  // namespace rex::ppc::detail
