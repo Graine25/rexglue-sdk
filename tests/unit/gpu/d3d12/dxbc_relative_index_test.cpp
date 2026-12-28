@@ -43,10 +43,6 @@ constexpr u32 kMax = std::to_underlying(rex::xenos::ucode::AluVectorOpcode::kMax
 
 enum class Relative : rex::u8 { kNone, kA0, kAL };
 
-/**
- * Returns max dest, c[5 + constant_relative], r[2 + aL if register_relative] in one exec_end,
- * with dest r[1 + aL] if register_relative, or r1.
- */
 std::array<u32, 6> RelativeMaxUcode(Relative constant_relative, bool register_relative) {
   std::array<u32, 6> ucode{};
   ucode[0] = 1 | (1 << 12);
@@ -60,17 +56,12 @@ std::array<u32, 6> RelativeMaxUcode(Relative constant_relative, bool register_re
   return ucode;
 }
 
-/** An operand of a non-declaration instruction. */
 struct Operand {
   u32 type = 0;
-  /** The temp component of the relative part of the last index, if relative. */
   std::optional<DXBCTempComponent> relative;
-  /** Whether the relative index also has an immediate offset. */
   bool relative_offset = false;
-  /** The value of an immediate with one value in every component. */
   u32 immediate = 0;
   bool scalar_immediate = false;
-  /** The write mask of a temp written through a mask. */
   u32 temp = UINT32_MAX;
   u32 mask = 0;
   u32 size = 0;
@@ -85,7 +76,6 @@ std::optional<Operand> ParseOperand(std::span<const u32> dwords, size_t at) {
   operand.type = (token >> 12) & 0xFF;
   size_t position = at + 1 + (token >> 31);
   if (operand.type == std::to_underlying(dxbc::OperandType::kImmediate32)) {
-    // A vector immediate with one value in every component counts as that scalar.
     const size_t count = (token & 3) == 1 ? 1 : 4;
     if (position + count <= dwords.size()) {
       operand.scalar_immediate = true;
@@ -166,20 +156,12 @@ bool Writes(const Operand& destination, DXBCTempComponent target) {
          destination.temp == target.temp && ((destination.mask >> target.component) & 1);
 }
 
-/** The relative register and float constant accesses of a translation. */
 struct RelativeAccesses {
   u32 loads = 0;
   u32 stores = 0;
-  /**
-   * Accesses whose index has an offset or isn't bounded, for a register by a movc on the ult before
-   * it, for a float constant by a umin with the entry after the 256 constants.
-   */
   u32 unbounded = 0;
-  /** Register loads whose value is not selected by the in range bit right after the load. */
   u32 unselected_loads = 0;
-  /** The out of range index of every store. */
   std::vector<u32> store_sinks;
-  /** The element count of x0, or 0. */
   u32 indexable_temp_size = 0;
 };
 
@@ -213,7 +195,6 @@ RelativeAccesses FindRelativeAccesses(const rex::test::DXBCShaderStats& stats) {
                               bound[2].immediate != 256;
         continue;
       }
-      // The index must be a movc on the in range bit from the ult right before it.
       bool bounded = false;
       std::optional<u32> sink;
       std::optional<DXBCTempComponent> in_range;
@@ -244,7 +225,6 @@ RelativeAccesses FindRelativeAccesses(const rex::test::DXBCShaderStats& stats) {
         accesses.store_sinks.push_back(*sink);
         continue;
       }
-      // A load is a mov to a temp, then a movc of that temp on the in range bit.
       bool selected = false;
       if (Is(opcode, dxbc::Opcode::kMov) && operands[0].mask && i + 1 < stats.sequence.size() &&
           Is(stats.sequence[i + 1], dxbc::Opcode::kMovC)) {
@@ -290,7 +270,6 @@ REX_TEST_CASE("Relative register and constant indices are bounded before they in
       CHECK(accesses.stores >= 1);
       CHECK(accesses.unbounded == 0);
       CHECK(accesses.unselected_loads == 0);
-      // A store out of range goes to the extra register at the end of x0.
       REQUIRE(accesses.indexable_temp_size >= 2);
       for (u32 sink : accesses.store_sinks) {
         CHECK(sink == accesses.indexable_temp_size - 1);
