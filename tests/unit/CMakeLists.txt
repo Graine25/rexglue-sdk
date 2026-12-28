@@ -17,8 +17,6 @@ list(
   thread_wait_state.cpp
 )
 
-# An Android app loads the tests as a shared library and SDL calls SDL_main in android_main.cpp.
-# The unit_tests executable calls the same SDL_main for runs from adb shell.
 if (ANDROID)
   add_library(unit_tests SHARED ${_rex_unit_test_sources} android_main.cpp)
   set(_rex_unit_test_catch2 Catch2::Catch2)
@@ -58,7 +56,6 @@ target_sources(
           $<TARGET_OBJECTS:rexfilesystem-objects>
 )
 
-# The DXBC translator, which the D3D12 driver builds into its own module.
 if (REXGLUE_GPU_D3D12)
   file(GLOB _d3d12_test_sources CONFIGURE_DEPENDS "gpu/d3d12/*_test.cpp")
   set(_dxbc_checksum ${PROJECT_SOURCE_DIR}/thirdparty/dxbc/DXBCChecksum.cpp)
@@ -83,8 +80,6 @@ if (REXGLUE_GPU_D3D12)
   )
 endif ()
 
-# The module object files are shared with the DLLs, so they mark the symbols of the other modules as
-# imported, and this link finds them local.
 if (MSVC)
   target_link_options(unit_tests PRIVATE "LINKER:/IGNORE:4217")
 endif ()
@@ -99,7 +94,6 @@ target_include_directories(
   unit_tests SYSTEM
   PRIVATE $<TARGET_PROPERTY:rexcodegen-objects,INTERFACE_SYSTEM_INCLUDE_DIRECTORIES>
 )
-# CLI11 instantiates std::wstring_convert, which libc++ marks deprecated
 target_include_directories(unit_tests SYSTEM PRIVATE ${PROJECT_SOURCE_DIR}/thirdparty/cli11/include)
 
 target_link_libraries(
@@ -148,8 +142,6 @@ target_include_directories(
 
 rex_target_pch(unit_tests <rex_test.h>)
 
-# On Android the tests resolve these relative paths with ResolveTestPath and ResolveTestDataPath in
-# tests/fixture_dir.h, the libraries from the folder of rexbase and the data from the app root.
 if (ANDROID)
   set(_rex_test_base_folder ".")
   set(_rex_test_kernel_path "$<TARGET_FILE_NAME:rexkernel>")
@@ -180,7 +172,6 @@ target_compile_definitions(
           REXGLUE_CONSOLE_FIXTURE_DIR="${_rex_test_console_fixture_dir}"
 )
 
-# Links the rexkernel library, as the cross modules do, and none of the kernel objects.
 add_executable(
   cross_module_tests test_memory.cpp kernel/cross_module/cross_module_import_test.cpp
                      kernel/cross_module/hook_override_test.cpp kernel/kernel_fixture.cpp
@@ -247,8 +238,6 @@ target_include_directories(rex-crash-test PRIVATE ${PROJECT_SOURCE_DIR}/src)
 set_target_properties(
   rex-crash-test PROPERTIES RUNTIME_OUTPUT_DIRECTORY $<TARGET_FILE_DIR:rexkernel>
 )
-# An Android app can run a program only from its native library folder, and the package manager
-# extracts only files named lib*.so into that folder.
 if (ANDROID)
   set_target_properties(rex-crash-test PROPERTIES OUTPUT_NAME librex-crash-test SUFFIX .so)
 endif ()
@@ -305,7 +294,6 @@ endif ()
 target_compile_options(
   unit_tests PRIVATE -UTRACY_ENABLE -UREXGLUE_ENABLE_PROFILING -UREXGLUE_ENABLE_PERF_COUNTERS
 )
-# Tells the tests that the SDK objects they link have perf counters.
 if (REXGLUE_ENABLE_PERF_COUNTERS)
   target_compile_definitions(
     unit_tests PRIVATE $<$<NOT:$<CONFIG:Release>>:REX_TEST_PERF_COUNTERS_BUILD>
@@ -333,8 +321,6 @@ if (ANDROID)
   )
   rexglue_set_rpath(unit_tests_cli "$ORIGIN")
 
-  # The test APK holds every library and module the tests load. Fixtures are pushed to the app
-  # root, see ResolveTestDataPath in tests/fixture_dir.h.
   include(${PROJECT_SOURCE_DIR}/cmake/rexglue_android.cmake)
   rexglue_add_android_apk(
     rexglue-tests
@@ -439,8 +425,6 @@ target_include_directories(
   midasm-generated-hooks PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/midasm_generated
 )
 target_link_libraries(midasm-generated-hooks PRIVATE rexkernel)
-# The test below builds this target after unit_tests writes declarations.inc, so rexglue_tests
-# leaves it out.
 set_target_properties(
   midasm-generated-hooks
   PROPERTIES EXPORT_COMPILE_COMMANDS OFF
@@ -656,7 +640,6 @@ set(_unit_test_spec "")
 if (REXGLUE_ENABLE_TSAN)
   set(_unit_test_spec TEST_SPEC "~[forced_stop]~[crash_report]")
 
-  # TSan defers asynchronous signals, so the forced stop redirect cannot take effect
   catch_discover_tests(
     unit_tests
     DISCOVERY_MODE
@@ -670,12 +653,11 @@ if (REXGLUE_ENABLE_TSAN)
     TIMEOUT
     60
     ENVIRONMENT
-    "TSAN_OPTIONS=handle_segv=0" # TSan takes SIGSEGV for its own report unless handle_segv is 0
+    "TSAN_OPTIONS=handle_segv=0"
   )
 elseif (REXGLUE_ENABLE_SANITIZERS)
   set(_unit_test_spec TEST_SPEC "~[crash_report]")
 
-  # UBSan installs its own fault handlers unless they are turned off
   catch_discover_tests(
     unit_tests
     DISCOVERY_MODE
@@ -692,10 +674,6 @@ elseif (REXGLUE_ENABLE_SANITIZERS)
     "UBSAN_OPTIONS=handle_segv=0:handle_sigbus=0:handle_abort=0:handle_sigfpe=0:handle_sigill=0"
   )
 endif ()
-# SDL_ASSERT=always_ignore makes SDL print an assert and go on instead of waiting on a dialog. A run
-# with no display reaches an SDL assert on Windows.
-# A [benchmark] case runs once here, with one sample and no warm up, to check that it runs. Its
-# figures come only from the rextest_benchmark_all target, see Benchmarks in the contributing page.
 catch_discover_tests(
   unit_tests
   DISCOVERY_MODE
