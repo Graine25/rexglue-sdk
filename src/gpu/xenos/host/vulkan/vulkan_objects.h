@@ -26,7 +26,6 @@ namespace gpu {
 namespace vulkan {
 namespace objects {
 
-/** Builds a multisample state with sample shading and alpha to coverage off. */
 inline VkPipelineMultisampleStateCreateInfo BuildMultisampleState(VkSampleCountFlagBits samples) {
   return VkPipelineMultisampleStateCreateInfo{
       .sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
@@ -40,7 +39,6 @@ inline VkPipelineMultisampleStateCreateInfo BuildMultisampleState(VkSampleCountF
       .alphaToOneEnable = VK_FALSE};
 }
 
-/** Builds a shader stage with the entry point main. */
 inline VkPipelineShaderStageCreateInfo BuildShaderStage(VkShaderStageFlagBits stage,
                                                         VkShaderModule module) {
   return VkPipelineShaderStageCreateInfo{
@@ -87,14 +85,6 @@ enum class MemoryPurpose : u8 {
   kReadback,
 };
 
-/**
- * Chooses a host visible memory type, preferring uncached for upload and cached for readback.
- *
- * @param memory_types The device memory type masks.
- * @param supported_types The mask of memory types the resource supports.
- * @param is_readback True for readback, false for upload.
- * @return The memory type index, or UINT32_MAX when none fits.
- */
 inline u32 ChooseHostMemoryType(const VulkanDevice::MemoryTypes& memory_types, u32 supported_types,
                                 const bool is_readback) {
   supported_types &= memory_types.host_visible;
@@ -131,16 +121,6 @@ inline u32 ChooseMemoryType(const VulkanDevice::MemoryTypes& memory_types,
   }
 }
 
-/**
- * Flushes a mapped memory range, rounding to the non coherent atom size.
- *
- * The memory size is required when an explicit size is given, to clamp the rounded range.
- *
- * @param memory_type The memory type index of the memory.
- * @param offset The offset of the range.
- * @param memory_size The allocation size of the memory.
- * @param size The size of the range, or VK_WHOLE_SIZE.
- */
 void FlushMappedMemoryRange(const VulkanDevice* vulkan_device, VkDeviceMemory memory,
                             u32 memory_type, VkDeviceSize offset = 0,
                             VkDeviceSize memory_size = VK_WHOLE_SIZE,
@@ -168,18 +148,6 @@ inline VkImageSubresourceRange BuildSubresourceRange(
   return range;
 }
 
-/**
- * Creates a buffer backed by a dedicated allocation.
- *
- * The allocation size is not aligned to nonCoherentAtomSize, so partial maps or flushes must
- * clamp to memory_size_out.
- *
- * @param buffer_out Receives the buffer.
- * @param memory_out Receives the memory.
- * @param memory_type_out Receives the memory type index, if not null.
- * @param memory_size_out Receives the allocation size, if not null.
- * @return True on success.
- */
 bool CreateDedicatedAllocationBuffer(const VulkanDevice* vulkan_device, VkDeviceSize size,
                                      VkBufferUsageFlags usage, MemoryPurpose memory_purpose,
                                      VkBuffer& buffer_out, VkDeviceMemory& memory_out,
@@ -192,11 +160,6 @@ bool CreateDedicatedAllocationImage(const VulkanDevice* vulkan_device,
                                     VkDeviceMemory& memory_out, u32* memory_type_out = nullptr,
                                     VkDeviceSize* memory_size_out = nullptr);
 
-/**
- * @param vulkan_device The device to create on.
- * @param code SPIR-V code, 4 byte aligned.
- * @return The shader module, or VK_NULL_HANDLE on failure.
- */
 inline VkShaderModule CreateShaderModule(const VulkanDevice* const vulkan_device,
                                          const u32* const code, const size_t code_size_bytes) {
   VkShaderModuleCreateInfo shader_module_create_info;
@@ -222,13 +185,6 @@ VkPipeline CreateComputePipeline(const VulkanDevice* vulkan_device, VkPipelineLa
                                  const VkSpecializationInfo* specialization_info = nullptr,
                                  const char* entry_point = "main");
 
-/**
- * Writes SPIR-V words to dir/name.vulkan.bin, creating dir.
- *
- * @param dir Directory that receives the file.
- * @param name File name without the extension.
- * @param code SPIR-V words.
- */
 void DumpShader(const std::filesystem::path& dir, std::string_view name, std::span<const u32> code);
 
 }  // namespace objects
