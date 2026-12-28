@@ -5,13 +5,7 @@
 
 #include "hlsl_glsl.hlsli"
 
-// XE_APPLY_GAMMA_COMPUTE is 1 in the compute shaders and 0 in the pixel shaders.
-// XE_APPLY_GAMMA_FXAA_LUMA is 1 to write the luma that FXAA reads to the alpha.
-// XE_APPLY_GAMMA_SWAP_RB is defined to swap red and blue of the source, for devices whose image
-// views have no swizzle.
-
 #if XE_APPLY_GAMMA_COMPUTE
-// ApplyGammaConstants in the command processors.
 #ifdef XESL_LANGUAGE_GLSL
 layout(push_constant) uniform ApplyGammaConstants {
 #else
@@ -37,7 +31,6 @@ RWTexture2D<float4> xe_apply_gamma_dest : register(u0);
 RWTexture2D<unorm float4> xe_apply_gamma_dest : register(u0);
 #endif
 
-// Defined for each ramp.
 float3 XeApplyGamma(float3 color);
 
 #ifdef XESL_LANGUAGE_GLSL
