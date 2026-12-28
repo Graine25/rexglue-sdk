@@ -80,7 +80,6 @@ Result<void> kernel::TitleState::CreateSubsystems() {
   globals->ObSymbolicLinkObjectType.pool_tag = 0x626D7953;
 
   auto* usbd_event = reinterpret_cast<X_DISPATCH_HEADER*>(&globals->UsbdBootEnumerationDoneEvent);
-  // Dispatch header type 0 is a notification event and type 1 is a synchronization event.
   usbd_event->type = 1;
   usbd_event->signal_state = 1;
 
@@ -353,15 +352,15 @@ void kernel::TitleState::SetExecutableModule(X_HANDLE module_handle) {
   auto xboxkrnl = object_table_->Get<ModuleObject>(
       module_registry_->FindKernelModule("xboxkrnl.exe").value_or(0));
   if (xboxkrnl) {
-    if (const u32 address = xboxkrnl->GetVariable(0x0193 /* executable module handle */)) {
+    if (const u32 address = xboxkrnl->GetVariable(0x0193)) {
       auto variable_ptr = memory_->TranslateVirtual<be_u32*>(address);
       *variable_ptr = module->hmodule_ptr;
     }
-    if (const u32 address = xboxkrnl->GetVariable(0x01AF /* ExLoadedImageName */)) {
+    if (const u32 address = xboxkrnl->GetVariable(0x01AF)) {
       char* variable_ptr = memory_->TranslateVirtual<char*>(address);
       rex::string::CopyTruncating(variable_ptr, module->path, kExLoadedImageNameSize);
     }
-    if (const u32 address = xboxkrnl->GetVariable(0x01AE /* ExLoadedCommandLine */)) {
+    if (const u32 address = xboxkrnl->GetVariable(0x01AE)) {
       const std::string arguments = GetKernelSettings().command_line.Get();
       rex::string::CopyTruncating(memory_->TranslateVirtual<char*>(address),
                                   LoadedCommandLine(module->path, arguments),
