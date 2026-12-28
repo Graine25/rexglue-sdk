@@ -29,7 +29,6 @@ enum class IntOp : u8 {
   kShiftRight,
   kAdd,
   kSubtract,
-  /** The high 32 bits of the unsigned product. */
   kMultiplyHigh,
   kMin,
   kMax,
@@ -37,7 +36,6 @@ enum class IntOp : u8 {
   kSignedMax,
 };
 
-/** Unsigned unless signed. */
 enum class IntCompare : u8 {
   kEqual,
   kNotEqual,
@@ -51,17 +49,6 @@ enum class BoolOp : u8 {
   kOr,
 };
 
-/**
- * Emits the steps of alu::AddBits, MultiplyBits, MultiplyAddBits and DotBits and of frc in
- * integers, so the rounding, denormals and NaNs don't depend on the host. Every shift is below 32.
- * The emitter provides, for 32-bit unsigned values and bools:
- * - Value Constant(u32);
- * - Value Int(IntOp, Value, Value);
- * - Value Compare(IntCompare, Value, Value), a bool;
- * - Value Select(Value condition, Value if_true, Value if_false);
- * - Value HighestBit(Value), the index of the highest set bit, 31 or more for 0;
- * - Value Logical(BoolOp, Value, Value) for bools.
- */
 template <typename Emitter>
 class SumCodeEmitter {
  public:
@@ -94,21 +81,11 @@ class SumCodeEmitter {
     return e_.Select(either_special, specials, terms);
   }
 
-  /**
-   * Emits frc, a plus the negated floor of a in the sum of Add. The fraction of a negative number
-   * below 2^-24 in magnitude is the largest float below 1, never 1. A NaN keeps its bits, an
-   * infinity gives the generated NaN and a denormal gives +0.
-   *
-   * @param a The float32 bits of the operand.
-   * @return The float32 bits of the fraction.
-   */
   Value Fraction(Value a) {
     const Value exponent_bits = Shift(IntOp::kShiftRight, a, 23);
     const Value exponent = With(IntOp::kAnd, exponent_bits, 0xFF);
     const Value fraction_field = With(IntOp::kAnd, a, 0x7FFFFF);
     const Value mantissa = With(IntOp::kOr, fraction_field, UINT32_C(0x800000));
-    // At exponent 126 the mantissa has 31 fraction bits. Its negation modulo 1 is the fraction of
-    // a negative number, and the arithmetic shift rounds it down.
     const Value magnitude = Shift(IntOp::kShiftLeft, mantissa, 7);
     const Value value = GetSigned(a, magnitude);
     const Value left_excess = With(IntOp::kSubtract, exponent, 126);
@@ -137,11 +114,9 @@ class SumCodeEmitter {
     return e_.Select(is_special, special, finite);
   }
 
-  /** a and b have the same size, and addend is null without one. */
   Value Dot(std::span<const Value> a, std::span<const Value> b, const Value* addend) {
     Operand first = addend ? GetOperand(*addend) : GetProduct(a.back(), b.back());
     Special special{first.special.condition, WithGeneratedNaN(first.special.bits)};
-    // In halves of the last mantissa bit at the exponent.
     Value sum = GetSigned(first.term.sign, Shift(IntOp::kShiftLeft, first.term.mantissa, 1));
     Value exponent = first.term.exponent;
     for (size_t i = a.size() - (addend ? 0 : 1); i-- > 0;) {
@@ -180,16 +155,13 @@ class SumCodeEmitter {
  private:
   static constexpr u32 kSignBit = UINT32_C(0x80000000);
   static constexpr u32 kInfinity = UINT32_C(0x7F800000);
-  /** Below the exponent of every product, even after adding two of them. */
   static constexpr u32 kZeroExponent = static_cast<u32>(-1024);
 
-  /** mantissa * 2^(exponent - 150), the mantissa 0 or 24 bits, the sign in bit 31. */
   struct Term {
     Value sign;
     Value mantissa;
     Value exponent;
   };
-  /** The bits of an infinity or a NaN, if the condition is true. */
   struct Special {
     Value condition;
     Value bits;
@@ -212,7 +184,6 @@ class SumCodeEmitter {
     const Value generated_nan = e_.Constant(kGeneratedNaN);
     return e_.Select(is_nan, generated_nan, bits);
   }
-  /** The value negated if bit 31 of the sign is set. */
   Value GetSigned(Value sign, Value value) {
     const Value mask = Shift(IntOp::kSignedShiftRight, sign, 31);
     return e_.Int(IntOp::kSubtract, e_.Int(IntOp::kXor, value, mask), mask);
@@ -233,7 +204,6 @@ class SumCodeEmitter {
 
   Operand GetProduct(Value a, Value b) {
     const Operand a_operand = GetOperand(a), b_operand = GetOperand(b);
-    // The 47 or 48 bit product without its low 23 bits.
     const Value a_mantissa = Shift(IntOp::kShiftLeft, a_operand.term.mantissa, 8);
     const Value b_mantissa = Shift(IntOp::kShiftLeft, b_operand.term.mantissa, 1);
     const Value product = e_.Int(IntOp::kMultiplyHigh, a_mantissa, b_mantissa);
@@ -257,7 +227,6 @@ class SumCodeEmitter {
     return {{term_sign, term_mantissa, exponent}, {is_special, special_bits}};
   }
 
-  /** Either is an infinity or a NaN. */
   Value AddSpecials(const Special& a, const Special& b) {
     const Value both = e_.Logical(BoolOp::kAnd, a.condition, b.condition);
     const Value opposite =
@@ -279,12 +248,10 @@ class SumCodeEmitter {
     const Value exponent = e_.Int(IntOp::kSignedMax, a.exponent, b.exponent);
     const Value shift =
         With(IntOp::kMin, GetMagnitude(e_.Int(IntOp::kSubtract, a.exponent, b.exponent)), 31);
-    // Rounding the smaller term down takes the sum toward zero, the larger one's sign is positive.
     const Value sum =
         e_.Int(IntOp::kAdd, larger,
                e_.Int(IntOp::kSignedShiftRight,
                       GetSigned(e_.Int(IntOp::kXor, a.sign, b.sign), smaller), shift));
-    // Terms that cancel have opposite signs, so they give +0, and only -0 + -0 gives -0.
     const Value zero_sign = e_.Int(IntOp::kAnd, a.sign, b.sign);
     const Value is_zero = e_.Compare(IntCompare::kEqual, sum, e_.Constant(0));
     const Value packed_sign = e_.Int(IntOp::kXor, sign, With(IntOp::kAnd, sum, kSignBit));
@@ -294,7 +261,6 @@ class SumCodeEmitter {
     return e_.Select(is_zero, zero_sign, packed);
   }
 
-  /** magnitude * 2^(exponent - 150) cut to 24 bits, or +0 for a magnitude of 0. */
   Value Pack(Value sign, Value magnitude, Value exponent) {
     const Value highest_bit = e_.HighestBit(With(IntOp::kOr, magnitude, 1));
     const Value mantissa =
@@ -307,7 +273,6 @@ class SumCodeEmitter {
     return e_.Select(is_zero, zero, assembled);
   }
 
-  /** Overflow saturates and denormals are flushed. */
   Value Assemble(Value sign, Value exponent, Value mantissa) {
     const Value exponent_bits = Shift(IntOp::kShiftLeft, exponent, 23);
     const Value mantissa_bits = With(IntOp::kAnd, mantissa, 0x7FFFFF);
