@@ -70,14 +70,11 @@ inline Emitted EmitWith(const Program& program, Fixture fixture, const ShaderBin
   return emitted;
 }
 
-/** Emits with every instruction in the form the hardware executes it. */
 inline Emitted Emit(const Program& program, Fixture fixture, ShaderBindingLayout layout) {
   layout.trim_output = false;
   return EmitWith(program, std::move(fixture), layout);
 }
 
-/** Emits with every instruction in the form the hardware executes it and counts the rule rewrites.
- */
 inline Emitted EmitRules(const Program& program, Fixture fixture, ShaderBindingLayout layout,
                          HLSLShaderTranslator::RuleReport& report) {
   layout.trim_output = false;
@@ -88,7 +85,6 @@ inline Emitted Emit(const Program& program, Fixture fixture = Fixture{}) {
   return Emit(program, std::move(fixture), MakeTestLayout());
 }
 
-/** Emits with what the shader does not need left out. */
 inline Emitted EmitTrimmed(const Program& program, Fixture fixture = Fixture{},
                            bool exact = false) {
   ShaderBindingLayout layout = MakeTestLayout();
@@ -102,7 +98,6 @@ inline Emitted EmitExact(const Program& program, Fixture fixture = Fixture{}) {
   return Emit(program, std::move(fixture), layout);
 }
 
-/** A program with one exec that ends the shader, holding the given ALU instruction. */
 inline Program One(const Alu& alu) {
   Program program;
   program.Add(Exec(0, 1, Sequence({false}), true));
@@ -128,7 +123,6 @@ inline Alu VectorOp(AluVectorOpcode opcode, u32 destination = 2, u32 mask = 0b11
   return alu;
 }
 
-/** The scalar operand swizzle that selects a as the component a and b as the component b. */
 inline u32 ScalarSwizzle(u32 a, u32 b) {
   return AluSwizzle(b, kY, kZ, a);
 }
@@ -147,7 +141,6 @@ inline bool Has(const std::string& text, std::string_view needle) {
   return text.find(needle) != std::string::npos;
 }
 
-/** True when a whole line of the text, without its indent, is the statement. */
 inline bool HasStatement(const std::string& text, std::string_view statement) {
   size_t start = 0;
   while (start < text.size()) {
@@ -167,7 +160,6 @@ inline bool HasStatement(const std::string& text, std::string_view statement) {
   return false;
 }
 
-/** True when the statements appear as whole lines of the text in this order. */
 inline bool InOrder(const std::string& text, std::initializer_list<std::string_view> statements) {
   auto wanted = statements.begin();
   size_t start = 0;
@@ -192,7 +184,6 @@ inline bool InOrder(const std::string& text, std::initializer_list<std::string_v
 #define CHECK_HAS(text, needle) CHECK(Has((text), (needle)))
 #define CHECK_LACKS(text, needle) CHECK_FALSE(Has((text), (needle)))
 
-/** The container hash of the shader a program makes with a fixture. */
 inline u64 GetShaderHashOf(const Program& program, Fixture fixture) {
   fixture.microcode = program.Words();
   const Built built = Build(fixture);
