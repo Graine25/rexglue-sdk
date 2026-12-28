@@ -14,13 +14,8 @@
 
 namespace rex::test {
 
-/**
- * Returns the guest address space shared by the test case, creating it on first use.
- * It is destroyed when the test case ends.
- */
 rex::kernel::GuestAddressSpace& GetTestMemory();
 
-/** Destroys the shared guest address space so another owner can create its own. */
 void ReleaseTestMemory();
 
 }  // namespace rex::test
