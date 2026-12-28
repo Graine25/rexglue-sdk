@@ -23,26 +23,11 @@ struct SourceLocationData;
 
 namespace rex::gpu {
 
-/**
- * Writes the begin and end commands of nested profiler zones into a deferred stream. The begin
- * command has the source location of the zone as its argument. Without a connected profiler it
- * writes nothing. No zone stays open past the end of its submission.
- *
- * @tparam CommandType The command enum of the driver.
- * @tparam BeginCommand The command that begins a zone.
- * @tparam EndCommand The command that ends the innermost zone.
- */
 template <typename CommandType, CommandType BeginCommand, CommandType EndCommand>
 class ProfileZoneRecorder {
  public:
-  /** @param stream The stream, which outlives the recorder. */
   explicit ProfileZoneRecorder(DeferredStream<CommandType>& stream) : stream_(stream) {}
 
-  /**
-   * Starts the zones of a submission.
-   *
-   * @param connected Whether a profiler takes the zones of this submission.
-   */
   void BeginSubmission(bool connected) {
     connected_ = connected;
     zone_count_ = 0;
@@ -50,22 +35,14 @@ class ProfileZoneRecorder {
     open_.clear();
   }
 
-  /** Ends every open zone. */
   void EndSubmission() {
     while (!open_.empty()) {
       EndInnermost();
     }
   }
 
-  /** Returns the zones begun in the submission. */
   u32 GetZoneCount() const { return zone_count_; }
 
-  /**
-   * Begins a zone inside the open ones.
-   *
-   * @param location The source location, which stays valid until the profiler stops.
-   * @return The zone for End, 0 without a profiler.
-   */
   u32 Begin(const tracy::SourceLocationData* location) {
     if (!connected_) [[likely]] {
       return 0;
@@ -77,10 +54,6 @@ class ProfileZoneRecorder {
     return last_zone_;
   }
 
-  /**
-   * Ends a zone and the zones inside it. Does nothing when the zone has ended, as it has when its
-   * submission ended first.
-   */
   void End(u32 zone) {
     if (zone == 0) [[likely]] {
       return;
@@ -88,13 +61,11 @@ class ProfileZoneRecorder {
     if (std::ranges::find(open_, zone) == open_.end()) {
       return;
     }
-    // Zone numbers rise from the outermost to the innermost.
     while (!open_.empty() && open_.back() >= zone) {
       EndInnermost();
     }
   }
 
-  /** Begins a run, a zone that stays open until EndRun, unless one is open. */
   void BeginRun(const tracy::SourceLocationData* location) {
     if (!connected_ || run_ != 0) [[likely]] {
       return;
@@ -102,7 +73,6 @@ class ProfileZoneRecorder {
     run_ = Begin(location);
   }
 
-  /** Ends the open run, if any. */
   void EndRun() { End(run_); }
 
  private:
