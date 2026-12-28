@@ -1,5 +1,4 @@
 #if defined(__APPLE__) && !defined(_XOPEN_SOURCE)
-// Darwin exposes ucontext only with a feature level set before <ucontext.h>.
 #define _XOPEN_SOURCE 700
 #endif
 
@@ -9,7 +8,7 @@
 #include <rex/platform/thread.h>
 
 #if defined(__APPLE__)
-#pragma clang diagnostic ignored "-Wdeprecated-declarations"  // Darwin deprecates the ucontext API
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
 #endif
 
 #include <cassert>
@@ -51,7 +50,7 @@ Fiber* Fiber::Create(size_t stack_size, void (*entry)(void*), void* arg) {
   return f.release();
 }
 
-/*static*/ void Fiber::Trampoline() {
+void Fiber::Trampoline() {
   Fiber* f = g_current_fiber;
   f->entry_(f->arg_);
 }
@@ -75,4 +74,4 @@ void Fiber::Destroy() {
 
 }  // namespace rex::platform
 
-#endif  // REX_PLATFORM_LINUX || REX_PLATFORM_MAC
+#endif
