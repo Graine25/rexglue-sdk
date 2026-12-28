@@ -47,11 +47,8 @@ std::string LineControlShader(HostType type, TessellationMode mode) {
                                           GetTessellationOutputControlPointCount(type, mode));
 }
 
-/** Where a register component is first set from: an input variable component, or a constant. */
 struct RegisterSource {
-  /** Empty for a constant. */
   std::string variable;
-  /** The component of the variable, or the bits of the constant. */
   u32 value = 0;
   bool operator==(const RegisterSource&) const = default;
 };
@@ -70,7 +67,6 @@ std::string NameString(const std::vector<u32>& words, size_t first, size_t end) 
   return name;
 }
 
-/** The first value stored to each component of r0, keyed by the component. */
 std::map<u32, RegisterSource> GetFirstRegister0Stores(const std::vector<u32>& words) {
   std::unordered_map<u32, std::string> names;
   std::unordered_map<u32, u32> constants;
@@ -103,7 +99,6 @@ std::map<u32, RegisterSource> GetFirstRegister0Stores(const std::vector<u32>& wo
         }
         break;
       case spv::Op::OpStore: {
-        // Component stores index the registers by register and component.
         const auto chain = access_chains.find(words[i + 1]);
         if (chain == access_chains.end() || chain->second.size() != 3 ||
             names[chain->second[0]] != "xe_var_registers" ||
@@ -130,7 +125,6 @@ std::map<u32, RegisterSource> GetFirstRegister0Stores(const std::vector<u32>& wo
   return stores;
 }
 
-/** The OpExecutionMode modes of a module. */
 std::vector<u32> GetExecutionModes(const std::vector<u32>& words) {
   std::vector<u32> modes;
   for (size_t i = 5; i < words.size() && (words[i] >> 16); i += words[i] >> 16) {
@@ -162,7 +156,6 @@ REX_TEST_CASE("a tessellated line takes its two vertices and a line patch its in
     CHECK(GetTessellationInputControlPointCount(HostType::kLineDomainPatchIndexed, mode) == 1);
     CHECK(GetTessellationOutputControlPointCount(HostType::kLineDomainPatchIndexed, mode) == 1);
   }
-  // An adaptive line patch reads one factor, for its only edge.
   CHECK(GetTessellationInputControlPointCount(HostType::kLineDomainPatchIndexed,
                                               TessellationMode::kAdaptive) == 1);
   CHECK(GetTessellationOutputControlPointCount(HostType::kLineDomainPatchIndexed,
@@ -205,7 +198,6 @@ REX_TEST_CASE("the line control shaders draw one isoline of the tessellation fac
     CHECK_FALSE(Contains(patch, "gl_TessLevelInner"));
   }
 
-  // The adaptive patch index comes from the primitive, its factor from the index buffer.
   const std::string adaptive =
       LineControlShader(HostType::kLineDomainPatchIndexed, TessellationMode::kAdaptive);
   CHECK(Contains(adaptive, "layout(vertices = 1) out;\n"));
@@ -257,14 +249,12 @@ REX_TEST_CASE("the line domain shaders start with u and the line or patch indice
   const auto index = [](u32 component) {
     return RegisterSource{"xe_in_patch_control_point_indices", component};
   };
-  // r0 is (u, i0, i1) for lines.
   for (const TessellationMode mode : {TessellationMode::kDiscrete, TessellationMode::kContinuous}) {
     CAPTURE(static_cast<u32>(mode));
     CHECK(
         GetFirstRegister0Stores(TranslateLineDomainShader(HostType::kLineDomainCPIndexed, mode)) ==
         std::map<u32, RegisterSource>{{0, u}, {1, index(0)}, {2, index(1)}});
   }
-  // r0 is (u, q, i0) for line patches, with q 0 for the patch vertex order.
   for (const TessellationMode mode :
        {TessellationMode::kDiscrete, TessellationMode::kContinuous, TessellationMode::kAdaptive}) {
     CAPTURE(static_cast<u32>(mode));
