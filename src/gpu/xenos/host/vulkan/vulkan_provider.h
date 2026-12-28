@@ -31,13 +31,6 @@ class VulkanProvider : public GraphicsProvider {
  public:
   explicit VulkanProvider(Key) {}
 
-  /**
-   * @param with_gpu_emulation True to require the device features Xenos emulation needs.
-   * @param with_presentation True to create the instance with surface support.
-   * @param device_index The physical device to use, or -1 to choose.
-   * @param settings The gpu.vulkan settings, which must outlive the provider.
-   * @return The provider, or the reason no usable device exists.
-   */
   static Result<std::unique_ptr<VulkanProvider>> Create(bool with_gpu_emulation,
                                                         bool with_presentation, i32 device_index,
                                                         const VulkanSettings& settings);
@@ -48,7 +41,6 @@ class VulkanProvider : public GraphicsProvider {
 
   VulkanDevice* GetVulkanDevice() const { return vulkan_device_.get(); }
 
-  /** Returns the UI samplers, or null when created without presentation support. */
   const UISamplerSet* GetUISamplers() const { return ui_samplers_.get(); }
 
   std::unique_ptr<Presenter> CreatePresenter(const XenosGraphicsDriverBase& driver,
@@ -60,11 +52,9 @@ class VulkanProvider : public GraphicsProvider {
  private:
   std::unique_ptr<VulkanInstance> vulkan_instance_;
 
-  // Depends on the instance.
   std::unique_ptr<VulkanDevice> vulkan_device_;
   const VulkanSettings* settings_ = nullptr;
 
-  // Depends on the device.
   std::unique_ptr<UISamplerSet> ui_samplers_;
 };
 
