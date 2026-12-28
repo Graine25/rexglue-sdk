@@ -31,7 +31,6 @@
 
 namespace {
 
-/** Sets or unsets an environment variable and restores the earlier value when it ends. */
 class EnvironmentScope {
  public:
   EnvironmentScope(std::string name, std::optional<std::string_view> value)
@@ -59,7 +58,6 @@ class EnvironmentScope {
   std::optional<std::string> previous_;
 };
 
-/** A code module that keeps the log settings as they are when the modules connect. */
 class ConnectWatcher final : public rex::Module {
  public:
   REX_MODULE_NAME(rex::ModuleName("connect_watcher"))
