@@ -263,13 +263,11 @@ ID3D12RootSignature* D3D12CommandProcessor::GetRootSignature(const DXBCShader* v
   D3D12_SHADER_VISIBILITY vertex_visibility =
       tessellated ? D3D12_SHADER_VISIBILITY_DOMAIN : D3D12_SHADER_VISIBILITY_VERTEX;
 
-  // A placeholder for an async pipeline may pass shaders another thread is still translating.
   u32 texture_count_vertex = vertex_shader->GetPublishedTextureBindingCount();
   u32 sampler_count_vertex = vertex_shader->GetPublishedSamplerBindingCount();
   u32 texture_count_pixel = pixel_shader ? pixel_shader->GetPublishedTextureBindingCount() : 0;
   u32 sampler_count_pixel = pixel_shader ? pixel_shader->GetPublishedSamplerBindingCount() : 0;
 
-  // Pixel texture and sampler counts go in the lower bits as they change often.
   u32 index = 0;
   u32 index_offset = 0;
   index |= texture_count_pixel << index_offset;
@@ -284,7 +282,6 @@ ID3D12RootSignature* D3D12CommandProcessor::GetRootSignature(const DXBCShader* v
   ++index_offset;
   REX_ASSERT(index_offset <= 32);
 
-  // Creation threads of the pipeline cache look up root signatures too.
   std::lock_guard<std::mutex> lock(root_signatures_bindful_mutex_);
   auto it = root_signatures_bindful_.find(index);
   if (it != root_signatures_bindful_.end()) {
@@ -529,7 +526,6 @@ bool D3D12CommandProcessor::RequestOneUseSingleViewDescriptors(
   REX_ASSERT(handles_out != nullptr);
   const gpu::d3d12::D3D12Provider& provider = GetD3D12Provider();
   if (bindless_resources_used_) {
-    // Bindless descriptors are freed when the GPU completes this submission.
     if (count >
         kViewBindlessHeapSize - view_bindless_heap_allocated_ + view_bindless_heap_free_count_) {
       return false;
@@ -733,7 +729,6 @@ void D3D12CommandProcessor::SetExternalPipeline(ID3D12PipelineState* pipeline) {
     current_external_pipeline_ = pipeline;
     current_guest_pipeline_ = nullptr;
     deferred_command_list_.D3DSetPipelineState(pipeline);
-    // The dynamic depth bias may not survive a pipeline without the flag.
     ff_depth_bias_update_needed_ = true;
   }
 }
@@ -743,7 +738,6 @@ void D3D12CommandProcessor::SetExternalGraphicsRootSignature(ID3D12RootSignature
     current_graphics_root_signature_ = root_signature;
     deferred_command_list_.D3DSetGraphicsRootSignature(root_signature);
   }
-  // Force invalidation, as this is a non guest root signature.
   current_graphics_root_up_to_date_ = 0;
 }
 
@@ -853,9 +847,7 @@ bool D3D12CommandProcessor::SetupContext() {
                                        nullptr, IID_PPV_ARGS(&command_list_)))) {
     REXGPU_FAIL(false, "Failed to create the graphics command list");
   }
-  // Command lists are created open, so close it until a deferred submission.
   command_list_->Close();
-  // Optional, added in Creators Update (SDK 10.0.15063.0).
   command_list_->QueryInterface(IID_PPV_ARGS(&command_list_1_));
 
   bindless_resources_used_ = GetD3D12Settings().bindless.Get() &&
@@ -881,7 +873,6 @@ bool D3D12CommandProcessor::SetupContext() {
     REXGPU_FAIL(false, "Failed to initialize shared memory");
   }
 
-  // The render target cache comes first, as the bindless root signature depends on ROV use.
   render_target_cache_ = std::make_unique<D3D12RenderTargetCache>(
       *register_file_, GetXenosSettings(), physical_memory_, *shared_memory_,
       draw_resolution_scale_x, draw_resolution_scale_y, *this, bindless_resources_used_);
@@ -934,7 +925,6 @@ bool D3D12CommandProcessor::SetupContext() {
   }
 
   if (bindless_resources_used_) {
-    // Dynamic CBV and UAV ranges would overlap the unbounded SRV range, banned on Nvidia Fermi.
     D3D12_ROOT_SIGNATURE_DESC root_signature_bindless_desc;
     D3D12_ROOT_PARAMETER
     root_parameters_bindless[kRootParameterBindlessCount];
@@ -1057,7 +1047,6 @@ bool D3D12CommandProcessor::SetupContext() {
         range.OffsetInDescriptorsFromTableStart =
             static_cast<UINT>(SystemBindlessView::kEDRAMR32UintUAV);
       }
-      // Nvidia Fermi forbids overlapping UAV and SRV ranges, so textures follow static ones.
       {
         REX_ASSERT(parameter.DescriptorTable.NumDescriptorRanges <
                    rex::CountOf(root_bindless_view_ranges));
@@ -1393,7 +1382,6 @@ bool D3D12CommandProcessor::SetupContext() {
   }
 
   if (bindless_resources_used_) {
-    // System bindless descriptors are created once all resources are initialized.
     gpu::d3d12::objects::CreateBufferRawSRV(
         device,
         provider.OffsetViewDescriptor(view_bindless_heap_cpu_start_,
@@ -1601,7 +1589,6 @@ void D3D12CommandProcessor::ShutdownContext() {
 
   primitive_processor_.reset();
 
-  // Root signatures are used by pipelines, so they are freed after the pipelines.
   gpu::d3d12::objects::ReleaseAndNull(root_signature_bindless_ds_);
   gpu::d3d12::objects::ReleaseAndNull(root_signature_bindless_vs_);
   for (auto it : root_signatures_bindful_) {
@@ -1641,7 +1628,6 @@ void D3D12CommandProcessor::ShutdownContext() {
   frame_completed_ = 0;
   std::memset(closed_frame_submissions_, 0, sizeof(closed_frame_submissions_));
 
-  // Release the fences first, as they may reference fence_completion_event_.
   queue_operations_done_since_submission_signal_ = false;
   queue_operations_since_submission_fence_last_ = 0;
   gpu::d3d12::objects::ReleaseAndNull(queue_operations_since_submission_fence_);
@@ -1710,7 +1696,6 @@ void D3D12CommandProcessor::IssueSwap([[maybe_unused]] u32 frontbuffer_ptr, u32 
     return;
   }
   D3D12_RESOURCE_DESC swap_texture_desc = swap_texture_resource->GetDesc();
-  // Swap textures may be allocation padded, so use the swap packet region scaled to the source.
   const SwapTexture source{frontbuffer_width_unscaled, frontbuffer_height_unscaled,
                            static_cast<u32>(swap_texture_desc.Width),
                            static_cast<u32>(swap_texture_desc.Height), frontbuffer_format};
@@ -1785,7 +1770,6 @@ void D3D12CommandProcessor::IssueSwap([[maybe_unused]] u32 frontbuffer_ptr, u32 
 
         REX_PROFILE_GPU_SCOPE(deferred_command_list_.GetProfileZones(), "Gamma and FXAA");
 
-        // The frame closes after this, so the ramp is written at most once per frame.
         if (!(use_pwl_gamma_ramp ? gamma_ramp_pwl_up_to_date_
                                  : gamma_ramp_256_entry_table_up_to_date_)) {
           u32 gamma_ramp_offset_bytes = use_pwl_gamma_ramp ? 256 * 4 : 0;
@@ -1794,7 +1778,6 @@ void D3D12CommandProcessor::IssueSwap([[maybe_unused]] u32 frontbuffer_ptr, u32 
               gamma_ramp_offset_bytes;
           u32 gamma_ramp_size_bytes = (use_pwl_gamma_ramp ? 128 * 3 : 256) * 4;
           if (std::endian::native != std::endian::little && use_pwl_gamma_ramp) {
-            // The shader expects base in R16 and delta in G16, so swap the halves of each entry.
             auto gamma_ramp_pwl_upload_buffer = reinterpret_cast<xenos::reg::DC_LUT_PWL_DATA*>(
                 gamma_ramp_upload_buffer_mapping_ + gamma_ramp_upload_offset_bytes);
             const xenos::reg::DC_LUT_PWL_DATA* gamma_ramp_pwl = GetGammaRampPWLRGB();
@@ -1828,7 +1811,6 @@ void D3D12CommandProcessor::IssueSwap([[maybe_unused]] u32 frontbuffer_ptr, u32 
                                                 apply_gamma_descriptors)) {
           return false;
         }
-        // Must not call anything that can change the descriptor heap from now on.
         if (bindless_resources_used_) {
           apply_gamma_descriptor_gamma_ramp = GetSystemBindlessViewHandlePair(
               use_pwl_gamma_ramp ? SystemBindlessView::kGammaRampPWLSRV
@@ -1855,7 +1837,6 @@ void D3D12CommandProcessor::IssueSwap([[maybe_unused]] u32 frontbuffer_ptr, u32 
             .GetResourceUAVCapable();
         PushTransitionBarrier(apply_gamma_dest, apply_gamma_dest_initial_state,
                               D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-        // apply_gamma_dest must return to apply_gamma_dest_initial_state on every failure path.
         D3D12_UNORDERED_ACCESS_VIEW_DESC apply_gamma_dest_uav_desc;
         apply_gamma_dest_uav_desc.Format =
             use_fxaa ? kFXAASourceTextureFormat : gpu::d3d12::D3D12Presenter::kGuestOutputFormat;
@@ -1926,7 +1907,6 @@ void D3D12CommandProcessor::IssueSwap([[maybe_unused]] u32 frontbuffer_ptr, u32 
             PushTransitionBarrier(guest_output_resource,
                                   gpu::d3d12::D3D12Presenter::kGuestOutputInternalState,
                                   D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-            // guest_output_resource must return to kGuestOutputInternalState on failure.
             deferred_command_list_.D3DSetComputeRootSignature(fxaa_root_signature_.Get());
             FXAAConstants fxaa_constants;
             fxaa_constants.size[0] = guest_output_width;
@@ -1972,13 +1952,11 @@ void D3D12CommandProcessor::IssueSwap([[maybe_unused]] u32 frontbuffer_ptr, u32 
                                 apply_gamma_dest_initial_state);
         }
 
-        // Submit all commands before returning the image, as the presenter submits its own after.
         SubmitBarriers();
         EndSubmission(true);
         return true;
       });
 
-  // End the frame even without presenting, to prevent leaking per frame resources.
   EndSubmission(true);
 }
 
@@ -2022,7 +2000,6 @@ bool D3D12CommandProcessor::IssueDraw(xenos::PrimitiveType primitive_type,
   }
   D3D12Shader* pixel_shader = nullptr;
   if (is_rasterization_done) {
-    // The pixel shader is only used in kColorDepth mode, see xenos::EDRAMMode.
     if (edram_mode == xenos::EDRAMMode::kColorDepth) {
       pixel_shader = static_cast<D3D12Shader*>(GetActivePixelShader());
       if (pixel_shader) {
@@ -2033,7 +2010,6 @@ bool D3D12CommandProcessor::IssueDraw(xenos::PrimitiveType primitive_type,
       }
     }
   } else {
-    // The pipeline cache requires the pixel shader to be disabled in this case.
     if (!memexport_used_vertex) {
       return true;
     }
@@ -2088,7 +2064,6 @@ bool D3D12CommandProcessor::IssueDraw(xenos::PrimitiveType primitive_type,
                    : 0;
   if (render_target_cache_->GetPath() == RenderTargetCache::Path::kHostRenderTargets &&
       pixel_shader_modification.pixel_rtv.rt0_dual_source != draw_state::RT0DualSource::kNone) {
-    // Dual-source blending allows RT0 alone, not the targets kept bound from earlier draws.
     render_target_cache_->UnbindRenderTargetsAfterRT0();
   }
   if (!render_target_cache_->Update(is_rasterization_done, normalized_depth_control,
@@ -2098,7 +2073,6 @@ bool D3D12CommandProcessor::IssueDraw(xenos::PrimitiveType primitive_type,
 
   REX_PROFILE_GPU_RUN(deferred_command_list_.GetProfileZones(), "Draws");
 
-  // Translation precedes the pipeline, which needs the used textures and render target formats.
   D3D12Shader::D3D12Translation* vertex_shader_translation =
       static_cast<D3D12Shader::D3D12Translation*>(
           vertex_shader->GetOrCreateTranslation(vertex_shader_modification.value));
@@ -2133,10 +2107,8 @@ bool D3D12CommandProcessor::IssueDraw(xenos::PrimitiveType primitive_type,
     }
     return true;
   }
-  // The async placeholder root signature may have been replaced since ConfigurePipeline read it.
   root_signature = pipeline_cache_->GetRootSignatureByHandle(pipeline_handle);
 
-  // Updating textures may bind pipelines.
   u32 used_texture_mask =
       vertex_shader->GetUsedTextureMaskAfterTranslation() |
       (pixel_shader != nullptr ? pixel_shader->GetUsedTextureMaskAfterTranslation() : 0);
@@ -2155,7 +2127,6 @@ bool D3D12CommandProcessor::IssueDraw(xenos::PrimitiveType primitive_type,
                                            pixel_shader->GetTextureMasksByDimension());
   }
 
-  // Bind the pipeline after everything that may bind other pipelines.
   if (current_guest_pipeline_ != pipeline_handle) {
     deferred_command_list_.SetPipelineStateHandle(pipeline_handle);
     current_guest_pipeline_ = pipeline_handle;
@@ -2206,7 +2177,6 @@ bool D3D12CommandProcessor::IssueDraw(xenos::PrimitiveType primitive_type,
   if (!UpdateBindings(vertex_shader, pixel_shader, root_signature, memexport_used)) {
     return false;
   }
-  // Must not call anything that can change the descriptor heap from now on.
 
   bool memexport_whole_memory = false;
   if (!RequestDrawMemory(*shared_memory_, *vertex_shader, pixel_shader, memexport_whole_memory)) {
@@ -2257,7 +2227,6 @@ bool D3D12CommandProcessor::IssueDraw(xenos::PrimitiveType primitive_type,
     }
   }
   SetPrimitiveTopology(primitive_topology);
-  // Must not call anything that may change the primitive topology from now on.
 
   if (debug_markers_enabled_) {
     InsertDebugMarker("%s",
@@ -2292,7 +2261,6 @@ bool D3D12CommandProcessor::IssueDraw(xenos::PrimitiveType primitive_type,
     switch (primitive_processing_result.index_buffer_type) {
       case PrimitiveProcessor::ProcessedIndexBufferType::kGuestDMA: {
         if (memexport_used) {
-          // Shared memory in the UAV state cannot be an index buffer, so copy the indices.
           scratch_index_buffer = RequestScratchGPUBuffer(index_buffer_view.SizeInBytes,
                                                          D3D12_RESOURCE_STATE_COPY_DEST);
           if (scratch_index_buffer == nullptr) {
@@ -2434,7 +2402,6 @@ bool D3D12CommandProcessor::IssueDrawMemexportReadbackFastPath(u32 total_size) {
       return false;
     }
 
-    // The old buffer may still be the target of an earlier copy.
     RetireReadbackSlot(readback, index);
 
     readback.buffers[index] = buffer;
@@ -2557,7 +2524,6 @@ bool D3D12CommandProcessor::IssueCopyReadbackResolvePath() {
             &buffer_desc, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&buffer)))) {
       REXGPU_FAIL(true, "Failed to create a {} MB readback buffer", size >> 20);
     }
-    // The old buffer may still be the target of an earlier copy.
     RetireReadbackSlot(rb, write_index);
     rb.buffers[write_index] = buffer;
     rb.sizes[write_index] = size;
@@ -2636,7 +2602,6 @@ bool D3D12CommandProcessor::IssueCopyReadbackResolvePath() {
       return true;
     }
     u64 scaled_buffer_base = static_cast<u64>(scaled_resolve_buffer_index) << 30;
-    // The current range starts at the copy destination base, which may precede the written range.
     u32 scale_area =
         texture_cache_->GetDrawResolutionScaleX() * texture_cache_->GetDrawResolutionScaleY();
     u64 written_scaled_address = static_cast<u64>(written_address) * scale_area;
@@ -2735,7 +2700,6 @@ bool D3D12CommandProcessor::IssueCopyReadbackResolvePath() {
       }
       break;
     case readback::ResolveReadSource::kPreviousSlot:
-      // Never read a slot whose copy is still in flight.
       if (read_plan.await_submission) {
         CheckSubmissionFence(read_plan.await_submission);
         if (submission_completed_ < read_plan.await_submission) {
@@ -2772,7 +2736,6 @@ void D3D12CommandProcessor::CheckSubmissionFence(u64 await_submission) {
     if (submission_open_) {
       EndSubmission(false);
     }
-    // Queue operations done outside a submission, or after a failed end, must be awaited here.
     if (queue_operations_done_since_submission_signal_) {
       UINT64 fence_value = ++queue_operations_since_submission_fence_last_;
       ID3D12CommandQueue* direct_queue = GetD3D12Provider().GetDirectQueue();
@@ -2788,7 +2751,6 @@ void D3D12CommandProcessor::CheckSubmissionFence(u64 await_submission) {
             "Direct3D 12 fence");
       }
     }
-    // A submission is not ended if not started or if ending failed, so clamp the index.
     await_submission = submission_current_ - 1;
   }
 
@@ -3027,7 +2989,6 @@ bool D3D12CommandProcessor::EndSubmission(bool is_swap) {
     if (FAILED(provider.GetDevice()->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,
                                                             IID_PPV_ARGS(&command_allocator)))) {
       REXGPU_ERROR("Failed to create a command allocator");
-      // The submission cannot be skipped, as resources would be left in an undefined state.
       return false;
     }
     command_allocator_writable_first_ = new CommandAllocator;
@@ -3056,12 +3017,10 @@ bool D3D12CommandProcessor::EndSubmission(bool is_swap) {
 
     pipeline_cache_->EndSubmission();
 
-    // Resources with queued barriers may be destroyed between frames, so submit barriers now.
     SubmitBarriers();
 
     ID3D12CommandQueue* direct_queue = provider.GetDirectQueue();
 
-    // ExecuteCommandLists boundaries are full UAV and aliasing barriers, so use one list per call.
     ID3D12CommandAllocator* command_allocator =
         command_allocator_writable_first_->command_allocator;
     command_allocator->Reset();
@@ -3150,8 +3109,6 @@ bool D3D12CommandProcessor::EndSubmission(bool is_swap) {
 
       texture_cache_->ClearCache();
 
-      // Root signatures are not cleared, as the pipelines that reference them are not destroyed.
-
       primitive_processor_->ClearCache();
 
       render_target_cache_->ClearCache();
@@ -3208,7 +3165,6 @@ void D3D12CommandProcessor::UpdateFixedFunctionState(
     draw_state::GetHostBlendConstant(
         regs, normalized_color_mask, bound_depth_and_color_render_target_bits,
         GetD3D12Provider().IsAlphaBlendFactorSupported(), blend_factor);
-    // Bit pattern comparison instead of != so NaN does not invalidate it on every draw.
     ff_blend_factor_update_needed_ |= !AreBitsEqual(ff_blend_factor_, blend_factor);
     if (ff_blend_factor_update_needed_) {
       std::memcpy(ff_blend_factor_, blend_factor, sizeof(f32) * 4);
@@ -3236,12 +3192,10 @@ void D3D12CommandProcessor::UpdateFixedFunctionState(
       ff_stencil_ref_update_needed_ = false;
     }
 
-    // Guest pipelines have the dynamic depth bias flag here, and the pipeline is already bound.
     if (GetD3D12Provider().IsDynamicDepthBiasSupported()) {
       const draw_state::D3D10DepthBias depth_bias = draw_state::GetD3D10DepthBias(
           regs, primitive_polygonal, normalized_depth_control, pixel_shader_writes_depth);
       const f32 depth_bias_constant = static_cast<f32>(depth_bias.constant);
-      // The values the pipeline cache bakes without the dynamic depth bias.
       const f32 depth_bias_slope_scaled =
           depth_bias.slope_scaled *
           static_cast<f32>(std::max(render_target_cache_->GetDrawResolutionScaleX(),
@@ -3295,7 +3249,6 @@ void D3D12CommandProcessor::UpdateSystemConstantValues(
   system_constants_layer_borders_used_ = result.layer_borders_used;
   bool dirty = result.dirty;
   u32 flags = result.flags;
-  // A resource cannot be in UAV and read only states at once, so memexport requires a UAV.
   if (shared_memory_is_uav) {
     flags |= DXBCShaderTranslator::kSysFlagSharedMemoryIsUAV;
   }
@@ -3311,7 +3264,6 @@ void D3D12CommandProcessor::UpdateSystemConstantValues(
         flags |= DXBCShaderTranslator::kSysFlagROVDepthWrite;
       }
     } else {
-      // Stencil without depth testing always passes and keeps the stored depth.
       flags |= DXBCShaderTranslator::kSysFlagROVDepthPassIfLess |
                DXBCShaderTranslator::kSysFlagROVDepthPassIfEqual |
                DXBCShaderTranslator::kSysFlagROVDepthPassIfGreater;
@@ -3333,7 +3285,6 @@ void D3D12CommandProcessor::UpdateSystemConstantValues(
   dirty |= system_constants_.vertex_index_offset != vgt_indx_offset;
   system_constants_.vertex_index_offset = vgt_indx_offset;
 
-  // Log2 of sample count, for alpha to mask and for ROV EDRAM addressing with MSAA.
   u32 sample_count_log2_x = rb_surface_info.msaa_samples >= xenos::MSAASamples::k4X ? 1 : 0;
   u32 sample_count_log2_y = rb_surface_info.msaa_samples >= xenos::MSAASamples::k2X ? 1 : 0;
   dirty |= system_constants_.sample_count_log2[0] != sample_count_log2_x;
@@ -3416,7 +3367,6 @@ bool D3D12CommandProcessor::UpdateBindings(const D3D12Shader* vertex_shader,
       bindless_resources_used_ ? kRootParameterBindlessSharedMemory
                                : kRootParameterBindfulSharedMemoryAndEDRAM;
 
-  // Shader constant base addresses are hardcoded, as they never differ in practice.
   REX_ASSERT(regs[std::to_underlying(xenos::Register::SQ_VS_CONST)] == 0x000FF000 ||
              regs[std::to_underlying(xenos::Register::SQ_VS_CONST)] == 0x00000000);
   REX_ASSERT(regs[std::to_underlying(xenos::Register::SQ_PS_CONST)] == 0x000FF100 ||
@@ -3442,7 +3392,6 @@ bool D3D12CommandProcessor::UpdateBindings(const D3D12Shader* vertex_shader,
     current_graphics_root_up_to_date_ &= ~(1u << root_parameter_system_constants);
   }
   if (!IsConstantBufferUpToDate(ConstantBuffer::kFloatVertex)) {
-    // A valid binding is required even without float constants, so allocate an empty buffer.
     u8* float_constants = constant_buffer_pool_->Request(
         frame_current_,
         sizeof(f32) * 4 * std::max(float_constant_count_vertex, static_cast<u32>(1)),
@@ -3590,7 +3539,6 @@ bool D3D12CommandProcessor::UpdateBindings(const D3D12Shader* vertex_shader,
         (sampler_count_pixel && !cbuffer_binding_descriptor_indices_pixel_.up_to_date)) {
       for (u32 i = 0; i < 2; ++i) {
         if (i) {
-          // After an overflow, sampler indices are undefined even if heap creation fails.
           cbuffer_binding_descriptor_indices_vertex_.up_to_date = false;
           cbuffer_binding_descriptor_indices_pixel_.up_to_date = false;
           ID3D12DescriptorHeap* sampler_heap_new;
@@ -3611,7 +3559,6 @@ bool D3D12CommandProcessor::UpdateBindings(const D3D12Shader* vertex_shader,
                           "after an overflow of the previous one");
             }
           }
-          // The heap changes only after successful creation, so failure leaves values defined.
           sampler_bindless_heaps_overflowed_.push_back(
               std::make_pair(sampler_bindless_heap_current_, submission_current_));
           sampler_bindless_heap_current_ = sampler_heap_new;
@@ -3620,7 +3567,6 @@ bool D3D12CommandProcessor::UpdateBindings(const D3D12Shader* vertex_shader,
           sampler_bindless_heap_gpu_start_ =
               sampler_bindless_heap_current_->GetGPUDescriptorHandleForHeapStart();
           sampler_bindless_heap_allocated_ = 0;
-          // The heap only holds texture cache samplers, so invalidate all of them.
           texture_cache_bindless_sampler_map_.clear();
           deferred_command_list_.SetDescriptorHeaps(view_bindless_heap_,
                                                     sampler_bindless_heap_current_);
@@ -3767,10 +3713,8 @@ bool D3D12CommandProcessor::UpdateBindings(const D3D12Shader* vertex_shader,
     if (write_textures_pixel) {
       view_count_partial_update += texture_count_pixel;
     }
-    // 4 descriptors for shared memory SRV, null UAV, null SRV and shared memory UAV.
     size_t view_count_full_update = 4 + texture_count_vertex + texture_count_pixel;
     if (edram_rov_used) {
-      // 2 more for the EDRAM UAV in both tables.
       view_count_full_update += 2;
     }
     D3D12_CPU_DESCRIPTOR_HANDLE view_cpu_handle;
@@ -4019,7 +3963,6 @@ void D3D12CommandProcessor::RetireReadbackSlot(ReadbackBuffer& readback, u32 ind
     if (readback.mapped_data[index]) {
       readback.buffers[index]->Unmap(0, nullptr);
     }
-    // A copy into the slot may still be in flight.
     const u64 retire_submission = readback::GetSlotRetireSubmission(
         readback.submission_written[index], submission_completed_);
     if (retire_submission) {
@@ -4190,7 +4133,6 @@ void D3D12CommandProcessor::ShutdownGPUTiming() {
 }
 
 void D3D12CommandProcessor::CollectGPUTimestamps(u64 first_submission, u64 last_submission) {
-  // A removed device reports UINT64_MAX as completed.
   last_submission = std::min(last_submission, submission_current_ - 1);
   const D3D12_RANGE read_range = {0, sizeof(u64) * 2 * GPUTimestampRing::kSlotCount};
   void* mapping = nullptr;
@@ -4224,7 +4166,6 @@ void D3D12CommandProcessor::CollectGPUTimestamps(u64 first_submission, u64 last_
 void D3D12CommandProcessor::DisableHostOcclusionQueries() {
   if (active_occlusion_query_.valid && occlusion_query_heap_) {
     u32 host_index = active_occlusion_query_.host_index;
-    // Clear before EndSubmission so its safety net does not issue a second EndQuery.
     active_occlusion_query_ = {};
     if (BeginSubmission(true)) {
       deferred_command_list_.D3DEndQuery(occlusion_query_heap_.Get(), D3D12_QUERY_TYPE_OCCLUSION,
