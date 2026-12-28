@@ -18,40 +18,13 @@
 
 namespace rex::gpu::alu {
 
-/**
- * Emits the saturate modifier of an ALU result in integers. The vector and the scalar operation
- * have the same modifier in both shader stages. With the float32 bits of the result:
- * - a NaN keeps its bits, where a host saturate gives 0
- * - any other value with the sign bit set gives +0, which includes -0 and a negative denormal
- * - a value above 1.0 gives 1.0
- * - every other value keeps its bits, which includes a positive denormal
- *
- * The emitter provides, for 32-bit unsigned values and bools:
- * - Value Constant(u32);
- * - Value Int(IntOp, Value, Value);
- * - Value Compare(IntCompare, Value, Value), a bool;
- * - Value Select(Value condition, Value if_true, Value if_false).
- *
- * @tparam Emitter The emitter of a shader translator, or one that calculates on the CPU.
- */
 template <typename Emitter>
 class SaturateCodeEmitter {
  public:
   using Value = Emitter::Value;
 
-  /**
-   * Creates the saturate steps for an emitter.
-   *
-   * @param emitter Receives the steps. It outlives this object.
-   */
   explicit SaturateCodeEmitter(Emitter& emitter) : e_(emitter) {}
 
-  /**
-   * Emits the saturation of a result.
-   *
-   * @param bits The float32 bits of the result of the operation.
-   * @return The float32 bits of the saturated result.
-   */
   Value Saturate(Value bits) {
     const Value one = e_.Constant(UINT32_C(0x3F800000));
     const Value limited = e_.Int(IntOp::kMin, bits, one);
