@@ -45,16 +45,9 @@ class VulkanRenderTargetCache final : public RenderTargetCache {
  public:
   union RenderPassKey {
     struct {
-      /** Guest sample count, kept at 2x when 2x is emulated as 4x. */
       xenos::MSAASamples msaa_samples : xenos::kMSAASamplesBits;
-      /** Bit 0 is depth, bits 1 to 4 are color. */
       u32 depth_and_color_used : 1 + xenos::kMaxColorRenderTargets;
-      /**
-       * 0 for unused attachments. Must be kD24FS8 even for kD24S8 when
-       * VK_FORMAT_D24_UNORM_S8_UINT is not supported.
-       */
       xenos::DepthRenderTargetFormat depth_format : xenos::kDepthRenderTargetFormatBits;
-      /** Linear or sRGB format, chosen by whether host sRGB is used. */
       xenos::ColorRenderTargetFormat color_0_view_format : xenos::kColorRenderTargetFormatBits;
       xenos::ColorRenderTargetFormat color_1_view_format : xenos::kColorRenderTargetFormatBits;
       xenos::ColorRenderTargetFormat color_2_view_format : xenos::kColorRenderTargetFormatBits;
@@ -86,9 +79,6 @@ class VulkanRenderTargetCache final : public RenderTargetCache {
                           VulkanCommandProcessor& command_processor);
   ~VulkanRenderTargetCache();
 
-  /**
-   * @param shared_memory_binding_count Count checked against the storage buffer limit.
-   */
   bool Initialize(u32 shared_memory_binding_count);
   void Shutdown(bool from_destructor = false);
   void ClearCache() override;
@@ -100,14 +90,6 @@ class VulkanRenderTargetCache final : public RenderTargetCache {
 
   VkBuffer GetEDRAMBuffer() const { return edram_buffer_; }
 
-  /**
-   * Performs the resolve to a shared memory area according to the current register values and
-   * clears the render targets if needed. Must be in a frame.
-   *
-   * @param written_address_out Receives the written address, 0 when nothing was written.
-   * @param written_length_out Receives the written length, 0 when nothing was written.
-   * @return True on success.
-   */
   bool Resolve(IPhysicalMemory& memory, VulkanSharedMemory& shared_memory,
                VulkanTextureCache& texture_cache, u32& written_address_out,
                u32& written_length_out);
@@ -123,15 +105,7 @@ class VulkanRenderTargetCache final : public RenderTargetCache {
                                          VkRenderingAttachmentInfo* depth_attachment,
                                          VkRenderingAttachmentInfo* stencil_attachment) const;
 
-  /**
-   * Reports whether R16G16_SNORM is used, which covers -1 to 1 rather than the needed -32 to 32.
-   * Persistent data does not depend on it, so per project configuration may override it.
-   */
   bool IsFixedRG16TruncatedToMinus1To1() const;
-  /**
-   * Reports whether R16G16B16A16_SNORM is used, which covers -1 to 1 rather than the needed -32 to
-   * 32. Persistent data does not depend on it, so per project configuration may override it.
-   */
   bool IsFixedRGBA16TruncatedToMinus1To1() const;
   bool IsGammaRenderTargetAsUnorm16() const { return gamma_render_target_as_unorm16_; }
 
@@ -150,21 +124,9 @@ class VulkanRenderTargetCache final : public RenderTargetCache {
                                    : msaa_2x_no_attachments_supported_;
   }
 
-  /**
-   * Whether the interlock pixel shaders keep whole quads executing after the early depth test with
-   * quad swaps, as the driver's fine derivatives don't tell the pixels of a quad apart.
-   */
   bool IsPixelShaderInterlockQuadSwapUsed() const { return fsi_quad_swaps_; }
 
-  /**
-   * A render pass managed by the render target cache may be ended and resumed at any time, to allow
-   * copying and texture loading.
-   *
-   * @param key Selects the sample count, attachments and formats of the pass.
-   * @return The render pass, or VK_NULL_HANDLE if failed to create.
-   */
   VkRenderPass GetHostRenderTargetsRenderPass(RenderPassKey key);
-  /** The interlock render pass for draws with the guest sample count. */
   VkRenderPass GetPixelShaderInterlockRenderPass(xenos::MSAASamples msaa_samples) const {
     REX_ASSERT(GetPath() == Path::kPixelShaderInterlock);
     return fsi_render_passes_[gpu::vulkan::GetInterlockRenderPassIndex(
@@ -173,15 +135,6 @@ class VulkanRenderTargetCache final : public RenderTargetCache {
 
   VkFormat GetDepthVulkanFormat(xenos::DepthRenderTargetFormat format) const;
   VkFormat GetColorVulkanFormat(xenos::ColorRenderTargetFormat format) const;
-  /**
-   * Returns the format used for ownership transfers. Integer formats are preferred because
-   * floating point NaNs must be propagated without changing the bit representation and SNORM has
-   * two representations of -1.
-   *
-   * @param format Color render target format.
-   * @param msaa_samples Guest MSAA sample count.
-   * @param is_integer_out Receives whether the returned format is an integer one.
-   */
   VkFormat GetColorOwnershipTransferVulkanFormat(
       xenos::ColorRenderTargetFormat format,
       xenos::MSAASamples msaa_samples = xenos::MSAASamples::k1X,
@@ -204,33 +157,23 @@ class VulkanRenderTargetCache final : public RenderTargetCache {
   void RequestPixelShaderInterlockBarrier() override;
 
  private:
-  /** Fragment and compute usages are never combined. */
   enum class EDRAMBufferUsage : u8 {
-    /** Fragment reads while storing the host depth copy. */
     kFragmentRead,
-    /** Fragment shader interlock depth, stencil and color operations. */
     kFragmentReadWrite,
-    /** Resolve copying to the shared memory. */
     kComputeRead,
-    /** Resolve copying from host render targets. */
     kComputeWrite,
     kTransferRead,
     kTransferWrite,
   };
 
-  /** Values are ordered by how strong the barrier conditions are. */
   enum class EDRAMBufferModificationStatus : u8 {
     kUnmodified,
-    /** Must commit before the next fragment shader interlock usage with overlap. */
     kViaFragmentShaderInterlock,
-    /** Must commit before any next fragment shader interlock usage. */
     kViaUnordered,
   };
 
   enum ResolveCopyDescriptorSet : u8 {
-    /** Never changes. */
     kResolveCopyDescriptorSetEDRAM,
-    /** Shared memory or a region in it. */
     kResolveCopyDescriptorSetDest,
 
     kResolveCopyDescriptorSetCount,
@@ -257,7 +200,6 @@ class VulkanRenderTargetCache final : public RenderTargetCache {
 
   Path path_ = Path::kHostRenderTargets;
 
-  // Accessible in fragment and compute shaders.
   VkDescriptorSetLayout descriptor_set_layout_storage_buffer_ = VK_NULL_HANDLE;
   VkDescriptorSetLayout descriptor_set_layout_sampled_image_ = VK_NULL_HANDLE;
   VkDescriptorSetLayout descriptor_set_layout_sampled_image_x2_ = VK_NULL_HANDLE;
@@ -279,16 +221,12 @@ class VulkanRenderTargetCache final : public RenderTargetCache {
   std::array<VkPipeline, static_cast<size_t>(draw_state::ResolveCopyShaderIndex::kCount)>
       resolve_copy_pipelines_{};
 
-  /** On the fragment shader interlock path it only passes parameters to pipeline setup. */
   RenderPassKey last_update_render_pass_key_;
   VkRenderPass last_update_render_pass_ = VK_NULL_HANDLE;
-  /** Not used on the fragment shader interlock path. */
   u32 last_update_framebuffer_pitch_tiles_at_32bpp_ = 0;
-  /** Not used on the fragment shader interlock path. */
   const RenderTarget* last_update_framebuffer_attachments_[1 + xenos::kMaxColorRenderTargets] = {};
   const Framebuffer* last_update_framebuffer_ = VK_NULL_HANDLE;
 
-  /** Must outlive the framebuffers referencing it. */
   class VulkanRenderTarget final : public RenderTarget {
    public:
     static constexpr VkPipelineStageFlags kColorDrawStageMask =
@@ -303,7 +241,6 @@ class VulkanRenderTargetCache final : public RenderTargetCache {
     static constexpr VkImageLayout kDepthDrawLayout =
         VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
 
-    /** Takes ownership of the Vulkan objects passed to the constructor. */
     VulkanRenderTarget(RenderTargetKey key, VulkanRenderTargetCache& render_target_cache,
                        VkImage image, VkDeviceMemory memory, VkImageView view_depth_color,
                        VkImageView view_depth_stencil, VkImageView view_stencil,
@@ -370,13 +307,11 @@ class VulkanRenderTargetCache final : public RenderTargetCache {
     VkDeviceMemory memory_;
 
     VkImageView view_depth_color_;
-    /** Optional views. */
     VkImageView view_depth_stencil_;
     VkImageView view_stencil_;
     VkImageView view_srgb_;
     VkImageView view_color_transfer_separate_;
 
-    /** Two sampled images for depth and stencil, one for color. */
     size_t descriptor_set_index_transfer_source_;
 
     VkPipelineStageFlags current_stage_mask_ = 0;
@@ -387,9 +322,7 @@ class VulkanRenderTargetCache final : public RenderTargetCache {
   struct FramebufferKey {
     RenderPassKey render_pass_key;
 
-    /** Same as RenderTargetKey::pitch_tiles_at_32bpp. */
     u32 pitch_tiles_at_32bpp : 8;
-    /** Range is [0, 2047]. */
     u32 depth_base_tiles : xenos::kEDRAMBaseTilesBits;
     u32 color_0_base_tiles : xenos::kEDRAMBaseTilesBits;
     u32 padding_0 : 2;
@@ -411,12 +344,10 @@ class VulkanRenderTargetCache final : public RenderTargetCache {
   static_assert(std::is_trivially_copyable_v<FramebufferKey> &&
                 std::has_unique_object_representations_v<FramebufferKey>);
 
-  /** Ordered from the least to the most frequently changed. */
   enum TransferUsedDescriptorSet : u8 {
     kTransferUsedDescriptorSetHostDepthBuffer,
     kTransferUsedDescriptorSetHostDepthStencilTextures,
     kTransferUsedDescriptorSetDepthStencilTextures,
-    /** Mutually exclusive with kTransferUsedDescriptorSetDepthStencilTextures. */
     kTransferUsedDescriptorSetColorTexture,
 
     kTransferUsedDescriptorSetCount,
@@ -431,11 +362,9 @@ class VulkanRenderTargetCache final : public RenderTargetCache {
                                                 << kTransferUsedDescriptorSetColorTexture,
   };
 
-  /** 32 bit push constants keep size calculation simple and avoid std140 packing issues. */
   enum TransferUsedPushConstantDword : u8 {
     kTransferUsedPushConstantDwordHostDepthAddress,
     kTransferUsedPushConstantDwordAddress,
-    /** Changed eight times per transfer. */
     kTransferUsedPushConstantDwordStencilMask,
 
     kTransferUsedPushConstantDwordCount,
@@ -506,12 +435,7 @@ class VulkanRenderTargetCache final : public RenderTargetCache {
   };
 
   enum DumpDescriptorSet : u8 {
-    /**
-     * Never changes. Same in both color and depth pipeline layouts and kept first for pipeline
-     * layout compatibility, so it is set once.
-     */
     kDumpDescriptorSetEDRAM,
-    /** One resolve may need multiple sources. Layouts differ for color and depth. */
     kDumpDescriptorSetSource,
 
     kDumpDescriptorSetCount,
@@ -541,79 +465,30 @@ class VulkanRenderTargetCache final : public RenderTargetCache {
     }
   };
 
-  /**
-   * Returns the framebuffer for the render pass, or null if failed to create, or null if failed to
-   * create.
-   */
   const Framebuffer* GetHostRenderTargetsFramebuffer(
       RenderPassKey render_pass_key, u32 pitch_tiles_at_32bpp,
       const RenderTarget* const* depth_and_color_render_targets);
 
-  /**
-   * Returns the fragment shader module for an ownership transfer, caching it per key, or
-   * VK_NULL_HANDLE if failed to create.
-   *
-   * @param key Selects the transfer mode and the sample counts and formats of both sides.
-   */
   VkShaderModule GetTransferShader(TransferShaderKey key);
-  /** The pipeline layout of the mode, with the host depth buffer when the key takes a copy. */
   static TransferPipelineLayoutIndex GetTransferPipelineLayoutIndex(TransferShaderKey key);
-  /**
-   * With sample rate shading there is one pipeline, without it as many pipelines as there are
-   * samples.
-   *
-   * @param key Selects the render pass and the transfer shader.
-   * @return Pointer to the pipelines, or null if failed to create a pipeline.
-   */
   VkPipeline const* GetTransferPipelines(TransferPipelineKey key);
 
-  /** Performs the stencil restores the cache collected, before anything reads their targets. */
   void PerformStencilRestores();
 
-  /**
-   * Performs ownership transfers for render targets. Each render target and vector may be null
-   * or empty when there is nothing to do. resolve_clear_rectangle is expected from
-   * PrepareHostRenderTargetsResolveClear, which does all the needed size bound checks.
-   *
-   * @param render_target_count Length of the render_targets and render_target_transfers arrays.
-   * @param render_targets Render target pointers, each of which may be null.
-   */
   void PerformTransfersAndResolveClears(
       u32 render_target_count, RenderTarget* const* render_targets,
       const std::vector<Transfer>* render_target_transfers,
       const u64* render_target_resolve_clear_values = nullptr,
       const Transfer::Rectangle* resolve_clear_rectangle = nullptr);
 
-  /**
-   * Returns the compute pipeline copying a host render target to the EDRAM buffer, or
-   * VK_NULL_HANDLE if failed to create.
-   *
-   * @param key Selects the sample count, format and depth flag of the dumped render target.
-   */
   VkPipeline GetDumpPipeline(EDRAMDumpShaderKey key);
 
-  /**
-   * Writes the host render targets of dump_rectangles_ straight into shared memory in the
-   * destination's guest texture layout, skipping edram_buffer_ and the copy back out of it.
-   * Records nothing and returns false if it cannot, leaving the caller to dump and copy.
-   *
-   * @param copy_shader_constants Constants of the fast copy the resolve would have used.
-   * @param dump_base Span of the source, from ResolveRequest::GetCopyEDRAMTileSpan.
-   */
   bool DirectResolveRenderTargets(
       const draw_state::ResolveRequest& resolve_info,
       const draw_state::ResolveCopyShaderConstants& copy_shader_constants, u32 dump_base,
       u32 dump_row_length_used, u32 dump_pitch, VulkanSharedMemory& shared_memory,
       VulkanTextureCache& texture_cache);
 
-  /**
-   * Writes the host render target contents inside the dump rectangles to edram_buffer_.
-   *
-   * @param dump_base First EDRAM tile to dump.
-   * @param dump_row_length_used Used row length in tiles.
-   * @param dump_pitch Row pitch in tiles.
-   * @return True on success.
-   */
   bool DumpRenderTargets(u32 dump_base, u32 dump_row_length_used, u32 dump_rows, u32 dump_pitch);
 
   bool gamma_render_target_as_unorm16_ = false;
@@ -629,19 +504,12 @@ class VulkanRenderTargetCache final : public RenderTargetCache {
   bool color_rg16_draw_format_fallback_to_float_ = false;
   bool color_rgba16_draw_format_fallback_to_float_ = false;
 
-  /** VK_NULL_HANDLE if failed to create. */
   std::unordered_map<RenderPassKey, VkRenderPass, RenderPassKey::Hasher> render_passes_;
 
   std::unordered_map<FramebufferKey, Framebuffer, FramebufferKey::Hasher> framebuffers_;
-  /** Framebuffers dropped on a render target reuse, with the submission that last used them. */
   std::deque<std::pair<u64, VkFramebuffer>> framebuffers_to_destroy_;
-  /** Destroys the queued framebuffers whose submission is up to completed_submission. */
   void DestroyQueuedFramebuffers(u64 completed_submission);
 
-  /**
-   * Set 0 is the EDRAM storage buffer, set 1 is the source depth sampled image (and unused
-   * stencil from the transfer descriptor set). HostDepthStoreConstants go via push constants.
-   */
   VkPipelineLayout host_depth_store_pipeline_layout_ = VK_NULL_HANDLE;
   VkPipeline host_depth_store_pipelines_[static_cast<size_t>(xenos::MSAASamples::k4X) + 1] = {};
 
@@ -649,38 +517,24 @@ class VulkanRenderTargetCache final : public RenderTargetCache {
   VkShaderModule transfer_passthrough_vertex_shader_ = VK_NULL_HANDLE;
   VkPipelineLayout
       transfer_pipeline_layouts_[static_cast<size_t>(TransferPipelineLayoutIndex::kCount)] = {};
-  /** VK_NULL_HANDLE if failed to create. */
   std::unordered_map<TransferShaderKey, VkShaderModule, TransferShaderKey::Hasher>
       transfer_shaders_;
-  /**
-   * With sample rate shading, one pipeline per entry, without it one pipeline per sample per entry.
-   * VK_NULL_HANDLE if failed to create.
-   */
   std::unordered_map<TransferPipelineKey, std::array<VkPipeline, 4>, TransferPipelineKey::Hasher>
       transfer_pipelines_;
 
   VkPipelineLayout dump_pipeline_layout_color_ = VK_NULL_HANDLE;
   VkPipelineLayout dump_pipeline_layout_depth_ = VK_NULL_HANDLE;
-  /**
-   * Compute pipelines copying host render targets to EDRAM, or with direct_resolve in the key, to
-   * shared memory. VK_NULL_HANDLE if failed.
-   */
   std::unordered_map<EDRAMDumpShaderKey, VkPipeline, EDRAMDumpShaderKey::Hasher> dump_pipelines_;
-  /** Like the dump layouts, but with the compute-only storage buffer of shared memory in set 0. */
   VkPipelineLayout direct_resolve_pipeline_layout_color_ = VK_NULL_HANDLE;
   VkPipelineLayout direct_resolve_pipeline_layout_depth_ = VK_NULL_HANDLE;
 
-  /** Temporary storage for Resolve. */
   std::vector<Transfer> clear_transfers_[2];
 
-  /** Temporary storage for PerformTransfersAndResolveClears. */
   std::vector<TransferInvocation> current_transfer_invocations_;
 
-  /** Temporary storage for DumpRenderTargets. */
   std::vector<ResolveCopyDumpRectangle> dump_rectangles_;
   std::vector<DumpInvocation> dump_invocations_;
 
-  /** By gpu::vulkan::GetInterlockRenderPassIndex. */
   std::array<VkRenderPass, 2> fsi_render_passes_ = {};
   std::array<Framebuffer, 2> fsi_framebuffers_;
   bool fsi_variable_multisample_rate_ = true;
