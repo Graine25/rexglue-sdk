@@ -37,7 +37,6 @@ using rex::test::ReadConsoleRecords;
 namespace fetch = rex::gpu::fetch;
 namespace float16 = rex::gpu::float16;
 
-/** The value classes of a float16 that the records are counted by. */
 enum class Float16Class : u8 { kZero, kDenormal, kNormal, kExponent31, kCount };
 
 Float16Class GetFloat16Class(u32 half) {
@@ -51,7 +50,6 @@ Float16Class GetFloat16Class(u32 half) {
   return magnitude >= 0x7C00 ? Float16Class::kExponent31 : Float16Class::kNormal;
 }
 
-/** The decode steps on the three CPU emitters. They give the same bits or the result is false. */
 struct HostDecode {
   u32 bits = 0;
   bool is_same = false;
@@ -68,7 +66,6 @@ HostDecode DecodeOnHost(u32 half) {
                         !msb_emitter.IsMisused() && !firstbit_emitter.IsMisused()};
 }
 
-/** Matched and total records, for each sign bit of the float16 and each class of its value. */
 struct Score {
   std::array<std::array<u32, static_cast<size_t>(Float16Class::kCount)>, 2> matched = {};
   std::array<std::array<u32, static_cast<size_t>(Float16Class::kCount)>, 2> total = {};
@@ -84,12 +81,6 @@ struct Score {
   }
 };
 
-/**
- * Scores the decode against the records of a fixture.
- *
- * @param half_column The column of the float16.
- * @param result_columns The columns that hold its float32 bits.
- */
 Score ScoreRecords(const ConsoleRecords& records, size_t half_column,
                    std::span<const size_t> result_columns) {
   Score score;
@@ -110,7 +101,6 @@ Score ScoreRecords(const ConsoleRecords& records, size_t half_column,
   return score;
 }
 
-/** Every record matches, and both signs hold denormals and exponent 31. */
 void CheckScore(const Score& score) {
   CHECK(score.matched == score.total);
   for (size_t sign = 0; sign < 2; ++sign) {
@@ -147,7 +137,6 @@ REX_TEST_CASE(
   REQUIRE(records.columns == "format,sign,number,component,h,value");
   constexpr size_t kResultColumns[] = {5};
   CheckScore(ScoreRecords(records, 4, kResultColumns));
-  // Unsigned, signed and biased, each in the fraction and the integer number mode.
   u32 matched[3][2] = {};
   u32 total[3][2] = {};
   for (size_t i = 0; i < records.count; ++i) {
@@ -201,13 +190,10 @@ REX_TEST_CASE("The float16 decode steps give one result on every emitter for eve
   for (u32 half = 0; half <= 0xFFFF; ++half) {
     const HostDecode decode = DecodeOnHost(half);
     differing += static_cast<u32>(!decode.is_same);
-    // The CPU conversion the shader interpreter uses.
     mismatches += static_cast<u32>(
         decode.bits != std::bit_cast<u32>(rex::xenos::HalfToFloat(static_cast<u16>(half), true)));
-    // Bits 16 to 31 of the input are ignored.
     upper_bit_mismatches +=
         static_cast<u32>(DecodeOnHost(half | (~half << 16)).bits != decode.bits);
-    // No infinity and no NaN.
     specials += static_cast<u32>((decode.bits & 0x7F800000) == 0x7F800000);
   }
   CHECK(differing == 0);
