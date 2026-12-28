@@ -30,13 +30,11 @@ namespace {
 
 constexpr int kCallsPerThread = 20000;
 
-/** Reports how long the threads of a pool ran together, averaged over its rounds. */
 void ReportOverlap(const char* name, const ThreadPool& pool) {
   WARN(name << ": the threads ran together for " << pool.GetOverlap() * 100.0
             << " percent of the round");
 }
 
-/** Registers 8 guest events and resolves them from host threads. */
 struct ResolveSetup {
   explicit ResolveSetup(Caller& c) : table(c.GetRuntime().GetObjectTable()) {
     for (int i = 0; i < 8; ++i) {
@@ -46,7 +44,6 @@ struct ResolveSetup {
     }
   }
 
-  /** Resolves the thread's own event, or events[0] for every thread when same is set. */
   ThreadPool::Body ResolveBody(bool same) {
     return [this, same](int index, Caller*) {
       const u32 event = events[same ? 0 : static_cast<size_t>(index)];
@@ -65,7 +62,6 @@ struct ResolveSetup {
   std::atomic<u64> misses{0};
 };
 
-/** Takes and releases the lock the table takes in ResolveObject, in the same shared mode. */
 ThreadPool::Body LockBody(rex::platform::RankedSharedMutex& mutex) {
   return [&mutex](int, Caller*) {
     for (int n = 0; n < kCallsPerThread; ++n) {
