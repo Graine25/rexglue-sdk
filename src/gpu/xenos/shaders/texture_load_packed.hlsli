@@ -1,17 +1,13 @@
 // Copyright (c) 2026 Rien Gupta <rgupta9@scu.edu>, BSD license in LICENSE
 
-// Loads up to 4 bit fields of 16 or 32 bits as 4 components of 16 bits.
-
 #include "texture_load.hlsli"
 
-// GetLoadPackedConversion in pipeline/texture/cache.cpp. The fields follow each other from the lowest bit.
 uint XePackedFieldBits(uint component) {
   return (xe_texture_load_conversion >> (component << 2u)) & 15u;
 }
 uint XePackedBytesLog2() { return ((xe_texture_load_conversion >> 16u) & 1u) + 1u; }
 bool XePackedIsSigned() { return (xe_texture_load_conversion & (1u << 17u)) != 0u; }
 bool XePackedSwapsYZ() { return (xe_texture_load_conversion & (1u << 19u)) != 0u; }
-// The console keeps 16 bits of linear components.
 bool XePackedIsTo16() { return (xe_texture_load_conversion & (1u << 24u)) != 0u; }
 
 float XeUnpackField(uint field, uint bits) {
@@ -22,7 +18,6 @@ float XeUnpackField(uint field, uint bits) {
   if (!XePackedIsSigned()) {
     return float((field << unused_bits) >> unused_bits) / float((1u << bits) - 1u);
   }
-  // The lowest value is below -1 and is clamped. A single bit is 0 or -1 of 8 bits.
   float value = float(int(field << unused_bits) >> int(unused_bits));
   return max(value / (bits == 1u ? 127.0 : float((1u << (bits - 1u)) - 1u)), -1.0);
 }
@@ -32,7 +27,6 @@ float XeUnpackGamma(uint texel, uint component, uint field_start, uint bits) {
     uint field = (texel >> field_start) & ((1u << bits) - 1u);
     uint value;
     if (XePackedFieldBits(3u) != 0u) {
-      // To 1020ths, as 8 bits are.
       field = bits == 10u ? field - (field >> 8u) : field * (bits == 2u ? 340u : 4u);
       value = XeLinearToUNorm16(XeGammaToLinear10(field));
     } else {
@@ -40,7 +34,6 @@ float XeUnpackGamma(uint texel, uint component, uint field_start, uint bits) {
     }
     return float(value) / 65535.0;
   }
-  // The console converts the bytes of the texel whatever its fields are.
   return float(XeGammaToLinear8((texel >> (component * 8u)) & 0xFFu) << (bits - 8u)) /
          float((1u << bits) - 1u);
 }
@@ -57,9 +50,7 @@ uint2 XeUnpackTexel(uint texel) {
   value.z = XeUnpackField(texel >> field_start, bits);
   field_start += bits;
   bits = XePackedFieldBits(3u);
-  // A shift by 32 is not defined.
   value.w = XeUnpackField(texel >> min(field_start, 31u), bits);
-  // Components that are not stored repeat the last one that is.
   if (XePackedFieldBits(1u) == 0u) {
     value.y = value.x;
   }
