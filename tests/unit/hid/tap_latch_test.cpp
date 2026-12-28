@@ -26,7 +26,6 @@ using std::chrono::milliseconds;
 constexpr u16 kA = 0x1000;
 constexpr u16 kB = 0x2000;
 
-/** Ids of threads that ran concurrently so every id is distinct. */
 std::vector<std::thread::id> ThreadIds(size_t count) {
   std::latch created(1);
   std::vector<std::jthread> threads;
@@ -89,7 +88,6 @@ REX_TEST_CASE("a new thread takes the place of the one that read longest ago", "
   }
   CHECK(latch.Take(ids[0], 0, At(10)) == 0);
   latch.Add(kA);
-  // A press from before the first read of a thread is not delivered to it.
   CHECK(latch.Take(ids[4], 0, At(12)) == 0);
   CHECK(latch.Take(ids[0], 0, At(13)) == kA);
   CHECK(latch.Take(ids[2], 0, At(13)) == kA);
