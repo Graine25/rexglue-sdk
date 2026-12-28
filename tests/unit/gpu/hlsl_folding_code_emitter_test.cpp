@@ -44,7 +44,6 @@ REX_TEST_CASE("The folding emitter writes no statement for a known result", "[gp
   }
   CHECK(e.MultiplyLow(x, one).text == "x");
   CHECK(e.MultiplyLow(zero, x).known == 0);
-  // Every step above has a known result or gives an operand.
   CHECK(e.GetText().empty());
 }
 
@@ -59,7 +58,6 @@ REX_TEST_CASE("The folding emitter leaves out the statements that nothing reads"
   const Value next = e.Int(alu::IntOp::kAdd, total, round);
   const Value next_round = e.MultiplyLow(round, x);
   e.Assign(total, next);
-  // The next pass of the loop reads this value.
   e.Assign(round, next_round);
   e.Write("result = " + std::string(total.text) + ";\n", {total});
   const std::string text = e.GetText();
