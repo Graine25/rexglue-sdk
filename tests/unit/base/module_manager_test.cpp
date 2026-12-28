@@ -100,7 +100,6 @@ class ManagedModule final : public rex::Module, public IManagedExample {
 
   IManagedExample* Served() { return this; }
 
-  /** The number of Init calls that fail. */
   int fail_init = 0;
   bool connected = false;
   std::vector<rex::InterfaceType> required;
@@ -118,7 +117,6 @@ class ManagedModule final : public rex::Module, public IManagedExample {
   bool serves_;
 };
 
-/** Registers and loads a module compiled into the program. */
 rex::Result<void> StartModule(rex::IModuleManager& modules, ManagedModule& module) {
   REX_TRY_VOID(modules.Register(module));
   return modules.Load(module.GetName());
@@ -128,7 +126,6 @@ inline constexpr rex::ModuleName kListener{"listener"};
 inline constexpr rex::ModuleName kTitle{"title"};
 inline constexpr rex::ModuleName kQueue{"queue"};
 
-/** A module that records the module events it gets. */
 class Listener final : public rex::Module, public rex::IModuleEvents {
  public:
   explicit Listener(Events& events) : events_(events) {}
@@ -164,7 +161,6 @@ class Listener final : public rex::Module, public rex::IModuleEvents {
   Events& events_;
 };
 
-/** Reports a loaded title, as rexkernel does. */
 class FakeTitle final : public rex::Module, public rex::ICoreUnload {
  public:
   REX_MODULE_NAME(kTitle)
@@ -176,7 +172,6 @@ class FakeTitle final : public rex::Module, public rex::ICoreUnload {
 
   bool IsTitleChanging() const override { return changing; }
 
-  /** Ends the title, as rexkernel does. */
   void End() {
     loaded = false;
     if (ended) {
@@ -189,7 +184,6 @@ class FakeTitle final : public rex::Module, public rex::ICoreUnload {
   std::function<void()> ended;
 };
 
-/** A UI thread that holds posted tasks until the test runs them. */
 class QueuedUI final : public rex::Module, public rex::IUIThread {
  public:
   REX_MODULE_NAME(kQueue)
@@ -213,7 +207,6 @@ class QueuedUI final : public rex::Module, public rex::IUIThread {
   std::vector<rex::MoveOnlyFunction<void()>> tasks;
 };
 
-/** Runs rex::Init over modules compiled into the program and ends it at the end of the case. */
 class Run {
  public:
   explicit Run(std::vector<rex::IModule*> modules = {}, std::vector<rex::IModule*> core = {}) {
