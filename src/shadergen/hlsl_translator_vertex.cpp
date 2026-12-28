@@ -29,12 +29,10 @@ std::string FormatFloatBits(f32 value) {
   return std::format("asfloat(0x{:08X}u)", std::bit_cast<u32>(value));
 }
 
-/** The dwords of one element of a vertex format. */
 u32 GetElementDwordCount(xenos::VertexFormat format) {
   return static_cast<u32>(std::popcount(xenos::GetVertexFormatNeededWords(format, 0b1111)));
 }
 
-/** The bits of each component of a fixed point vertex format, in component order. */
 std::array<u32, 4> GetElementComponentWidths(const xenos::VertexInputBinding& binding) {
   switch (binding.format) {
     case xenos::VertexFormat::k_2_10_10_10:
@@ -50,7 +48,6 @@ std::array<u32, 4> GetElementComponentWidths(const xenos::VertexInputBinding& bi
   return {bits, bits, bits, bits};
 }
 
-/** The first bit of each component of a packed vertex format in its 32 bit word. */
 std::array<u32, 4> GetPackedComponentOffsets(xenos::VertexFormat format) {
   switch (format) {
     case xenos::VertexFormat::k_10_11_11:
@@ -62,18 +59,6 @@ std::array<u32, 4> GetPackedComponentOffsets(xenos::VertexFormat format) {
   }
 }
 
-/**
- * Appends the statements that convert one fixed point component by the steps of
- * fetch::FixedToFloat.
- *
- * @param out Receives the statements, in a block of their own.
- * @param raw The `uint` expression of the component, sign extended when signed.
- * @param result The `float` variable that receives the value.
- * @param precise The qualifier of the local that holds the value.
- * @param width The bits of the component with its sign.
- * @param is_signed The component is signed.
- * @param is_normalized The component is a fraction of its largest value.
- */
 void AppendFixedToFloat(std::string& out, const std::string& raw, const std::string& result,
                         u32 width, bool is_signed, bool is_normalized, std::string_view precise) {
   out += "\t{\n";
@@ -110,8 +95,6 @@ void AppendFixedToFloat(std::string& out, const std::string& raw, const std::str
 void HLSLShaderTranslator::ProcessVertexFetchInstruction(
     const ParsedVertexFetchInstruction& instr) {
   const u32 address = instruction_address_++;
-  // A mini fetch reads another part of the vertex the full fetch before it addresses. The container
-  // gives it a vertex element of its own, so it binds to its usage's host input like a full fetch.
   const auto elements = container_.GetVertexElements();
   const auto element = std::find_if(
       elements.begin(), elements.end(),
@@ -138,18 +121,14 @@ void HLSLShaderTranslator::ProcessVertexFetchInstruction(
     if (instr.attributes.has_data_format) {
       full_fetch_.is_bound = true;
       full_fetch_.offset = instr.attributes.offset;
-      // The prefetch count field is 1 less than the count of dwords.
       full_fetch_.dword_count = std::max(GetElementDwordCount(instr.attributes.data_format),
                                          instr.attributes.prefetch_count + 1);
     }
   }
   TrackVertexIndexWrite(instr.result);
-  // A fetch whose result nothing reads is not emitted.
   if (layout_.trim_output && !GetLiveMask(instr.result)) {
     return;
   }
-  // Outside the dwords of its full fetch the console reads a mini fetch from its vertex cache. A
-  // fetch that is not bound to a declaration carries no offset to check.
   if (instr.is_mini_fetch && instr.attributes.has_data_format && full_fetch_.is_bound) {
     const i32 first = instr.attributes.offset - full_fetch_.offset;
     const u32 count = GetElementDwordCount(instr.attributes.data_format);
@@ -197,7 +176,6 @@ void HLSLShaderTranslator::ProcessVertexFetchInstruction(
                       stem, element->usage_index, form(declared), form(*binding)));
       return;
     }
-    // The instruction swizzle alone picks the components of a format the instruction names.
     const u32 count = xenos::GetVertexInputComponentCount(*binding);
     if (binding->swizzle.compare(0, count, std::string_view("xyzw").substr(0, count)) != 0) {
       Refuse(
