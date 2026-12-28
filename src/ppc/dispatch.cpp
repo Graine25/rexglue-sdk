@@ -13,7 +13,7 @@
 
 namespace rex::ppc {
 
-void Trap(PPCContext& ctx, u8* /*base*/, u16 trap_type) {
+void Trap(PPCContext& ctx, u8*, u16 trap_type) {
   switch (trap_type) {
     case 20:
     case 26: {
@@ -60,7 +60,7 @@ void ReportUnsetAddress(const char* name) {
   REXCPU_FATAL("the guest address {} was read before Load", name);
 }
 
-void ReportUnboundCall(PPCContext& ctx, u8* /*base*/) {
+void ReportUnboundCall(PPCContext& ctx, u8*) {
   REXCPU_FATAL(
       "A guest function was called by name before Load, from guest address {:08X} and host "
       "address {}",
