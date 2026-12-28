@@ -37,7 +37,6 @@ struct XenosOwner : rex::gpu::XenosSettings {
   ~XenosOwner() { REX_SETTINGS().Unregister(*this); }
 };
 
-/** A pixel shader exporting r0 to oC0, and to oC1 with rt1. */
 std::vector<u32> PixelUcode(bool rt1) {
   namespace detail = rex::test::ucode_corpus_detail;
   using rex::xenos::ucode::ExportRegister;
@@ -49,7 +48,6 @@ std::vector<u32> PixelUcode(bool rt1) {
   return detail::AssembleExecs(instructions);
 }
 
-/** SV_Target semantic index and register of each output signature parameter named SV_Target. */
 std::vector<std::pair<u32, u32>> DXBCTargets(const std::vector<rex::u8>& container) {
   namespace dxbc = rex::gpu::dxbc;
   const auto read = [&container](size_t offset) {
@@ -113,7 +111,6 @@ REX_TEST_CASE("DXBC RT0 writes SV_Target1 only with dual-source blending", "[gpu
   CHECK(rex::test::CountOpcode(dual_stats, Opcode::kMul) ==
         rex::test::CountOpcode(plain_stats, Opcode::kMul) + 1);
 
-  // A shader writing another target never gets the second output.
   const std::vector<rex::u8> two_targets = TranslateDXBCPixel(settings, true, true);
   CHECK(DXBCTargets(two_targets) == std::vector<std::pair<u32, u32>>{{0, 0}, {1, 1}});
   CHECK(rex::test::CountOpcode(rex::test::WalkDXBCShader(two_targets), Opcode::kDclOutput) ==
