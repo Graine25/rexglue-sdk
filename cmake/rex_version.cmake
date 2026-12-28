@@ -68,7 +68,6 @@ function (rex_compute_version out_var)
     set(id "dev.g${short_sha}")
   endif ()
 
-  # The floor (major, minor) must never regress behind the last tag.
   if (ARG_FLOOR_MAJOR LESS tag_major OR (ARG_FLOOR_MAJOR EQUAL tag_major AND ARG_FLOOR_MINOR LESS
                                                                              tag_minor)
   )
@@ -80,16 +79,11 @@ function (rex_compute_version out_var)
   endif ()
 
   if (ARG_FLOOR_MAJOR EQUAL tag_major AND ARG_FLOOR_MINOR EQUAL tag_minor)
-    # main has caught up to the floor, so track the released base plus commits.
-    # Do not pre-increment the patch. The next release tag uses it.
     set(${out_var}
         "${ARG_FLOOR_MAJOR}.${ARG_FLOOR_MINOR}.${tag_patch}.${commit_count}-${id}"
         PARENT_SCOPE
     )
   else ()
-    # Floor is ahead of the last tag (minor/major bumped on development but not
-    # yet released) hold at MAJOR.MINOR.0 until main catches up, ignoring the
-    # commit count so the version does not track commits-ahead-of-main.
     set(${out_var}
         "${ARG_FLOOR_MAJOR}.${ARG_FLOOR_MINOR}.0-${id}"
         PARENT_SCOPE
