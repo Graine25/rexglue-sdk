@@ -122,60 +122,26 @@ class REX_API TagScope {
 
 namespace detail {
 
-/**
- * Failure a check found in a block that is being freed. Only kForeignPointer is checked in every
- * build.
- */
 enum class BlockError : u8 {
-  kForeignPointer, /**< The block was not made by HostAlloc, or it was freed twice. */
-  kTypeMismatch, /**< The block was freed with the other form, new[] with delete or the reverse. */
-  kSizeMismatch, /**< The size passed to a sized delete differs from the requested size. */
+  kForeignPointer,
+  kTypeMismatch,
+  kSizeMismatch,
 };
 
-/** Receives a check failure. The default handler logs the failure and breaks. */
 using BlockErrorHandler = void (*)(BlockError error, const void* ptr);
 
-/**
- * Replaces the handler of check failures.
- *
- * @param handler The new handler, null restores the default.
- * @return The previous handler.
- */
 REX_API BlockErrorHandler SetBlockErrorHandler(BlockErrorHandler handler) noexcept;
 
-/**
- * Makes the next allocations fail as if the system were out of memory.
- *
- * @param count The number of allocations to fail, 0 stops failing.
- */
 REX_API void FailNextAllocations(u32 count) noexcept;
 
-/** Form of the call that allocates or frees a block. */
 enum class AllocType : u8 {
-  kScalar, /**< operator new or operator delete. */
-  kArray,  /**< operator new[] or operator delete[]. */
-  kRaw,    /**< HostAlloc or HostFree. */
+  kScalar,
+  kArray,
+  kRaw,
 };
 
-/**
- * Allocates for an operator new form.
- *
- * @param size The size in bytes.
- * @param align The alignment in bytes, 0 for the default.
- * @param type Form of the allocating call.
- * @param can_throw False for the nothrow forms, which return null on failure.
- * @return The block, or null for a nothrow form that failed.
- */
 REX_API void* NewBlock(size_t size, size_t align, AllocType type, bool can_throw);
 
-/**
- * Frees for an operator delete form. Checks the pointer in every build, and the form and size in
- * Debug.
- *
- * @param ptr The block, null does nothing.
- * @param size The size from a sized delete, 0 when unknown.
- * @param type Form of the call that allocated the block.
- */
 REX_API void DeleteBlock(void* ptr, size_t size, AllocType type) noexcept;
 
 }  // namespace detail
