@@ -29,16 +29,8 @@ namespace rex::filesystem {
 
 class NodeFile final : public IFile {
  public:
-  /**
-   * Wraps an open stream of a node.
-   *
-   * @param node The node. The file keeps it and its provider alive.
-   * @param access The access bits, generic bits expanded.
-   * @param stream The provider stream.
-   */
   NodeFile(Node& node, Access access, std::unique_ptr<NodeStream> stream);
 
-  /** Closes the stream, then releases the node, which deletes it when delete on close is set. */
   ~NodeFile() override;
 
   [[nodiscard]] Node& GetNode() const { return *node_; }
@@ -64,15 +56,8 @@ class NodeFile final : public IFile {
   std::unique_ptr<NodeStream> stream_;
 };
 
-/** A walk of the children of a directory node. */
 class NodeDirectory final : public IDirectory {
  public:
-  /**
-   * Starts a walk.
-   *
-   * @param node The directory. The walk keeps it and its provider alive.
-   * @param pattern The wildcard pattern, empty for every child.
-   */
   NodeDirectory(Node& node, std::string_view pattern);
 
   ~NodeDirectory() override;
