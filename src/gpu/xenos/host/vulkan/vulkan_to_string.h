@@ -13,7 +13,6 @@
 
 #include "gpu/xenos/host/vulkan/api.h"
 
-// vulkan_to_string.hpp includes vulkan.hpp, which includes it back unless this is defined.
 #ifndef VULKAN_HPP_NO_TO_STRING
 #define VULKAN_HPP_NO_TO_STRING
 #endif
