@@ -196,7 +196,6 @@ class REX_API Timer : public WaitHandle {
 
 namespace detail {
 
-/** Destroys the timer queue and joins its thread. The next timer creates it again. */
 REX_API void ShutdownTimerQueue();
 
 }  // namespace detail
