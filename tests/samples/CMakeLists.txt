@@ -28,7 +28,6 @@ set_target_properties(
   rex-sample-title-main PROPERTIES RUNTIME_OUTPUT_DIRECTORY $<TARGET_FILE_DIR:rexkernel>
 )
 
-# Runs from a folder of its own, with every library and a project module in the lib folder there
 if (NOT ANDROID)
   add_executable(rex-sample-library-folder library_folder_app.cpp)
   target_link_libraries(rex-sample-library-folder PRIVATE rexapp)
