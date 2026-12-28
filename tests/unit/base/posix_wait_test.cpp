@@ -411,7 +411,6 @@ REX_TEST_CASE("An event reports the state it had before a set, a reset or a puls
     CHECK_FALSE(event->Pulse());
     event->Set();
     CHECK(event->Pulse());
-    // The pulse left the event clear.
     CHECK(rex::platform::Wait(event.get(), false, 0ms) == WaitResult::kTimeout);
   }
 }
