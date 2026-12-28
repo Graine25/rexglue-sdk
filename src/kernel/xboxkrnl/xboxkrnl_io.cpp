@@ -99,16 +99,6 @@ static bool IsErrorStatus(X_STATUS status) {
   return (status & 0xC0000000) == 0xC0000000;
 }
 
-/**
- * True when an asynchronous read or write that reached the file returns X_STATUS_PENDING, with its
- * result in the status block and its event set. The STFS driver queues every request, so on an
- * STFS device each status of the file operation is pending. Elsewhere only an unbuffered request
- * that succeeds is pending.
- *
- * @param file The file the request was made on.
- * @param result The status the file operation completed with.
- * @return True when the call returns X_STATUS_PENDING.
- */
 static bool CompletesPending(const FileObject& file, X_STATUS result) {
   if (file.is_synchronous) {
     return false;
@@ -119,24 +109,10 @@ static bool CompletesPending(const FileObject& file, X_STATUS result) {
   return file.is_unbuffered && !IsErrorStatus(result);
 }
 
-/**
- * True when the handle was opened with one of the data access bits a read or a write needs.
- *
- * @param file The file the request was made on.
- * @param data The data access bits the request needs.
- * @return True when the access of the handle holds one of the bits in data.
- */
 static bool GrantsAccess(const FileObject& file, filesystem::Access data) {
   return (file.file->GetAccess() & data) != filesystem::Access::kNone;
 }
 
-/**
- * True when a file is on a mount that the console serves through its STFS driver.
- *
- * @param file_system The file system that opened the file.
- * @param file The opened file.
- * @return True when the mount of the file holds MountFlags::kSTFS.
- */
 static bool IsOnSTFSDevice(const filesystem::IFileSystem& file_system,
                            const filesystem::IFile& file) {
   const filesystem::FileStat info = file.GetInfo();
@@ -163,7 +139,6 @@ u32 NtCreateFile_entry(MappedU32 handle_out, u32 desired_access,
                        [[maybe_unused]] MappedU64 allocation_size_ptr, u32 file_attributes,
                        u32 share_access, u32 creation_disposition, u32 create_options) {
   if (!object_attrs) {
-    // object_attrs is not optional, though some titles pass null.
     return X_STATUS_INVALID_PARAMETER;
   }
   if (creation_disposition > std::to_underlying(filesystem::Disposition::kOverwriteIf)) {
@@ -188,7 +163,6 @@ u32 NtCreateFile_entry(MappedU32 handle_out, u32 desired_access,
   }
 
   Pinned<FileObject> root_file;
-  // 0xFFFFFFFD is ObDosDevices.
   if (object_attrs->root_directory != 0xFFFFFFFD && object_attrs->root_directory != 0) {
     root_file = kernel::GetCurrent().GetObjectTable().Get<FileObject>(object_attrs->root_directory);
     if (!root_file) {
@@ -216,7 +190,6 @@ u32 NtCreateFile_entry(MappedU32 handle_out, u32 desired_access,
   }
   X_HANDLE handle = kXInvalidHandleValue;
   if (XSUCCEEDED(result)) {
-    // desired_access must carry the SYNCHRONIZE flag when synchronous.
     bool synchronous = (create_options & CreateOptions::kFileSynchronousIOAlert) ||
                        (create_options & CreateOptions::kFileSynchronousIONonAlert);
     const bool unbuffered = (create_options & CreateOptions::kFileNoIntermediateBuffering) != 0;
@@ -265,18 +238,6 @@ u32 NtOpenFile_entry(MappedU32 handle_out, u32 desired_access,
                             open_options);
 }
 
-/**
- * Reads from a file, at the current position when byte_offset_ptr is null. Bit 0 of the APC
- * routine is masked off.
- *
- * @param event_handle The event to signal on completion, or 0.
- * @param apc_routine_ptr The APC routine to queue on completion.
- * @param io_status_block Receives the status and the bytes read.
- * @param buffer Receives the data.
- * @param buffer_length The buffer size in bytes.
- * @param byte_offset_ptr The file offset, or null.
- * @return The status.
- */
 u32 NtReadFile_entry(u32 file_handle, u32 event_handle, MappedVoid apc_routine_ptr,
                      MappedVoid apc_context, GuestPtrT<X_IO_STATUS_BLOCK> io_status_block,
                      MappedVoid buffer, u32 buffer_length, MappedU64 byte_offset_ptr) {
@@ -323,7 +284,6 @@ u32 NtReadFile_entry(u32 file_handle, u32 event_handle, MappedVoid apc_routine_p
           QueueCompletionAPC(static_cast<u32>(apc_routine_ptr), apc_context.GetGuestAddress(),
                              io_status_block.GetGuestAddress());
 
-      // Signal the event only after the info is written.
       signal_event = true;
     }
   }
@@ -388,7 +348,6 @@ u32 NtReadFileScatter_entry(u32 file_handle, u32 event_handle, MappedVoid apc_ro
       QueueCompletionAPC(static_cast<u32>(apc_routine_ptr), apc_context.GetGuestAddress(),
                          io_status_block.GetGuestAddress());
 
-      // Signal the event only after the info is written.
       signal_event = true;
     }
   }
@@ -440,7 +399,6 @@ u32 NtWriteFile_entry(u32 file_handle, u32 event_handle, u32 apc_routine, Mapped
       QueueCompletionAPC(apc_routine, apc_context.GetGuestAddress(),
                          io_status_block.GetGuestAddress());
 
-      // Signal the event only after the info is written.
       signal_event = true;
     }
   }
@@ -510,7 +468,6 @@ u32 NtRemoveIoCompletion_entry(u32 handle, MappedU32 key_context, MappedU32 apc_
 
   REX_KERNEL_LOOKUP(port, IOCompletionObject, handle);
 
-  // A relative timeout is negative, so it needs all 64 bits.
   u64 timeout_ticks =
       timeout ? static_cast<u64>(*timeout) : static_cast<u64>(std::numeric_limits<i64>::min());
   IONotification notification;
@@ -551,7 +508,6 @@ u32 NtQueryFullAttributesFile_entry(GuestPtrT<X_OBJECT_ATTRIBUTES> object_attrs,
       path_str);
 
   Pinned<FileObject> root_file;
-  // 0xFFFFFFFD is ObDosDevices.
   if (object_attrs->root_directory != 0xFFFFFFFD && object_attrs->root_directory != 0) {
     root_file = kernel::GetCurrent().GetObjectTable().Get<FileObject>(object_attrs->root_directory);
     if (!root_file) {
@@ -718,13 +674,6 @@ u32 FscGetCacheElementCount_entry([[maybe_unused]] u32 r3) {
   return 0;
 }
 
-/**
- * Ignores the element count, which is commonly 256.
- *
- * @param unk_0 Unused.
- * @param unk_1 Unused.
- * @return X_STATUS_SUCCESS.
- */
 u32 FscSetCacheElementCount_entry([[maybe_unused]] u32 unk_0, [[maybe_unused]] u32 unk_1) {
   return X_STATUS_SUCCESS;
 }
@@ -741,16 +690,15 @@ struct X_DISK_CACHE_PARTITION {
 };
 REX_STATIC_ASSERT_SIZE(X_DISK_CACHE_PARTITION, 0x10);
 
-/** Parameter block of StfsCreateDevice. */
 struct X_STFS_CREATE_PARAMETERS {
-  X_ANSI_STRING device_name;                   /**< The device path to create. */
-  be_u64 block_size;                           /**< 0x1000. */
-  be_u64 volume_size;                          /**< Bytes of the backing partition. */
-  be_u32 backing_file;                         /**< Handle of the raw partition. */
-  filesystem::STFSVolumeDescriptor descriptor; /**< All zero for a new volume. */
-  be_u32 cache_buffer;                         /**< Guest address of the block cache. */
+  X_ANSI_STRING device_name;
+  be_u64 block_size;
+  be_u64 volume_size;
+  be_u32 backing_file;
+  filesystem::STFSVolumeDescriptor descriptor;
+  be_u32 cache_buffer;
   be_u32 unk_44;
-  be_u32 device_object; /**< Receives the device object. */
+  be_u32 device_object;
   be_u32 unk_4c;
   u8 cache_page_count;
   u8 unk_51;
@@ -777,20 +725,6 @@ enum class STFSControlCode : u32 {
 constexpr u32 kSTFSDescriptorBlockSize = 0x1000;
 constexpr size_t kSTFSSerialSize = sizeof(be_u64);
 
-/**
- * Returns the disk geometry and the partition size of the volume a file handle is on. Every other
- * control code is unsupported.
- *
- * @param handle The file handle.
- * @param event_handle The event to signal on completion, or 0.
- * @param apc_routine The APC routine to queue on completion.
- * @param io_status_block Guest address of the status block, or 0.
- * @param input_buffer Unused.
- * @param input_buffer_len Unused.
- * @param output_buffer Receives the geometry or partition data.
- * @param output_buffer_len The output buffer size in bytes.
- * @return The status.
- */
 u32 NtDeviceIoControlFile_entry(u32 handle, u32 event_handle, u32 apc_routine, u32 apc_context,
                                 u32 io_status_block, u32 io_control_code,
                                 [[maybe_unused]] MappedVoid input_buffer,
@@ -855,18 +789,6 @@ u32 NtDeviceIoControlFile_entry(u32 handle, u32 event_handle, u32 apc_routine, u
   return X_STATUS_SUCCESS;
 }
 
-/**
- * Allocates a device structure for the XMountUtilityDrive XAM task, with a 0x1000 byte buffer
- * pointed to at offset 0x18.
- *
- * @param device_struct Unused.
- * @param r4 Unused.
- * @param r5 Unused.
- * @param r6 Unused.
- * @param r7 Unused.
- * @param out_struct Receives the guest address of the device structure.
- * @return X_STATUS_SUCCESS.
- */
 u32 IoCreateDevice_entry([[maybe_unused]] u32 device_struct, [[maybe_unused]] u32 r4,
                          [[maybe_unused]] u32 r5, [[maybe_unused]] u32 r6, [[maybe_unused]] u32 r7,
                          MappedU32 out_struct) {
@@ -882,7 +804,6 @@ u32 IoCreateDevice_entry([[maybe_unused]] u32 device_struct, [[maybe_unused]] u3
   return X_STATUS_SUCCESS;
 }
 
-/** Checks the file handle. The mounts hold no cached copy of a volume to write back. */
 u32 IoDismountVolumeByFileHandle_entry(u32 handle) {
   auto& table = kernel::GetCurrent().GetObjectTable();
   if (!table.Get(handle)) {
@@ -910,16 +831,6 @@ u32 IoSynchronousDeviceIoControlRequest_entry(u32 ioctl, [[maybe_unused]] Mapped
   return X_STATUS_SUCCESS;
 }
 
-/**
- * Creates an STFS device over a cache partition. The device name is a memory mount flagged kSTFS,
- * separate from the files of the partition, and no STFS structure is written to the raw bytes. A
- * later create for the same partition under another name links that name to the device mount.
- *
- * @param parameters The parameter block, an X_STFS_CREATE_PARAMETERS.
- * @param length The size of the parameter block in bytes.
- * \return The status. A descriptor that this runtime did not issue fails, and the caller formats
- *         by calling again with a zero descriptor.
- */
 u32 StfsCreateDevice_entry(MappedVoid parameters, u32 length, [[maybe_unused]] MappedU32 unused) {
   if (!parameters || !parameters.GetGuestAddress() || length != sizeof(X_STFS_CREATE_PARAMETERS)) {
     return X_STATUS_INVALID_PARAMETER;
@@ -1054,15 +965,6 @@ u32 StfsCreateDevice_entry(MappedVoid parameters, u32 length, [[maybe_unused]] M
   return X_STATUS_SUCCESS;
 }
 
-/**
- * Controls an STFS device that StfsCreateDevice returned.
- *
- * @param device_object The guest address of the device object.
- * @param code The control code.
- * @param buffer Receives the volume descriptor for code 3.
- * \return 0 for codes 0 to 5, X_STATUS_INVALID_DEVICE_REQUEST above 5, X_STATUS_INVALID_PARAMETER
- *         for an address that is no such device.
- */
 u32 StfsControlDevice_entry(MappedVoid device_object, u32 code, MappedVoid buffer,
                             [[maybe_unused]] u32 unused_length,
                             [[maybe_unused]] MappedVoid unused_output,
