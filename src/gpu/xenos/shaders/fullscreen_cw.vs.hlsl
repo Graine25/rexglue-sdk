@@ -2,7 +2,6 @@
 // src/xenia/gpu/shaders/fullscreen_cw.vs.xesl
 // Copyright 2022 Ben Vanik, BSD license in LICENSE
 
-// A clockwise triangle that covers the viewport.
 #ifdef XESL_LANGUAGE_GLSL
 void main() {
   uvec2 corner = (uvec2(gl_VertexIndex) >> uvec2(0u, 1u)) & 1u;
