@@ -29,17 +29,14 @@ REXLOG_TABLE(kXAMLog, xam)
 
 namespace rex::xam {
 
-/** The kernel settings the XAM exports read. Each points into the kernel module. */
 struct XAMSettings {
-  Setting<bool>* headless = nullptr;    /**< System dialogs return immediately without showing. */
-  Setting<u32>* user_country = nullptr; /**< Console country code. */
-  Setting<u32>* license_mask = nullptr; /**< Content license mask. */
+  Setting<bool>* headless = nullptr;
+  Setting<u32>* user_country = nullptr;
+  Setting<u32>* license_mask = nullptr;
 };
 
-/** Returns the settings the XAM exports read. */
 const XAMSettings& GetXAMSettings();
 
-/** The XAM module. It serves the title events, the title managers and the language detection. */
 class XAMModule final : public Module {
  public:
   REX_MODULE_NAME(rex::modules::kXAM)
