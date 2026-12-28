@@ -30,8 +30,6 @@
 namespace rex::gpu {
 using namespace xenos::ucode;
 
-// x# is accessed only by mov, CBs are indexed CBx[y][z] with x binding, y register, z vector.
-
 DXBCShaderTranslator::DXBCShaderTranslator(const XenosSettings& settings,
                                            const DXBCOptions& options,
                                            gpu::GraphicsProvider::GPUVendorID vendor_id,
@@ -157,7 +155,6 @@ u32 DXBCShaderTranslator::GetModificationRegisterCount() const {
 }
 
 bool DXBCShaderTranslator::IsSwitchControlFlowUsed() const {
-  // Intel HD Graphics 4000 crashes with switch.
   return options_.use_switch && vendor_id_ != gpu::GraphicsProvider::GPUVendorID::kIntel;
 }
 
@@ -187,7 +184,6 @@ void DXBCShaderTranslator::PWLGammaToLinear(dxbc::Assembler& a, u32 target_temp,
                                             u32 source_temp_component, bool source_pre_saturated,
                                             u32 temp1, u32 temp1_component, u32 temp2,
                                             u32 temp2_component) {
-  // The source may be the same as the destination.
   REX_ASSERT(temp1 != target_temp || temp1_component != target_temp_component);
   REX_ASSERT(temp1 != source_temp || temp1_component != source_temp_component);
   REX_ASSERT(temp2 != target_temp || temp2_component != target_temp_component);
@@ -201,7 +197,6 @@ void DXBCShaderTranslator::PWLGammaToLinear(dxbc::Assembler& a, u32 target_temp,
   dxbc::Dest temp2_dest(dxbc::Dest::R(temp2, UINT32_C(1) << temp2_component));
   dxbc::Src temp2_src(dxbc::Src::R(temp2).Select(temp2_component));
 
-  // Compare with source >= threshold so a NaN input selects the 0...64/255 piece.
   a.OpGE(temp2_dest, source_src, dxbc::Src::LF(96.0f / 255.0f));
   a.OpIf(true, temp2_src);
   a.OpGE(temp2_dest, source_src, dxbc::Src::LF(192.0f / 255.0f));
@@ -216,7 +211,6 @@ void DXBCShaderTranslator::PWLGammaToLinear(dxbc::Assembler& a, u32 target_temp,
   if (!source_pre_saturated) {
     a.OpMov(target_dest, source_src, true);
   }
-  // Apply 1024 before the scale, which is at least 1/1024, so small values do not go denormal.
   a.OpMul(target_dest, source_pre_saturated ? source_src : target_src,
           dxbc::Src::LF(255.0f * 1024.0f));
   a.OpMAd(target_dest, target_src, temp1_src, temp2_src);
@@ -231,7 +225,6 @@ void DXBCShaderTranslator::PWLGammaByteToRoundTripLinear(dxbc::Assembler& a, u32
                                                          u32 source_temp_component, u32 temp1,
                                                          u32 temp1_component, u32 temp2,
                                                          u32 temp2_component) {
-  // The source may be the same as the destination.
   REX_ASSERT(temp1 != target_temp || temp1_component != target_temp_component);
   REX_ASSERT(temp1 != source_temp || temp1_component != source_temp_component);
   REX_ASSERT(temp2 != target_temp || temp2_component != target_temp_component);
@@ -256,14 +249,12 @@ void DXBCShaderTranslator::PWLGammaByteToRoundTripLinear(dxbc::Assembler& a, u32
   a.OpMovC(temp2_dest, temp2_src, dxbc::Src::LF(-64.0f), dxbc::Src::LF(0.0f));
   a.OpEndIf();
 
-  // PWLGammaToLinear in 10 bit units, exact until the final multiplication.
   a.OpUToF(target_dest, source_src);
   a.OpMAd(target_dest, target_src, temp1_src, temp2_src);
   a.OpMul(temp1_dest, target_src, temp1_src);
   a.OpMul(temp1_dest, temp1_src, dxbc::Src::LF(1.0f / 1024.0f));
   a.OpRoundZ(temp1_dest, temp1_src);
   a.OpAdd(target_dest, target_src, temp1_src);
-  // Raise by 1/8 step so a value on the lower edge of its range does not round below it.
   a.OpAdd(target_dest, target_src, dxbc::Src::LF(0.125f));
   a.OpMul(target_dest, target_src, dxbc::Src::LF(1.0f / 1023.0f), true);
 }
@@ -272,7 +263,6 @@ void DXBCShaderTranslator::PreSaturatedLinearToPWLGamma(
     dxbc::Assembler& a, u32 target_temp, u32 target_temp_component, u32 source_temp,
     u32 source_temp_component, u32 temp_or_target, u32 temp_or_target_component,
     u32 temp_non_target, u32 temp_non_target_component) {
-  // The source may be the same as the target but then cannot also be the temporary.
   REX_ASSERT(target_temp != source_temp || target_temp_component != source_temp_component ||
              target_temp != temp_or_target || target_temp_component != temp_or_target_component);
   REX_ASSERT(temp_or_target != source_temp || temp_or_target_component != source_temp_component);
@@ -319,7 +309,6 @@ void DXBCShaderTranslator::RemapAndConvertVertexIndices(u32 dest_temp, u32 dest_
             LoadSystemConstant(SystemConstants::Index::kVertexIndexOffset,
                                offsetof(SystemConstants, vertex_index_offset), dxbc::Src::kXXXX));
 
-  // The GPU uses only the lower 24 bits of the vertex index.
   a_.OpAnd(dest, dest_src, dxbc::Src::LU(xenos::kVertexIndexMask));
 
   a_.OpUMax(dest, dest_src,
@@ -381,7 +370,6 @@ void DXBCShaderTranslator::StartVertexShaderLoadVertexIndex() {
     a_.OpEndSwitch();
 
     if (GetDXBCShaderModification().vertex.gen_index_vtx && GetRegisterCount() > 2) {
-      // The index before the base offset.
       a_.OpAnd(swap_temp_dest, index_src, dxbc::Src::LU(xenos::kVertexIndexMask));
       a_.OpUToF(swap_temp_dest, swap_temp_src);
       a_.OpMov(
@@ -415,7 +403,6 @@ void DXBCShaderTranslator::StartVertexOrDomainShader() {
     a_.OpMov(dxbc::Dest::O(out_reg_vs_interpolators_ + i), dxbc::Src::LF(0.0f));
   }
 
-  // x# registers are accessible only by mov load or store, so compute in a temporary.
   Shader::HostVertexShaderType host_vertex_shader_type =
       GetDXBCShaderModification().vertex.host_vertex_shader_type;
   switch (host_vertex_shader_type) {
@@ -443,7 +430,6 @@ void DXBCShaderTranslator::StartVertexOrDomainShader() {
                                                             : dxbc::Dest::R(0));
         in_domain_location_used_ |= 0b0001;
         a_.OpMov(r0_dest.Mask(0b0001), dxbc::Src::VDomain(dxbc::Src::kXXXX));
-        // r0.y holds the patch vertex order, 0.0 is identity.
         a_.OpMov(r0_dest.Mask(0b0010), dxbc::Src::LF(0.0f));
         in_control_point_index_used_ = true;
         a_.OpMov(r0_dest.Mask(0b0100),
@@ -482,7 +468,6 @@ void DXBCShaderTranslator::StartVertexOrDomainShader() {
           a_.OpMov(uses_register_dynamic_addressing ? dxbc::Dest::X(0, 1, 0b0001)
                                                     : dxbc::Dest::R(1, 0b0001),
                    dxbc::Src::VICP(0, kInRegisterDSControlPointIndex, dxbc::Src::kXXXX));
-          // r1.y holds the barycentric swizzle, 1.0 ZXY, 2.0 YZX, 4.0 XZY, 5.0 YXZ, 6.0 ZYX.
           a_.OpMov(uses_register_dynamic_addressing ? dxbc::Dest::X(0, 1, 0b0010)
                                                     : dxbc::Dest::R(1, 0b0010),
                    dxbc::Src::LF(0.0f));
@@ -497,7 +482,6 @@ void DXBCShaderTranslator::StartVertexOrDomainShader() {
         a_.OpMov(uses_register_dynamic_addressing ? dxbc::Dest::X(0, 0, 0b0011)
                                                   : dxbc::Dest::R(0, 0b0011),
                  dxbc::Src::VDomain());
-        // Control point weights are r0.z (1-x)(1-y), r1.x x(1-y), r1.y xy, r1.z (1-x)y.
         in_control_point_index_used_ = true;
         a_.OpMov(uses_register_dynamic_addressing ? dxbc::Dest::X(0, 0, 0b0100)
                                                   : dxbc::Dest::R(0, 0b0100),
@@ -525,7 +509,6 @@ void DXBCShaderTranslator::StartVertexOrDomainShader() {
                                                   : dxbc::Dest::R(0, 0b0001),
                  dxbc::Src::VICP(0, kInRegisterDSControlPointIndex, dxbc::Src::kXXXX));
         if (GetRegisterCount() >= 2) {
-          // r1.x holds the UV swizzle, 0.0 is identity, 1.0 is YXWZ, 2.0 is WZYX and 3.0 is ZWXY.
           a_.OpMov(uses_register_dynamic_addressing ? dxbc::Dest::X(0, 1, 0b0001)
                                                     : dxbc::Dest::R(1, 0b0001),
                    dxbc::Src::LF(0.0f));
@@ -608,7 +591,6 @@ void DXBCShaderTranslator::StartPixelShader() {
                dxbc::Src::LU(kSysFlagPrimitivePolygonal));
       a_.OpIf(true, dxbc::Src::R(param_gen_temp, dxbc::Src::kZZZZ));
       {
-        // The negate modifier flips the sign bit even for 0, so set minus for back faces.
         in_front_face_used_ = true;
         a_.OpMovC(dxbc::Dest::R(param_gen_temp, 0b0001),
                   dxbc::Src::V1D(in_reg_ps_front_face_sample_index_, dxbc::Src::kXXXX),
@@ -655,7 +637,6 @@ void DXBCShaderTranslator::StartPixelShader() {
       }
       PopSystemTemp();
     }
-    // Only the sample with SV_SampleIndex == firstbit_lo(SV_Coverage) exports, ~0 if empty.
     if (IsSampleRate()) {
       u32 memexport_condition_temp = PushSystemTemp();
       a_.OpFirstBitLo(dxbc::Dest::R(memexport_condition_temp, 0b0001), dxbc::Src::VCoverage());
@@ -710,7 +691,6 @@ void DXBCShaderTranslator::StartTranslation() {
   if (IsVertexShader()) {
     system_temp_position_ = PushSystemTemp(0b1111);
     system_temp_point_size_edge_flag_kill_vertex_ = PushSystemTemp(0b0100);
-    // A negative point size makes the geometry shader use the default size.
     a_.OpMov(dxbc::Dest::R(system_temp_point_size_edge_flag_kill_vertex_, 0b0001),
              dxbc::Src::LF(-1.0f));
   } else if (IsPixelShader()) {
@@ -742,7 +722,6 @@ void DXBCShaderTranslator::StartTranslation() {
   u8 memexport_em_written = GetCurrentShader().GetMemExportEMWritten();
   if (memexport_em_written) {
     system_temp_memexport_enabled_and_em_written_ = PushSystemTemp(0b0010);
-    // The memexport condition starts as 0 or UINT32_MAX by whether shared memory is bound as a UAV.
     a_.OpIBFE(dxbc::Dest::R(system_temp_memexport_enabled_and_em_written_, 0b0001),
               dxbc::Src::LU(1), dxbc::Src::LU(kSysFlagSharedMemoryIsUAVShift),
               LoadFlagsSystemConstant());
@@ -821,7 +800,6 @@ void DXBCShaderTranslator::CompleteVertexOrDomainShader() {
 
   Modification shader_modification = GetDXBCShaderModification();
 
-  // Distances divided with the position are kept in temporaries until its W is known.
   const u32 clip_cull_distance_count = shader_modification.GetVertexClipDistanceCount() +
                                        shader_modification.GetVertexCullDistanceCount();
   const u32 divided_distance_temp_count =
@@ -860,7 +838,6 @@ void DXBCShaderTranslator::CompleteVertexOrDomainShader() {
            dxbc::Src::R(system_temp_position_, dxbc::Src::kWWWW),
            dxbc::Src::R(system_temp_position_));
 
-  // Any of bits 0 to 30 of the vertex kill register kills the vertex, tested with and.
   bool shader_writes_vertex_kill =
       (GetCurrentShader().GetWritesPointSizeEdgeFlagKillVertex() & 0b100) != 0;
   if (shader_writes_vertex_kill) {
@@ -884,14 +861,11 @@ void DXBCShaderTranslator::CompleteVertexOrDomainShader() {
     }
   }
 
-  // PA_SU_SC_MODE_CNTL::persp_corr_dis: the position and the distances divided by |W|, for
-  // interpolation in screen space with the clipping unchanged.
   if (shader_modification.vertex.persp_corr_dis) {
     const dxbc::Dest position_dest(dxbc::Dest::R(system_temp_position_));
     const dxbc::Src position_src(dxbc::Src::R(system_temp_position_));
     const dxbc::Src w_src(position_src.Select(3));
     const dxbc::Src w_kept_src(dxbc::Src::R(temp, dxbc::Src::kYYYY));
-    // Zero, denormal, infinite and NaN W, as for a killed vertex, are kept.
     a_.OpGE(dxbc::Dest::R(temp, 0b0001), w_src.Abs(),
             dxbc::Src::LF(std::numeric_limits<f32>::min()));
     a_.OpGE(dxbc::Dest::R(temp, 0b0010), dxbc::Src::LF(std::numeric_limits<f32>::max()),
@@ -981,13 +955,10 @@ void DXBCShaderTranslator::CompleteShaderCode() {
 }
 
 std::vector<u8> DXBCShaderTranslator::CompleteTranslation() {
-  // shader_object_.resize() invalidates pointers and zeroes the new memory.
-
   CompleteShaderCode();
 
   shader_object_.clear();
 
-  // The container holds 6 blobs, or 7 with the PCSG blob for a domain shader.
   u32 blob_count = 6 + static_cast<u32>(IsDXBCDomainShader());
   shader_object_.resize(sizeof(dxbc::ContainerHeader) / sizeof(u32) + blob_count);
 
@@ -1149,7 +1120,6 @@ void DXBCShaderTranslator::PostTranslation() {
     dxbc_shader->bindings_published_.store(true, std::memory_order_release);
     dxbc_shader->bindings_published_.notify_all();
   } else if (dxbc_shader) {
-    // Another translation is writing the bindings; they must be readable once this one is done.
     dxbc_shader->bindings_published_.wait(false, std::memory_order_acquire);
   }
 }
@@ -1314,7 +1284,6 @@ void DXBCShaderTranslator::StoreResult(const InstructionResult& result, const dx
       if (GetCurrentShader().HasRegisterDynamicAddressing()) {
         dxbc::Index register_index(result.storage_index);
         if (result.storage_addressing_mode != InstructionStorageAddressingMode::kAbsolute) {
-          // Out of range goes to the extra register after the shader's registers.
           BoundRelativeRegisterIndex(result.storage_addressing_mode, result.storage_index,
                                      GetRegisterCount());
           register_index = dxbc::Index(system_temp_relative_index_, 0);
@@ -1363,7 +1332,6 @@ void DXBCShaderTranslator::StoreResult(const InstructionResult& result, const dx
       REX_ASSERT(GetCurrentShader().IsColorTargetWritten(result.storage_index));
       dest = dxbc::Dest::R(system_temps_color_[result.storage_index]);
       if (edram_rov_used_) {
-        // Unwritten targets stay intact through flow control, unwritten components are undefined.
         a_.OpOr(dxbc::Dest::R(system_temp_rov_params_, 0b0001),
                 dxbc::Src::R(system_temp_rov_params_, dxbc::Src::kXXXX),
                 dxbc::Src::LU(static_cast<u32>(1) << (8 + result.storage_index)));
@@ -1377,7 +1345,6 @@ void DXBCShaderTranslator::StoreResult(const InstructionResult& result, const dx
       } else {
         dest = dxbc::Dest::ODepth();
       }
-      // The ROV 20e4 conversion and float24 remap need depth inside [0, 1].
       is_clamped = true;
       break;
   }
@@ -1413,7 +1380,6 @@ void DXBCShaderTranslator::StoreResult(const InstructionResult& result, const dx
                                                      static_cast<f32>((constant_1_mask >> 3) & 1)));
   }
 
-  // Clamp like R400 as signed int32, -NaN and -Infinity...-0 to the minimum, +NaN to the maximum.
   if (result.storage_target == InstructionStorageTarget::kPointSizeEdgeFlagKillVertex &&
       (used_write_mask & 0b0001)) {
     a_.OpIMax(
@@ -1438,7 +1404,6 @@ void DXBCShaderTranslator::UpdateExecConditionalsAndEmitDisassembly(
       merge = true;
     }
   } else if (type == ParsedExecInstruction::Type::kPredicated) {
-    // Predicated execs merge only when conditions match and the predicate register is unmodified.
     if (!cf_exec_predicate_written_ && cf_exec_predicated_ &&
         cf_exec_predicate_condition_ == condition) {
       merge = true;
@@ -1536,7 +1501,6 @@ void DXBCShaderTranslator::ProcessLabel(u32 cf_index) {
   }
   CloseExecConditionals();
   if (IsSwitchControlFlowUsed()) {
-    // A non empty switch case must end with a break in DXBC, so the fallthrough is explicit.
     JumpToLabel(cf_index);
     a_.OpBreak();
     a_.OpCase(dxbc::Src::LU(cf_index));
@@ -1579,7 +1543,6 @@ void DXBCShaderTranslator::ProcessLoopStartInstruction(const ParsedLoopStartInst
     EmitInstructionDisassembly();
   }
 
-  // Loop constant bits 0 to 7 are the count and 8 to 15 the initial aL, at vector 2 after bools.
   if (cbuffer_index_bool_loop_constants_ == kBindingIndexUnallocated) {
     cbuffer_index_bool_loop_constants_ = cbuffer_count_++;
   }
@@ -1650,7 +1613,6 @@ void DXBCShaderTranslator::ProcessLoopEndInstruction(const ParsedLoopEndInstruct
   a_.OpElse();
   {
     u32 al_add_temp = PushSystemTemp();
-    // The signed aL increment is in bits 16 to 23 of the loop constant.
     if (cbuffer_index_bool_loop_constants_ == kBindingIndexUnallocated) {
       cbuffer_index_bool_loop_constants_ = cbuffer_count_++;
     }
@@ -1686,7 +1648,6 @@ void DXBCShaderTranslator::ProcessCallInstruction(const ParsedCallInstruction& i
 
   CloseInstructionPredication();
 
-  // The stack has 4 entries, and a call with none free is skipped. A return address is never 0.
   REX_ASSERT(system_temp_return_addresses_ != UINT32_MAX);
   a_.OpIf(false, dxbc::Src::R(system_temp_return_addresses_, dxbc::Src::kWWWW));
   a_.OpMov(dxbc::Dest::R(system_temp_return_addresses_, 0b1110),
@@ -1706,7 +1667,6 @@ void DXBCShaderTranslator::ProcessReturnInstruction(const ParsedReturnInstructio
 
   CloseInstructionPredication();
 
-  // A return outside a call is skipped.
   REX_ASSERT(system_temp_return_addresses_ != UINT32_MAX);
   a_.OpIf(true, dxbc::Src::R(system_temp_return_addresses_, dxbc::Src::kXXXX));
   a_.OpMov(dxbc::Dest::R(system_temp_ps_pc_p0_a0_, 0b0010),
@@ -1862,8 +1822,6 @@ const DXBCShaderTranslator::SystemConstantRDEF
 };
 
 void DXBCShaderTranslator::WriteResourceDefinition() {
-  // shader_object_.resize() invalidates pointers and zeroes the new memory.
-
   u32 blob_position_dwords = static_cast<u32>(shader_object_.size());
   u32 name_ptr;
 
@@ -2335,7 +2293,6 @@ void DXBCShaderTranslator::WriteResourceDefinition() {
 }
 
 void DXBCShaderTranslator::WriteInputSignature() {
-  // shader_object_.resize() invalidates pointers and zeroes the new memory.
   u32 blob_position = static_cast<u32>(shader_object_.size());
   shader_object_.resize(shader_object_.size() + sizeof(dxbc::Signature) / sizeof(u32));
   u32 parameter_count = 0;
@@ -2508,13 +2465,11 @@ void DXBCShaderTranslator::WriteInputSignature() {
 
 void DXBCShaderTranslator::WritePatchConstantSignature() {
   REX_ASSERT(IsDXBCDomainShader());
-  // shader_object_.resize() invalidates pointers and zeroes the new memory.
   u32 blob_position = static_cast<u32>(shader_object_.size());
   shader_object_.resize(shader_object_.size() + sizeof(dxbc::Signature) / sizeof(u32));
   u32 parameter_count = 0;
   constexpr size_t kParameterDwords = sizeof(dxbc::SignatureParameter) / sizeof(u32);
 
-  // FXC compiles with SV_TessFactor and SV_InsideTessFactor inputs, required if unreferenced.
   u32 tess_factor_edge_count = 0;
   dxbc::SystemValueName tess_factor_edge_system_value = dxbc::SystemValueName::kUndefined;
   u32 tess_factor_inside_count = 0;
@@ -2561,7 +2516,6 @@ void DXBCShaderTranslator::WritePatchConstantSignature() {
       tess_factor_edge.mask = 0b0001;
     }
     if (tess_factor_edge_system_value == dxbc::SystemValueName::kFinalLineDensityTessFactor) {
-      // Isolines have the number of lines, then the segments of each.
       tess_factors_edge[1].system_value = dxbc::SystemValueName::kFinalLineDetailTessFactor;
     }
   }
@@ -2610,7 +2564,6 @@ void DXBCShaderTranslator::WritePatchConstantSignature() {
 }
 
 void DXBCShaderTranslator::WriteOutputSignature() {
-  // shader_object_.resize() invalidates pointers and zeroes the new memory.
   u32 blob_position = static_cast<u32>(shader_object_.size());
   shader_object_.resize(shader_object_.size() + sizeof(dxbc::Signature) / sizeof(u32));
   u32 parameter_count = 0;
@@ -2757,7 +2710,6 @@ void DXBCShaderTranslator::WriteOutputSignature() {
   } else if (IsPixelShader()) {
     if (!edram_rov_used_) {
       u32 color_targets_written = GetCurrentShader().GetWritesColorTargets();
-      // SV_Target1 is the second input of RT0's blend with dual-source blending.
       const u32 color_outputs = GetPixelShaderColorOutputs();
 
       size_t target_position = SIZE_MAX;
@@ -2906,7 +2858,6 @@ void DXBCShaderTranslator::WriteShaderCode() {
     ao_.OpDclTessDomain(tessellator_domain);
   }
 
-  // Refactoring is disallowed to keep position invariance, needed for pixel oDepth invariance.
   bool global_flag_force_early_depth_stencil = IsForceEarlyDepthStencilGlobalFlagEnabled();
   ao_.OpDclGlobalFlags(
       global_flag_force_early_depth_stencil ? dxbc::kGlobalFlagForceEarlyDepthStencil : 0);
@@ -3151,7 +3102,6 @@ void DXBCShaderTranslator::WriteShaderCode() {
   }
   if (!is_depth_only_pixel_shader_ && GetCurrentShader().HasRegisterDynamicAddressing()) {
     REX_ASSERT(GetRegisterCount() != 0);
-    // One extra register takes relative stores out of range.
     ao_.OpDclIndexableTemp(0, GetRegisterCount() + 1, 4);
   }
 
