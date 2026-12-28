@@ -77,7 +77,6 @@ EDRAMDumpShaderKey DepthKey(xenos::DepthRenderTargetFormat format,
   return key;
 }
 
-/** Values of every 32-bit OpConstant. */
 std::set<u32> Constants(const std::vector<u32>& words) {
   std::set<u32> constants;
   for (const Instruction& instruction : Parse(words)) {
@@ -88,7 +87,6 @@ std::set<u32> Constants(const std::vector<u32>& words) {
   return constants;
 }
 
-/** Values of one decoration on any target. */
 std::multiset<u32> Decorations(const std::vector<u32>& words, spv::Decoration decoration) {
   std::multiset<u32> values;
   for (const Instruction& instruction : Parse(words)) {
@@ -100,7 +98,6 @@ std::multiset<u32> Decorations(const std::vector<u32>& words, spv::Decoration de
   return values;
 }
 
-/** Sampled component opcode (OpTypeInt or OpTypeFloat) of each image type. */
 std::vector<spv::Op> ImageComponentTypes(const std::vector<u32>& words) {
   std::vector<Instruction> instructions = Parse(words);
   std::map<u32, spv::Op> scalar_types;
@@ -165,7 +162,6 @@ void CheckComputeModule(const std::vector<u32>& words, u32 group_x = 0, u32 grou
   CHECK(local_sizes == 1);
 }
 
-/** Finds spirv-val on the path, or returns an empty path. */
 std::filesystem::path FindSpirvVal() {
 #ifdef _WIN32
   constexpr const char* kName = "spirv-val.exe";
@@ -235,7 +231,6 @@ TEST_CASE("EDRAM dump shader binds the descriptor sets it is given", "[gpu]") {
   CHECK(Decorations(color, spv::Decoration::Binding) == std::multiset<u32>{0, 0});
   CHECK(ImageComponentTypes(color) == std::vector<spv::Op>{spv::Op::OpTypeFloat});
 
-  // Depth adds the stencil at binding 1 of the source set.
   std::vector<u32> depth =
       BuildEDRAMDumpShaderSPIRV(DepthKey(xenos::DepthRenderTargetFormat::kD24S8), options);
   CHECK(Decorations(depth, spv::Decoration::DescriptorSet) == std::multiset<u32>{3, 5, 5});
@@ -288,7 +283,6 @@ TEST_CASE("EDRAM dump shader tiles follow the resolution scale", "[gpu]") {
   scaled.resolution_scale_x = 3;
   scaled.resolution_scale_y = 2;
 
-  // Tile width, tile height and tile size in samples.
   std::set<u32> native_32 = Constants(
       BuildEDRAMDumpShaderSPIRV(ColorKey(xenos::ColorRenderTargetFormat::k_8_8_8_8), native));
   CHECK(native_32.count(80));
@@ -308,7 +302,6 @@ TEST_CASE("EDRAM dump shader tiles follow the resolution scale", "[gpu]") {
   CHECK(scaled_64.count(120));
   CHECK(scaled_64.count(120 * 32));
 
-  // Depth swaps the 40-sample halves, offset by half a scaled tile.
   std::set<u32> scaled_depth = Constants(
       BuildEDRAMDumpShaderSPIRV(DepthKey(xenos::DepthRenderTargetFormat::kD24S8), scaled));
   CHECK(scaled_depth.count(120));
@@ -321,14 +314,12 @@ TEST_CASE("EDRAM dump shader samples a uint source only for uint color views", "
   CHECK(ImageComponentTypes(BuildEDRAMDumpShaderSPIRV(
             ColorKey(xenos::ColorRenderTargetFormat::k_32_FLOAT), options)) ==
         std::vector<spv::Op>{spv::Op::OpTypeInt});
-  // Formats packed from normalized or 7e3 values never sample an integer view.
   CHECK(ImageComponentTypes(BuildEDRAMDumpShaderSPIRV(
             ColorKey(xenos::ColorRenderTargetFormat::k_8_8_8_8), options)) ==
         std::vector<spv::Op>{spv::Op::OpTypeFloat});
   CHECK(ImageComponentTypes(BuildEDRAMDumpShaderSPIRV(
             ColorKey(xenos::ColorRenderTargetFormat::k_2_10_10_10_FLOAT), options)) ==
         std::vector<spv::Op>{spv::Op::OpTypeFloat});
-  // Depth is always sampled as float with a uint stencil.
   CHECK(ImageComponentTypes(
             BuildEDRAMDumpShaderSPIRV(DepthKey(xenos::DepthRenderTargetFormat::kD24S8), options)) ==
         std::vector<spv::Op>{spv::Op::OpTypeFloat, spv::Op::OpTypeInt});
@@ -383,7 +374,6 @@ TEST_CASE("EDRAM dump pitches and offsets pack where the shader extracts them", 
   CHECK(pitches.pitches == (0x2A5u | (0x13Cu << xenos::kEDRAMPitchTilesBits)));
 
   EDRAMDumpOffsets offsets;
-  // dispatch_first_tile has one bit beyond the tile count for wrapping.
   offsets.dispatch_first_tile = xenos::kEDRAMTileCount + 5;
   offsets.source_base_tiles = xenos::kEDRAMTileCount - 1;
   CHECK(offsets.offsets == ((xenos::kEDRAMTileCount + 5) |
@@ -391,7 +381,6 @@ TEST_CASE("EDRAM dump pitches and offsets pack where the shader extracts them", 
 
   EDRAMDumpShaderKey key =
       DepthKey(xenos::DepthRenderTargetFormat::kD24FS8, xenos::MSAASamples::k4X);
-  // Depth sorts after every color key with the same low bits.
   CHECK(ColorKey(xenos::ColorRenderTargetFormat::k_32_32_FLOAT, xenos::MSAASamples::k4X) < key);
 }
 
@@ -475,7 +464,6 @@ TEST_CASE("EDRAM direct resolve shader is empty with resolution scaling", "[gpu]
   scaled.resolution_scale_x = 2;
   EDRAMDumpShaderKey key = ColorKey(xenos::ColorRenderTargetFormat::k_8_8_8_8);
   CHECK(BuildEDRAMDumpShaderSPIRV(Direct(key), scaled).empty());
-  // The dump still supports it.
   CHECK_FALSE(BuildEDRAMDumpShaderSPIRV(key, scaled).empty());
 }
 
@@ -502,6 +490,5 @@ TEST_CASE("EDRAM dump and direct resolve shaders share every push constant offse
     }
     CHECK(found);
   }
-  // Below the 128 bytes Vulkan guarantees.
   CHECK(sizeof(u32) * rex::gpu::kEDRAMDumpShaderPushConstantCount <= 128);
 }
