@@ -61,14 +61,12 @@ bool IsDenormal(u32 bits) {
   return (bits & 0x7F800000) == 0 && (bits & 0x007FFFFF) != 0;
 }
 
-/** True for a signaling NaN and a denormal, which the color output of the run-time changes. */
 bool IsChangedByColorOutput(u32 bits) {
   const u32 exponent = bits & 0x7F800000;
   const u32 mantissa = bits & 0x007FFFFF;
   return (exponent == 0x7F800000 && mantissa != 0 && !(mantissa & 0x00400000)) || IsDenormal(bits);
 }
 
-/** Float bit patterns for the comparison with the run-time, special values and normal numbers. */
 constexpr u32 kValues[] = {
     0x7F800001, 0xFF800001, 0x7FA00000, 0x7FC00000, 0xFFC00000, 0x7FC12345, 0x00000001, 0x80000001,
     0x00400000, 0x807FFFFF, 0x80000000, 0x00000000, 0x00800000, 0x80800000, 0x3F800000, 0xBF800000,
@@ -84,7 +82,6 @@ bool IsZero(u32 bits) {
   return (bits & 0x7FFFFFFF) == 0;
 }
 
-/** Records in which every pair of the values meets as a and b, with a third value as c. */
 std::vector<OpInputs> MakeValueRecords(std::span<const u32> values) {
   std::vector<OpInputs> records;
   for (size_t offset = 0; offset < values.size(); ++offset) {
@@ -96,31 +93,12 @@ std::vector<OpInputs> MakeValueRecords(std::span<const u32> values) {
   return records;
 }
 
-/** How a result of the fast HLSL compares with the result of the run-time. */
 enum class ResultRule : rex::u8 {
-  /** The same bits. */
   kSameBits,
-  /** The same bits, or two zeros of any sign. */
   kAnyZeroSign,
-  /**
-   * For an estimate. The same bits, or two zeros of any sign. A component whose run-time result is
-   * a NaN is counted in `skipped`.
-   */
   kEstimate,
 };
 
-/**
- * Compares the fast HLSL of a program with the run-time DXBC translator in the pixel stage, by one
- * ResultRule.
- *
- * - The color output of the run-time multiplies every color by the exponent bias, which quiets a
- *   signaling NaN and flushes a denormal on the software device. A component whose fast HLSL
- *   result is one of the two is counted in `excluded`.
- * - A host sum of two NaN operands returns the payload of one of them. The software device picks
- *   another one for the emitted code than for the run-time in add and adds. Two results that are
- *   both a NaN count as equal. `other_nan` counts those with other bits for the message of a
- *   failure.
- */
 struct RunTimeComparison {
   ResultRule rule = ResultRule::kSameBits;
   u32 compared = 0;
@@ -190,7 +168,6 @@ struct ScalarCase {
   const char* name;
 };
 
-/** Compares vector operations, each in a pixel shader of its own, with the run-time translator. */
 void CompareVectorOps(HLSLStageRunner& runner, std::span<const OpInputs> records,
                       std::span<const VectorCase> cases, RunTimeComparison& comparison) {
   const std::vector<HLSLStageDraw> draws = MakeOpDraws(OpForm::kVector, records);
@@ -200,7 +177,6 @@ void CompareVectorOps(HLSLStageRunner& runner, std::span<const OpInputs> records
   }
 }
 
-/** Compares scalar operations, each in a pixel shader of its own, with the run-time translator. */
 void CompareScalarOps(HLSLStageRunner& runner, std::span<const OpInputs> records,
                       std::span<const ScalarCase> cases, RunTimeComparison& comparison) {
   const std::vector<HLSLStageDraw> draws = MakeOpDraws(OpForm::kScalarPrevious, records);
@@ -210,10 +186,8 @@ void CompareScalarOps(HLSLStageRunner& runner, std::span<const OpInputs> records
   }
 }
 
-/** Compares the scalar forms with a constant with the run-time translator. */
 void CompareConstantScalarOps(HLSLStageRunner& runner, std::span<const OpInputs> records,
                               std::span<const ScalarCase> cases, RunTimeComparison& comparison) {
-  // The forms with a constant take a from c0 and b from r1, which holds c1.
   const std::vector<HLSLStageDraw> draws = MakeOpDraws(OpForm::kVector, records);
   for (const ScalarCase& test : cases) {
     std::vector<Alu> instructions = {MakeMove(1, false, 1, false)};
@@ -222,10 +196,6 @@ void CompareConstantScalarOps(HLSLStageRunner& runner, std::span<const OpInputs>
       alu.scalar_opcode = test.opcode;
       alu.src3_register = 0;
       alu.src3_temp = false;
-      // The constant component is the w selector and the register component the x selector. The
-      // two selectors between them are part of the register number and stay 0. The run-time reads
-      // the constant for equal components too, where the console and the emitted code read the
-      // register.
       const u32 constant_component = (k + 1) & 3;
       alu.src3_swizzle = k | (((constant_component - kW) & 3) << 6);
       instructions.push_back(ToExportComponent(alu, k));
@@ -240,7 +210,6 @@ REX_TEST_CASE("The fast vector sums and selects of an emitted pixel shader equal
               "[gpu][hlsl][dxc]") {
   HLSLStageRunner runner(false);
   const std::vector<OpInputs> records = MakeValueRecords(kValues);
-  // The kill operations are left out. A killed pixel has no color to compare.
   const VectorCase cases[] = {
       {AluVectorOpcode::kAdd, "add"},
       {AluVectorOpcode::kSeq, "seq"},
@@ -272,7 +241,6 @@ REX_TEST_CASE("The fast scalar sums and functions of an emitted pixel shader equ
               "[gpu][hlsl][dxc]") {
   HLSLStageRunner runner(false);
   const std::vector<OpInputs> records = MakeValueRecords(kValues);
-  // The kill operations are left out. A killed pixel has no color to compare.
   const ScalarCase cases[] = {
       {AluScalarOpcode::kAdds, "adds"},
       {AluScalarOpcode::kAddsPrev, "adds_prev"},
@@ -366,7 +334,6 @@ REX_TEST_CASE("The fast estimates of an emitted pixel shader equal the run-time"
 REX_TEST_CASE("The shorter forms of a fast product equal the run-time", "[gpu][hlsl][dxc]") {
   HLSLStageRunner runner(false);
   const std::vector<OpInputs> records = MakeValueRecords(kValues);
-  // c1 is a literal of the emitted shader. The run-time reads the same bits from the draw.
   constexpr Bits4 kLiteral = {0x00800000, 0xBF800000, 0x7F7FFFFF, 0x3F000000};
   std::vector<HLSLStageDraw> draws = MakeOpDraws(OpForm::kVector, records);
   for (HLSLStageDraw& draw : draws) {
@@ -402,8 +369,6 @@ REX_TEST_CASE("The shorter forms of a fast product equal the run-time", "[gpu][h
 REX_TEST_CASE("The fast address register of an emitted pixel shader equals the run-time",
               "[gpu][hlsl][dxc]") {
   HLSLStageRunner runner(false);
-  // Values around the constants 0 to 7 that the read reaches, the halves between them, and values
-  // that the limits of the address register cut.
   constexpr u32 kAddressValues[] = {
       0x00000000, 0x80000000, 0x3EFFFFFF, 0x3F000000, 0xBEFFFFFF, 0xBF000000, 0xBF000001,
       0x3F800000, 0x3FC00000, 0x40000000, 0x40200000, 0x40400000, 0xBF800000, 0xBFC00000,
@@ -419,7 +384,6 @@ REX_TEST_CASE("The fast address register of an emitted pixel shader equals the r
     for (u32 n = 0; n < 8; ++n) {
       draw.constants[n] = {static_cast<f32>(n + 10), 0.0f, 0.0f, 0.0f};
     }
-    // The value is the operand of the scalar forms in x and of maxa in w.
     draw.constants[0] = FromBits({value, 0x41200000, 0, value});
   }
   RunTimeComparison comparison;
