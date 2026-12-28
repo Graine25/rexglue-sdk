@@ -44,8 +44,7 @@ REX_FUNC(__imp__KeGetCurrentProcessType) {
   g_kernel_hook_calls.fetch_add(1);
   ctx.r3.u64 = kHookResult;
 }
-
-}  // extern "C"
+}
 
 using rex::test::Caller;
 using rex::test::KernelFixture;
