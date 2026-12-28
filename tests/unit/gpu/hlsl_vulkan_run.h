@@ -44,23 +44,10 @@
 
 namespace rex::test {
 
-/**
- * A VulkanTestDevice with the bindings of the reference shader header.
- */
 class HLSLVulkanDevice : public VulkanTestDevice {
  public:
-  /** @param layout The layout of every shader the device draws. It must outlive the device. */
   explicit HLSLVulkanDevice(const rex::xenos::ShaderBindingLayout& layout) : layout_(layout) {}
 
-  /**
-   * Draws with a vertex shader and no rasterizer, and captures what the shader writes through
-   * transform feedback. The bits of a captured value are the bits the shader wrote.
-   *
-   * @param run The shader, the vertex inputs, the textures and the draws.
-   * @return For every vertex of every draw, in draw order, the position and then every interpolator
-   *     of the layout in layout order. A run that captures the point size adds an entry with it in
-   *     component x.
-   */
   std::vector<std::vector<Float4>> RunVertices(const HLSLRun& run) {
     using rex::u32;
     const u32 value_count =
@@ -105,7 +92,6 @@ class HLSLVulkanDevice : public VulkanTestDevice {
       vertices[i].resize(value_count);
       std::memcpy(vertices[i].data(), output.mapped + size_t{stride} * i, stride);
       if (is_y_inverted) {
-        // The argument negates y at the end of the shader.
         Bits4 position = GetBits(vertices[i][0]);
         position[1] ^= 0x80000000;
         vertices[i][0] = FromBits(position);
@@ -114,13 +100,6 @@ class HLSLVulkanDevice : public VulkanTestDevice {
     return vertices;
   }
 
-  /**
-   * Draws every draw into one R32G32B32A32_SFLOAT target of width by height pixels.
-   *
-   * @param run The shaders, the vertex inputs, the textures and the draws.
-   * @return The first color output of every pixel, by y and then x. A pixel no draw wrote holds
-   *     kHLSLClearValue.
-   */
   std::vector<Float4> RunPixels(const HLSLRun& run, rex::u32 width, rex::u32 height) {
     REQUIRE(!run.pixel_shader.empty());
     HLSLBound bound;
@@ -175,16 +154,13 @@ class HLSLVulkanDevice : public VulkanTestDevice {
   static constexpr VkShaderStageFlags kStages =
       VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
 
-  /** A Bound with the descriptor sets and buffers of a shadergen run. */
   struct HLSLBound : Bound {
     std::array<VkDescriptorSet, kDescriptorSetCount> sets = {};
     Buffer constants;
     Buffer vertices;
-    /** The offset of each vertex input in `vertices`. */
     std::vector<VkDeviceSize> vertex_offsets;
   };
 
-  /** @return True when the vertex shaders of the layout negate y at their end. */
   bool IsYInverted() const {
     const std::vector<std::string>& arguments = layout_.spirv.vertex_arguments;
     return std::ranges::find(arguments, "-fvk-invert-y") != arguments.end();
@@ -199,15 +175,6 @@ class HLSLVulkanDevice : public VulkanTestDevice {
     return words;
   }
 
-  /**
-   * Adds the transform feedback decorations to the outputs of a vertex shader. An interpolator has
-   * the location of its position in the layout. The other instructions stay as they are.
-   *
-   * @param shader The SPIR-V module.
-   * @param value_count The values of a captured vertex.
-   * @param has_point_size The last value is the point size.
-   * @return The words of the module.
-   */
   std::vector<rex::u32> AddTransformFeedback(std::span<const rex::u8> shader, rex::u32 value_count,
                                              bool has_point_size) const {
     using rex::u32;
@@ -311,14 +278,6 @@ class HLSLVulkanDevice : public VulkanTestDevice {
     return result;
   }
 
-  /**
-   * Creates the descriptor sets of the shaders. The bindings of each set are, in order
-   * - set 0, the float 2D textures and the integer 2D textures
-   * - set 1, the float 3D textures, the float stacked textures, the integer 3D textures and the
-   *   integer stacked textures
-   * - set 2, the float cubes and the integer cubes
-   * - set 3, the samplers
-   */
   void CreateBindings(const HLSLRun& run, HLSLBound& bound) {
     using rex::u32;
     constexpr std::array<u32, kDescriptorSetCount> kBindingCounts = {2, 4, 2, 1};
@@ -391,7 +350,6 @@ class HLSLVulkanDevice : public VulkanTestDevice {
           "vkAllocateDescriptorSets");
   }
 
-  /** Writes one descriptor of a set of a run. */
   void WriteDescriptor(VkDescriptorSet set, rex::u32 binding, rex::u32 index, VkDescriptorType type,
                        const VkDescriptorImageInfo& descriptor) const {
     VkWriteDescriptorSet write = {};
@@ -405,10 +363,6 @@ class HLSLVulkanDevice : public VulkanTestDevice {
     vk_.vkUpdateDescriptorSets(device_, 1, &write, 0, nullptr);
   }
 
-  /**
-   * Creates a sampler with the create info of the Vulkan texture cache for the parameters, and
-   * writes it to the sampler set. A device without a feature the sampler needs fails the test.
-   */
   void CreateSampler(const HLSLSampler& sampler, HLSLBound& bound) {
     using rex::u32;
     VkSamplerCreateInfo info = {};
@@ -417,7 +371,6 @@ class HLSLVulkanDevice : public VulkanTestDevice {
     info.minFilter = sampler.min_linear ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
     info.mipmapMode =
         sampler.mip_linear ? VK_SAMPLER_MIPMAP_MODE_LINEAR : VK_SAMPLER_MIPMAP_MODE_NEAREST;
-    // By ClampMode. The halfway modes and mirror clamp to border are the border mode in the cache.
     static constexpr VkSamplerAddressMode kAddressModes[] = {
         VK_SAMPLER_ADDRESS_MODE_REPEAT,          VK_SAMPLER_ADDRESS_MODE_MIRRORED_REPEAT,
         VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,   VK_SAMPLER_ADDRESS_MODE_MIRROR_CLAMP_TO_EDGE,
@@ -474,7 +427,6 @@ class HLSLVulkanDevice : public VulkanTestDevice {
                     VK_DESCRIPTOR_TYPE_SAMPLER, descriptor);
   }
 
-  /** The addresses that `g_PushConstants` of the reference header holds. */
   struct PushConstants {
     VkDeviceAddress vertex_constants = 0;
     VkDeviceAddress pixel_constants = 0;
@@ -525,7 +477,6 @@ class HLSLVulkanDevice : public VulkanTestDevice {
                             : VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
     const auto target_width = static_cast<rex::f32>(width);
     const auto target_height = static_cast<rex::f32>(height);
-    // Clip space y points up as on Direct3D 12, through the shader or else through the viewport.
     const VkViewport viewport =
         IsYInverted() ? VkViewport{0.0f, 0.0f, target_width, target_height, 0.0f, 1.0f}
                       : VkViewport{0.0f, target_height, target_width, -target_height, 0.0f, 1.0f};
@@ -660,7 +611,6 @@ class HLSLVulkanDevice : public VulkanTestDevice {
     }
   }
 
-  /** Creates a texture, uploads its subresources and writes its view to the bindings it is in. */
   void CreateTexture(const HLSLTexture& texture, HLSLBound& bound) {
     using rex::u32;
     const auto format = static_cast<VkFormat>(texture.format.vulkan);
@@ -716,7 +666,6 @@ class HLSLVulkanDevice : public VulkanTestDevice {
                VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
 
     VkImageViewType view_type = VK_IMAGE_VIEW_TYPE_2D;
-    // The set and the binding of each table that reads views of the dimension.
     std::vector<std::pair<u32, u32>> tables;
     switch (texture.view_dimension) {
       case HLSLViewDimension::k2D:
@@ -750,10 +699,6 @@ class HLSLVulkanDevice : public VulkanTestDevice {
     }
   }
 
-  /**
-   * Creates the pipeline and the command buffer of a run, uploads its constants, vertices and
-   * textures, and binds everything that is the same for every draw.
-   */
   void Begin(const HLSLRun& run, std::span<const rex::u32> vertex_shader, rex::u32 width,
              rex::u32 height, HLSLBound& bound) {
     CreateBindings(run, bound);
@@ -774,7 +719,6 @@ class HLSLVulkanDevice : public VulkanTestDevice {
                                 0, kDescriptorSetCount, bound.sets.data(), 0, nullptr);
   }
 
-  /** Binds the constants and the vertices of every draw and draws it. */
   void Draw(const HLSLRun& run, HLSLBound& bound) const {
     for (size_t i = 0; i < run.draws.size(); ++i) {
       const HLSLDraw& draw = run.draws[i];
