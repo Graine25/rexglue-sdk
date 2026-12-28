@@ -29,7 +29,6 @@ using rex::gpu::vulkan::KeptTextureDescriptors;
 
 namespace {
 
-/** Stands in for VkDescriptorImageInfo. */
 struct FakeImageInfo {
   const void* sampler;
   // NOLINTNEXTLINE(readability-identifier-naming): the VkDescriptorImageInfo field name
@@ -130,9 +129,7 @@ REX_TEST_CASE("Vulkan constant buffer binding update", "[gpu][vulkan][benchmark]
 REX_TEST_CASE("Vulkan sampler reuse check", "[gpu][vulkan][benchmark]") {
   constexpr u32 kSlotCount = 4;
   constexpr u64 kSubmission = 3;
-  // Parameters and sampler of each slot, as the draw keeps them.
   std::array<std::pair<u32, const void*>, kSlotCount> slots{};
-  // The model of the sampler map that UseSampler searches on a hit.
   std::unordered_map<u32, const void*> samplers;
   for (u32 i = 0; i < 64; ++i) {
     samplers.emplace(i * 0x9E3779B1u, &objects[i % kInfoCount]);
