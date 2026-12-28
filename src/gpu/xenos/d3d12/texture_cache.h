@@ -68,34 +68,12 @@ class D3D12TextureCache final : public TextureCache {
 
   void BeginSubmission(u64 new_submission_index) override;
 
-  /**
-   * Creates and untiles the textures shaders need. May bind compute pipelines, so it must run
-   * before the drawing pipeline is bound.
-   *
-   * @param used_texture_mask Mask of the used texture fetch constants.
-   * @param forced_filtering_texture_mask Mask of the fetch constants that a texture fetch of a
-   *     used shader filters even where the constant has point filters.
-   * @param base_map_fetch_texture_mask Mask of the fetch constants that a texture fetch of a used
-   *     shader reads with the base map mip filter.
-   */
   void RequestTextures(u32 used_texture_mask, u32 forced_filtering_texture_mask = 0,
                        u32 base_map_fetch_texture_mask = 0) override;
 
-  /**
-   * Reports whether stored texture SRV keys match the current bindings and host shader binding
-   * layout.
-   *
-   * @param host_shader_binding_count Element count of both arrays.
-   */
   bool IsActiveTextureSRVKeysUpToDate(const TextureSRVKey* keys,
                                       const D3D12Shader::TextureBinding* host_shader_bindings,
                                       size_t host_shader_binding_count) const;
-  /**
-   * Writes the current bindings to texture SRV keys.
-   *
-   * @param keys Receives host_shader_binding_count keys.
-   * @param host_shader_binding_count Element count of both arrays.
-   */
   void WriteActiveTextureSRVKeys(TextureSRVKey* keys,
                                  const D3D12Shader::TextureBinding* host_shader_bindings,
                                  size_t host_shader_binding_count) const;
@@ -104,58 +82,18 @@ class D3D12TextureCache final : public TextureCache {
   u32 GetActiveTextureBindlessSRVIndex(const D3D12Shader::TextureBinding& host_shader_binding);
 
   SamplerParameters GetSamplerParameters(const D3D12Shader::SamplerBinding& binding) const;
-  /**
-   * Writes a sampler descriptor. Direct3D 11.3 leaves undefined whether LOD clamping happens
-   * before or after deciding if magnification occurs.
-   *
-   * @param handle Destination descriptor.
-   */
   void WriteSampler(SamplerParameters parameters, D3D12_CPU_DESCRIPTOR_HANDLE handle) const;
 
-  /**
-   * Reports whether the clamped scale is not smaller than the requested one.
-   *
-   * @param scale_x Horizontal scale, clamped in place.
-   * @param scale_y Vertical scale, clamped in place.
-   * @return True when the scale was not reduced.
-   */
   static bool ClampDrawResolutionScaleToMaxSupported(u32& scale_x, u32& scale_y,
                                                      const gpu::d3d12::D3D12Provider& provider);
-  /**
-   * Allocates the tiles backing the range.
-   *
-   * @param start_unscaled Start of the range in unscaled bytes.
-   * @param length_unscaled Length of the range in unscaled bytes.
-   */
   bool CommitScaledResolveMemory(u32 start_unscaled, u32 length_unscaled,
                                  u32 length_scaled_alignment_log2 = 0) override;
-  /**
-   * Makes the range of up to 1 to 2 GB accessible on the GPU. A draw call can access only one
-   * range.
-   *
-   * @param start_unscaled Start of the range in unscaled bytes.
-   * @param length_unscaled Length of the range in unscaled bytes.
-   * @return True when the range is current.
-   */
   bool UpdateScaledResolveRange(u32 start_unscaled, u32 length_unscaled,
                                 u32 length_scaled_alignment_log2 = 0);
-  /**
-   * Creates a view of the range from the last successful UpdateScaledResolveRange call.
-   *
-   * @param handle Destination descriptor.
-   * @param element_size_bytes_pow2 Log2 of the element size in bytes.
-   */
   void CreateCurrentScaledResolveRangeUintPow2SRV(D3D12_CPU_DESCRIPTOR_HANDLE handle,
                                                   u32 element_size_bytes_pow2);
-  /**
-   * Creates a UAV of the range from the last successful UpdateScaledResolveRange call.
-   *
-   * @param handle Destination descriptor.
-   * @param element_size_bytes_pow2 Log2 of the element size in bytes.
-   */
   void CreateCurrentScaledResolveRangeUintPow2UAV(D3D12_CPU_DESCRIPTOR_HANDLE handle,
                                                   u32 element_size_bytes_pow2);
-  /** Like CreateCurrentScaledResolveRangeUintPow2SRV, but for a ByteAddressBuffer. */
   void CreateCurrentScaledResolveRangeRawSRV(D3D12_CPU_DESCRIPTOR_HANDLE handle);
   void TransitionCurrentScaledResolveRange(D3D12_RESOURCE_STATES new_state);
   u64 GetCurrentScaledResolveRangeStart() const {
@@ -167,10 +105,6 @@ class D3D12TextureCache final : public TextureCache {
   ID3D12Resource* GetCurrentScaledResolveBufferResource() {
     return GetCurrentScaledResolveBuffer().GetResource();
   }
-  /**
-   * Returns the index of the current scaled resolve buffer, which is also its offset in
-   * gigabytes.
-   */
   size_t GetCurrentScaledResolveBufferIndex() const {
     return scaled_resolve_1gb_buffer_indices_[scaled_resolve_current_range_start_scaled_ >> 30];
   }
@@ -179,16 +113,6 @@ class D3D12TextureCache final : public TextureCache {
     GetCurrentScaledResolveBuffer().SetUAVBarrierPending();
   }
 
-  /**
-   * Returns the front buffer texture in NON_PIXEL_SHADER_RESOURCE state and writes its SRV
-   * description, or null on failure. May call LoadTextureData, so the caller must not change
-   * descriptor heaps around it.
-   *
-   * @param srv_desc_out Receives the SRV description.
-   * @param format_out Receives the texture format.
-   * @param width_unscaled_out Receives the unscaled width, may be null.
-   * @param height_unscaled_out Receives the unscaled height, may be null.
-   */
   ID3D12Resource* RequestSwapTexture(D3D12_SHADER_RESOURCE_VIEW_DESC& srv_desc_out,
                                      xenos::TextureFormat& format_out,
                                      u32* width_unscaled_out = nullptr,
@@ -204,7 +128,6 @@ class D3D12TextureCache final : public TextureCache {
 
   std::unique_ptr<Texture> CreateTexture(TextureKey key) override;
 
-  /** Binds pipelines, allocates descriptors and copies the texture data. */
   bool LoadHostTextureDataFromResidentMemory(Texture& texture, bool load_base,
                                              bool load_mips) override;
 
@@ -231,10 +154,6 @@ class D3D12TextureCache final : public TextureCache {
     };
 
     ID3D12Resource* GetOrCreate3DAs2DResource(D3D12_RESOURCE_STATES end_state);
-    /**
-     * Reloads the 3D as 2D wrapper if its guest memory changed since it was loaded. Loading may
-     * bind compute pipelines and leaves the wrapper a copy destination.
-     */
     bool Reload3DAs2DIfOutdated();
 
     explicit D3D12Texture(D3D12TextureCache& texture_cache, const TextureKey& key,
@@ -264,7 +183,6 @@ class D3D12TextureCache final : public TextureCache {
     D3D12_RESOURCE_STATES resource_state_;
     std::unique_ptr<D3D12Texture> texture_3d_as_2d_;
 
-    /** Bindful uses the non shader visible cache, bindless the global shader visible heap. */
     std::unordered_map<SRVDescriptorKey, u32, SRVDescriptorKey::Hasher> srv_descriptors_;
   };
 
@@ -326,15 +244,8 @@ class D3D12TextureCache final : public TextureCache {
 
   bool Initialize();
 
-  /**
-   * The format for a key. DXT, DXN and CTX1 textures are decompressed unless
-   * IsSampledBlockCompressed is true for the key, and the 2x1 block formats for the sizes that
-   * Direct3D cannot create them with. For keys with linear_components, the load shader is in
-   * GetLoadShaderIndex.
-   */
   const HostFormat& GetHostFormat(TextureKey key) const;
   DXGI_FORMAT GetDXGIResourceFormat(TextureKey key) const;
-  /** The format of signed views, DXGI_FORMAT_UNKNOWN if there are none. */
   DXGI_FORMAT GetDXGISignedFormat(TextureKey key) const {
     return GetHostFormat(key).dxgi_format_signed;
   }
@@ -352,33 +263,17 @@ class D3D12TextureCache final : public TextureCache {
 
   LoadShaderIndex GetLoadShaderIndex(TextureKey key) const;
 
-  /**
-   * Returns the index of an existing or new descriptor, cached for bindful or global for bindless,
-   * or UINT32_MAX if creation failed.
-   *
-   * @param is_signed True for the signed version.
-   */
   u32 FindOrCreateTextureDescriptor(D3D12Texture& texture, xenos::DataDimension dimension,
                                     bool is_signed, u32 host_swizzle);
   void ReleaseTextureDescriptor(u32 descriptor_index) noexcept;
   D3D12_CPU_DESCRIPTOR_HANDLE GetTextureDescriptorCPUHandle(u32 descriptor_index) const;
 
-  /**
-   * Any range up to 1 GB is accessible through one or two buffers, and buffer N starts at N GB.
-   * With 2x2 scale one buffer covers 2 GB, with 3x3 scale four buffers cover 4.5 GB.
-   */
   size_t GetScaledResolveBufferCount() const {
     REX_ASSERT(IsDrawResolutionScaled());
     u64 address_space_size = static_cast<u64>(SharedMemory::kBufferSize) *
                              (u64{GetDrawResolutionScaleX()} * GetDrawResolutionScaleY());
     return static_cast<size_t>((address_space_size - 1) >> 30);
   }
-  /**
-   * Returns the indices of the two scaled resolve buffers that may cover the location. They are
-   * the same near the ends of the address space.
-   *
-   * @param address_scaled Scaled address of the location.
-   */
   std::array<size_t, 2> GetPossibleScaledResolveBufferIndices(u64 address_scaled) const {
     REX_ASSERT(IsDrawResolutionScaled());
     size_t address_gb = static_cast<size_t>(address_scaled >> 30);
@@ -414,24 +309,17 @@ class D3D12TextureCache final : public TextureCache {
 
     kCount,
   };
-  /** Null SRV descriptors by NullSRVDescriptorIndex, not shader visible. */
   Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> null_srv_descriptor_heap_;
   D3D12_CPU_DESCRIPTOR_HANDLE null_srv_descriptor_heap_start_;
 
   std::array<D3D12TextureBinding, xenos::kTextureFetchConstantCount> d3d12_texture_bindings_;
 
-  /**
-   * Tiled buffers for resolved data with resolution scaling. The array is sized for
-   * kMaxDrawResolutionScaleAlongAxis, so it matches GetScaledResolveBufferCount only at the
-   * maximum scale.
-   */
   std::array<std::unique_ptr<ScaledResolveVirtualBuffer>,
              (static_cast<u64>(SharedMemory::kBufferSize) *
                   (u64{kMaxDrawResolutionScaleAlongAxis} * kMaxDrawResolutionScaleAlongAxis) -
               1) /
                  (UINT32_C(1) << 30)>
       scaled_resolve_2gb_buffers_;
-  /** 16 MB heaps, as they are needed sparsely. */
   static constexpr u32 kScaledResolveHeapSizeLog2 = 24;
   static constexpr u32 kScaledResolveHeapSize = static_cast<u32>(1) << kScaledResolveHeapSizeLog2;
   static_assert((kScaledResolveHeapSize % D3D12_TILED_RESOURCE_TILE_SIZE_IN_BYTES) == 0,
@@ -445,7 +333,6 @@ class D3D12TextureCache final : public TextureCache {
                 "2 buffers of 2 GB");
   std::vector<Microsoft::WRL::ComPtr<ID3D12Heap>> scaled_resolve_heaps_;
   u32 scaled_resolve_heap_count_ = 0;
-  /** Last owning buffer index for each 1 GB. */
   size_t scaled_resolve_1gb_buffer_indices_[(static_cast<u64>(SharedMemory::kBufferSize) *
                                                  kMaxDrawResolutionScaleAlongAxis *
                                                  kMaxDrawResolutionScaleAlongAxis +
