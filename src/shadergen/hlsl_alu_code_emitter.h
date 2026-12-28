@@ -31,17 +31,6 @@
 
 namespace rex::gpu {
 
-/**
- * Emits the high 32 bits of an unsigned 32 by 32 bit product from the four products of the 16 bit
- * halves, for a target with no instruction for it.
- *
- * @tparam Emitter An emitter of alu_precision_code.h with
- *     `Value MultiplyLow(Value, Value)`, the low 32 bits of the product.
- * @param e The emitter.
- * @param a The first factor.
- * @param b The second factor.
- * @return The high 32 bits.
- */
 template <typename Emitter>
 Emitter::Value EmitMultiplyHigh(Emitter& e, const typename Emitter::Value& a,
                                 const typename Emitter::Value& b) {
@@ -74,15 +63,6 @@ Emitter::Value EmitMultiplyHigh(Emitter& e, const typename Emitter::Value& a,
   return e.Int(IntOp::kAdd, sum_high_low, middle_carry);
 }
 
-/**
- * Emits the limit of the RCPC and RSQC results. An infinity becomes the largest finite value of its
- * sign.
- *
- * @tparam Emitter An emitter of alu_precision_code.h.
- * @param e The emitter.
- * @param bits The float bits of the result.
- * @return The float bits of the limited result.
- */
 template <typename Emitter>
 Emitter::Value EmitLimitInfinity(Emitter& e, const typename Emitter::Value& bits) {
   using Value = Emitter::Value;
@@ -93,14 +73,6 @@ Emitter::Value EmitLimitInfinity(Emitter& e, const typename Emitter::Value& bits
   return e.Select(is_infinity, limited, bits);
 }
 
-/**
- * Emits the limit of the LOGC result. Negative infinity becomes the most negative finite value.
- *
- * @tparam Emitter An emitter of alu_precision_code.h.
- * @param e The emitter.
- * @param bits The float bits of the result.
- * @return The float bits of the limited result.
- */
 template <typename Emitter>
 Emitter::Value EmitLimitNegativeInfinity(Emitter& e, const typename Emitter::Value& bits) {
   using Value = Emitter::Value;
@@ -109,14 +81,6 @@ Emitter::Value EmitLimitNegativeInfinity(Emitter& e, const typename Emitter::Val
   return e.Select(is_negative_infinity, e.Constant(UINT32_C(0xFF7FFFFF)), bits);
 }
 
-/**
- * Emits the zero of the RCPF and RSQF results. An infinity becomes a zero of its sign.
- *
- * @tparam Emitter An emitter of alu_precision_code.h.
- * @param e The emitter.
- * @param bits The float bits of the result.
- * @return The float bits of the result, or of the zero.
- */
 template <typename Emitter>
 Emitter::Value EmitZeroInfinity(Emitter& e, const typename Emitter::Value& bits) {
   using Value = Emitter::Value;
@@ -127,23 +91,11 @@ Emitter::Value EmitZeroInfinity(Emitter& e, const typename Emitter::Value& bits)
   return e.Select(is_infinity, sign, bits);
 }
 
-/**
- * Writes the steps of alu_precision_code.h as HLSL statements. A value is the name of a `uint` or
- * `bool` temporary, a parameter or a literal, and every step declares one temporary on a line of
- * its own. The emitter holds the text of the values it returns.
- */
 class HLSLShaderTranslator::ALUCodeEmitter {
  public:
   using Value = std::string_view;
-  /** The name of a `float` temporary, a parameter or a literal. */
   using Float = std::string_view;
 
-  /**
-   * Creates an emitter.
-   *
-   * @param lines Receives the statements, each indented by one tab.
-   * @param float_type The type of the temporaries of the float steps.
-   */
   explicit ALUCodeEmitter(std::string& lines, std::string_view float_type = "precise float")
       : lines_(lines), float_type_(float_type) {}
 
@@ -177,7 +129,6 @@ class HLSLShaderTranslator::ALUCodeEmitter {
     }
     return {};
   }
-  /** The low 32 bits of the unsigned product. */
   Value MultiplyLow(const Value& a, const Value& b) {
     return Declare("uint", std::format("{} * {}", a, b));
   }
@@ -202,13 +153,6 @@ class HLSLShaderTranslator::ALUCodeEmitter {
   Value HighestBit(const Value& value) {
     return Declare("uint", std::format("(uint)firstbithigh({})", value));
   }
-  /**
-   * Writes the call of a function that returns a `uint`.
-   *
-   * @param function The name of the function.
-   * @param arguments The arguments in order.
-   * @return The temporary that holds the result.
-   */
   Value Call(std::string_view function, std::span<const Value> arguments) {
     std::string list;
     for (const Value& argument : arguments) {
@@ -229,10 +173,6 @@ class HLSLShaderTranslator::ALUCodeEmitter {
     return {};
   }
 
-  /**
-   * The float steps of the host sampler reads. Each temporary has the float type of the emitter,
-   * and with a precise type dxc keeps the order of the operations.
-   */
   Float FloatConstant(f32 value) {
     return values_.emplace_back(std::format("asfloat(0x{:08X}u)", std::bit_cast<u32>(value)));
   }
@@ -285,33 +225,6 @@ class HLSLShaderTranslator::ALUCodeEmitter {
   u32 count_ = 0;
 };
 
-/**
- * Writes the HLSL functions of the console arithmetic, generated from the steps of
- * alu_precision_code.h and of this file.
- * - `rexAddBits`, `rexMulBits` and `rexMadBits` take and return float bits, as `uint` or for each
- * component of a `uint4`.
- * - `rexFrcBits` takes and returns float bits, as `uint` or for each component of a `uint4`.
- * - `rexDot2Bits`, `rexDot3Bits` and `rexDot4Bits` take the bits of two vectors, `rexDot2Bits` an
- * addend too, and return the bits of the sum.
- * - `rexRcp`, `rexRsq`, `rexLog` and `rexExp` return the host result of the operation. `rexRcpc`
- *   and `rexRsqc` limit it to the finite floats, `rexLogc` gives the lowest finite float for
- *   negative infinity, and `rexRcpf` and `rexRsqf` return 0 for an infinite result.
- * - `rexRcpBits`, `rexRsqBits`, `rexSqrtBits`, `rexLogBits` and `rexExpBits` take the float bits
- *   of the operand and of the host result, and return the bits of the console result by the steps
- *   of alu_estimate_code.h.
- * - `rexFlushBits` takes the float bits of a compare operand, as `uint` or for each component of a
- *   `uint4`, and returns the bits a compare reads, by the steps of alu_flush_code.h. `rexFlush`
- *   does the same for a `float` or a `float4`.
- * - `rexSaturateBits` takes and returns the float bits of a result, as `uint` or for each component
- *   of a `uint4`, by the steps of alu_saturate_code.h. `rexSaturate` does the same for a `float` or
- *   a `float4`.
- * - `rexPointSizeEighths` takes the float bits of a point size and its limits in 1/8 pixel and
- *   returns the size in 1/8 pixel, by the steps of point_size_code.h.
- * - `rexFloat16DecodeBits` takes a 16 bit float in the low bits of a `uint`, or of each component
- *   of a `uint4`, and returns the float bits of its value by the steps of float16_code.h.
- *
- * @return The text, inside an include guard of its own.
- */
 inline std::string RenderALUFunctions() {
   using Emitter = HLSLShaderTranslator::ALUCodeEmitter;
   std::string out =
