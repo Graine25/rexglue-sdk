@@ -32,11 +32,10 @@
 
 namespace rex::kernel::xboxkrnl::detail {
 
-/** States of the printf format specifier parser. */
 enum FormatState : u8 {
   kFSInvalid = 0,
-  kFSLiteral, /**< Copying literal text outside a specifier. */
-  kFSStart,   /**< After the percent sign. */
+  kFSLiteral,
+  kFSStart,
   kFSFlags,
   kFSWidth,
   kFSPrecisionStart,
@@ -46,24 +45,22 @@ enum FormatState : u8 {
   kFSEnd,
 };
 
-/** Flags collected while parsing a printf format specifier. */
 enum FormatFlags : u16 {
   kFFLeftJustify = 1 << 0,
-  kFFAddLeadingZeros = 1 << 1,    /**< Pad the field with zeros. */
-  kFFAddPositive = 1 << 2,        /**< Print a plus sign on positive values. */
-  kFFAddPositiveAsSpace = 1 << 3, /**< Print a space on positive values. */
-  kFFAddNegative = 1 << 4,        /**< The value is negative, so print a minus sign. */
-  kFFAddPrefix = 1 << 5,          /**< Print the alternate form prefix. */
+  kFFAddLeadingZeros = 1 << 1,
+  kFFAddPositive = 1 << 2,
+  kFFAddPositiveAsSpace = 1 << 3,
+  kFFAddNegative = 1 << 4,
+  kFFAddPrefix = 1 << 5,
   kFFIsShort = 1 << 6,
   kFFIsLong = 1 << 7,
   kFFIsLongLong = 1 << 8,
   kFFIsWide = 1 << 9,
   kFFIsSigned = 1 << 10,
-  kFFForceLeadingZero = 1 << 11, /**< Octal conversion with the alternate form. */
-  kFFInvertWide = 1 << 12,       /**< Flips the width of the format string character type. */
+  kFFForceLeadingZero = 1 << 11,
+  kFFInvertWide = 1 << 12,
 };
 
-/** Size prefix of a printf conversion. */
 enum ArgumentSize : u8 {
   kASDefault = 0,
   kASShort,
@@ -93,26 +90,10 @@ concept FormatMemory = requires(T& t, u32 pointer, bool wide, i32 cap, i32 count
   { t.StoreCount(pointer, count, is_short) } -> std::same_as<bool>;
 };
 
-/** Reads and writes the guest memory a conversion names without checking the addresses. */
 class DirectMemory {
  public:
-  /**
-   * Binds the engine to guest memory.
-   *
-   * @param base The host base of guest memory.
-   */
   explicit DirectMemory(u8* base) : base_(base) {}
 
-  /**
-   * Finds the text of a %s or %S argument.
-   *
-   * @param pointer The guest address of the string, not 0.
-   * @param wide True when the string is UTF-16.
-   * @param cap The most characters to take.
-   * @param buffer Receives the host address of the text.
-   * @param length Receives the length in characters.
-   * @return True.
-   */
   bool GetString(u32 pointer, bool wide, i32 cap, const void*& buffer, i32& length) const {
     const void* str = rex::memory::GuestPtr<void*>(base_, pointer);
     length = 0;
@@ -129,15 +110,6 @@ class DirectMemory {
     return true;
   }
 
-  /**
-   * Finds the text of a %Z argument.
-   *
-   * @param pointer The guest address of the counted string, not 0.
-   * @param wide True when the string is UTF-16.
-   * @param buffer Receives the host address of the text, null when the string has no buffer.
-   * @param length Receives the length in characters.
-   * @return True.
-   */
   bool GetCountedString(u32 pointer, bool wide, const void*& buffer, i32& length) const {
     const u32 buffer_pointer =
         static_cast<u32>(*rex::memory::GuestPtr<const be_u32*>(base_, pointer + 4));
@@ -153,14 +125,6 @@ class DirectMemory {
     return true;
   }
 
-  /**
-   * Writes the count of a %n conversion.
-   *
-   * @param pointer The guest address the conversion names.
-   * @param count The characters written so far.
-   * @param is_short True for %hn.
-   * @return True.
-   */
   bool StoreCount(u32 pointer, i32 count, bool is_short) const {
     if (is_short) {
       *rex::memory::GuestPtr<be_u16*>(base_, pointer) = static_cast<u16>(count);
@@ -174,29 +138,10 @@ class DirectMemory {
   u8* base_;
 };
 
-/**
- * Reads the guest memory a conversion names only where the title could read it, and writes none.
- * A %n conversion stores nothing.
- */
 class CheckedMemory {
  public:
-  /**
-   * Binds the engine to guest memory.
-   *
-   * @param view The guest memory of the calling thread.
-   */
   explicit CheckedMemory(const rex::kernel::MemoryView& view) : view_(view) {}
 
-  /**
-   * Finds the text of a %s or %S argument, cut short at unreadable memory.
-   *
-   * @param pointer The guest address of the string, not 0.
-   * @param wide True when the string is UTF-16.
-   * @param cap The most characters to take.
-   * @param buffer Receives the host address of the text.
-   * @param length Receives the length in characters.
-   * @return False when the first character is not readable.
-   */
   bool GetString(u32 pointer, bool wide, i32 cap, const void*& buffer, i32& length) {
     if (!wide) {
       const auto text = view_.TryGetCString(pointer, static_cast<size_t>(cap));
@@ -227,15 +172,6 @@ class CheckedMemory {
     return true;
   }
 
-  /**
-   * Copies the text of a %Z argument.
-   *
-   * @param pointer The guest address of the counted string, not 0.
-   * @param wide True when the string is UTF-16.
-   * @param buffer Receives the host address of the copy, null when the string has no buffer.
-   * @param length Receives the length in characters.
-   * @return False when the header or a character is not readable.
-   */
   bool GetCountedString(u32 pointer, bool wide, const void*& buffer, i32& length) {
     const auto buffer_pointer = LoadAt<u32>(pointer, 4);
     const auto bytes = view_.TryLoad<u16>(pointer);
@@ -272,17 +208,11 @@ class CheckedMemory {
     return true;
   }
 
-  /**
-   * Consumes a %n conversion and stores nothing.
-   *
-   * @return True.
-   */
   bool StoreCount([[maybe_unused]] u32 pointer, [[maybe_unused]] i32 count,
                   [[maybe_unused]] bool is_short) const {
     return true;
   }
 
-  /** True when a string argument was not readable. */
   bool IsUnreadable() const { return unreadable_; }
 
  private:
@@ -306,14 +236,6 @@ class CheckedMemory {
   bool unreadable_ = false;
 };
 
-/**
- * Formats a floating point value for the e, E, f, g, G, a and A conversions.
- *
- * @param precision Digits to print, negative for the default of 6.
- * @param c The conversion character.
- * @param flags FormatFlags bits.
- * @return The formatted text.
- */
 inline std::string FormatDouble(f64 value, i32 precision, u16 c, u32 flags) {
   if (precision < 0) {
     precision = 6;
@@ -346,19 +268,8 @@ inline std::string FormatDouble(f64 value, i32 precision, u16 c, u32 flags) {
   return temp.str();
 }
 
-/**
- * Reads variadic arguments from PPC registers and the stack. Arguments 0 to 7 come from r3 to r10,
- * the rest from the 8 byte argument image slots at r1 + 0x50, where a 32 bit value sits in the low
- * word.
- */
 class StackArgList {
  public:
-  /**
-   * Reads variadic arguments starting after the fixed parameters.
-   *
-   * @param base The host base of guest memory.
-   * @param start_index Index of the first variadic argument, which counts the fixed parameters.
-   */
   StackArgList(PPCContext& ctx, u8* base, i32 start_index)
       : ctx_(ctx), base_(base), index_(start_index) {}
 
@@ -378,7 +289,6 @@ class StackArgList {
   i32 index_;
 };
 
-/** Reads arguments from a guest va_list, a pointer to an array of 8 byte aligned values. */
 class ArrayArgList {
  public:
   ArrayArgList(u8* base, u32 arg_ptr) : base_(base), arg_ptr_(arg_ptr), index_(0) {}
@@ -398,25 +308,13 @@ class ArrayArgList {
   i32 index_;
 };
 
-/**
- * Reads variadic arguments as StackArgList does, but reads a stack slot only when the title could
- * read it.
- */
 class CheckedStackArgList {
  public:
-  /**
-   * Reads variadic arguments starting at an argument index.
-   *
-   * @param ctx The register file at the entry of the function that received the arguments.
-   * @param view The guest memory of the calling thread.
-   * @param start_index Index of the first argument to read, which counts the fixed parameters.
-   */
   CheckedStackArgList(const PPCContext& ctx, const rex::kernel::MemoryView& view, u32 start_index)
       : ctx_(ctx), view_(view), index_(start_index) {}
 
   u32 get32() { return static_cast<u32>(get64()); }
 
-  /** Returns the next argument, 0 when its stack slot is not readable. */
   u64 get64() {
     const size_t index = index_++;
     if (index < rex::ppc::ArgTranslator::kIntegerRegisters) {
@@ -431,7 +329,6 @@ class CheckedStackArgList {
     return *value;
   }
 
-  /** True when a stack slot was not readable. */
   bool IsUnreadable() const { return unreadable_; }
 
  private:
@@ -441,21 +338,13 @@ class CheckedStackArgList {
   bool unreadable_ = false;
 };
 
-/** Reads arguments from a guest va_list as ArrayArgList does, but only where the title could. */
 class CheckedArrayArgList {
  public:
-  /**
-   * Reads the values of a va_list.
-   *
-   * @param view The guest memory of the calling thread.
-   * @param arg_ptr The guest address of the first value.
-   */
   CheckedArrayArgList(const rex::kernel::MemoryView& view, u32 arg_ptr)
       : view_(view), arg_ptr_(arg_ptr) {}
 
   u32 get32() { return static_cast<u32>(get64()); }
 
-  /** Returns the next value, 0 when it is not readable. */
   u64 get64() {
     const u64 address = static_cast<u64>(arg_ptr_) + static_cast<u64>(index_++) * 8;
     const auto value =
@@ -467,7 +356,6 @@ class CheckedArrayArgList {
     return *value;
   }
 
-  /** True when a value was not readable. */
   bool IsUnreadable() const { return unreadable_; }
 
  private:
@@ -477,12 +365,10 @@ class CheckedArrayArgList {
   bool unreadable_ = false;
 };
 
-/** Narrow format string source and sink. */
 class StringFormatData {
  public:
   explicit StringFormatData(const u8* input) : input_(input) {}
 
-  /** Returns the next character and advances, or 0 at the end. */
   u16 GetNext() {
     u16 result = *input_;
     if (result) {
@@ -501,11 +387,6 @@ class StringFormatData {
     }
   }
 
-  /**
-   * Appends a character to the output.
-   *
-   * @return False when c does not fit in a narrow character.
-   */
   bool TryPut(u16 c) {
     if (c >= 0x100) {
       return false;
@@ -521,19 +402,11 @@ class StringFormatData {
   std::string output_;
 };
 
-/** Narrow format string source and a sink that keeps at most a given number of bytes. */
 class BoundedStringFormatData {
  public:
-  /**
-   * Formats a copied format string.
-   *
-   * @param input The format string, without its terminator.
-   * @param max_length The most bytes the output keeps.
-   */
   BoundedStringFormatData(std::string_view input, size_t max_length)
       : input_(input), max_length_(max_length) {}
 
-  /** Returns the next character and advances, or 0 at the end. */
   u16 GetNext() {
     const u16 result = peek(0);
     if (result) {
@@ -555,11 +428,6 @@ class BoundedStringFormatData {
     }
   }
 
-  /**
-   * Appends a character to the output.
-   *
-   * @return False when c does not fit in a narrow character or the output is full.
-   */
   bool TryPut(u16 c) {
     if (c >= 0x100) {
       return false;
@@ -574,7 +442,6 @@ class BoundedStringFormatData {
 
   std::string& GetOutput() { return output_; }
 
-  /** True when the output reached max_length and a character was refused. */
   bool IsTruncated() const { return truncated_; }
 
  private:
@@ -585,12 +452,10 @@ class BoundedStringFormatData {
   bool truncated_ = false;
 };
 
-/** Wide format string source and sink. */
 class WideStringFormatData {
  public:
   explicit WideStringFormatData(const u16* input) : input_(input) {}
 
-  /** Returns the next character and advances, or 0 at the end. */
   u16 GetNext() {
     u16 result = memory::load<be_u16>(input_);
     if (result) {
@@ -621,12 +486,10 @@ class WideStringFormatData {
   std::u16string output_;
 };
 
-/** Counts wide output without storing it. */
 class WideCountFormatData {
  public:
   explicit WideCountFormatData(const u16* input) : input_(input), count_(0) {}
 
-  /** Returns the next character and advances, or 0 at the end. */
   u16 GetNext() {
     u16 result = memory::load<be_u16>(input_);
     if (result) {
@@ -657,17 +520,6 @@ class WideCountFormatData {
   i32 count_;
 };
 
-/**
- * Runs the printf format string state machine.
- *
- * @tparam Memory The access to the guest memory that string and count conversions name.
- * @tparam Data The format string source and sink.
- * @tparam Args The argument list source.
- * @param memory The access to the guest memory that string and count conversions name.
- * @param data The format string source and sink.
- * @param wide True when the format string is wide.
- * @return The number of characters written, or -1 on failure.
- */
 template <FormatMemory Memory, FormatDataSource Data, ArgListSource Args>
 i32 FormatCore(Memory& memory, Data& data, Args& args, const bool wide) {
   i32 count = 0;
