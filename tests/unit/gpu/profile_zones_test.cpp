@@ -32,12 +32,10 @@ using Recorder = rex::gpu::ProfileZoneRecorder<Command, Command::kBegin, Command
 
 const char kNames[] = {'a', 'b', 'c'};
 
-/** Returns a location that the recorder stores without reading it. */
 const tracy::SourceLocationData* Location(size_t index) {
   return reinterpret_cast<const tracy::SourceLocationData*>(&kNames[index]);
 }
 
-/** Returns "." for a draw, the name of the location for a begin and ")" for an end. */
 std::string Describe(const Stream& stream) {
   std::string text;
   for (size_t i = 0; i < stream.Size();) {
@@ -123,19 +121,16 @@ REX_TEST_CASE("Submissions reuse timestamp queries only after they complete", "[
     ring.Close();
     return first;
   };
-  /** Returns the oldest completed submission, or 0. */
   const auto pop = [&ring](rex::u64 completed) {
     return ring.PopCompleted(completed).value_or(GPUZoneRing::Range()).submission;
   };
   CHECK_FALSE(ring.Open(1, 1, 9));
   CHECK(use(1, 4) == 0);
   CHECK(use(2, 2) == 4);
-  // 2 queries are free at the end, and none at the start.
   CHECK_FALSE(ring.Open(3, 1, 4));
   CHECK(pop(0) == 0);
   CHECK(pop(1) == 1);
   CHECK(pop(1) == 0);
-  // The range is contiguous, so it skips the end of the heap.
   CHECK(use(4, 4) == 0);
   CHECK_FALSE(ring.Open(5, 1, 1));
   CHECK(pop(4) == 2);
