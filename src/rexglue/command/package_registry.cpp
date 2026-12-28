@@ -36,7 +36,6 @@ namespace {
 
 namespace fs = std::filesystem;
 
-/** The path as the registry compares it, with forward slashes and no trailing slash. */
 std::string Normalize(const fs::path& path) {
   std::error_code ec;
   std::string text = fs::weakly_canonical(path, ec).generic_string();
