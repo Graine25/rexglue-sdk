@@ -90,7 +90,6 @@ class VulkanCommandProcessor : public CommandProcessor {
 
     ~ScratchBufferAcquisition() { Release(); }
 
-    /** Returns the buffer, or VK_NULL_HANDLE when acquisition failed or this was moved from. */
     VkBuffer GetBuffer() const { return buffer_; }
 
     VkPipelineStageFlags GetStageMask() const { return stage_mask_; }
@@ -148,11 +147,9 @@ class VulkanCommandProcessor : public CommandProcessor {
                           std::vector<u32>& spirv_out, std::string& error_out) const;
 
 #ifdef REXGLUE_ENABLE_PROFILING
-  /** Returns the profiler zones of the submission that executes. */
   gpu::vulkan::VulkanProfileZones& GetGPUProfileZones() const { return *gpu_profile_zones_; }
 #endif
 
-  /** Returns the deferred drawing command list for the open submission. */
   DeferredCommandBuffer& GetDeferredCommandBuffer() {
     REX_ASSERT(submission_open_);
     return deferred_command_buffer_;
@@ -164,28 +161,12 @@ class VulkanCommandProcessor : public CommandProcessor {
   }
   u64 GetCompletedSubmission() const { return submission_completed_; }
 
-  /**
-   * Queues sparse binds. A submission sends them in 1 vkQueueBindSparse without waiting for a
-   * semaphore, so binds between the completed and current submission and within 1 submission
-   * must not touch overlapping memory.
-   *
-   * @param wait_stage_mask Pipeline stages that wait for the binds.
-   */
   void SparseBindBuffer(VkBuffer buffer, u32 bind_count, const VkSparseMemoryBind* binds,
                         VkPipelineStageFlags wait_stage_mask);
 
   u64 GetCurrentFrame() const { return frame_current_; }
   u64 GetCompletedFrame() const { return frame_completed_; }
 
-  /**
-   * Inserts a buffer memory barrier. The submission must be open. Stage masks are 0 when no
-   * pipeline stage accesses the resource in a synchronization scope.
-   *
-   * @param offset Range start in bytes.
-   * @param size Range size in bytes.
-   * @param skip_if_equal Whether to skip the barrier when source and destination are equal.
-   * @return True when the barrier was inserted and not skipped.
-   */
   bool PushBufferMemoryBarrier(VkBuffer buffer, VkDeviceSize offset, VkDeviceSize size,
                                VkPipelineStageFlags src_stage_mask,
                                VkPipelineStageFlags dst_stage_mask, VkAccessFlags src_access_mask,
@@ -193,14 +174,6 @@ class VulkanCommandProcessor : public CommandProcessor {
                                u32 src_queue_family_index = VK_QUEUE_FAMILY_IGNORED,
                                u32 dst_queue_family_index = VK_QUEUE_FAMILY_IGNORED,
                                bool skip_if_equal = true);
-  /**
-   * Inserts an image memory barrier, with the same rules as PushBufferMemoryBarrier.
-   *
-   * @param old_layout Layout before the barrier.
-   * @param new_layout Layout after the barrier.
-   * @param skip_if_equal Whether to skip the barrier when source and destination are equal.
-   * @return True when the barrier was inserted and not skipped.
-   */
   bool PushImageMemoryBarrier(VkImage image, const VkImageSubresourceRange& subresource_range,
                               VkPipelineStageFlags src_stage_mask,
                               VkPipelineStageFlags dst_stage_mask, VkAccessFlags src_access_mask,
@@ -209,25 +182,13 @@ class VulkanCommandProcessor : public CommandProcessor {
                               u32 src_queue_family_index = VK_QUEUE_FAMILY_IGNORED,
                               u32 dst_queue_family_index = VK_QUEUE_FAMILY_IGNORED,
                               bool skip_if_equal = true);
-  /**
-   * @param force_end_render_pass Whether to end the render pass even without barriers.
-   * @return True when barriers were submitted, which closes the render pass.
-   */
   bool SubmitBarriers(bool force_end_render_pass);
 
-  /**
-   * Begins a render pass from the render target cache if not started yet. The submission must be
-   * open.
-   */
   void SubmitBarriersAndEnterRenderTargetCacheRenderPass(
       VkRenderPass render_pass, const VulkanRenderTargetCache::Framebuffer* framebuffer);
   void SubmitBarriersAndEnterRenderTargetCacheRenderPass(
       VkRenderPass render_pass, const VulkanRenderTargetCache::Framebuffer* framebuffer,
       VkImageView transfer_dest_view, bool transfer_dest_is_depth);
-  /**
-   * Ends the render pass. Needed before anything outside the render pass scope, including
-   * pipeline barriers that are not part of it. The submission must be open.
-   */
   void EndRenderPass();
 
   VkDescriptorSetLayout GetSingleTransientDescriptorLayout(
@@ -235,41 +196,19 @@ class VulkanCommandProcessor : public CommandProcessor {
     return descriptor_set_layouts_single_transient_[static_cast<size_t>(
         transient_descriptor_layout)];
   }
-  // A frame must be open.
   VkDescriptorSet AllocateSingleTransientDescriptor(
       SingleTransientDescriptorLayout transient_descriptor_layout);
 
-  // The returned reference is valid until a cache clear.
   VkDescriptorSetLayout GetTextureDescriptorSetLayout(bool is_vertex, size_t texture_count,
                                                       size_t sampler_count);
-  // The returned reference is valid until a cache clear.
   const VulkanPipelineCache::IPipelineLayoutProvider* GetPipelineLayout(
       size_t texture_count_pixel, size_t sampler_count_pixel, size_t texture_count_vertex,
       size_t sampler_count_vertex);
 
-  /**
-   * Returns a temporary GPU side buffer within a submission for tasks like texture untiling and
-   * resolving, with a null buffer on failure. May push a buffer memory barrier into the initial
-   * usage. The submission must be open.
-   *
-   * @param size Buffer size in bytes.
-   * @param initial_stage_mask Pipeline stages of the initial usage.
-   * @param initial_access_mask Access of the initial usage.
-   */
   ScratchBufferAcquisition AcquireScratchGPUBuffer(VkDeviceSize size,
                                                    VkPipelineStageFlags initial_stage_mask,
                                                    VkAccessFlags initial_access_mask);
 
-  /**
-   * Binds a graphics pipeline for host specific purposes, invalidating the affected state.
-   * Keep flags are false after binding a pipeline with static state or when the caller bypasses
-   * VulkanCommandProcessor tracking, and true only when the caller modifies the dynamic state
-   * through that tracking.
-   *
-   * @param keep_dynamic_depth_bias True to keep the tracked dynamic depth bias.
-   * @param keep_dynamic_blend_constants True to keep the tracked dynamic blend constants.
-   * @param keep_dynamic_stencil_mask_ref True to keep the tracked stencil masks and references.
-   */
   void BindExternalGraphicsPipeline(VkPipeline pipeline, bool keep_dynamic_depth_bias = false,
                                     bool keep_dynamic_blend_constants = false,
                                     bool keep_dynamic_stencil_mask_ref = false);
@@ -295,16 +234,6 @@ class VulkanCommandProcessor : public CommandProcessor {
   Shader* LoadShader(xenos::ShaderType shader_type, u32 guest_address, const u32* host_address,
                      u32 dword_count) override;
 
-  /**
-   * Issues a draw, running up to 2 iterations of the subsystem updates. A sampler overflow may
-   * require awaiting a submission, possibly the current one, and earlier updates may then
-   * reference objects destroyed by CompletedSubmissionUpdated.
-   *
-   * @param index_buffer_info Index buffer description, or null for auto indexed draws.
-   * @param major_mode_explicit Whether the major mode was set explicitly.
-   * @return False when a sampler could not be created, or overflowed twice because of too many
-   *         unique samplers in a draw or a failed await.
-   */
   bool IssueDraw(xenos::PrimitiveType prim_type, u32 index_count, IndexBuffer* index_buffer_info,
                  bool major_mode_explicit) override;
   bool IssueCopy() override;
@@ -324,10 +253,6 @@ class VulkanCommandProcessor : public CommandProcessor {
   union TextureDescriptorSetLayoutKey {
     u32 key;
     struct {
-      /**
-       * With both counts 0, descriptor_set_layout_empty_ is used instead. The key owns the layout
-       * references.
-       */
       u32 texture_count : 16;
       u32 sampler_count : 15;
       u32 is_vertex : 1;
@@ -347,7 +272,6 @@ class VulkanCommandProcessor : public CommandProcessor {
   union PipelineLayoutKey {
     u64 key;
     struct {
-      // Pixel textures occupy the low bits because they vary more often.
       u16 texture_count_pixel;
       u16 sampler_count_pixel;
       u16 texture_count_vertex;
@@ -422,40 +346,19 @@ class VulkanCommandProcessor : public CommandProcessor {
     f32 size_inv[2];
   };
 
-  /** Framebuffer for the current guest output image, with usage tracking. */
   struct SwapFramebuffer {
     VkFramebuffer framebuffer = VK_NULL_HANDLE;
     u64 version = UINT64_MAX;
     u64 last_submission = 0;
   };
 
-  /**
-   * Rechecks the submission number and reclaims per submission resources.
-   *
-   * @param await_submission Submission to await, 0 only checks status.
-   */
   void CheckSubmissionFenceAndDeviceLoss(u64 await_submission);
-  /**
-   * Opens a submission. An open non frame submission is promoted to a frame when is_guest_command
-   * is true. Unlike Direct3D 12, submission boundaries imply no memory barriers aside from an
-   * incoming host write dependency (outgoing host reads are not covered). A guest command opens a
-   * new full frame with resource cleanup and a pending capture start.
-   *
-   * @return True when a submission is open and the device is not lost.
-   */
   bool BeginSubmission(bool is_guest_command);
-  /**
-   * Closes a submission. A swap closes the full frame with cache clearing and a pending capture
-   * stop, whether or not the submission is closed.
-   *
-   * @return True when the submission completed, otherwise it stays open.
-   */
   bool EndSubmission(bool is_swap);
   bool AwaitAllQueueOperationsCompletion() {
     CheckSubmissionFenceAndDeviceLoss(GetCurrentSubmission());
     return !submission_open_ && submissions_in_flight_fences_.empty();
   }
-  /** Reports whether a submission can end immediately at the primary buffer end. */
   bool CanEndSubmissionImmediately() const;
 
   void ClearTransientDescriptorPools();
@@ -469,10 +372,8 @@ class VulkanCommandProcessor : public CommandProcessor {
   bool InitializeOcclusionQueryResources();
   void ShutdownOcclusionQueryResources();
 #ifdef REXGLUE_ENABLE_PERF_COUNTERS
-  /** Creates the timestamp query pool when perf.gpu_timing is set and the queue has timestamps. */
   void InitializeGPUTiming();
   void ShutdownGPUTiming();
-  /** Reads the timestamps of the submissions after first_submission up to last_submission. */
   void CollectGPUTimestamps(u64 first_submission, u64 last_submission);
 #endif
   bool BeginGuestOcclusionQuery(u32 sample_count_address);
@@ -490,9 +391,7 @@ class VulkanCommandProcessor : public CommandProcessor {
     u32 current_index = 0;
     u64 last_used_frame = 0;
   };
-  /** Orders a new copy into a slot after the slot's previous copy. */
   void OrderReadbackSlotWrite(const ReadbackBuffer& readback, u32 index);
-  /** Unmaps a slot and destroys its buffer now or after its last write completes. */
   void RetireReadbackSlot(ReadbackBuffer& readback, u32 index);
   void EvictOldReadbackBuffers(std::unordered_map<u64, ReadbackBuffer>& buffer_map);
   struct ResolveDownscaleConstants {
@@ -506,27 +405,10 @@ class VulkanCommandProcessor : public CommandProcessor {
   bool EnsureSwapFXAASourceImage(u32 width, u32 height);
   void DestroySwapFXAASourceImage();
 
-  /**
-   * @param viewport_has_polygon_offset True when the viewport depth range holds the constant
-   * polygon offset, leaving the slope to the depth bias.
-   * @param rasterizer_discard True when the bound guest pipeline discards the primitives.
-   */
   void UpdateDynamicState(const draw_state::HostViewport& viewport_info,
                           bool viewport_has_polygon_offset, bool primitive_polygonal,
                           xenos::reg::RB_DEPTHCONTROL normalized_depth_control,
                           u32 normalized_color_mask, bool rasterizer_discard);
-  /**
-   * Updates the system constants. W0 division follows PA_CL_VTE_CNTL. Bit 8 VTX_XY_FMT true
-   * means incoming XY are already multiplied by 1/W0, false means multiply. Bit 9 VTX_Z_FMT is
-   * the same for Z. Bit 10 VTX_W0_FMT true means the incoming W0 is not 1/W0, so take the
-   * reciprocal.
-   *
-   * @param shader_32bit_index_dma True when the shader fetches 32 bit indices by DMA.
-   * @param compute_memexport_vertex_count The vertex count of the memexport compute fallback.
-   * @param used_texture_mask The mask of the used texture fetch constants.
-   * @param normalized_depth_control The depth control with the guest quirks applied.
-   * @param normalized_color_mask The color write mask with the guest quirks applied.
-   */
   void UpdateSystemConstantValues(
       bool primitive_polygonal,
       const PrimitiveProcessor::ProcessingResult& primitive_processing_result,
@@ -535,13 +417,6 @@ class VulkanCommandProcessor : public CommandProcessor {
       u32 stacked_fetch_texture_mask, xenos::reg::RB_DEPTHCONTROL normalized_depth_control,
       u32 normalized_color_mask);
   bool UpdateBindings(const VulkanShader* vertex_shader, const VulkanShader* pixel_shader);
-  /**
-   * Allocates a descriptor set and fills one or two VkWriteDescriptorSet entries for images and
-   * samplers.
-   *
-   * @param descriptor_set_writes_out Receives the writes.
-   * @return The number of writes, or 0 on allocation failure or when no bindings were requested.
-   */
   u32 WriteTransientTextureBindings(bool is_vertex, u32 texture_count, u32 sampler_count,
                                     VkDescriptorSetLayout descriptor_set_layout,
                                     const VkDescriptorImageInfo* texture_image_info,
@@ -560,7 +435,6 @@ class VulkanCommandProcessor : public CommandProcessor {
 
   bool submission_open_ = false;
   u64 submission_completed_ = 0;
-  /** Kept so the next attempt waits correctly when vkQueueSubmit fails after a bind succeeded. */
   std::vector<VkSemaphore> current_submission_wait_semaphores_;
   std::vector<VkPipelineStageFlags> current_submission_wait_stage_masks_;
   std::vector<VkFence> submissions_in_flight_fences_;
@@ -569,10 +443,6 @@ class VulkanCommandProcessor : public CommandProcessor {
   static constexpr u32 kMaxFramesInFlight = 3;
   u64 frame_current_ = 1;
 
-  /**
-   * Command buffer labels for frame capture tools, under RenderDoc when the instance has
-   * VK_EXT_debug_utils.
-   */
   bool debug_markers_enabled_ = false;
   void PushDebugMarker(std::string_view label);
   void PopDebugMarker();
@@ -580,7 +450,6 @@ class VulkanCommandProcessor : public CommandProcessor {
   u64 frame_completed_ = 0;
   u64 closed_frame_submissions_[kMaxFramesInFlight] = {};
 
-  /** Pairs of last used submission and resource, sorted by submission. */
   std::deque<std::pair<u64, VkDeviceMemory>> destroy_memory_;
   std::deque<std::pair<u64, VkBuffer>> destroy_buffers_;
   std::deque<std::pair<u64, VkImageView>> destroy_image_views_;
@@ -593,7 +462,6 @@ class VulkanCommandProcessor : public CommandProcessor {
 
   std::vector<VkSparseMemoryBind> sparse_memory_binds_;
   std::vector<SparseBufferBind> sparse_buffer_binds_;
-  /** Filled from SparseBufferBind on submission because pBinds must point into a stable vector. */
   std::vector<VkSparseBufferMemoryBindInfo> sparse_buffer_bind_infos_temp_;
   VkPipelineStageFlags sparse_bind_wait_stage_mask_ = 0;
 
@@ -608,11 +476,9 @@ class VulkanCommandProcessor : public CommandProcessor {
       descriptor_set_layouts_single_transient_{};
   VkDescriptorSetLayout descriptor_set_layout_shared_memory_and_edram_ = VK_NULL_HANDLE;
 
-  /** Referenced by pipeline_layouts_. */
   std::unordered_map<TextureDescriptorSetLayoutKey, VkDescriptorSetLayout,
                      TextureDescriptorSetLayoutKey::Hasher>
       descriptor_set_layouts_textures_;
-  /** Referenced by VulkanPipelineCache. */
   std::unordered_map<PipelineLayoutKey, PipelineLayout, PipelineLayoutKey::Hasher>
       pipeline_layouts_;
 
@@ -626,7 +492,6 @@ class VulkanCommandProcessor : public CommandProcessor {
   std::array<std::vector<VkDescriptorSet>,
              static_cast<size_t>(SingleTransientDescriptorLayout::kCount)>
       single_transient_descriptors_free_;
-  /** Pairs of usage frame and set. */
   std::deque<std::pair<u64, VkDescriptorSet>> constants_transient_descriptors_used_;
   std::vector<VkDescriptorSet> constants_transient_descriptors_free_;
 
@@ -649,23 +514,14 @@ class VulkanCommandProcessor : public CommandProcessor {
   VkDescriptorPool shared_memory_and_edram_descriptor_pool_ = VK_NULL_HANDLE;
   VkDescriptorSet shared_memory_and_edram_descriptor_set_;
 
-  /**
-   * Bytes 0x0 to 0x3FF hold the 256 entry gamma ramp table as B10G10R10X2 data read as R10G10B10X2
-   * with swizzle. Bytes 0x400 to 0x9FF hold the 128 entry PWL R16G16 ramp (R base, G delta, low 6
-   * bits of each zero, 3 elements per entry). kMaxFramesInFlight pairs of ramps when host visible
-   * and uploaded directly, otherwise 1.
-   */
   VkDeviceMemory gamma_ramp_buffer_memory_ = VK_NULL_HANDLE;
   VkBuffer gamma_ramp_buffer_ = VK_NULL_HANDLE;
-  /** kMaxFramesInFlight pairs, only when the gamma ramp buffer is not host visible. */
   VkDeviceMemory gamma_ramp_upload_buffer_memory_ = VK_NULL_HANDLE;
   VkBuffer gamma_ramp_upload_buffer_ = VK_NULL_HANDLE;
   VkDeviceSize gamma_ramp_upload_memory_size_;
   u32 gamma_ramp_upload_memory_type_;
-  /** Maps gamma_ramp_buffer_memory_ when host visible, else gamma_ramp_upload_buffer_memory_. */
   void* gamma_ramp_upload_mapping_;
   std::array<VkBufferView, size_t{2} * kMaxFramesInFlight> gamma_ramp_buffer_views_{};
-  /** UINT32_MAX when outdated. */
   u32 gamma_ramp_256_entry_table_current_frame_ = UINT32_MAX;
   u32 gamma_ramp_pwl_current_frame_ = UINT32_MAX;
 
@@ -675,10 +531,6 @@ class VulkanCommandProcessor : public CommandProcessor {
   VkDescriptorSetLayout swap_descriptor_set_layout_uniform_texel_buffer_ = VK_NULL_HANDLE;
 
   VkDescriptorPool swap_descriptor_pool_ = VK_NULL_HANDLE;
-  /**
-   * Interleaved 256 entry table and PWL texel buffer descriptors, kMaxFramesInFlight pairs when
-   * the ramps are host visible and uploaded directly, otherwise 1.
-   */
   std::array<VkDescriptorSet, size_t{2} * kMaxFramesInFlight> swap_descriptors_gamma_ramp_;
   std::array<VkDescriptorSet, kMaxFramesInFlight> swap_descriptors_source_;
   std::array<VkDescriptorSet, kMaxFramesInFlight> swap_descriptors_fxaa_source_;
@@ -690,7 +542,6 @@ class VulkanCommandProcessor : public CommandProcessor {
   VkPipelineLayout swap_apply_gamma_pipeline_layout_ = VK_NULL_HANDLE;
   VkPipelineLayout swap_apply_gamma_compute_pipeline_layout_ = VK_NULL_HANDLE;
   VkPipelineLayout swap_fxaa_pipeline_layout_ = VK_NULL_HANDLE;
-  /** No stage dependencies at either end, synchronize with explicit barriers. */
   VkRenderPass swap_apply_gamma_render_pass_ = VK_NULL_HANDLE;
   VkPipeline swap_apply_gamma_256_entry_table_pipeline_ = VK_NULL_HANDLE;
   VkPipeline swap_apply_gamma_pwl_pipeline_ = VK_NULL_HANDLE;
@@ -761,7 +612,6 @@ class VulkanCommandProcessor : public CommandProcessor {
   } active_occlusion_query_;
   std::unordered_map<u64, ReadbackBuffer> readback_buffers_;
   std::unordered_map<u64, ReadbackBuffer> memexport_readback_buffers_;
-  // The full readback path uses the first slot only.
   ReadbackBuffer memexport_full_readback_;
 
 #ifdef REXGLUE_ENABLE_PROFILING
@@ -770,24 +620,18 @@ class VulkanCommandProcessor : public CommandProcessor {
 #endif
 
 #ifdef REXGLUE_ENABLE_PERF_COUNTERS
-  /** perf.gpu_timing state, a begin and an end timestamp per ring slot. */
   bool gpu_timing_ = false;
   VkQueryPool gpu_timestamp_pool_ = VK_NULL_HANDLE;
   GPUTimestampRing gpu_timestamp_ring_;
   GPUTimeCounters gpu_time_counters_;
 #endif
 
-  /** Binding any pipeline with static state invalidates the dynamic state, even unused values. */
   VkViewport dynamic_viewport_;
   VkRect2D dynamic_scissor_;
   f32 dynamic_depth_bias_constant_factor_;
   f32 dynamic_depth_bias_slope_factor_;
-  /** Whether the last depth bias used vkCmdSetDepthBias2EXT with force UNORM. */
   bool dynamic_depth_bias_force_unorm_ = false;
   f32 dynamic_blend_constants_[4];
-  /**
-   * Front and back stencil values start equal, for portability subset hosts.
-   */
   u32 dynamic_stencil_compare_mask_front_ = UINT8_MAX;
   u32 dynamic_stencil_compare_mask_back_ = UINT8_MAX;
   u32 dynamic_stencil_write_mask_front_ = UINT8_MAX;
@@ -807,40 +651,24 @@ class VulkanCommandProcessor : public CommandProcessor {
 
   std::vector<std::pair<VulkanTextureCache::SamplerParameters, VkSampler>> current_samplers_vertex_;
   std::vector<std::pair<VulkanTextureCache::SamplerParameters, VkSampler>> current_samplers_pixel_;
-  /** Submission in which each stage's samplers were last obtained, 0 = vertex, 1 = pixel. */
   u64 current_samplers_submission_[2] = {};
 
-  /** VK_NULL_HANDLE with dynamic rendering, where in_render_pass_ is still true. */
   VkRenderPass current_render_pass_;
   const VulkanRenderTargetCache::Framebuffer* current_framebuffer_;
 
-  /**
-   * The destination view of the open ownership transfer pass with dynamic rendering, VK_NULL_HANDLE
-   * for a draw pass. A transfer pass and a draw pass into one framebuffer share
-   * current_framebuffer_.
-   */
   VkImageView current_transfer_dest_view_ = VK_NULL_HANDLE;
   bool in_render_pass_ = false;
 
-  /** Exactly one of the title and external graphics pipelines is bound, the other is null. */
   VkPipeline current_guest_graphics_pipeline_;
   VkPipeline current_external_graphics_pipeline_;
   VkPipeline current_external_compute_pipeline_;
 
   const PipelineLayout* current_guest_graphics_pipeline_layout_;
-  /** Page and size of each constant buffer, the offsets are in constant_bindings_. */
   VkDescriptorBufferInfo
       current_constant_buffer_infos_[SPIRVShaderTranslator::kConstantBufferCount];
-  /** Dynamic offsets of the constant buffers and the buffers and sizes the set was written with. */
   DynamicConstantBindings<VkBuffer, SPIRVShaderTranslator::kConstantBufferCount> constant_bindings_;
   VkDescriptorSet current_graphics_descriptor_sets_[SPIRVShaderTranslator::kDescriptorSetCount];
-  /** Mask of sets in current_graphics_descriptor_sets_ that point to up to date data. */
   u32 current_graphics_descriptor_set_values_up_to_date_ = 0;
-  /**
-   * Mask of sets bound to the command buffer. A pipeline layout change keeps only the low bits of
-   * unchanged set layouts. May differ from current_graphics_descriptor_set_values_up_to_date_ and
-   * may hold bits for nonexistent set layouts, which readers ignore.
-   */
   u32 current_graphics_descriptor_sets_bound_up_to_date_;
   static_assert(SPIRVShaderTranslator::kDescriptorSetCount <=
                     sizeof(current_graphics_descriptor_set_values_up_to_date_) * CHAR_BIT,
@@ -848,12 +676,9 @@ class VulkanCommandProcessor : public CommandProcessor {
   static_assert(SPIRVShaderTranslator::kDescriptorSetCount <=
                     sizeof(current_graphics_descriptor_sets_bound_up_to_date_) * CHAR_BIT,
                 "Bit fields storing descriptor set validity must be large enough");
-  /** Infos of the texture sets written in this submission, 0 = vertex, 1 = pixel. */
   KeptTextureDescriptors<VkDescriptorImageInfo> kept_texture_descriptors_[2];
 
   SPIRVShaderTranslator::SystemConstants system_constants_;
-  // Whether the draw reads texture_layer_border_colors, and whether the uploaded system constants
-  // have it.
   bool system_constants_layer_borders_used_ = false;
   bool system_constants_layer_borders_uploaded_ = false;
 
