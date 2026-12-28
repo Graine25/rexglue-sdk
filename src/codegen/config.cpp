@@ -23,7 +23,6 @@ namespace {
 
 constexpr u32 kMaxIncludeDepth = 32;
 
-/** Parses a hex address with or without a "0x" prefix, nullopt when the text is not hex. */
 std::optional<u32> ParseHexAddress(const std::string& key_str) {
   try {
     if (key_str.starts_with("0x") || key_str.starts_with("0X")) {
@@ -50,7 +49,6 @@ void MergeScalar(T& dst, const T& src, const char* name) {
   }
 }
 
-/** Merges a boolean where false is meaningful, skipped when the overlay does not set the key. */
 void MergeBool(bool& dst, bool src, bool present, const char* name) {
   if (!present)
     return;
@@ -497,7 +495,6 @@ bool LoadRecursive(const std::filesystem::path& file_path, RecompilerConfig& cfg
 bool ApplyTableWithIncludes(const toml::table& tbl, const std::filesystem::path& base_dir,
                             RecompilerConfig& cfg, std::set<std::string>& visited, u32 depth,
                             const std::string& description) {
-  // Process includes first (depth first), so this table's own values win.
   if (auto* includes_array = tbl["includes"].as_array()) {
     for (const auto& elem : *includes_array) {
       if (auto include_path = elem.value<std::string>()) {
