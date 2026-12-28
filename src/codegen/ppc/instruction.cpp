@@ -134,7 +134,6 @@ bool Instruction::IsCall() const {
 }
 
 bool Instruction::IsReturn() const {
-  // blr is bclr with BO=20, the unconditional form
   if (opcode == Opcode::bclr) {
     return (raw == 0x4E800020);
   }
@@ -215,7 +214,6 @@ Instruction DecodeInstruction(u32 address, u32 code) {
       }
 
       case InstrFormat::kXL: {
-        // The target is read from LR or CTR at run time
         instr.branch_target = std::nullopt;
         break;
       }
