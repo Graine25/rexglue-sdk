@@ -495,8 +495,7 @@ Result<X_HANDLE> ModuleRegistry::LoadUserModule(std::string_view raw_name, bool 
               ppc::FormatSectionDigest(xex->GetSectionDigest()));
         } else if (!StateOf(runtime_).GetFunctionDispatcher()->InitializeFunctionTable(
                        image_info->code_base, image_info->code_size, image_info->image_base,
-                       image_info->image_size, /*is_entrypoint=*/false,
-                       image_info->function_table_base)) {
+                       image_info->image_size, false, image_info->function_table_base)) {
           REXSYS_ERROR("InitializeFunctionTable failed for module '{}'", recomp->pe_name);
         } else {
           StateOf(runtime_).GetFunctionDispatcher()->RegisterModule(
@@ -539,13 +538,13 @@ Result<X_HANDLE> ModuleRegistry::LoadUserModule(std::string_view raw_name, bool 
                   module->name);
     } else {
       auto* thread = KernelThread::GetCallingThread();
-      u64 args[] = {module->hmodule_ptr, 1 /* DLL_PROCESS_ATTACH */, 0};
+      u64 args[] = {module->hmodule_ptr, 1, 0};
       u64 dllmain_ret = StateOf(runtime_).GetFunctionDispatcher()->Execute(
           thread->GetThreadState(), module->user.entry_point, args, 3);
       if (static_cast<u32>(dllmain_ret) == 0) {
         REXSYS_ERROR("DllMain(DLL_PROCESS_ATTACH) returned FALSE for '{}', rolling back load",
                      module->name);
-        UnloadUserModule(loaded, /*call_entry=*/false);
+        UnloadUserModule(loaded, false);
         return Err<X_HANDLE>(StatusError(X_STATUS_UNSUCCESSFUL));
       }
     }
@@ -567,7 +566,7 @@ void ModuleRegistry::UnloadUserModule(X_HANDLE module_handle, bool call_entry) {
                   module->name);
     } else {
       auto* thread = KernelThread::GetCallingThread();
-      u64 args[] = {module->hmodule_ptr, 0 /* DLL_PROCESS_DETACH */, 0};
+      u64 args[] = {module->hmodule_ptr, 0, 0};
       StateOf(runtime_).GetFunctionDispatcher()->Execute(thread->GetThreadState(),
                                                          module->user.entry_point, args, 3);
     }
