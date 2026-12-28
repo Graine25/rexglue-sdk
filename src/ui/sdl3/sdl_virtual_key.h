@@ -18,11 +18,6 @@
 
 namespace rex::ui::sdl3 {
 
-/**
- * Maps an SDL scancode to a VirtualKey.
- *
- * @return The virtual key, or VirtualKey::kNone for unmapped keys.
- */
 VirtualKey TranslateSDLScancode(SDL_Scancode scancode);
 
 }  // namespace rex::ui::sdl3
