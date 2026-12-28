@@ -30,7 +30,6 @@ ThreadState::ThreadState(u32 thread_id, u32 stack_base, u32 pcr_address, GuestAd
                          TitleRuntime* runtime)
     : memory_(memory), runtime_(runtime), thread_id_(thread_id) {
   if (thread_id_ == UINT_MAX) {
-    // System thread IDs set bit 31.
     u32 system_thread_id = rex::platform::GetCallerSystemThreadID();
     thread_id_ = 0x80000000 | system_thread_id;
   }
