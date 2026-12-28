@@ -38,10 +38,6 @@ class D3D12PrimitiveProcessor final : public PrimitiveProcessor {
   void ClearCache() { frame_index_buffer_pool_->ClearCache(); }
 
   void CompletedSubmissionUpdated();
-  /**
-   * Copies the builtin index buffer upload in the first submission. No barriers are submitted
-   * first, as the destination is in its initial state and the upload buffer is GENERIC_READ.
-   */
   void BeginSubmission();
   void BeginFrame();
   void EndFrame();
@@ -69,13 +65,10 @@ class D3D12PrimitiveProcessor final : public PrimitiveProcessor {
 
   Microsoft::WRL::ComPtr<ID3D12Resource> builtin_index_buffer_;
   D3D12_GPU_VIRTUAL_ADDRESS builtin_index_buffer_gpu_address_ = 0;
-  /** Temporary buffer copied to builtin_index_buffer_ at the start of the first submission. */
   Microsoft::WRL::ComPtr<ID3D12Resource> builtin_index_buffer_upload_;
-  /** UINT64_MAX when the upload buffer, if it exists, awaits the first submission. */
   u64 builtin_index_buffer_upload_submission_ = UINT64_MAX;
 
   std::unique_ptr<gpu::d3d12::D3D12UploadBufferPool> frame_index_buffer_pool_;
-  /** Indexed by driver handle. */
   std::deque<D3D12_GPU_VIRTUAL_ADDRESS> frame_index_buffers_;
 };
 
