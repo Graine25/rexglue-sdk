@@ -56,16 +56,6 @@ class VulkanTextureCache final : public TextureCache {
 
   void BeginSubmission(u64 new_submission_index) override;
 
-  /**
-   * Creates and untiles the textures shaders need and enqueues their transition to the sampled
-   * usage. Runs within a frame and may bind compute pipelines.
-   *
-   * @param used_texture_mask Mask of used fetch constants.
-   * @param forced_filtering_texture_mask Mask of the fetch constants that a texture fetch of a
-   *     used shader filters even where the constant has point filters.
-   * @param base_map_fetch_texture_mask Mask of the fetch constants that a texture fetch of a used
-   *     shader reads with the base map mip filter.
-   */
   void RequestTextures(u32 used_texture_mask, u32 forced_filtering_texture_mask = 0,
                        u32 base_map_fetch_texture_mask = 0) override;
 
@@ -75,39 +65,11 @@ class VulkanTextureCache final : public TextureCache {
   SamplerParameters GetSamplerParameters(const VulkanShader::SamplerBinding& binding,
                                          u32 forced_filtering_texture_mask) const;
 
-  /**
-   * A kStorageBufferCompute set over all of shared memory, or VK_NULL_HANDLE if the device cannot
-   * bind it whole.
-   */
   VkDescriptorSet GetSharedMemoryDescriptorSet() const { return shared_memory_descriptor_set_; }
 
-  /**
-   * Returns the sampler and updates its last usage submission index, or VK_NULL_HANDLE on overflow
-   * or on failure to create it. Needs an open submission and must run once per submission for every
-   * used sampler.
-   *
-   * @param parameters Sampler configuration to look up or create.
-   * @param has_overflown_out Receives true on a sampler overflow in a pending submission.
-   */
   VkSampler UseSampler(SamplerParameters parameters, bool& has_overflown_out);
-  /**
-   * Returns the submission index to await so samplers can be freed after an overflow. It may be
-   * the current submission, which then must be ended and a new one started.
-   */
   u64 GetSubmissionToAwaitOnSamplerOverflow(u32 overflowed_sampler_count) const;
 
-  /**
-   * Returns the 2D view of the front buffer texture for fragment shader reading, or VK_NULL_HANDLE
-   * on failure. The red and blue swap flag is set for a guest to host swizzle that swaps red and
-   * blue, which devices without imageViewFormatSwizzle need in the presentation fallback.
-   *
-   * @param width_scaled_out Receives the scaled width.
-   * @param height_scaled_out Receives the scaled height.
-   * @param format_out Receives the texture format.
-   * @param width_unscaled_out Receives the unscaled width when not null.
-   * @param height_unscaled_out Receives the unscaled height when not null.
-   * @param swap_source_needs_rb_swap_out Receives whether red and blue are swapped, when not null.
-   */
   VkImageView RequestSwapTexture(u32& width_scaled_out, u32& height_scaled_out,
                                  xenos::TextureFormat& format_out,
                                  u32* width_unscaled_out = nullptr,
@@ -138,12 +100,6 @@ class VulkanTextureCache final : public TextureCache {
   bool CommitScaledResolveMemory(u32 start_unscaled, u32 length_unscaled,
                                  u32 length_scaled_alignment_log2 = 0) override;
 
-  /**
-   * When the packed mip tail is level 0, the loop counter counts the base tail and the mips tail
-   * instead of the stored level.
-   *
-   * @return True when the load was queued.
-   */
   bool LoadHostTextureDataFromResidentMemory(Texture& texture, bool load_base,
                                              bool load_mips) override;
 
@@ -168,25 +124,12 @@ class VulkanTextureCache final : public TextureCache {
       kSwapSampled,
     };
 
-    /**
-     * Takes ownership of the image and its memory.
-     *
-     * @param texture_cache Texture cache supplying the allocator and command processor.
-     * @param image Image destroyed with the texture.
-     * @param allocation Allocation backing the image.
-     * @param track_usage Whether usage transitions are tracked.
-     */
     explicit VulkanTexture(VulkanTextureCache& texture_cache, const TextureKey& key, VkImage image,
                            VmaAllocation allocation, bool track_usage = true);
     ~VulkanTexture();
 
     VkImage GetImage() const { return image_; }
 
-    /**
-     * Sets the usage without a transition, the caller inserts the barrier.
-     *
-     * @return The previous usage.
-     */
     Usage SetUsage(Usage new_usage) {
       Usage old_usage = usage_;
       usage_ = new_usage;
@@ -195,10 +138,6 @@ class VulkanTextureCache final : public TextureCache {
 
     VkImageView GetView(bool is_signed, u32 host_swizzle, bool is_array = true);
     VkImageView GetOrCreate3DAs2DImageView(bool is_signed, u32 host_swizzle);
-    /**
-     * Reloads the 3D as 2D wrapper if its guest memory changed since it was loaded, and leaves it
-     * sampled. Loading may bind compute pipelines.
-     */
     bool Reload3DAs2DIfOutdated();
 
    private:
@@ -222,7 +161,6 @@ class VulkanTextureCache final : public TextureCache {
       xenos::TextureSwizzle texture_component_swizzle =
           static_cast<xenos::TextureSwizzle>((texture_swizzle >> (3 * component_index)) & 0b111);
       if (texture_component_swizzle == static_cast<xenos::TextureSwizzle>(component_index)) {
-        // The portability subset requires IDENTITY here, not R, G, B, A.
         return VK_COMPONENT_SWIZZLE_IDENTITY;
       }
       switch (texture_component_swizzle) {
@@ -273,15 +211,10 @@ class VulkanTextureCache final : public TextureCache {
     std::pair<const SamplerParameters, Sampler>* used_next;
   };
 
-  /**
-   * Creates the host formats, load pipelines, null images and sampler limit. Takes every sampler
-   * allocation slot of the VkDevice except 16 kept for the overlay and the UI samplers.
-   */
   bool Initialize();
   bool InitializeScaledResolveBuffer();
   void ShutdownScaledResolveBuffer();
 
-  /** The formats for decompressing blocks when loading, without a load shader if there are none. */
   HostFormatPair GetDecompressedHostFormatPair(xenos::TextureFormat format) const;
   const HostFormatPair& GetHostFormatPair(TextureKey key) const;
 
@@ -294,7 +227,6 @@ class VulkanTextureCache final : public TextureCache {
   VulkanCommandProcessor& command_processor_;
   VkPipelineStageFlags guest_shader_pipeline_stages_;
 
-  // VMA suballocates because some drivers limit allocations to 4096.
   VmaAllocator vma_allocator_ = VK_NULL_HANDLE;
 
   static constexpr const HostFormatPair (&kBestHostFormats)[64] =
@@ -302,11 +234,8 @@ class VulkanTextureCache final : public TextureCache {
   static const HostFormatPair kHostFormatGBGRUnaligned;
   static const HostFormatPair kHostFormatBGRGUnaligned;
   HostFormatPair host_formats_[64];
-  /** For block compressed formats whose blocks the load shader decompresses. */
   HostFormatPair host_formats_decompressed_[64];
-  /** For keys that IsSampledBlockCompressed is true for. */
   HostFormatPair host_formats_block_compressed_[64];
-  /** For keys with linear_components of formats without blocks. */
   HostFormatPair host_formats_linear_[64];
 
   VkPipelineLayout load_pipeline_layout_ = VK_NULL_HANDLE;
