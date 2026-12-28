@@ -14,11 +14,6 @@
 
 namespace rex::gpu::vulkan {
 
-/**
- * Whether the kept sampler of a slot can be used without a lookup: the first attempt of a draw,
- * a sampler kept in this submission, and the same parameters. Parameters is
- * VulkanTextureCache::SamplerParameters and Sampler is VkSampler in the driver.
- */
 template <typename Parameters, typename Sampler>
 constexpr bool CanReuseSampler(const Parameters& kept, Sampler kept_sampler, u64 kept_submission,
                                const Parameters& wanted, u64 submission, u32 attempt) {
