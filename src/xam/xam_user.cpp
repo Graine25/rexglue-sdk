@@ -327,7 +327,6 @@ u32 XamUserWriteProfileSettings_entry([[maybe_unused]] u32 title_id, u32 user_in
 }
 
 u32 XamUserCheckPrivilege_entry(u32 user_index, [[maybe_unused]] u32 mask, MappedU32 out_value) {
-  // 0xFF is XUSER_INDEX_ANY.
   if (user_index != 0xFF) {
     if (user_index >= 4) {
       return kernel::X_ERROR_INVALID_PARAMETER;
@@ -432,9 +431,7 @@ u32 XamUserAreUsersFriends_entry(u32 user_index, [[maybe_unused]] u32 unk1,
 }
 
 u32 XamShowSigninUI_entry([[maybe_unused]] u32 unk, [[maybe_unused]] u32 unk_mask) {
-  // XN_SYS_SIGNINCHANGED
   CurrentTitle().notifier.BroadcastNotification(0x0000000A, 1);
-  // XN_SYS_UI with the UI off.
   CurrentTitle().notifier.BroadcastNotification(0x00000009, 0);
   return kernel::X_ERROR_SUCCESS;
 }
@@ -562,7 +559,6 @@ u32 XamUserCreateAchievementEnumerator_entry([[maybe_unused]] u32 title_id, u32 
 
   AchievementItemList items(count, flags);
 
-  // ACHIEVED and ACHIEVED_ONLINE, the flags a title tests for an earned achievement.
   constexpr u32 kAchievedFlags = 0x00030000;
 
   auto fill_unlock = [](AchievementItemList::AchievementDetails& item, u32 id) {
@@ -739,7 +735,6 @@ u32 XamWriteGamerTile_entry([[maybe_unused]] u32 arg1, [[maybe_unused]] u32 arg2
   return kernel::X_ERROR_SUCCESS;
 }
 
-/** Size of the guest body of a session. */
 constexpr u32 kSessionObjectSize = 4;
 
 class SessionObject final : public kernel::IXAMObject {
