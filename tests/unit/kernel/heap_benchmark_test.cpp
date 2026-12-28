@@ -38,7 +38,6 @@ std::pair<u32, u32> CountInvalidation(void*, u32 start, u32 length, bool) {
   return {start, length};
 }
 
-/** Invalidation callbacks per heap call since the last call, which resets the count. */
 double InvalidationsPerCall(u64 calls) {
   const u64 invalidations = g_invalidations.exchange(0, std::memory_order_relaxed);
   return calls ? static_cast<double>(invalidations) / static_cast<double>(calls) : 0.0;
