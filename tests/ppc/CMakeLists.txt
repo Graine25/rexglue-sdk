@@ -27,7 +27,6 @@ endforeach ()
 get_property(TEST_BINS GLOBAL PROPERTY PPC_TEST_BINS)
 get_property(TEST_MAPS GLOBAL PROPERTY PPC_TEST_MAPS)
 
-# The cases split into one file per entry so they compile in parallel
 set(PPC_CASE_SOURCES
     ${PPC_GEN_DIR}/ppc_test_cases_0.cpp
     ${PPC_GEN_DIR}/ppc_test_cases_1.cpp
@@ -40,7 +39,6 @@ set(PPC_CASE_SOURCES
 )
 list(LENGTH PPC_CASE_SOURCES PPC_CASE_FILES)
 
-# Generate Catch2 test code from recompiled binaries
 add_custom_command(
   OUTPUT ${PPC_GEN_DIR}/ppc_test_functions.cpp ${PPC_CASE_SOURCES} ${PPC_GEN_DIR}/ppc_test_decls.h
   COMMAND
