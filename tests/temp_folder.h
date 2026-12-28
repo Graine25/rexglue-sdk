@@ -24,7 +24,6 @@
 
 namespace rex::test {
 
-/** Removes a folder and its contents. A failure prints to stderr instead of throwing. */
 inline void RemoveTree(const std::filesystem::path& path) noexcept {
   try {
     std::error_code ec;
@@ -34,7 +33,6 @@ inline void RemoveTree(const std::filesystem::path& path) noexcept {
   }
 }
 
-/** Uniquely named host folder in the temp directory, removed with its contents on destruction. */
 struct TempFolder : NonCopyable {
   explicit TempFolder(std::string_view prefix = "rex_test_")
       : path(std::filesystem::temp_directory_path() /
