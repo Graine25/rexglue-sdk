@@ -70,10 +70,8 @@ class VulkanImmediateDrawer : public OverlayDrawer {
         : OverlayTexture(width, height), immediate_drawer(nullptr) {}
     ~VulkanOverlayTexture() override;
 
-    /** Null for a blank texture or after the immediate drawer has been destroyed. */
     VulkanImmediateDrawer* immediate_drawer;
     size_t immediate_drawer_index;
-    /** Invalid when immediate_drawer is null, since the drawer owns the resource. */
     Resource resource;
     size_t pending_upload_index;
     u64 last_usage_submission = 0;
@@ -94,27 +92,10 @@ class VulkanImmediateDrawer : public OverlayDrawer {
 
   bool CreatePipelinesForCurrentRenderPass();
 
-  /**
-   * Allocates a combined image sampler in a pool.
-   *
-   * @return The descriptor index, or UINT32_MAX on failure.
-   */
   u32 AllocateTextureDescriptor();
   VkDescriptorSet GetTextureDescriptor(u32 descriptor_index) const;
   void FreeTextureDescriptor(u32 descriptor_index);
 
-  /**
-   * Creates a texture resource.
-   *
-   * If data is null, a (1, 1, 1, 1) image is created to stand in when drawing without a texture.
-   *
-   * @param width Width in texels.
-   * @param height Height in texels.
-   * @param data RGBA8 texel data, or null.
-   * @param resource_out Receives the created resource.
-   * @param pending_upload_index_out Receives the pending upload index.
-   * @return True on success.
-   */
   bool CreateTextureResource(u32 width, u32 height, gpu::OverlayTextureFilter filter,
                              bool is_repeated, const u8* data,
                              VulkanOverlayTexture::Resource& resource_out,
@@ -133,9 +114,7 @@ class VulkanImmediateDrawer : public OverlayDrawer {
   VulkanOverlayTexture::Resource white_texture_ = {};
   std::vector<VulkanOverlayTexture*> textures_;
   struct PendingTextureUpload {
-    /** Null for internal resources such as the white texture. */
     VulkanOverlayTexture* texture;
-    /** VK_NULL_HANDLE when the image is cleared rather than copied. */
     VkBuffer buffer;
     VkDeviceMemory buffer_memory;
     VkImage image;
@@ -159,9 +138,7 @@ class VulkanImmediateDrawer : public OverlayDrawer {
   VkPipeline pipeline_triangle_ = VK_NULL_HANDLE;
   VkPipeline pipeline_line_ = VK_NULL_HANDLE;
 
-  /** Submission index within the current Begin, or within the last one when outside Begin. */
   u64 last_paint_submission_index_ = 0;
-  /** Completed submission index as of the latest Begin, to coarsely skip delayed deletion. */
   u64 last_completed_submission_index_ = 0;
 
   VkRect2D current_scissor_;
