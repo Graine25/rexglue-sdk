@@ -18,15 +18,9 @@
 
 namespace rex::gpu {
 
-/**
- * Who creates a pipeline queued for a creation thread. A draw that cannot be skipped claims a
- * queued pipeline and creates it itself; a creation thread that pops a claimed pipeline drops
- * it. Exactly one side creates it.
- */
 class AsyncPipelineCreation {
  public:
   enum class State : u8 {
-    /** Created, failed, or never queued. */
     kDone,
     kQueued,
     kWorker,
@@ -43,13 +37,9 @@ class AsyncPipelineCreation {
   State GetState() const { return state_.load(std::memory_order_acquire); }
   bool IsPending() const { return GetState() != State::kDone; }
 
-  /** Before the pipeline is pushed to the creation queue. */
   void MarkQueued() { state_.store(State::kQueued, std::memory_order_release); }
-  /** A creation thread popped the pipeline. False when a draw already claimed it. */
   bool TakeForWorker() { return Take(State::kWorker); }
-  /** A draw needs the pipeline now. False when a creation thread has it or it is done. */
   bool ClaimForDrawThread() { return Take(State::kDrawThread); }
-  /** After the result (pipeline or failure) is stored. Hold the lock waiters use. */
   void MarkDone() { state_.store(State::kDone, std::memory_order_release); }
 
  private:
@@ -61,7 +51,6 @@ class AsyncPipelineCreation {
   std::atomic<State> state_{State::kDone};
 };
 
-/** Marks creation done under the lock and wakes the threads waiting on the condition. */
 inline void FinishAsyncPipelineCreation(AsyncPipelineCreation& creation, std::mutex& lock,
                                         std::condition_variable& done) {
   {
@@ -71,13 +60,6 @@ inline void FinishAsyncPipelineCreation(AsyncPipelineCreation& creation, std::mu
   done.notify_all();
 }
 
-/**
- * Makes a pending pipeline ready for a draw that cannot be skipped: creates it on this thread if
- * still queued, otherwise waits for the creation thread that has it.
- *
- * @param create Stores the pipeline or its failure; called at most once.
- * @return Whether the pipeline was pending.
- */
 template <typename Create>
 bool AwaitAsyncPipelineForDraw(AsyncPipelineCreation& creation, std::mutex& lock,
                                std::condition_variable& done, Create&& create) {
