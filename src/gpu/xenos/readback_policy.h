@@ -42,10 +42,6 @@ inline ReadbackResolveMode ParseResolveMode(std::string_view value) {
   return ReadbackResolveMode::kDisabled;
 }
 
-/**
- * Picks the resolve readback mode. The shared setting wins when it is not none or any source set
- * it; otherwise the legacy driver bool selects fast.
- */
 constexpr ReadbackResolveMode SelectResolveMode(ReadbackResolveMode shared_mode, bool shared_set,
                                                 bool legacy_enabled) {
   if (shared_mode != ReadbackResolveMode::kDisabled || shared_set) {
@@ -54,19 +50,14 @@ constexpr ReadbackResolveMode SelectResolveMode(ReadbackResolveMode shared_mode,
   return legacy_enabled ? ReadbackResolveMode::kFast : ReadbackResolveMode::kDisabled;
 }
 
-/** True when the last GPU write to a slot has completed. 0 means never written. */
 constexpr bool IsSlotWriteComplete(u64 submission_written, u64 submission_completed) {
   return submission_written <= submission_completed;
 }
 
-/**
- * Submission a retired slot's resources must outlive, or 0 when they can be destroyed now.
- */
 constexpr u64 GetSlotRetireSubmission(u64 submission_written, u64 submission_completed) {
   return IsSlotWriteComplete(submission_written, submission_completed) ? 0 : submission_written;
 }
 
-/** Host-visible state of one readback slot. */
 struct SlotView {
   bool mapped = false;
   u32 size = 0;
@@ -74,24 +65,19 @@ struct SlotView {
   u64 submission_written = 0;
 };
 
-/** True when a slot holds at least length bytes from some GPU write, finished or not. */
 constexpr bool SlotHoldsWrite(const SlotView& slot, u32 length) {
   return slot.mapped && slot.submission_written != 0 && length <= slot.size &&
          length <= slot.written_size;
 }
 
-/** True when a slot holds at least length bytes from a completed GPU write. */
 constexpr bool IsSlotReadable(const SlotView& slot, u32 length, u64 submission_completed) {
   return SlotHoldsWrite(slot, length) &&
          IsSlotWriteComplete(slot.submission_written, submission_completed);
 }
 
 enum class ResolveReadSource : u8 {
-  /** Guest memory is left as it is. */
   kNone,
-  /** Await all queue operations, then read the slot written by this resolve. */
   kWrittenSlot,
-  /** Read the other slot, after awaiting await_submission when it is not 0. */
   kPreviousSlot,
 };
 
@@ -100,11 +86,6 @@ struct ResolveReadPlan {
   u64 await_submission = 0;
 };
 
-/**
- * Chooses where a resolve readback reads from. Fast and some read the previous result of the
- * same resolve; a slot whose write is still pending is never read without awaiting it. A pending
- * write in the open submission cannot be awaited alone, so that falls back to a full await.
- */
 constexpr ResolveReadPlan PlanResolveRead(ReadbackResolveMode mode, const SlotView& previous,
                                           u32 length, u64 submission_completed,
                                           u64 current_submission) {
@@ -132,7 +113,6 @@ constexpr ResolveReadPlan PlanResolveRead(ReadbackResolveMode mode, const SlotVi
   return {ResolveReadSource::kWrittenSlot, 0};
 }
 
-/** True when a copy into a slot must wait for the slot's previous GPU write. */
 constexpr bool SlotWriteNeedsOrdering(u64 submission_written) {
   return submission_written != 0;
 }
@@ -142,10 +122,6 @@ struct EvictionCandidate {
   u64 last_used_frame = 0;
 };
 
-/**
- * Keys to evict: every entry unused for more than age_frames, then the least recently used until
- * at most max_count remain. Ties keep the input order.
- */
 inline std::vector<u64> SelectEvictions(std::span<const EvictionCandidate> candidates,
                                         u64 frame_current, size_t max_count, u64 age_frames) {
   const u64 frame_floor = frame_current > age_frames ? frame_current - age_frames : 0;
