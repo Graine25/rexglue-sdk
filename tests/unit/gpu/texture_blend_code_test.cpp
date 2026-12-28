@@ -50,25 +50,18 @@ using rex::test::ReadConsoleRecords;
 using rex::test::TapBlender;
 namespace fetch = rex::gpu::fetch;
 
-/** The first columns of a record of the T-FILTER record files. The result follows them. */
 enum Column : u8 { kKind, kTexture, kX, kY, kResult };
 
-/** The row of a format. */
 const fetch::TextureFormatRow& GetRow(rex::xenos::TextureFormat format) {
   return fetch::kTextureFormatRows[static_cast<u32>(format)];
 }
 
 constexpr u32 kKindCount = static_cast<u32>(FilterFetchType::kCount);
-/** Clamp to the last texel, the clamp mode of every record. */
 constexpr u32 kClampMode = 2;
 
-/** The texels, the border marks and the weights of the four taps of a record. */
 struct Taps {
-  /** The first stored word of the texel of each tap. */
   std::array<u32, 4> words;
-  /** The second stored word of a 64 bit texel of each tap, 0 for a 32 bit texel. */
   std::array<u32, 4> second_words;
-  /** True for a texture of 64 bit texels. */
   bool is_wide;
   std::array<u32, 4> is_border;
   std::array<u32, 4> weights;
@@ -99,11 +92,6 @@ Taps GetTaps(CPUCodeEmitter& e, const FilterTexture& texture, std::span<const u3
   return taps;
 }
 
-/**
- * Scores a T-FILTER record file by the word of its `kind` column.
- *
- * @param fetch_record Returns the four result words of a record from its taps.
- */
 template <typename FetchRecord>
 void ScoreRecords(std::string_view name, std::string_view columns, size_t result_count,
                   const FetchRecord& fetch_record) {
@@ -148,10 +136,6 @@ void ScoreRecords(std::string_view name, std::string_view columns, size_t result
   }
 }
 
-/**
- * The filtered fetch of an 8 by 8 8_8_8_8 texture at unnormalized coordinates, after the blend
- * and before the exponent bias and the swizzle.
- */
 std::array<u32, 4> FetchBilinear8x8(CPUCodeEmitter& e, std::span<const u32> texels, u32 x, u32 y,
                                     u32 clamp_mode, u32 border_color, u32 force_alpha) {
   const auto column = GetLinearAxisTaps(e, x, 8, clamp_mode, true);
@@ -178,7 +162,6 @@ std::array<u32, 4> FetchBilinear8x8(CPUCodeEmitter& e, std::span<const u32> texe
                    border_color, force_alpha);
 }
 
-/** The point fetch of an 8 by 8 8_8_8_8 texture at unnormalized coordinates, with no swizzle. */
 std::array<u32, 4> FetchPoint8x8(CPUCodeEmitter& e, std::span<const u32> texels, u32 x, u32 y,
                                  u32 clamp_mode, u32 border_color, u32 force_alpha) {
   std::array<u32, 2> indices;
@@ -202,10 +185,6 @@ std::array<u32, 4> FetchPoint8x8(CPUCodeEmitter& e, std::span<const u32> texels,
   return fetch::TexelDecodeCodeEmitter(e).Finish(decoded, 0, swizzle);
 }
 
-/**
- * Returns a function that blends the taps of a T-FILTER record in sign mode 0, for the format of a
- * texture of 32 bit texels or the one of 64 bit texels.
- */
 auto MakeFormatBlend(rex::xenos::TextureFormat format, rex::xenos::TextureFormat wide_format) {
   return [format, wide_format](CPUCodeEmitter& e, const Taps& taps) {
     TapBlender::Taps blend_taps;
@@ -219,7 +198,6 @@ auto MakeFormatBlend(rex::xenos::TextureFormat format, rex::xenos::TextureFormat
   };
 }
 
-/** The result of a T-BLEND fetch by the tap, the decode and the blend steps. */
 std::array<u32, 4> FetchBlendRecord(CPUCodeEmitter& e, const BlendFetch& record,
                                     std::span<const u32> words) {
   constexpr u32 kSize = rex::test::kBlendTextureSize;
@@ -236,8 +214,6 @@ std::array<u32, 4> FetchBlendRecord(CPUCodeEmitter& e, const BlendFetch& record,
                 texel.begin());
     return texel;
   };
-  // The textures have no format whose unit is a row of texels, so the position is the texel in
-  // the block, and 0 in the other formats.
   const auto get_position = [&row](u32 column, u32 line) {
     return row.unit_shift_y ? (line & 3) * 4 + (column & 3) : 0;
   };
@@ -277,7 +253,6 @@ std::array<u32, 4> FetchBlendRecord(CPUCodeEmitter& e, const BlendFetch& record,
                    record.number_mode, record.border_color, record.force_alpha);
 }
 
-/** Scores the bilinear or the point fetches of a T-BLEND fixture. */
 void ScoreBlendRecords(std::string_view issue, bool is_linear) {
   const ConsoleRecords records = rex::test::ReadBlendRecords(issue);
   const std::vector<std::vector<u32>> textures = rex::test::ReadBlendTextures(records);
@@ -311,7 +286,6 @@ void ScoreBlendRecords(std::string_view issue, bool is_linear) {
 }  // namespace
 
 REX_TEST_CASE("The 8 bit blend steps keep the fraction of a blend below 0", "[gpu]") {
-  // -128 and 127 at half weight each is -1/2, which reads -65/16384 in component x.
   CPUCodeEmitter e;
   const TapBlender::Taps taps = {
       {{{0x80, 0, 0, 0}, {0x7F, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}}}, {}, {2048, 2048, 0, 0}};
@@ -359,7 +333,6 @@ REX_TEST_CASE(
   REQUIRE(records.issue == "T-BORDERW");
   REQUIRE(records.columns == "color,bcw,linear,x,y,result_x,result_y,result_z,result_w");
   const std::vector<u32> texels = rex::test::ReadFilterTexture8x8(records);
-  /** Clamp to the border color, the clamp mode of every record. */
   constexpr u32 kClampBorder = 6;
   CPUCodeEmitter e;
   std::array<size_t, 2> matched = {};
@@ -411,7 +384,6 @@ REX_TEST_CASE(
   const ConsoleRecords records = ReadConsoleRecords("T-VIDEOFILT.txt");
   REQUIRE(records.issue == "T-VIDEOFILT");
   REQUIRE(records.columns == "format,sign,w0,t0,w1,t1,w,result_x,result_y,result_z,result_w");
-  /** The columns of a record. */
   enum VideoColumn : u8 {
     kFormat,
     kSign,
@@ -433,7 +405,6 @@ REX_TEST_CASE(
     REQUIRE(record[kSign] < 4);
     REQUIRE(record[kWeight] <= 64);
     const fetch::TextureFormatRow& row = fetch::kTextureFormatRows[format];
-    // The fetch is along x, so the taps of the second row have the weight 0.
     TapBlender::Taps taps;
     taps.texels = {{{record[kFirstWord], 0, 0, 0},
                     {record[kSecondWord], 0, 0, 0},
@@ -624,7 +595,6 @@ REX_TEST_CASE(
     const bool is_block = decode_class == kDXT1 || decode_class == kDXT3 || decode_class == kDXT5 ||
                           decode_class == kDXN || decode_class == kDXT3A ||
                           decode_class == kDXT5A || decode_class == kCTX1;
-    // The last pass gives each component a sign mode of its own.
     for (u32 sign = 0; sign < 5; ++sign) {
       for (u32 number_mode = 0; number_mode < 2; ++number_mode) {
         for (u32 sample = 0; sample < 32; ++sample) {
