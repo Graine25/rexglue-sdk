@@ -22,7 +22,6 @@
 
 namespace rex::gpu::pipeline_storage {
 
-/** Precedes each shader in the storage file that both host APIs share. */
 REX_PACKED_STRUCT(ShaderStoredHeader, {
   u64 ucode_data_hash;
 
@@ -32,13 +31,6 @@ REX_PACKED_STRUCT(ShaderStoredHeader, {
   static constexpr u32 kVersion = 0x20261017;
 });
 
-/**
- * Storage file version from the pipeline description and shader modification versions and the
- * vertex_math, pixel_math and texture_fetch values of gpu.xenos. Both versions only increase, so a
- * bump of either changes the sum. Two 0xYYYYMMDD dates cannot wrap. Their sum, and the sum of a
- * date and a small number, leave the top bit, bit 28 and bit 27 clear, which a kFast value of
- * vertex_math, texture_fetch and pixel_math sets.
- */
 constexpr u32 CombineVersions(u32 description_version, u32 modification_version,
                               MathAccuracy vertex_math, MathAccuracy pixel_math,
                               MathAccuracy texture_fetch) {
@@ -48,10 +40,6 @@ constexpr u32 CombineVersions(u32 description_version, u32 modification_version,
          (texture_fetch == MathAccuracy::kFast ? UINT32_C(0x10000000) : 0);
 }
 
-/**
- * Replaces the descriptions after the header of a storage file with the given ones, in order, and
- * leaves the file positioned at its end.
- */
 template <typename StoredDescription>
 void RewriteDescriptions(std::fstream& file, const std::filesystem::path& path, u64 header_size,
                          std::span<const StoredDescription> descriptions) {
