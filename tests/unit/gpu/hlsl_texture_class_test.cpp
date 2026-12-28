@@ -25,7 +25,6 @@ using rex::gpu::TextureFetchForm;
 constexpr u32 kPoint = 0;
 constexpr u32 kLinear = 1;
 
-/** A fetch constant with values in some of its fields. */
 std::array<u32, 6> MakeWords(
     std::initializer_list<std::pair<fetch::TextureFetchField, u32>> fields) {
   std::array<u32, 6> words = {};
@@ -35,7 +34,6 @@ std::array<u32, 6> MakeWords(
   return words;
 }
 
-/** An 8_8_8_8 texture with linear filters. */
 std::array<u32, 6> MakeBilinearWords(u32 mip_filter = kLinear) {
   return MakeWords(
       {{fetch::kTextureFormatField, static_cast<u32>(rex::xenos::TextureFormat::k_8_8_8_8)},
@@ -64,7 +62,6 @@ REX_TEST_CASE(
     return IsLODForMipLevels(words, kConstantFilters, kConstantVolumeFilters);
   };
   CHECK(is_for_levels(MakeBilinearWords()));
-  // The instruction holds another magnification filter, or an anisotropy filter.
   CHECK_FALSE(IsLODForMipLevels(MakeBilinearWords(), {kPoint, 3, 3, 7}, {3, 3}));
   CHECK_FALSE(IsLODForMipLevels(MakeBilinearWords(), {3, 3, 3, 2}, {3, 3}));
 
@@ -76,7 +73,6 @@ REX_TEST_CASE(
       MakeWords({{fetch::kTextureFilterFields[3], 2}, {fetch::kTextureDimensionField, 1}});
   CHECK_FALSE(is_for_levels(anisotropic));
 
-  // The filters between layers count for a stacked and for a 3D texture.
   const auto make_volume_words = [](u32 dimension, u32 stacked, u32 magnification) {
     return MakeWords({{fetch::kTextureVolumeFilterFields[0], magnification},
                       {fetch::kTextureVolumeFilterFields[1], kLinear},
