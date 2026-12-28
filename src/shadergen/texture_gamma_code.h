@@ -17,40 +17,13 @@
 
 namespace rex::gpu::fetch {
 
-/**
- * Emits the gamma curves of the gamma sign mode in integers. A curve maps stored bits to a linear
- * value, and the results are whole numbers in units that each method gives.
- *
- * The emitter provides, for 32-bit unsigned values and bools:
- * - Value Constant(u32);
- * - Value Int(alu::IntOp, Value, Value);
- * - Value Compare(alu::IntCompare, Value, Value), a bool;
- * - Value Select(Value condition, Value if_true, Value if_false).
- *
- * The steps use alu::IntOp kAnd, kOr, kShiftLeft, kShiftRight, kAdd, kSubtract and kMin, and
- * alu::IntCompare kLess. Every shift is below 32, and no step is a float operation.
- *
- * @tparam Emitter The emitter of a shader translator, or one that calculates on the CPU.
- */
 template <typename Emitter>
 class TextureGammaCodeEmitter {
  public:
   using Value = Emitter::Value;
 
-  /**
-   * Creates the gamma steps for an emitter.
-   *
-   * @param emitter Receives the steps. It outlives this object.
-   */
   explicit TextureGammaCodeEmitter(Emitter& emitter) : e_(emitter) {}
 
-  /**
-   * Emits the 8 bit curve. The linear value of a code u in 255ths is u / 4 below 64,
-   * (u - 32) / 2 below 96, u - 64 below 192 and 2 u - 255 from 192, rounded half up.
-   *
-   * @param code The 8 bit code.
-   * @return The linear value in 255ths, 0 to 255.
-   */
   Value Byte(Value code) {
     const Value quarter_raised = With(alu::IntOp::kAdd, code, 2);
     const Value quarter = With(alu::IntOp::kShiftRight, quarter_raised, 2);
@@ -67,14 +40,6 @@ class TextureGammaCodeEmitter {
     return e_.Select(is_below_64, quarter, from_64);
   }
 
-  /**
-   * Emits the 16 bit unit curve. With g the highest 10 bits of the unit, the linear value in 16ths
-   * of a 255th is g below 256, 2 g - 255 below 384, 4 g - 1020 below 768 and 8 g - 4080 from 768,
-   * and it wraps at 256 255ths.
-   *
-   * @param unit The 16 bit unit.
-   * @return The linear value in 16ths of a 255th, 0 to 4095.
-   */
   Value Unit(Value unit) {
     const Value high = With(alu::IntOp::kShiftRight, unit, 6);
     const Value doubled = With(alu::IntOp::kShiftLeft, high, 1);
@@ -92,12 +57,6 @@ class TextureGammaCodeEmitter {
     return With(alu::IntOp::kAnd, linear, 0xFFF);
   }
 
-  /**
-   * Emits the 8 bit curve of every byte of a word.
-   *
-   * @param word The 32 bit word.
-   * @return The word with each byte replaced by its linear value in 255ths.
-   */
   Value Bytes(Value word) {
     const Value low_byte = With(alu::IntOp::kAnd, word, 0xFF);
     Value result = Byte(low_byte);
@@ -111,12 +70,6 @@ class TextureGammaCodeEmitter {
     return result;
   }
 
-  /**
-   * Emits the 16 bit unit curve of both halves of a word.
-   *
-   * @param word The 32 bit word.
-   * @return The word with each half replaced by 256 times its linear value in 255ths.
-   */
   Value Units(Value word) {
     const Value low_unit = With(alu::IntOp::kAnd, word, 0xFFFF);
     const Value low_linear = Unit(low_unit);
