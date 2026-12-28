@@ -17,16 +17,6 @@
 
 #include "xam/categories.h"
 
-/**
- * Logs that an XAM entry point is partly or fully unimplemented.
- *
- * @param FMT A string literal format.
- * @param ... The format arguments.
- *
- * @code
- * REX_XAM_STUB("XamSwapDisc({})", disc_number);
- * @endcode
- */
 #define REX_XAM_STUB(FMT, ...)                                                                 \
   do {                                                                                         \
     static constinit ::std::atomic_flag rex_stub_seen_;                                        \
