@@ -28,7 +28,6 @@ using rex::u32;
 using rex::test::ConsoleRecords;
 using rex::test::CPUCodeEmitter;
 
-/** The steps on the CPU emitter. A step the targets leave open fails the test. */
 u32 GetEighths(u32 bits, u32 minimum, u32 maximum) {
   CPUCodeEmitter emitter;
   const u32 eighths = rex::gpu::EmitPointSizeEighths(emitter, bits, minimum, maximum);
