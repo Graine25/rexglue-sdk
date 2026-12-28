@@ -58,7 +58,6 @@ void HandleSetThreadName(GuestPtrT<X_EXCEPTION_RECORD> record) {
     return;
   }
 
-  // A title may pass freed memory for the name, which holds junk.
   const char* name_data =
       kernel::GetCurrentState().GetAddressSpace()->TranslateVirtual<const char*>(
           thread_info->name_ptr);
