@@ -35,13 +35,6 @@ namespace rex::platform {
 namespace detail {
 struct LockHandle;
 
-/**
- * Builds the Windows command line that starts exe with args, each quoted so
- * CommandLineToArgvW returns it unchanged.
- *
- * @param exe Executable path. It becomes the first argument.
- * @param args Arguments after the executable, UTF-8.
- */
 REX_API std::wstring BuildCommandLine(std::wstring_view exe, std::span<const std::string> args);
 }  // namespace detail
 
@@ -197,16 +190,8 @@ REX_API void ShowMessageBox(MessageType type, std::string_view message);
 
 namespace detail {
 
-/** The type of the function that replaces the message box for tests. */
 using MessageBoxFunction = void (*)(MessageType type, std::string_view message);
 
-/**
- * Replaces the message box that ShowMessageBox shows, for tests. The test runner installs a
- * function that shows nothing, so no test opens a real box.
- *
- * @param box The function to call in place of the box, or null for the native box.
- * @return The function that was installed before.
- */
 REX_API MessageBoxFunction SetMessageBoxForTest(MessageBoxFunction box);
 
 }  // namespace detail
