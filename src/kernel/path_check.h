@@ -18,20 +18,12 @@
 
 namespace rex::kernel {
 
-/** What a path names, which decides the characters it may hold. */
 enum class PathUse : u8 {
-  kExisting, /**< A path being opened, which may hold a semicolon and an equals sign. */
-  kPattern,  /**< A search pattern, which may hold * and ?. */
-  kNewName,  /**< A name being given, which reserves the semicolon and the equals sign. */
+  kExisting,
+  kPattern,
+  kNewName,
 };
 
-/**
- * Reports whether a path holds only characters a file name may use. A * must be followed by a
- * dot, because some titles loop forever otherwise.
- *
- * @param use What the path names.
- * @return True when every character is allowed.
- */
 inline bool IsValidPath(std::string_view path, PathUse use) {
   bool got_asterisk = false;
   for (const char c : path) {
@@ -76,12 +68,6 @@ inline bool IsValidPath(std::string_view path, PathUse use) {
   return true;
 }
 
-/**
- * Removes the DOS device prefix from a path.
- *
- * @param path The path a title passed to an export.
- * @return The path without a leading \\??\\ prefix.
- */
 inline std::string StripDosDevicePrefix(std::string path) {
   if (path.starts_with("\\??\\")) {
     path.erase(0, 4);
