@@ -57,7 +57,6 @@ REX_TEST_CASE("The 3D lower bound moves to the next tile at the tile depth", "[g
 
 namespace {
 
-// 2D tiled fetch, D3D packs level 0 when the shorter side is 16 or less.
 rex::xenos::TextureFetch MakePackedFetch(rex::u32 width, rex::u32 height, rex::u32 base_page,
                                          rex::u32 mip_page, bool packed_mips) {
   rex::xenos::TextureFetch fetch = {};
@@ -111,7 +110,6 @@ REX_TEST_CASE("A packed level 0 takes its mips from the base address over a mip 
 REX_TEST_CASE("The tail of a packed level 0 has the pitch and layer stride of the base", "[gpu]") {
   using rex::xenos::DataDimension;
   using rex::xenos::TextureFormat;
-  // A 64 texel pitch, wider than the 32 texel pitch of a 16 texel wide mip.
   for (bool tiled : {true, false}) {
     CAPTURE(tiled);
     const rex::xenos::GuestTextureLayout layout =
@@ -120,12 +118,10 @@ REX_TEST_CASE("The tail of a packed level 0 has the pitch and layer stride of th
     REQUIRE(layout.packed_level == 0);
     CHECK(layout.base.row_pitch_bytes == 64 * 4);
     CHECK(layout.mips[0].row_pitch_bytes == layout.base.row_pitch_bytes);
-    // 72 rows padded to 96, not to the power of two 128.
     CHECK(layout.base.z_layer_stride_block_rows == 96);
     CHECK(layout.mips[0].z_layer_stride_block_rows == layout.base.z_layer_stride_block_rows);
     CHECK(layout.mips[0].array_layer_stride_bytes == layout.base.array_layer_stride_bytes);
   }
-  // A fetch from level 1 up reads the tail at the base address with the same strides.
   const rex::xenos::GuestTextureLayout no_base =
       rex::xenos::GetGuestTextureLayout(DataDimension::k2DOrStacked, 2, 16, 72, 2, true, true,
                                         TextureFormat::k_8_8_8_8, true, false, 4);
@@ -229,7 +225,6 @@ REX_TEST_CASE("The tail levels of a 2x1 texture go along X", "[gpu]") {
   REQUIRE(rex::xenos::GetPackedMipOffset(2, 1, 1, TextureFormat::k_8_8_8_8, 1, x, y, z));
   CHECK(x == 8);
   CHECK(y == 0);
-  // Other wide textures, the one whose level 1 is 2x1 included, have it along Y.
   REQUIRE(rex::xenos::GetPackedMipOffset(4, 1, 1, TextureFormat::k_8_8_8_8, 1, x, y, z));
   CHECK(x == 0);
   CHECK(y == 8);
@@ -287,7 +282,6 @@ REX_TEST_CASE("The extent of the packed tail of a volume reaches the levels past
 
 namespace {
 
-/** The end of the highest block of a region of a tiled 3D level, from its address. */
 rex::u32 GetTiledEnd3D(rex::u32 width, rex::u32 height, rex::u32 depth, rex::u32 pitch,
                        rex::u32 stored_height, rex::u32 bytes_per_block_log2) {
   rex::u32 end = 0;
@@ -312,10 +306,8 @@ REX_TEST_CASE("The extent of a tiled volume level reaches its highest block at t
   struct Size {
     rex::u32 width, height, depth, max_level;
   };
-  /** The bytes that the bound of a region can be past its last tile. */
   constexpr rex::u32 kBankSwizzleBytes = 0x880;
   size_t levels = 0;
-  // Levels whose stored height holds more rows than the level, in more than one tile of depth.
   size_t padded_levels = 0;
   for (const Size& size :
        {Size{40, 300, 64, 8}, Size{129, 129, 32, 7}, Size{65, 33, 9, 6}, Size{4, 4, 65, 6}}) {
@@ -330,7 +322,6 @@ REX_TEST_CASE("The extent of a tiled volume level reaches its highest block at t
         const rex::u32 bytes_per_block = rex::xenos::FormatInfo::Get(format)->GetBytesPerBlock();
         const rex::u32 bytes_per_block_log2 =
             static_cast<rex::u32>(std::countr_zero(bytes_per_block));
-        // Iteration 0 is the base, then the mip levels. A tail packed from level 0 is mip 0.
         const rex::u32 last_level =
             layout.packed_level == 0 ? 1 : std::min(layout.max_level, layout.packed_level);
         for (rex::u32 i = 0; i <= last_level; ++i) {
@@ -365,7 +356,6 @@ REX_TEST_CASE("The extent of a tiled volume level reaches its highest block at t
 
 REX_TEST_CASE("CopySwapBlock writes only the block in every endian mode", "[gpu]") {
   using rex::xenos::Endian;
-  // Eight bytes of input, then guard bytes the copy must not change.
   const std::array<rex::u8, 8> input = {0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77};
   for (const auto& [endian, expected] :
        {std::pair{Endian::kNone,
