@@ -34,7 +34,7 @@ SEHThreadState& GetSEHThreadState() {
   return g_seh_state;
 }
 
-int SEHFilter(u32 /*code*/, void* /*ep*/) {
+int SEHFilter(u32, void*) {
   return 0;
 }
 
