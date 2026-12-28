@@ -37,7 +37,6 @@ using Emitter = rex::gpu::HLSLShaderTranslator::ALUCodeEmitter;
 using Value = Emitter::Value;
 using Blender = fetch::TapBlendCodeEmitter<Emitter>;
 
-/** The text of the function of the reference header with a signature, to its closing brace. */
 std::string GetFunction(std::string_view signature) {
   const std::string_view header = rex::test::GetReferenceShaderText();
   const std::string start = std::string(signature) + "\n{\n";
@@ -48,10 +47,6 @@ std::string GetFunction(std::string_view signature) {
   return std::string(header.substr(begin, end + 3 - begin));
 }
 
-/**
- * True when no line of the body of a function, other than the statements the code emitter writes,
- * holds an operator.
- */
 bool IsGlueFreeOfOperators(std::string_view function) {
   size_t start = function.find("{\n") + 2;
   while (start < function.size()) {
@@ -66,7 +61,6 @@ bool IsGlueFreeOfOperators(std::string_view function) {
     if (rest.find_first_of("+-*/%&|^~!?=") != std::string_view::npos) {
       return false;
     }
-    // The angle brackets of a shift or a compare. A texture type has none in a body.
     if (rest.find_first_of("<>") != std::string_view::npos) {
       return false;
     }
@@ -74,7 +68,6 @@ bool IsGlueFreeOfOperators(std::string_view function) {
   return true;
 }
 
-/** The decode classes and the suffixes of their functions in the header. */
 struct DecodeFunction {
   fetch::TextureDecodeClass decode_class;
   std::string_view name;
@@ -102,7 +95,6 @@ constexpr DecodeFunction kDecodeFunctions[] = {
     {fetch::TextureDecodeClass::kCTX1, "CTX1", true},
 };
 
-/** The gamma curve and the blend conversion as the calls of the reference header. */
 struct GammaCalls {
   explicit GammaCalls(Emitter& emitter) : e(emitter) {}
   Value Byte(Value code) {
@@ -120,9 +112,7 @@ struct ConversionCalls {
   Emitter& e;
 };
 
-/** The values of a row of rexTextureFormatRows before the fields of the four components. */
 constexpr rex::u32 kRowHeaderValues = 5;
-/** The values of a row of rexTextureFormatRows after the fields. */
 constexpr rex::u32 kRowGammaCurve = kRowHeaderValues + 16;
 constexpr rex::u32 kRowSources = kRowGammaCurve + 1;
 
@@ -193,7 +183,6 @@ REX_TEST_CASE("The reference header holds a row of values for each texture forma
           std::format(", {}u, {}u, {}u, {}u", field.word, field.offset, field.width, field.grid);
     }
     table += std::format(", {}u", static_cast<rex::u32>(row.gamma_curve));
-    // The sources of the four components, for signs that hold the number of their component.
     rex::test::CPUCodeEmitter e;
     fetch::TapBlendCodeEmitter<rex::test::CPUCodeEmitter> blender(e);
     std::array<decltype(blender)::ChannelField, 4> fields;
@@ -316,7 +305,6 @@ REX_TEST_CASE(
     CAPTURE(decode.name);
     const bool is_level_class = Blender::GetLevelClass(decode.decode_class) == decode.decode_class;
     level_class_count += is_level_class;
-    // One switch selects the operands and one the conversion, and one the channels of a block.
     CHECK(count(std::format("\tcase {}u:\n", static_cast<rex::u32>(decode.decode_class))) ==
           (decode.is_block ? 3 : 2));
     CHECK(count(std::format("\t\tchannel = rexGetLevelChannels{}(texel0, ", decode.name)) ==
@@ -330,7 +318,6 @@ REX_TEST_CASE(
     CHECK(count(std::format("\tvalue[component] = rexConvertLevel{}(sums[component], ", rule)) ==
           1);
   }
-  // One loop counts the taps, one the mip levels, one the layers and the others the components.
   constexpr std::string_view kLoop = "\t[loop] for (uint ";
   CHECK(count(kLoop) == 3 + level_class_count + 4);
   for (size_t at = function.find(kLoop); at != std::string::npos; at = function.find(kLoop)) {
