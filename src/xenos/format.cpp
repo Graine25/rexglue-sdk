@@ -23,7 +23,6 @@ namespace rex::xenos {
 f32 PWLGammaToLinear(f32 gamma) {
   gamma = rex::saturate(gamma);
   f32 scale, offset;
-  // value >= constant is false for NaN, so NaN takes the lowest piece.
   if (gamma >= 96.0f / 255.0f) {
     if (gamma >= 192.0f / 255.0f) {
       scale = 8.0f / 1024.0f;
@@ -50,7 +49,6 @@ f32 PWLGammaToLinear(f32 gamma) {
 f32 LinearToPWLGamma(f32 linear) {
   linear = rex::saturate(linear);
   f32 scale, offset;
-  // value >= constant is false for NaN, so NaN takes the lowest piece.
   if (linear >= 128.0f / 1023.0f) {
     if (linear >= 512.0f / 1023.0f) {
       scale = 1023.0f / 8.0f;
@@ -68,7 +66,6 @@ f32 LinearToPWLGamma(f32 linear) {
       offset = 0.0f;
     }
   }
-  // Truncation maps 1.0 to exactly 1.0.
   return std::trunc(linear * scale) * (1.0f / 255.0f) + offset;
 }
 
@@ -92,10 +89,8 @@ f32 PWLGammaByteToRoundTripLinear(u32 gamma) {
       offset = 0.0f;
     }
   }
-  // PWLGammaToLinear in 10 bit units, exact here since every step is a small integer.
   f32 linear = static_cast<f32>(gamma) * scale + offset;
   linear += std::trunc(linear * scale * (1.0f / 1024.0f));
-  // A value exactly on the lower edge of its range could round below it.
   return std::min((linear + 0.125f) * (1.0f / 1023.0f), 1.0f);
 }
 
