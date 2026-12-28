@@ -20,9 +20,6 @@ namespace rex::codegen::detail {
 
 namespace {
 
-/**
- * The binutils opcode table indexed by primary opcode.
- */
 class OpcodeIndex {
  public:
   OpcodeIndex() {
@@ -137,7 +134,6 @@ constexpr std::array<int, 22> kDroppedIDs = {
     PPC_INST_VMHRADDSHS, PPC_INST_VSUM4UBS, PPC_INST_VSUM4SBS, PPC_INST_VSUM4SHS,
     PPC_INST_VSUM2SWS,   PPC_INST_VSUMSWS};
 
-/** Short forms with no builder of their own, each with the long form that translates it. */
 constexpr std::array<std::pair<int, int>, 5> kLongForms = {{
     {PPC_INST_CRNOT, PPC_INST_CRNOR},
     {PPC_INST_CRCLR, PPC_INST_CRXOR},
