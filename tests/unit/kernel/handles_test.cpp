@@ -188,7 +188,6 @@ REX_TEST_CASE("handles: a thread held only by a pointer reference is found witho
       REQUIRE(held);
       CHECK(held.GetKernelObject().handles.empty());
     }
-    // KeResumeThread returns the previous suspend count of the thread, created suspended.
     CHECK(c.Kernel("KeResumeThread", {object}) == 1);
     CHECK(c.Kernel("KeWaitForSingleObject", {object, 0, 0, 0, c.AllocQuad(-50000000)}) == 0);
     CHECK(ran->load());
@@ -465,7 +464,6 @@ REX_TEST_CASE("waits: a wait for all can't name an object twice", "[kernel][wait
     c.Store32(handles + 4, copy);
     CHECK(c.Kernel("NtWaitForMultipleObjectsEx", {2, handles, 0, 1, 0, Poll(c)}) ==
           rex::kernel::X_STATUS_INVALID_PARAMETER_MIX);
-    // A wait for any may name it twice.
     CHECK(c.Kernel("NtWaitForMultipleObjectsEx", {2, handles, 1, 1, 0, Poll(c)}) == 0);
     CHECK(c.Kernel("NtWaitForMultipleObjectsEx", {65, handles, 0, 1, 0, Poll(c)}) ==
           rex::kernel::X_STATUS_INVALID_PARAMETER);
@@ -535,7 +533,6 @@ REX_TEST_CASE("waits: a handle with nothing to wait on counts as signaled", "[ke
       CHECK(WaitHandles(c, {event, idle}, 1) == 1);
       CHECK(WaitHandles(c, {idle, event}, 1) == 0);
       CHECK(WaitHandles(c, {event, idle}, 0) == kTimeout);
-      // A wait for all naming one object twice fails, whatever the object.
       CHECK(WaitHandles(c, {idle, idle}, 0) == rex::kernel::X_STATUS_INVALID_PARAMETER_MIX);
       c.Kernel("NtSetEvent", {event, 0});
       CHECK(WaitHandles(c, {event, idle}, 0) == 0);
