@@ -29,7 +29,6 @@ using rex::u32;
 namespace dxbc = rex::gpu::dxbc;
 using Opcode = dxbc::Opcode;
 
-/** Runs the temp register ALU and if/else code the gamma helpers emit, one thread. */
 class TempMachine {
  public:
   std::array<std::array<u32, 4>, 8> r{};
@@ -150,7 +149,6 @@ class TempMachine {
     }
   }
 
-  /** From an if or else, the index of the instruction before where execution continues. */
   static size_t SkipBlock(const std::vector<u32>& code, const std::vector<size_t>& offsets,
                           size_t i, bool stop_at_else) {
     u32 depth = 0;
@@ -180,7 +178,6 @@ TEST_CASE("DXBC gamma byte decode matches the CPU round trip value for every byt
     std::vector<u32> code;
     dxbc::Statistics stat{};
     dxbc::Assembler a(code, stat);
-    // In place, the way the transfer shaders call it.
     rex::gpu::DXBCShaderTranslator::PWLGammaByteToRoundTripLinear(a, 1, 2, 1, 2, 0, 0, 0, 1);
     TempMachine machine;
     machine.r[1][2] = byte;
