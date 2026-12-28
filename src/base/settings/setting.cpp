@@ -35,21 +35,14 @@ std::atomic<bool> g_launch_frozen{false};
 
 namespace {
 
-/**
- * Deliveries of one watch from the queue, for the writes of one outermost write, before the drain
- * stops. A chain of settings each derived from the one before delivers each watch once per link,
- * and no chain in the SDK or its consumers is longer than two. A cycle with changing values stops
- * at this bound.
- */
 constexpr u32 kMaxChangeRounds = 16;
 
 struct ChangeQueue {
   u32 depth = 0;
   u32 batches = 0;
   bool running = false;
-  size_t next = 0; /**< The first watch of pending that is not yet delivered. */
+  size_t next = 0;
   std::vector<std::shared_ptr<detail::SettingWatch>> pending;
-  /** The queue deliveries of each watch in the drain, cleared when it ends. */
   std::vector<std::pair<const detail::SettingWatch*, u32>> deliveries;
 };
 
@@ -69,7 +62,6 @@ void Enqueue(const std::shared_ptr<detail::SettingWatch>& watch) {
   }
 }
 
-/** Counts one delivery from the queue and returns the count of that watch in this drain. */
 u32 CountDelivery(const detail::SettingWatch* watch) {
   auto& deliveries = t_changes.deliveries;
   for (auto& entry : deliveries) {
@@ -92,18 +84,11 @@ std::string NameWatch(const detail::SettingWatch* watch) {
   return out;
 }
 
-/** True when the calling thread delivers immediately instead of queueing. */
 bool CanDeliver() {
   const ChangeQueue& queue = t_changes;
   return queue.depth == 0 && queue.batches == 0 && !queue.running;
 }
 
-/**
- * Runs the queued change calls of the thread in the order they were queued, each watch once while
- * it waits in the list.
- *
- * @param first The watches delivered before the queued ones. Empty when the queue holds them all.
- */
 void RunPending(std::span<const std::shared_ptr<detail::SettingWatch>> first = {}) {
   ChangeQueue& queue = t_changes;
   if (!CanDeliver()) {
@@ -122,7 +107,6 @@ void RunPending(std::span<const std::shared_ptr<detail::SettingWatch>> first = {
       return first[first_next++];
     }
     while (queue.next < queue.pending.size()) {
-      // A copy, since the call may queue a watch and move the list.
       std::shared_ptr<detail::SettingWatch> watch = queue.pending[queue.next++];
       if (queue.next == queue.pending.size()) {
         queue.pending.clear();
@@ -137,7 +121,6 @@ void RunPending(std::span<const std::shared_ptr<detail::SettingWatch>> first = {
     }
     return nullptr;
   };
-  // The first exception leaves through 'throw;'. Clang on Windows can lose a copy function.
   try {
     while (const auto watch = next_watch()) {
       watch->Deliver();
@@ -158,14 +141,8 @@ void RunPending(std::span<const std::shared_ptr<detail::SettingWatch>> first = {
   }
 }
 
-/** The address of this is the tag of the calling thread, which names the thread that holds a call.
- */
 thread_local char t_thread_tag = 0;
 
-/**
- * Holds rank 0 for a delivery, so a caller holding a ranked lock is reported, and every lock the
- * function takes ranks above it.
- */
 struct WatchRank {
   WatchRank() { platform::detail::PushRankChecked(platform::lock_rank::kSettingsWatch); }
   ~WatchRank() { platform::detail::PopRankChecked(platform::lock_rank::kSettingsWatch); }
@@ -237,23 +214,6 @@ SettingWatch::SettingWatch(std::vector<SettingBase*> settings)
 
 SettingWatch::~SettingWatch() = default;
 
-/*
- * A writer never queues behind a running call. Each thread that arrives takes a ticket under
- * mutex_. One thread at a time holds the call, and it makes exactly one call, which serves every
- * ticket issued before that call starts. A thread that arrives while the call is held waits on
- * served_ without a lock. Its ticket is issued while the call in progress runs, so the call in
- * progress may not serve it, and the next call does, because that call starts after the ticket is
- * issued. The thread that ends a call hands the next call to the oldest waiting ticket, so the
- * next call is made by a waiting thread, never by one that keeps writing. A waiter therefore
- * returns after at most the call in progress plus one, under any scheduling.
- *
- * Removal: Remove stores removed_ and then reads runner_. The thread that holds the call stores
- * runner_ and then reads removed_ before calling. All four are seq_cst, so in their single total
- * order either Remove reads the runner and waits for it, or the runner reads removed_ and makes
- * no call. After the call it clears runner_ and then reads removed_, both seq_cst, so a Remove
- * that read the runner is woken. A removed watch starts no new call, so Remove waits for at most
- * the call in progress.
- */
 void SettingWatch::Deliver() {
   if (removed_.load(std::memory_order_acquire)) {
     return;
@@ -293,12 +253,11 @@ void SettingWatch::Run(std::unique_lock<std::mutex>& lock, u64 ticket) {
   const u64 covering = requests_;
   const bool call = !removed_.load(std::memory_order_seq_cst) && HasNewer();
   lock.unlock();
-  /** Ends the call held by this thread, also when the function throws. */
   struct End {
     SettingWatch& watch;
     std::unique_lock<std::mutex>& state;
-    u64 own;    /**< The ticket of the thread. */
-    u64 served; /**< The last ticket the call serves. */
+    u64 own;
+    u64 served;
     ~End() {
       watch.runner_.store(nullptr, std::memory_order_seq_cst);
       if (watch.removed_.load(std::memory_order_seq_cst)) {
@@ -317,7 +276,6 @@ void SettingWatch::Run(std::unique_lock<std::mutex>& lock, u64 ticket) {
 
 void SettingWatch::HandOn(std::unique_lock<std::mutex>& lock, u64 own, u64 served) {
   if (requests_ > served && !removed_.load(std::memory_order_relaxed)) {
-    // The handoff is written before served_, whose release store the waiter reads with acquire.
     handoff_.store(served + 1, std::memory_order_relaxed);
     served_.store(served, std::memory_order_release);
   } else {
@@ -331,14 +289,6 @@ void SettingWatch::HandOn(std::unique_lock<std::mutex>& lock, u64 own, u64 serve
   }
 }
 
-/*
- * The hold takes a ticket like an arriving writer that becomes the runner, so a write that arrives
- * while the watch is linked takes a later ticket and waits. Ending the hold serves only the hold's
- * own ticket, so the oldest waiting writer is handed the next call, and that call runs only when a
- * generation is newer than the one the hold marked seen. A write that stores after a value is read
- * is linked to the watch by then, so it either takes a ticket during the hold or arrives after it,
- * and either way reaches the function as a change.
- */
 SettingWatch::Hold::Hold(SettingWatch& watch) : watch_(watch) {
   std::lock_guard lock(watch_.mutex_);
   watch_.running_ = true;
