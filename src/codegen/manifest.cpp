@@ -51,23 +51,14 @@ bool IsValidProjectName(std::string_view name) {
                      [](unsigned char c) { return std::isalnum(c) || c == '_'; });
 }
 
-/** The most variants a manifest holds. The hook macros of the SDK loop over up to 8 names. */
 constexpr size_t kMaxVariants = 8;
 
-/**
- * True when a variant name is reserved or a compiler defines it as a macro. The name is written
- * into rex_variants.h and into macro arguments, where such a name would expand.
- *
- * @param name The variant name.
- * @return True when the name cannot name a variant.
- */
 bool IsUnusableVariantName(std::string_view name) {
   constexpr std::array kPredefined = {"linux", "unix", "i386", "sun",   "sparc",    "mips",
                                       "vax",   "near", "far",  "small", "interface"};
   return name.starts_with('_') || std::ranges::find(kPredefined, name) != kPredefined.end();
 }
 
-/** Top level keys that hold guest addresses. A manifest with variants refuses them. */
 constexpr std::array kAddressKeys = {"functions",
                                      "switch_tables",
                                      "midasm_hook",
@@ -79,7 +70,6 @@ constexpr std::array kAddressKeys = {"functions",
                                      "addresses",
                                      "mmio"};
 
-/** The keys of the `[shaders]` section, in the order the error message lists them. */
 constexpr std::string_view kShadersKeys[] = {"dxc_directory", "include_directories", "input",
                                              "layout",        "out_directory_path",  "targets"};
 
@@ -290,7 +280,6 @@ std::optional<ManifestConfig> ManifestConfig::Load(const std::filesystem::path& 
                  "addresses, a file that the top level includes holds one: {}",
                  path.string());
     }
-    // The table keeps its keys sorted. The file order comes from the source positions.
     std::vector<std::pair<const toml::key*, const toml::node*>> in_file_order;
     for (const auto& [name, node] : *variant_tables) {
       in_file_order.emplace_back(&name, &node);
