@@ -31,16 +31,11 @@ using xenos::ShaderContainerType;
 
 constexpr char kComponentLetters[] = "xyzw";
 
-/** The array a shader with a relative constant read declares for the whole stage constant file. */
 constexpr std::string_view kConstantFile = "g_ConstantFile";
-/** The function of the emitted file that reads the stage constant file by a run-time index. */
 constexpr std::string_view kReadConstantFile = "rexReadConstantFile";
-/** The registers of the float constant file of each stage. */
 constexpr u32 kConstantFileSize = Shader::ConstantRegisterMap::kOutOfRangeFloatConstant;
-/** The vertex constant 0 a pixel shader reads for entry 256 of its constant file on Direct3D 12. */
 constexpr std::string_view kVertexConstant0 = "g_VertexConstant0";
 
-/** Returns a cbuffer register without white space, in lowercase, with space0 when it has none. */
 std::string GetRegisterKey(std::string_view text) {
   std::string key;
   for (const char c : text) {
@@ -63,10 +58,6 @@ bool IsIdentifier(const std::string& text) {
          std::all_of(text.begin(), text.end(), [](char c) { return std::isalnum(c) || c == '_'; });
 }
 
-/**
- * The names that the emitted code declares in main and in the blocks of its instructions, with the
- * functions that it calls.
- */
 // clang-format off
 constexpr auto kDeclaredNames = std::to_array<std::string_view>({
     "main", "s", "v", "m", "p", "va", "vb", "vh", "vm", "vp", "vx", "vk", "sa", "sb", "sf", "sh",
@@ -79,10 +70,6 @@ constexpr auto kDeclaredNames = std::to_array<std::string_view>({
     "isfinite", "log2", "max", "min", "saturate", "select", "sqrt", "trunc"});
 // clang-format on
 
-/**
- * The parameters and the locals of the functions that follow the constants, which are the vertex
- * element functions, rexReadConstantFile and the class fetch functions.
- */
 // clang-format off
 constexpr auto kFunctionNames = std::to_array<std::string_view>({
     "input", "raw", "value", "magnitude", "index", "entry", "classNumber", "textureIndex", "word0",
@@ -93,12 +80,10 @@ constexpr auto kFunctionNames = std::to_array<std::string_view>({
     "base"});
 // clang-format on
 
-/** The starts of the names that the emitted code declares or calls with a number after them. */
 constexpr auto kNumberedNames =
     std::to_array<std::string_view>({"r", "c", "i", "element", "vertexIndex", "compareUV",
                                      "loopBase", "loopAddress", "loopIndex", "oC"});
 
-/** The starts of the names of the variables and the functions of the shader header. */
 constexpr auto kDeclaredPrefixes =
     std::to_array<std::string_view>({"rex", "REX_", "tfetch", "getWeights", "getCompTexLOD"});
 
@@ -117,13 +102,11 @@ constexpr auto kHLSLKeywords = std::to_array<std::string_view>({
     "void", "volatile", "while"});
 // clang-format on
 
-/** The scalar types, each also the start of its vector and matrix types. */
 constexpr auto kHLSLScalarTypes = std::to_array<std::string_view>(
     {"bool",       "int",        "uint",     "dword",     "half",      "float",    "double",
      "min10float", "min16float", "min12int", "min16int",  "min16uint", "int16_t",  "uint16_t",
      "float16_t",  "int32_t",    "uint32_t", "float32_t", "int64_t",   "uint64_t", "float64_t"});
 
-/** True for a scalar, a vector or a matrix type of HLSL. */
 bool IsHLSLTypeName(std::string_view name) {
   const auto is_count = [](char c) { return c >= '1' && c <= '4'; };
   return std::ranges::any_of(kHLSLScalarTypes, [&](std::string_view type) {
@@ -136,14 +119,12 @@ bool IsHLSLTypeName(std::string_view name) {
   });
 }
 
-/** True when the name is the start and a number. */
 bool IsNumberedName(std::string_view name, std::string_view start) {
   return name.size() > start.size() && name.starts_with(start) &&
          std::ranges::all_of(name.substr(start.size()),
                              [](char c) { return c >= '0' && c <= '9'; });
 }
 
-/** True for a name that HLSL or the emitted code holds, which no constant can take. */
 bool IsReservedName(std::string_view name) {
   if (std::ranges::find(kDeclaredNames, name) != kDeclaredNames.end() ||
       std::ranges::find(kFunctionNames, name) != kFunctionNames.end() ||
@@ -156,15 +137,12 @@ bool IsReservedName(std::string_view name) {
                           [&](std::string_view start) { return IsNumberedName(name, start); })) {
     return true;
   }
-  // A macro of this name would replace a swizzle of the emitted code.
   if (!name.empty() && name.size() <= 4 && name.find_first_not_of("xyzw") == name.npos) {
     return true;
   }
-  // The names of the class fetches of a slot.
   if (name.size() > 4 && name.starts_with("slot") && name[4] >= '0' && name[4] <= '9') {
     return true;
   }
-  // The interpolators and the vertex inputs of main.
   if (name.starts_with('i') || name.starts_with('o')) {
     for (u32 usage = 0; usage <= static_cast<u32>(xenos::ShaderUsage::kSample); ++usage) {
       std::string_view semantic;
@@ -178,7 +156,6 @@ bool IsReservedName(std::string_view name) {
   return false;
 }
 
-/** Reports whether a swizzle needs parentheses around the expression. */
 bool NeedsParentheses(const std::string& text) {
   if (IsIdentifier(text)) {
     return false;
@@ -205,7 +182,6 @@ std::string Parenthesize(const std::string& text) {
   return NeedsParentheses(text) ? "(" + text + ")" : text;
 }
 
-/** Wraps an expression so it is one operand, unless one pair of parentheses holds all of it. */
 std::string Group(const std::string& text) {
   if (IsIdentifier(text)) {
     return text;
@@ -223,7 +199,6 @@ std::string Group(const std::string& text) {
   return NeedsParentheses(text) ? "(" + text + ")" : text;
 }
 
-/** The statement, with precise on the float local that it declares. */
 std::string MakeDeclarationPrecise(const std::string& text) {
   if (text.starts_with("float")) {
     return "precise " + text;
@@ -306,8 +281,6 @@ Result<HLSLShaderTranslator::HLSLSource> HLSLShaderTranslator::Translate(
                       layout.alpha_test_variants && translator.HasAlphaTest()};
   };
 
-  // The first translation finds what the shader reads, in which order it writes its color and
-  // which vertex fetches a loop gives another index.
   Usage hints;
   Result<HLSLSource> result = run(nullptr, false, &hints);
   if (result && !found_looped_fetches.empty()) {
@@ -321,9 +294,6 @@ Result<HLSLShaderTranslator::HLSLSource> HLSLShaderTranslator::Translate(
   if (!layout.trim_output) {
     return run(nullptr, omits_late_kills, nullptr);
   }
-  // Each later translation leaves out what nothing read in the one before, which can leave more
-  // unread. It stops when a translation reads what the hints name, or after a few rounds. The
-  // output of any round is correct, because the hints only ever name more than the shader reads.
   for (u32 round = 0; result && round < kMaxTrimRounds; ++round) {
     Usage read;
     result = run(&hints, omits_late_kills, &read);
@@ -382,8 +352,6 @@ std::string HLSLShaderTranslator::FloatConstantName(const xenos::ShaderConstant&
 }
 
 const xenos::ShaderConstant* HLSLShaderTranslator::FindFloatConstant(u32 register_index) const {
-  // Entries can alias, as a single entry inside an array does. The widest entry wins, the first one
-  // on a tie, so every register resolves to one name and the narrower alias is never declared.
   const xenos::ShaderConstant* found = nullptr;
   for (const xenos::ShaderConstant& constant : container_.GetConstants()) {
     if (constant.register_set == xenos::ConstantRegisterSet::kFloat &&
@@ -632,13 +600,10 @@ std::string HLSLShaderTranslator::FormatLiteralComponent(const InstructionOperan
   }
   folded = true;
   std::string text = FormatFloat(value);
-  // The text has to read back as the same float whether the compiler rounds it once or twice.
   const f64 parsed = string::from_string<f64>(text);
   if (static_cast<f32>(parsed) != value || std::signbit(parsed) != std::signbit(value)) {
     return std::format("asfloat(0x{:X}u)", std::bit_cast<u32>(value));
   }
-  // The suffix makes it a 32 bit float. A bare number is a literal of unspecified precision, which
-  // the compiler folds at its own precision.
   return text + "f";
 }
 
@@ -789,7 +754,6 @@ void HLSLShaderTranslator::StoreResult(const InstructionResult& result, const st
   }
   const bool clamps_source = result.is_clamped && is_exact_;
   const std::string source = clamps_source ? "rexSaturate(" + value + ")" : Parenthesize(value);
-  // A written point size is limited. The shader holds it in pixels.
   const auto limit_point_size = [&result](const std::string& size) {
     if (result.storage_target != InstructionStorageTarget::kPointSizeEdgeFlagKillVertex) {
       return size;
@@ -959,8 +923,6 @@ std::string HLSLShaderTranslator::BuildFile() {
 
   add(std::format("// {} shader hash=0x{:016X} arithmetic={}", is_pixel_ ? "pixel" : "vertex",
                   hash_, is_exact_ ? "exact" : "fast"));
-  // A shader with no call of a texture function reads nothing of the texture files, and one with
-  // no exact slot reads nothing of the exact file, the largest one.
   std::string_view header = layout_.header;
   if (header == xenos::kReferenceShaderHeaderName) {
     if (!uses_texture_functions_) {
@@ -972,7 +934,6 @@ std::string HLSLShaderTranslator::BuildFile() {
   add(std::format("#include \"{}\"", header));
   add("");
 
-  // Stage float constants.
   const xenos::StageConstantBlock& stage =
       is_pixel_ ? layout_.pixel_constants : layout_.vertex_constants;
   if (!constants_used_.empty() || !raw_constants_used_.empty() || reads_constant_file_) {
@@ -1064,11 +1025,9 @@ std::string HLSLShaderTranslator::BuildFile() {
     add("");
   }
 
-  // Shared block with the descriptor indexes.
   static constexpr const char* kTableNames[4] = {
       "Texture2DDescriptorIndex", "Texture3DDescriptorIndex", "TextureCubeDescriptorIndex",
       "SamplerDescriptorIndex"};
-  // The texture indexes of an exact slot come from the shared constant of the exact indexes.
   const xenos::SharedConstant* exact_indexes =
       layout_.FindSharedConstant(xenos::kExactTextureIndexesName);
   const u32 table_slot_count = layout_.descriptor_table_bytes / 4;
@@ -1127,7 +1086,6 @@ std::string HLSLShaderTranslator::BuildFile() {
     add("#endif");
   }
 
-  // Signature.
   const std::string_view precise = declares_precise_floats_ ? "precise " : "";
   std::vector<std::string> parameters;
   const auto interpolator_parameters = [&](bool is_output) {
@@ -1164,18 +1122,10 @@ std::string HLSLShaderTranslator::BuildFile() {
     if (DeclaresVertexIndex()) {
       parameters.push_back("\tin uint iVertexIndex : SV_VertexID");
     }
-    // Two passes with the same steps give the same position. In SPIR-V precise on the position does
-    // not reach every operation that feeds it, and fast vertex math declares its floats precise
-    // too.
     parameters.push_back("\tout precise float4 oPos : SV_Position");
     interpolator_parameters(true);
-    // Direct3D 12 matches the pixel shader inputs register for register, so this output is last.
     parameters.push_back(std::format("\tout {}rexPointSizeOutput oPointSize", precise));
   } else {
-    // The inputs of a pixel shader take registers in declaration order and must match the outputs
-    // of the vertex shader register for register. These are the position, then the interpolators
-    // in layout order. The front face input comes after them, so it takes the next register and
-    // moves none.
     parameters.push_back("\tin float4 iPos : SV_Position");
     interpolator_parameters(false);
     parameters.push_back(
@@ -1193,7 +1143,6 @@ std::string HLSLShaderTranslator::BuildFile() {
   }
 
   if (!is_pixel_) {
-    // DXC takes the PointSize builtin on a struct member and refuses it on an out parameter.
     add("struct rexPointSizeOutput");
     add("{");
     add("\t[[vk::builtin(\"PointSize\")]] float size : PSIZE;");
@@ -1206,12 +1155,10 @@ std::string HLSLShaderTranslator::BuildFile() {
   add("#endif");
   add("void main(");
   for (size_t i = 0; i < parameters.size(); ++i) {
-    // A parameter with preprocessor lines takes its comma before the closing directive.
     std::string text = parameters[i];
     const bool last = i + 1 == parameters.size();
     if (!last) {
       if (text.find('#', 1) != std::string::npos) {
-        // The iFace block takes a comma after each declaration line.
         std::string with_commas;
         size_t start = 0;
         while (start < text.size()) {
@@ -1239,7 +1186,6 @@ std::string HLSLShaderTranslator::BuildFile() {
   add(")");
   add("{");
 
-  // Literals.
   for (const xenos::ShaderFloatLiteral& literal : container_.GetFloatLiterals()) {
     const i32 first = container_.GetFloatLiteralRegister(literal);
     for (size_t i = 0; i + 3 < literal.values.size(); i += 4) {
@@ -1282,7 +1228,6 @@ std::string HLSLShaderTranslator::BuildFile() {
     }
   }
 
-  // Outputs.
   if (!is_pixel_) {
     add("\toPos = 0.0;");
     for (const xenos::InterpolatorSignature& signature : layout_.interpolators) {
@@ -1305,7 +1250,6 @@ std::string HLSLShaderTranslator::BuildFile() {
   }
   add("");
 
-  // On Vulkan each constant is loaded once here, not at every use.
   if (layout_.trim_output) {
     std::vector<std::string> loads;
     for (const auto& [first, use] : constants_used_) {
@@ -1330,7 +1274,6 @@ std::string HLSLShaderTranslator::BuildFile() {
     }
   }
 
-  // Registers.
   std::set<u32> interpolator_registers;
   if (is_pixel_) {
     for (const xenos::ShaderInterpolator& interpolator : container_.GetInterpolators()) {
@@ -1395,7 +1338,6 @@ std::string HLSLShaderTranslator::BuildFile() {
     add("\tuint tfetchLOD = 0u;");
   }
   if (uses_register_gradients_) {
-    // The largest gradient, which reads the highest mip level.
     add("\tuint3 tfetchGradientH = uint3(0x47FFE000u, 0x47FFE000u, 0x47FFE000u);");
     add("\tuint3 tfetchGradientV = uint3(0x47FFE000u, 0x47FFE000u, 0x47FFE000u);");
   }
@@ -1423,7 +1365,6 @@ std::string HLSLShaderTranslator::BuildFile() {
 
   out += body_;
 
-  // Epilogue.
   for (const std::string& line : GetEpilogue(1)) {
     add(line);
   }
