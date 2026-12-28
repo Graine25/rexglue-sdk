@@ -41,7 +41,6 @@ REX_TEST_CASE("The legacy readback resolve bool selects fast mode", "[gpu]") {
           ReadbackResolveMode::kFast);
   REQUIRE(SelectResolveMode(ReadbackResolveMode::kDisabled, false, false) ==
           ReadbackResolveMode::kDisabled);
-  // A shared setting set to none overrides the legacy bool.
   REQUIRE(SelectResolveMode(ReadbackResolveMode::kDisabled, true, true) ==
           ReadbackResolveMode::kDisabled);
   REQUIRE(SelectResolveMode(ReadbackResolveMode::kFull, false, true) == ReadbackResolveMode::kFull);
@@ -54,10 +53,8 @@ REX_TEST_CASE("The legacy readback resolve bool selects fast mode", "[gpu]") {
 
 REX_TEST_CASE("An evicted readback slot is not destroyed before its submission completes",
               "[gpu]") {
-  // Written in submission 7, only 5 has completed: destroy after 7.
   REQUIRE(GetSlotRetireSubmission(7, 5) == 7);
   REQUIRE_FALSE(IsSlotWriteComplete(7, 5));
-  // Completed or never written: destroy now.
   REQUIRE(GetSlotRetireSubmission(7, 7) == 0);
   REQUIRE(GetSlotRetireSubmission(7, 9) == 0);
   REQUIRE(GetSlotRetireSubmission(0, 0) == 0);
@@ -67,11 +64,9 @@ REX_TEST_CASE("Readback eviction removes aged entries, then the least recently u
   std::vector<EvictionCandidate> candidates = {
       {1, 100}, {2, 30}, {3, 99}, {4, 98}, {5, 100}, {6, 97},
   };
-  // Frame 100, age 60: entry 2 (frame 30) is aged out.
   std::vector<u64> evicted = SelectEvictions(candidates, 100, 8, 60);
   REQUIRE(evicted == std::vector<u64>{2});
 
-  // A cap of 3 also drops the two least recently used of the rest (6 then 4).
   evicted = SelectEvictions(candidates, 100, 3, 60);
   REQUIRE(evicted.size() == 3);
   REQUIRE(Contains(evicted, 2));
@@ -81,7 +76,6 @@ REX_TEST_CASE("Readback eviction removes aged entries, then the least recently u
   REQUIRE_FALSE(Contains(evicted, 5));
   REQUIRE_FALSE(Contains(evicted, 3));
 
-  // Early frames never underflow the age floor.
   REQUIRE(SelectEvictions(candidates, 10, 8, 60).empty());
 }
 
@@ -89,23 +83,19 @@ REX_TEST_CASE("Fast resolve readback never reads a slot whose submission is pend
   constexpr u32 kLength = 4096;
   constexpr u64 kCurrent = 10;
 
-  // Previous write completed: read it without waiting.
   ResolveReadPlan plan =
       PlanResolveRead(ReadbackResolveMode::kFast, WrittenSlot(kLength, 8), kLength, 8, kCurrent);
   REQUIRE(plan.source == ResolveReadSource::kPreviousSlot);
   REQUIRE(plan.await_submission == 0);
 
-  // Previous write submitted but pending: await that submission only.
   plan = PlanResolveRead(ReadbackResolveMode::kFast, WrittenSlot(kLength, 9), kLength, 8, kCurrent);
   REQUIRE(plan.source == ResolveReadSource::kPreviousSlot);
   REQUIRE(plan.await_submission == 9);
 
-  // Previous write in the open submission: full await, read the new slot.
   plan = PlanResolveRead(ReadbackResolveMode::kFast, WrittenSlot(kLength, kCurrent), kLength, 8,
                          kCurrent);
   REQUIRE(plan.source == ResolveReadSource::kWrittenSlot);
 
-  // Whatever the state, a pending previous slot is never read without an await covering it.
   for (u64 written = 1; written <= kCurrent; ++written) {
     for (u64 completed = 0; completed < kCurrent; ++completed) {
       plan = PlanResolveRead(ReadbackResolveMode::kFast, WrittenSlot(kLength, written), kLength,
@@ -129,11 +119,9 @@ REX_TEST_CASE("Resolve readback misses on an empty, small or unwritten previous 
     REQUIRE(PlanResolveRead(ReadbackResolveMode::kSome, slot, kLength, 5, 6).source ==
             ResolveReadSource::kWrittenSlot);
   }
-  // Some copies only on a miss.
   REQUIRE(
       PlanResolveRead(ReadbackResolveMode::kSome, WrittenSlot(kLength, 3), kLength, 5, 6).source ==
       ResolveReadSource::kNone);
-  // Full always awaits and reads the new slot; disabled reads nothing.
   REQUIRE(
       PlanResolveRead(ReadbackResolveMode::kFull, WrittenSlot(kLength, 3), kLength, 5, 6).source ==
       ResolveReadSource::kWrittenSlot);
