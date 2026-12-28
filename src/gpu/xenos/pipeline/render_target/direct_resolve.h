@@ -24,23 +24,13 @@
 
 namespace rex::gpu {
 
-/** Whether a resolve can skip the EDRAM buffer round trip, and if not, why. */
 enum class DirectResolveEligibility : u8 {
   kEligible,
-  /** The EDRAM buffer holds the real data on this path. */
   kNotHostRenderTargets,
-  /** The copy converts formats or averages samples, which the direct shaders do not do. */
   kConvertingCopyShader,
-  /** The scaled destination layout is not in the direct shaders. */
   kResolutionScaled,
-  /** No render target owns any of the source tiles. */
   kNoOwnership,
-  /**
-   * A source render target's sample layout differs from the one the resolve reads EDRAM with, so
-   * its bits only line up after the round trip.
-   */
   kSourceLayoutMismatch,
-  /** Part of the source is owned by no render target, and the round trip copies EDRAM there. */
   kPartialOwnership,
 };
 
@@ -64,16 +54,13 @@ inline const char* GetDirectResolveEligibilityName(DirectResolveEligibility elig
   return "unknown";
 }
 
-/** One render target owning part of a resolve's source tiles. */
 struct DirectResolveSource {
   bool is_depth = false;
   xenos::MSAASamples msaa_samples = xenos::MSAASamples::k1X;
   bool is_64bpp = false;
-  /** Tiles of the resolve's span this render target owns. */
   u64 tile_count = 0;
 };
 
-/** Whether the copy shader is a bitwise one, the only kind the direct shaders reproduce. */
 constexpr bool IsDirectResolveCopyShader(draw_state::ResolveCopyShaderIndex copy_shader) {
   switch (copy_shader) {
     case draw_state::ResolveCopyShaderIndex::kFast32bpp1x2xMSAA:
@@ -86,17 +73,6 @@ constexpr bool IsDirectResolveCopyShader(draw_state::ResolveCopyShaderIndex copy
   }
 }
 
-/**
- * Decides whether a resolve can read its source render targets straight into shared memory.
- *
- * Formats within one sample layout may differ, as the fast copy is bitwise and only picks a red
- * and blue swap from the resolve's format, which the direct shaders do the same way.
- *
- * @param edram_info Layout of the resolve source, ResolveRequest::depth_edram_info or
- *        color_edram_info.
- * @param span_tiles Tiles of ResolveRequest::GetCopyEDRAMTileSpan, row length times rows.
- * @param sources Render targets owning tiles of the span.
- */
 inline DirectResolveEligibility ClassifyDirectResolve(
     bool host_render_targets, draw_state::ResolveCopyShaderIndex copy_shader,
     bool resolution_scaled, bool is_depth, draw_state::ResolveEDRAMLayout edram_info,
@@ -128,7 +104,6 @@ inline DirectResolveEligibility ClassifyDirectResolve(
   return DirectResolveEligibility::kEligible;
 }
 
-/** Positions of the packed resolve constant fields the direct shaders extract. */
 inline constexpr u32 kDirectResolveEDRAMInfoBaseTilesShift =
     xenos::kEDRAMPitchTilesBits + xenos::kMSAASamplesBits + 1;
 inline constexpr u32 kDirectResolveEDRAMInfoFormatShift =
@@ -156,14 +131,12 @@ inline constexpr u32 kDirectResolveDestCoordinateInfoOffsetYShift =
     kDirectResolveDestCoordinateInfoOffsetXShift + kDirectResolveDestCoordinateInfoOffsetBits;
 inline constexpr u32 kDirectResolveDestCoordinateInfoSampleSelectShift =
     kDirectResolveDestCoordinateInfoOffsetYShift + kDirectResolveDestCoordinateInfoOffsetBits;
-/** Rows of a 3D macro tile, XENOS_TEXTURE_MACRO_TILE_HEIGHT_3D_LOG2. */
 inline constexpr u32 kDirectResolveMacroTileHeight3DLog2 = 4;
 
 constexpr u32 DirectResolveExtract(u32 value, u32 shift, u32 bits) {
   return (value >> shift) & ((u32(1) << bits) - 1);
 }
 
-/** Pixels a source tile covers along X and Y for a sample layout. */
 constexpr std::pair<u32, u32> GetDirectResolveTilePixels(bool is_64bpp,
                                                          xenos::MSAASamples msaa_samples) {
   return {
@@ -172,7 +145,6 @@ constexpr std::pair<u32, u32> GetDirectResolveTilePixels(bool is_64bpp,
       xenos::kEDRAMTileHeightSamples >> static_cast<u32>(msaa_samples >= xenos::MSAASamples::k2X)};
 }
 
-/** Group counts of a direct resolve dispatch over a rectangle of tiles. */
 constexpr std::pair<u32, u32> GetDirectResolveGroupCount(u32 width_tiles, u32 height_tiles,
                                                          bool is_64bpp,
                                                          xenos::MSAASamples msaa_samples) {
@@ -185,13 +157,6 @@ constexpr std::pair<u32, u32> GetDirectResolveGroupCount(u32 width_tiles, u32 he
               kEDRAMDumpShaderResolveThreadsPerGroupY};
 }
 
-/**
- * Where a dispatch starting at an (unwrapped) EDRAM tile is in the resolve's tile grid.
- *
- * @param width_tiles Width of the dispatch in tiles.
- * @param edram_base_tiles ResolveEDRAMLayout::base_tiles of the resolve.
- * @param pitch_tiles ResolveEDRAMLayout::pitch_tiles of the resolve.
- */
 inline EDRAMDumpShaderResolveDispatchTile GetDirectResolveDispatchTile(u32 dispatch_first_tile,
                                                                        u32 width_tiles,
                                                                        u32 edram_base_tiles,
@@ -204,7 +169,6 @@ inline EDRAMDumpShaderResolveDispatchTile GetDirectResolveDispatchTile(u32 dispa
   return dispatch_tile;
 }
 
-/** XenosTextureTiledAddressCombine of the guest tiled layout. */
 constexpr u32 CombineDirectResolveTiledAddress(u32 outer_inner_bytes, u32 bank, u32 pipe,
                                                u32 y_lsb) {
   return (y_lsb << 4) | (pipe << 6) | (bank << 11) | (outer_inner_bytes & 0xF) |
@@ -212,17 +176,10 @@ constexpr u32 CombineDirectResolveTiledAddress(u32 outer_inner_bytes, u32 bank, 
          (outer_inner_bytes >> 8 << 12);
 }
 
-/** The tiled address step for x blocks along X within a macro tile. */
 constexpr u32 GetDirectResolveTiledAddressXInMacroXor(u32 x, u32 bytes_per_block_log2) {
   return CombineDirectResolveTiledAddress((x & 0x7) << bytes_per_block_log2, 0, (x >> 3) & 0x3, 0);
 }
 
-/**
- * Byte offset of a destination pixel from the destination base, as the direct shaders compute it
- * (XeResolveDestPixelAddress without resolution scaling).
- *
- * @param dest_x Pixel relative to the resolve rectangle.
- */
 constexpr u32 GetDirectResolveDestOffset(u32 dest_info, u32 dest_coordinate_info, u32 dest_x,
                                          u32 dest_y, u32 bytes_per_block_log2) {
   u32 x = dest_x +
@@ -259,26 +216,15 @@ constexpr u32 GetDirectResolveDestOffset(u32 dest_info, u32 dest_coordinate_info
                                           ((x >> 3) & 0x3) ^ (((y >> 3) & 0x1) << 1), y & 1);
 }
 
-/** What one direct resolve thread does, as the shaders compute it. */
 struct DirectResolveThread {
-  /** Whether the run is inside the dispatch and the resolve rectangle, and is stored. */
   bool write = false;
-  /** First pixel of the run, relative to the resolve rectangle. */
   u32 dest_x = 0;
   u32 dest_y = 0;
-  /** Unwrapped EDRAM tile of the run. */
   u32 edram_tile_index = 0;
-  /** Source render target sample of the run's first pixel. */
   u32 source_sample_x = 0;
   u32 source_sample_y = 0;
 };
 
-/**
- * Places a direct resolve thread of a dispatch, mirroring the shaders.
- *
- * @param source_base_tiles Base tile of the source render target.
- * @param source_pitch_tiles Pitch of the source render target in tiles.
- */
 constexpr DirectResolveThread GetDirectResolveThread(
     u32 thread_x, u32 thread_y, EDRAMDumpShaderResolveDispatchTile dispatch_tile, u32 edram_info,
     u32 coordinate_info, u32 dest_coordinate_info, u32 height_div_8, u32 source_base_tiles,
@@ -292,7 +238,6 @@ constexpr DirectResolveThread GetDirectResolveThread(
   u32 pixel_in_tile_x = run_x % tile_pixels_x;
   u32 pixel_in_tile_y = thread_y % tile_pixels_y;
   DirectResolveThread thread;
-  // Pixels before the rectangle wrap around and fail the comparison.
   thread.dest_x = tile_x * tile_pixels_x + pixel_in_tile_x -
                   (DirectResolveExtract(coordinate_info, kDirectResolveCoordinateInfoOffsetXShift,
                                         kDirectResolveCoordinateInfoOffsetXBits)
@@ -301,7 +246,6 @@ constexpr DirectResolveThread GetDirectResolveThread(
       tile_y * tile_pixels_y + pixel_in_tile_y -
       (DirectResolveExtract(coordinate_info, kDirectResolveCoordinateInfoOffsetYShift, 1)
        << xenos::kResolveAlignmentPixelsLog2);
-  // The groups round the dispatch up, and runs past its tiles belong to other dispatches.
   thread.write =
       run_x < dispatch_tile.width_tiles * tile_pixels_x &&
       thread.dest_x < (DirectResolveExtract(coordinate_info, kDirectResolveCoordinateInfoWidthShift,
@@ -324,7 +268,6 @@ constexpr DirectResolveThread GetDirectResolveThread(
   return thread;
 }
 
-/** XeResolveSwapRedBlue of the fast copy for one 32bpp pixel, keyed on the resolve's format. */
 constexpr u32 SwapDirectResolveRedBlue32bpp(u32 pixel, u32 edram_format, bool dest_swap) {
   if (!dest_swap) {
     return pixel;
@@ -343,7 +286,6 @@ constexpr u32 SwapDirectResolveRedBlue32bpp(u32 pixel, u32 edram_format, bool de
   }
 }
 
-/** XeResolveSwap4PixelsRedBlue64bpp for one 64bpp pixel. */
 constexpr std::pair<u32, u32> SwapDirectResolveRedBlue64bpp(u32 low, u32 high, u32 edram_format,
                                                             bool dest_swap) {
   auto format = static_cast<xenos::ColorRenderTargetFormat>(edram_format);
@@ -354,7 +296,6 @@ constexpr std::pair<u32, u32> SwapDirectResolveRedBlue64bpp(u32 low, u32 high, u
   return {(low & ~u32(0xFFFF)) | (high & 0xFFFF), (high & ~u32(0xFFFF)) | (low & 0xFFFF)};
 }
 
-/** XeEndianSwap32. 8in64 and 8in128 leave 32bpp data alone, as in the fast copy. */
 constexpr u32 SwapDirectResolveEndian32(u32 value, xenos::Endian128 endian) {
   if (endian == xenos::Endian128::k8in16 || endian == xenos::Endian128::k8in32) {
     value = ((value & 0x00FF00FF) << 8) | ((value & 0xFF00FF00) >> 8);
@@ -365,7 +306,6 @@ constexpr u32 SwapDirectResolveEndian32(u32 value, xenos::Endian128 endian) {
   return value;
 }
 
-/** XeEndianSwap64, which exchanges the dwords for 8in64 and then swaps them as 8in32. */
 constexpr std::pair<u32, u32> SwapDirectResolveEndian64(u32 low, u32 high,
                                                         xenos::Endian128 endian) {
   if (endian == xenos::Endian128::k8in64) {
