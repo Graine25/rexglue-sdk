@@ -20,17 +20,8 @@
 
 namespace rex::platform::detail {
 
-/** The text a placeholder writes for a value that could name a path, a host or a user. */
 inline constexpr std::string_view kRedactedSettingText = "<set>";
 
-/**
- * Returns the text of a setting value for the run info. Paths and free text are redacted.
- *
- * @param type The setting type.
- * @param has_allowed_values True when the setting accepts only listed values.
- * @param text The value as text.
- * @return The text, or <set> for a path or a string without allowed values.
- */
 inline std::string RedactSettingText(SettingType type, bool has_allowed_values,
                                      std::string_view text) {
   if (type == SettingType::kPath || (type == SettingType::kString && !has_allowed_values)) {
@@ -39,7 +30,6 @@ inline std::string RedactSettingText(SettingType type, bool has_allowed_values,
   return std::string(text);
 }
 
-/** Appends one CSV field, quoted when it holds a comma, a quote, a line break or outer spaces. */
 inline void AppendRunInfoField(std::string& out, std::string_view field) {
   const bool quote = field.find_first_of(",\"\r\n") != std::string_view::npos ||
                      (!field.empty() && (field.front() == ' ' || field.back() == ' '));
@@ -57,12 +47,6 @@ inline void AppendRunInfoField(std::string& out, std::string_view field) {
   out += '"';
 }
 
-/**
- * Formats the run info as a two column CSV with a key,value header.
- *
- * @param rows The keys and values, in file order.
- * @return The file text, each row ending with a line feed.
- */
 inline std::string FormatRunInfo(std::span<const std::pair<std::string, std::string>> rows) {
   std::string out = "key,value\n";
   for (const auto& [key, value] : rows) {
