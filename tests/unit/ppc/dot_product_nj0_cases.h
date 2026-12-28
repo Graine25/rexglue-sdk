@@ -14,7 +14,6 @@
 
 #include <rex/types.h>
 
-/** Operands and result of a dot product of the first 3 or 4 elements with VSCR NJ clear. */
 struct DotProductNJ0Case {
   u32 terms;
   std::array<u32, 4> a;
