@@ -17,10 +17,8 @@
 
 namespace rex::ui {
 
-/** Capture flags of the overlay. The UI thread writes them and any thread reads them. */
 class InputCapture {
  public:
-  /** Stores the flags of a frame. Call it on the UI thread after NewFrame. */
   void Update(const ImGuiIO& io) {
     mouse_.store(io.WantCaptureMouse, std::memory_order_relaxed);
     keyboard_.store(io.WantCaptureKeyboard, std::memory_order_relaxed);
