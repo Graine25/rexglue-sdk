@@ -20,22 +20,14 @@ namespace rex::ui {
 
 struct ModuleOverlayContext;
 
-/** The console docked at the top left of the title window, resizable on its right and bottom. */
 class ConsoleOverlayDialog : public DialogBase {
  public:
   explicit ConsoleOverlayDialog(const ModuleOverlayContext& context);
 
-  /**
-   * Shows or hides the OS window instead of the dialog while the console is undocked.
-   *
-   * @return True when undocked.
-   */
   bool OnToggle() override;
 
-  /** Takes all title input while the console shows. */
   bool WantsExclusiveInput() const override { return true; }
 
-  /** Focuses the input. */
   void OnShow() override;
 
   bool Draw(ImGuiIO& io) override;
