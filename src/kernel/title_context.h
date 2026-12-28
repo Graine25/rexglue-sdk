@@ -23,19 +23,14 @@ namespace rex::kernel {
 
 class TitleRuntime;
 
-/** The physical memory, write watch, guest interrupts and achievements of a TitleRuntime. */
 class TitleContext final : public IPhysicalMemory,
                            public IPhysicalWriteWatch,
                            public IGuestInterrupts,
                            public IAchievementRegistry {
  public:
-  /**
-   * @param runtime The runtime, which must outlive the context.
-   */
   explicit TitleContext(TitleRuntime& runtime);
   ~TitleContext() override;
 
-  /** Waits until every handle the context gave out is destroyed. */
   void Detach();
 
   [[nodiscard]] Result<void> CopyFromPhysical(u32 address, std::span<std::byte> out) override;
