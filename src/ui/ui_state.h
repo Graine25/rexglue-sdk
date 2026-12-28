@@ -58,13 +58,11 @@ class IInputSystem;
 
 namespace rex::ui {
 
-/** A function posted to the UI thread by a caller that waits for it. */
 struct SyncWait {
   std::mutex mutex;
   std::condition_variable done_cv;
   bool running = false;
   bool done = false;
-  /** Set when the caller stops waiting. The posted function then does not run. */
   bool cancelled = false;
   MoveOnlyFunction<void()> fn;
 };
@@ -88,7 +86,6 @@ struct UISystem::State {
   rex::gpu::IGraphicsSystem* graphics = nullptr;
   MoveOnlyFunction<void(u32, u32)> resize_handler;
   MoveOnlyFunction<void(const NativeWindow&)> window_handler;
-  /** The native window the window handler last received, or the one at the window opening. */
   NativeWindow reported_window;
   std::thread::id ui_thread;
 
@@ -97,7 +94,6 @@ struct UISystem::State {
   std::atomic<bool> window_open{false};
   std::atomic<bool> focused{false};
   std::atomic<bool> stopping{false};
-  /** Set while a title unloads. DrawOverlays builds no frame while set. */
   std::atomic<bool> title_stopping{false};
   std::atomic<bool> stopped{false};
   std::atomic<bool> reset_textures{false};
@@ -109,9 +105,7 @@ struct UISystem::State {
   std::condition_variable post_wake;
   std::deque<MoveOnlyFunction<void()>> posts;
   u32 sync_calls = 0;
-  /** The calls of IUIDriver::WakeUp that run now. Guarded by post_mutex. */
   u32 wake_calls = 0;
-  /** The waiting calls that DrawOverlays posted. Guarded by post_mutex. */
   std::vector<std::shared_ptr<SyncWait>> refusable;
   std::condition_variable sync_idle;
 
@@ -155,7 +149,6 @@ struct UISystem::State {
   std::chrono::steady_clock::time_point last_pointer_motion;
   std::vector<ScopeGuard> watches;
 
-  /** The fullscreen state last passed to the driver. */
   struct AppliedFullscreen {
     bool fullscreen = false;
     bool exclusive = false;
@@ -166,7 +159,6 @@ struct UISystem::State {
     bool operator==(const AppliedFullscreen&) const = default;
   };
 
-  /** The window limits last passed to the driver. */
   struct AppliedLimits {
     u32 min_width = 0;
     u32 min_height = 0;
@@ -193,7 +185,6 @@ struct UISystem::State {
   void CloseWindow();
   void WatchWindowSettings();
   void RequestClose();
-  /** Calls the window handler when the driver reports a native window other than the last one. */
   void ReportNativeWindow();
   void OnEvent(ui::UIEvent& event);
   void OnInputEvent(InputEvent& event);
