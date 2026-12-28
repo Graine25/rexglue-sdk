@@ -96,8 +96,6 @@ bool Build<PPC_INST_ADDC>(BuilderContext& ctx) {
   return true;
 }
 
-// PPC division does not trap, so a zero divisor or MIN / -1 (UB in C) yields 0.
-
 template <>
 bool Build<PPC_INST_DIVD>(BuilderContext& ctx) {
   auto r_d = ctx.R(ctx.insn.operands[0]);
@@ -163,7 +161,6 @@ bool Build<PPC_INST_MULHWU>(BuilderContext& ctx) {
 
 template <>
 bool Build<PPC_INST_MULLD>(BuilderContext& ctx) {
-  // Use unsigned multiplication to avoid signed overflow UB (PPC wraps on overflow)
   ctx.Println("\t{}.s64 = static_cast<i64>({}.u64 * {}.u64);", ctx.R(ctx.insn.operands[0]),
               ctx.R(ctx.insn.operands[1]), ctx.R(ctx.insn.operands[2]));
   EmitRecordFormCompare(ctx);
@@ -172,7 +169,6 @@ bool Build<PPC_INST_MULLD>(BuilderContext& ctx) {
 
 template <>
 bool Build<PPC_INST_MULLI>(BuilderContext& ctx) {
-  // Use unsigned multiplication to avoid signed overflow UB (PPC wraps on overflow)
   ctx.Println("\t{}.s64 = static_cast<i64>({}.u64 * static_cast<u64>({}));",
               ctx.R(ctx.insn.operands[0]), ctx.R(ctx.insn.operands[1]),
               static_cast<i32>(ctx.insn.operands[2]));
@@ -210,7 +206,6 @@ bool Build<PPC_INST_MULHDU>(BuilderContext& ctx) {
 
 template <>
 bool Build<PPC_INST_NEG>(BuilderContext& ctx) {
-  // Use unsigned negation to avoid signed overflow UB when negating INT64_MIN
   ctx.Println("\t{}.s64 = static_cast<i64>(-{}.u64);", ctx.R(ctx.insn.operands[0]),
               ctx.R(ctx.insn.operands[1]));
   EmitRecordFormCompare(ctx);
