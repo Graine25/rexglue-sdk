@@ -56,7 +56,6 @@ namespace draw_state = rex::gpu::draw_state;
 namespace reg = rex::xenos::reg;
 
 constexpr u32 kTargetSize = 8;
-/** The clear value, which no draw stores. */
 constexpr f32 kUncovered = 1.0f;
 
 struct XenosOwner : rex::gpu::XenosSettings {
@@ -69,7 +68,6 @@ void Write(RegisterFile& regs, const T& value) {
   regs[T::kRegisterIndex] = value.value;
 }
 
-/** Three corners of the middle 4 by 4 pixels at one depth, behind the user clip plane if any. */
 std::vector<u8> CompileCorners(f32 depth, u32 user_clip_plane_count) {
   std::string hlsl =
       std::format("#define DEPTH ({})\n#define PLANES {}\n", depth, user_clip_plane_count);
@@ -171,7 +169,6 @@ REX_TEST_CASE("A positive float24 polygon offset is added to the stored depth", 
       draw.max_depth = viewport.z_max;
       draw.depth_bias = draw_state::GetD3D10DepthBias(*regs, true, depth_control, false).constant;
       const std::vector<f32> depths = device.RunDepth(draw, kTargetSize, kTargetSize);
-      // The host stores half of the guest depth.
       CHECK(depths[2 * kTargetSize + 2] * 2.0f ==
             Catch::Approx(std::min(depth + offset, 1.0f)).epsilon(0.0).margin(0x1p-21));
     }
@@ -184,7 +181,6 @@ REX_TEST_CASE("DXBC rounds exported float24 depth like the CPU conversion", "[gp
   using Modification = rex::gpu::DXBCShaderTranslator::Modification;
   REQUIRE_WARP(device);
   XenosOwner settings;
-  // max oDepth.x, c0, c0.
   const std::vector<u32> words = corpus::AssembleExecs({corpus::Alu(
       ucode::AluVectorOpcode::kMax, std::to_underlying(ucode::ExportRegister::kPSDepth), true,
       0b0001, {0, false}, {0, false}, {0, true})});
@@ -199,7 +195,6 @@ REX_TEST_CASE("DXBC rounds exported float24 depth like the CPU conversion", "[gp
         modification.pixel.interpolator_mask = 0;
         modification.pixel.depth_stencil_mode = Modification::DepthStencilMode::kFloat24Rounding;
       });
-  // Ties above even and odd values, their neighbors, denormal 20e4 values and 1.
   for (const u32 depth :
        {0x3F000003u, 0x3F000004u, 0x3F000005u, 0x3F00000Cu, 0x3E028284u, 0x3B008084u, 0x38BC6FE4u,
         0x37FDE010u, 0x37FDE030u, 0x3F7FFFFCu, 0x3F800000u}) {
@@ -213,14 +208,12 @@ REX_TEST_CASE("DXBC rounds exported float24 depth like the CPU conversion", "[gp
 
 REX_TEST_CASE("The float24 rounding pixel shader rounds depth like the CPU conversion", "[gpu]") {
   REQUIRE_WARP(device);
-  // Ties above even and odd values, their neighbors, denormal 20e4 values and 1.
   for (const u32 bits :
        {0x3F000003u, 0x3F000004u, 0x3F000005u, 0x3F00000Cu, 0x3E028284u, 0x3B008084u, 0x38BC6FE4u,
         0x37FDE010u, 0x37FDE030u, 0x3F7FFFFCu, 0x3F800000u}) {
     CAPTURE(bits);
     const f32 guest_depth = std::bit_cast<f32>(bits);
     WARPDepthDraw draw;
-    // The vertex shader outputs what the pixel shader declares, with half of the guest depth.
     draw.vertex_shader = WARPDevice::CompileVertexShader(std::format(R"(
 struct Output {{
   float4 interpolators[16] : TEXCOORD0;
