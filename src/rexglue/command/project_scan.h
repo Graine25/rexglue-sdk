@@ -19,7 +19,6 @@
 
 namespace rexglue::cli {
 
-/** A source line that needs review. */
 struct SourceWarning {
   std::filesystem::path file;
   std::size_t line_number;
@@ -27,12 +26,6 @@ struct SourceWarning {
   std::string hint;
 };
 
-/**
- * Finds source files that include headers the run no longer emits.
- *
- * @param removed_basenames Names of the headers no longer emitted.
- * @return One warning per stale include.
- */
 std::vector<SourceWarning> ScanStaleIncludes(
     const std::filesystem::path& src_dir, const std::unordered_set<std::string>& removed_basenames);
 
