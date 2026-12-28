@@ -36,7 +36,6 @@ inline constexpr bool kThreadSanitized = false;
 inline constexpr bool kThreadSanitized = false;
 #endif
 
-/** Returns every value below count, or a strided sample plus the edges under ThreadSanitizer. */
 std::vector<u32> SweptValues(u32 count, u32 stride, const std::vector<u32>& edges) {
   std::set<u32> picked;
   if (!kThreadSanitized) {
