@@ -15,8 +15,8 @@ std::vector<u8> DecodeImageRGBA(const u8* data, size_t size, int& out_width, int
     return {};
   }
   int channels = 0;
-  stbi_uc* pixels = stbi_load_from_memory(data, static_cast<int>(size), &out_width, &out_height,
-                                          &channels, /*req_comp=*/4);
+  stbi_uc* pixels =
+      stbi_load_from_memory(data, static_cast<int>(size), &out_width, &out_height, &channels, 4);
   if (!pixels) {
     out_width = 0;
     out_height = 0;
