@@ -45,7 +45,6 @@ class RunInfoOwner final : public rex::SettingOwner {
   REX_SETTING(std::filesystem::path, folder, "", "A folder");
 };
 
-/** Registers the owner, then resets and unregisters it when the test ends. */
 struct RegisteredOwner {
   RegisteredOwner() { REQUIRE(REX_SETTINGS().Register(owner)); }
   ~RegisteredOwner() {
@@ -62,14 +61,12 @@ struct RegisteredOwner {
   RunInfoOwner owner;
 };
 
-/** Closes the counters CSV when a test ends, so its folder can be removed. */
 struct CSVCloser {
   ~CSVCloser() { rex::platform::SetCSVLogPath({}); }
 };
 
 using InfoRows = std::vector<std::pair<std::string, std::string>>;
 
-/** Parses a two column CSV with RFC 4180 quoting, in file order. */
 InfoRows ParseRunInfo(const std::string& text) {
   InfoRows rows;
   std::vector<std::string> fields(1);
@@ -109,7 +106,6 @@ std::vector<std::string> Keys(const InfoRows& rows) {
   return keys;
 }
 
-/** Returns the value of a key, or nothing when the key has no row or more than one. */
 std::optional<std::string> FindValue(const InfoRows& rows, std::string_view key) {
   std::optional<std::string> found;
   for (const auto& [row_key, value] : rows) {
