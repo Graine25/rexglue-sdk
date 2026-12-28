@@ -109,16 +109,6 @@ u32 FromXdkProtectFlags(u32 protect) {
   return result;
 }
 
-/**
- * Reserves, commits or resets virtual memory. Region types 0 to 2 all use the guest heap.
- *
- * @param base_addr_ptr The base address, or 0 to choose one. Receives the allocated base.
- * @param region_size_ptr The size in bytes. Receives the rounded size.
- * @param alloc_type The X_MEM_ allocation flags.
- * @param protect_bits The X_PAGE_ protection flags.
- * @param region_type Range 0 to 2.
- * @return The status.
- */
 u32 NtAllocateVirtualMemory_entry(MappedU32 base_addr_ptr, MappedU32 region_size_ptr,
                                   u32 alloc_type, u32 protect_bits, u32 region_type) {
   u32 input_base = base_addr_ptr ? static_cast<u32>(*base_addr_ptr) : 0;
@@ -148,7 +138,6 @@ u32 NtAllocateVirtualMemory_entry(MappedU32 base_addr_ptr, MappedU32 region_size
 
   u32 page_size;
   if (*base_addr_ptr != 0) {
-    // The specified page size is ignored when a base address is given.
     auto heap = kernel::GetCurrentState().GetAddressSpace()->LookupHeap(*base_addr_ptr);
     if (!heap || heap->GetHeapType() != kernel::HeapType::kGuestVirtual) {
       return X_STATUS_INVALID_PARAMETER;
@@ -162,12 +151,9 @@ u32 NtAllocateVirtualMemory_entry(MappedU32 base_addr_ptr, MappedU32 region_size
   }
 
   u32 adjusted_base = *base_addr_ptr - (*base_addr_ptr % page_size);
-  // Titles can pass negative sizes.
   u32 adjusted_size = static_cast<i32>(*region_size_ptr) < 0
                           ? -static_cast<i32>(region_size_ptr.GetValue())
                           : region_size_ptr.GetValue();
-  // The size is in pages, while a region placed without a base starts on a 64 KB boundary whatever
-  // its page size.
   adjusted_size = rex::RoundUpNonZero(adjusted_size, page_size);
 
   if (alloc_type & kXMemReset) {
@@ -357,7 +343,6 @@ u32 NtQueryVirtualMemory_entry(u32 base_address,
     return X_STATUS_INVALID_PARAMETER;
   }
 
-  // The queried address is rounded down to its page.
   memory_basic_information_ptr->base_address = alloc_info.base_address & ~(heap->GetPageSize() - 1);
   memory_basic_information_ptr->allocation_base = alloc_info.allocation_base;
   memory_basic_information_ptr->allocation_protect =
@@ -373,7 +358,6 @@ u32 NtQueryVirtualMemory_entry(u32 base_address,
     x_state = kXMemFree;
   }
   memory_basic_information_ptr->state = x_state;
-  // Only committed pages have a protection.
   memory_basic_information_ptr->protect =
       x_state == kXMemCommit ? ToXdkProtectFlags(alloc_info.protect) : 0;
   memory_basic_information_ptr->type = kXMemPrivate;
@@ -381,18 +365,6 @@ u32 NtQueryVirtualMemory_entry(u32 base_address,
   return X_STATUS_SUCCESS;
 }
 
-/**
- * Allocates contiguous physical memory. kXMemLargePages selects 64 KB pages and kXMem16MBPages
- * selects 16 MB pages, otherwise pages are 4 KB.
- *
- * @param flags Unused.
- * @param region_size The size in bytes, rounded up to the page size.
- * @param protect_bits The X_PAGE_ protection and X_MEM_ page size flags.
- * @param min_addr_range The lowest acceptable physical address.
- * @param max_addr_range The highest acceptable physical address.
- * @param alignment The alignment, rounded up to the page size.
- * @return The base address, or 0 when no memory is available.
- */
 u32 MmAllocatePhysicalMemoryEx_entry(u32 flags, u32 region_size, u32 protect_bits,
                                      u32 min_addr_range, u32 max_addr_range, u32 alignment) {
   REXKRNL_TRACE(
@@ -449,7 +421,6 @@ u32 MmQueryAddressProtect_entry(u32 base_address) {
   auto heap = kernel::GetCurrentState().GetAddressSpace()->LookupHeap(base_address);
   u32 protect = 0;
   u32 state = 0;
-  // Only committed pages have a protection.
   if (!heap || !heap->QueryProtect(base_address, &protect, &state) ||
       !(state & kernel::kMemoryAllocationCommit) || !protect) {
     return 0;
@@ -528,7 +499,6 @@ u32 MmQueryStatistics_entry(GuestPtrT<X_MM_QUERY_STATISTICS_RESULT> stats_ptr) {
 
   stats_ptr->size = requested_size;
 
-  // 512 MB of 4 KB pages.
   stats_ptr->total_physical_pages = 0x00020000;
   stats_ptr->kernel_pages = 0x00002000;
 
@@ -580,7 +550,6 @@ u32 MmQueryStatistics_entry(GuestPtrT<X_MM_QUERY_STATISTICS_RESULT> stats_ptr) {
   return X_STATUS_SUCCESS;
 }
 
-/** Returns the physical address of a guest address, or 0 when base_address is not physical. */
 u32 MmGetPhysicalAddress_entry(u32 base_address) {
   u32 physical_address =
       kernel::GetCurrentState().GetAddressSpace()->GetPhysicalAddress(base_address);
@@ -595,14 +564,6 @@ u32 MmGetPhysicalAddress_entry(u32 base_address) {
   return physical_address;
 }
 
-/**
- * Returns the source address, which suffices for XMA audio contexts. Other uses are unsupported.
- *
- * @param unk0 Must be 2.
- * @param src_address The address to map.
- * @param size The size in bytes, which must be 0x40.
- * @param flags Must be 0x404.
- */
 u32 MmMapIoSpace_entry(u32 unk0, MappedVoid src_address, u32 size, u32 flags) {
   REX_ASSERT(unk0 == 2);
   REX_ASSERT(size == 0x40);
@@ -611,9 +572,6 @@ u32 MmMapIoSpace_entry(u32 unk0, MappedVoid src_address, u32 size, u32 flags) {
   return src_address.GetGuestAddress();
 }
 
-// Pool type 0 takes the pool of the calling thread's process, 1 the title pool and 2 the system
-// pool. Types 3 and 4 use debug pools that exist only with devkit memory, which the SDK does not
-// have, so they return 0 like a retail console, and so does any other type.
 u32 ExAllocatePoolTypeWithTag_entry(u32 size, u32 tag, u32 pool_type) {
   return kernel::GetCurrentState().GetAddressSpace()->GetPool().Allocate(size, tag, pool_type);
 }
