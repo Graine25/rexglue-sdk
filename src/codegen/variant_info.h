@@ -25,28 +25,19 @@
 
 namespace rex::codegen {
 
-/** File of a tree that holds its VariantInfo. */
 inline constexpr std::string_view kVariantInfoFileName = "variant_info.json";
 
-/** File in the generated include folder that lists the variants of the project. */
 inline constexpr std::string_view kVariantsHeaderName = "rex_variants.h";
 
-/**
- * What one generated tree gives the shared files. A tree that was up to date is not analyzed
- * again. The shared files read this file in place of the tree.
- */
 struct VariantInfo {
-  std::string name;                         /**< Variant name, the folder of the tree. */
-  std::array<u8, 0x14> section_digest{};    /**< Section digest of the binary of the tree. */
-  std::vector<std::string> named_functions; /**< Names the tree defines, sorted, with no variant. */
-  std::vector<std::string> sources; /**< Source files of the tree, relative to its folder. */
-  /** The [addresses] table of the variant, sorted by name. */
+  std::string name;
+  std::array<u8, 0x14> section_digest{};
+  std::vector<std::string> named_functions;
+  std::vector<std::string> sources;
   std::map<std::string, u32> addresses;
 
-  /** Returns the info as JSON. */
   nlohmann::json ToJSON() const;
 
-  /** Reads the info of a tree, or returns nullopt when the file is missing or malformed. */
   static std::optional<VariantInfo> Load(const std::filesystem::path& path);
 };
 
