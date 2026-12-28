@@ -31,13 +31,10 @@
 
 namespace rex::test {
 
-/** The console results of one issue, a row of 32-bit words for each record. */
 struct ConsoleRecords {
-  /** The `key=value` fields of the header lines in file order. A key may repeat. */
   std::vector<std::pair<std::string, std::string>> header;
   std::string issue;
   std::string columns;
-  /** The operation names of the `ops` field. The word of an `op` column is an index into them. */
   std::vector<std::string> ops;
   size_t count = 0;
   size_t full_count = 0;
@@ -48,12 +45,6 @@ struct ConsoleRecords {
     return std::span(words).subspan(index * column_count, column_count);
   }
 
-  /**
-   * Finds an operation of the `op` column.
-   *
-   * @param name The name of the operation.
-   * @return The word that the column holds for it. A name the fixture lacks fails the test.
-   */
   u32 GetOp(std::string_view name) const {
     const auto found = std::ranges::find(ops, name);
     REQUIRE(found != ops.end());
@@ -61,19 +52,12 @@ struct ConsoleRecords {
   }
 };
 
-/**
- * Checks the form of one word of a record.
- *
- * @param text The characters of the word.
- * @return True when the text is 8 uppercase hex digits.
- */
 inline bool IsConsoleRecordWord(std::string_view text) {
   return text.size() == 8 && std::ranges::all_of(text, [](char c) {
            return (c >= '0' && c <= '9') || (c >= 'A' && c <= 'F');
          });
 }
 
-/** Returns the value of the first header field with the key, empty when it is missing. */
 inline std::string_view GetHeaderField(const ConsoleRecords& records, std::string_view key) {
   for (const auto& [field_key, value] : records.header) {
     if (field_key == key) {
@@ -83,14 +67,6 @@ inline std::string_view GetHeaderField(const ConsoleRecords& records, std::strin
   return {};
 }
 
-/**
- * Reads a console fixture. Header lines start with `# ` and hold one `key=value` field each, then
- * every line is a record of 8 digit hex words separated by single spaces. The record count comes
- * from the header, so a file with every record of the issue reads the same way. A file may hold
- * more than one capture, each a `group` line with its `crc` line straight after it, and an `ops`
- * field, a comma list of the operation names of an `op` column. A malformed file fails the test
- * with the line number.
- */
 inline ConsoleRecords ReadConsoleRecords(std::string_view name) {
   std::ifstream file(GetConsoleFixtureFolder() / name, std::ios::binary);
   REQUIRE(file.is_open());
@@ -117,7 +93,6 @@ inline ConsoleRecords ReadConsoleRecords(std::string_view name) {
       REQUIRE(equals != std::string_view::npos);
       REQUIRE(equals != 0);
       const std::string_view key = field.substr(0, equals);
-      // Each capture is a group line and then its CRC line.
       REQUIRE((key == "crc") == (previous_key == "group"));
       if (key == "crc") {
         REQUIRE(IsConsoleRecordWord(field.substr(equals + 1)));
@@ -162,7 +137,6 @@ inline ConsoleRecords ReadConsoleRecords(std::string_view name) {
       records.column_count = static_cast<size_t>(std::ranges::count(records.columns, ',')) + 1;
       records.words.reserve(records.count * records.column_count);
     }
-    // A record is column_count words of 8 uppercase hex digits, one space between them.
     REQUIRE(line.size() == records.column_count * 9 - 1);
     for (size_t column = 0; column < records.column_count; ++column) {
       const std::string_view word = line.substr(column * 9, 8);
