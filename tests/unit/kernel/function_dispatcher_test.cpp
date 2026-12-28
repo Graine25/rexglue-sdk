@@ -65,8 +65,7 @@ REX_TEST_CASE("AllocateThunk(0) uses the entrypoint pool only when explicit",
   constexpr u32 kCodeSize = 0x10000u;
   constexpr u32 kImageSize = 0x100000u;
 
-  REQUIRE(dispatcher.InitializeFunctionTable(kModA, kCodeSize, kModA, kImageSize,
-                                             /*is_entrypoint=*/true));
+  REQUIRE(dispatcher.InitializeFunctionTable(kModA, kCodeSize, kModA, kImageSize, true));
 
   u32 thunk = dispatcher.AllocateThunk(&DummyFn, 0);
   CHECK(thunk >= kModA + kCodeSize);
@@ -281,8 +280,7 @@ REX_TEST_CASE("a table placed apart lets the next image start where it would hav
   constexpr u32 kModB = kModA + kImageSize;
   constexpr u32 kTableA = 0x8E000000u;
 
-  REQUIRE(dispatcher.InitializeFunctionTable(kModA, kCodeSize, kModA, kImageSize,
-                                             /*is_entrypoint=*/false, kTableA));
+  REQUIRE(dispatcher.InitializeFunctionTable(kModA, kCodeSize, kModA, kImageSize, false, kTableA));
   REQUIRE(dispatcher.InitializeFunctionTable(kModB, kCodeSize, kModB, kImageSize));
 
   u32 thunk_a = dispatcher.AllocateThunk(&DummyFn, kModA + 0x100);
@@ -301,6 +299,6 @@ REX_TEST_CASE("a table placed over another module's image is refused", "[kernel]
   constexpr u32 kModB = 0x8F400000u;
 
   REQUIRE(dispatcher.InitializeFunctionTable(kModA, kCodeSize, kModA, kImageSize));
-  CHECK_FALSE(dispatcher.InitializeFunctionTable(kModB, kCodeSize, kModB, kImageSize,
-                                                 /*is_entrypoint=*/false, kModA + 0x10000u));
+  CHECK_FALSE(dispatcher.InitializeFunctionTable(kModB, kCodeSize, kModB, kImageSize, false,
+                                                 kModA + 0x10000u));
 }
