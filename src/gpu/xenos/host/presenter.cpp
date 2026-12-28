@@ -63,7 +63,7 @@ Presenter::~Presenter() {
     dxgi_ui_tick_control_condition_.notify_all();
     dxgi_ui_tick_thread_.join();
   }
-#endif  // REX_PLATFORM_WIN32
+#endif
 
   if (host_) {
     gpu::IPresentationHost* old_host = host_;
@@ -131,7 +131,6 @@ void Presenter::OnSurfaceResizeFromUIThread() {
     return;
   }
 
-  // Downgrade to kUIThreadOnRequest, not kNone, so frames arriving mid resize are not missed.
   if (paint_mode_ == PaintMode::kGuestOutputThreadImmediately) {
     SetPaintModeFromUIThread(PaintMode::kUIThreadOnRequest);
   }
@@ -145,7 +144,6 @@ void Presenter::OnSurfaceResizeFromUIThread() {
 }
 
 void Presenter::PaintFromUIThread(bool force_paint) {
-  // The monitor check is explicit because UI frame rate limiting may be tied to OS monitor signals.
   if (!IsSurfaceOnMonitorFromUIThread()) {
     return;
   }
@@ -164,7 +162,6 @@ void Presenter::PaintFromUIThread(bool force_paint) {
   bool request_repaint_at_tick = false;
   bool request_repaint_immediately = false;
   if (do_paint) {
-    // Downgrade to kUIThreadOnRequest, not kNone, so frames generated mid paint notify.
     if (paint_mode_ == PaintMode::kGuestOutputThreadImmediately) {
       SetPaintModeFromUIThread(PaintMode::kUIThreadOnRequest);
     }
@@ -193,7 +190,6 @@ void Presenter::PaintFromUIThread(bool force_paint) {
     }
   }
 
-  // The connection state may be owned by the guest output thread here, so check only the mode.
   if (paint_mode_ != PaintMode::kNone) {
     SetPaintModeFromUIThread(GetDesiredPaintModeFromUIThread(true));
   }
@@ -204,7 +200,6 @@ void Presenter::PaintFromUIThread(bool force_paint) {
     if (host_gpu_loss_callback_) {
       host_gpu_loss_callback_(paint_result == PaintResult::kGPULostResponsible, true);
     }
-    // The loss callback may have destroyed the presenter, so never touch this afterwards.
     return;
   }
 
@@ -248,7 +243,6 @@ bool Presenter::RefreshGuestOutput(
     guest_output_active_last_refresh_ = false;
   }
 
-  // Replaces the pending ready image rather than queueing behind it, for the lowest latency.
   u32 last_acquired_and_ready =
       guest_output_mailbox_acquired_and_ready_.load(std::memory_order_relaxed);
   while (!guest_output_mailbox_acquired_and_ready_.compare_exchange_weak(
@@ -257,7 +251,6 @@ bool Presenter::RefreshGuestOutput(
       std::memory_order_acq_rel, std::memory_order_relaxed)) {}
   u32 last_acquired = last_acquired_and_ready & 3;
   if (last_acquired == guest_output_mailbox_writable_) {
-    // Not (3 - a - b) % 3, which yields a when a == b. Using + 1 makes waits target 3 frames ago.
     guest_output_mailbox_writable_ = (guest_output_mailbox_writable_ + 1) % 3;
   } else {
     guest_output_mailbox_writable_ = (3 - last_acquired - guest_output_mailbox_writable_) % 3;
@@ -306,9 +299,7 @@ void Presenter::AddOverlayLayer(gpu::IOverlayLayer* layer, size_t z_order) {
     if (it_existing->first == z_order) {
       return;
     }
-    // Keep the last draw index so raising the Z order mid loop does not run the drawer twice.
     drawer_last_draw = it_existing->second.last_draw;
-    // Skip the erased drawer if it is next in the loop, since a multimap invalidates only it.
     if (is_executing_ui_drawers_ && ui_draw_next_iterator_ == it_existing) {
       ++ui_draw_next_iterator_;
     }
@@ -316,7 +307,6 @@ void Presenter::AddOverlayLayer(gpu::IOverlayLayer* layer, size_t z_order) {
     break;
   }
   auto it_new = overlay_layers_.emplace(z_order, OverlayLayerReference(layer, drawer_last_draw));
-  // Run a drawer added at or above the current Z order, but only up to the drawer that was next.
   if (is_executing_ui_drawers_ && z_order >= ui_draw_current_z_order_ &&
       (ui_draw_next_iterator_ == overlay_layers_.end() ||
        z_order < ui_draw_next_iterator_->first)) {
@@ -332,7 +322,6 @@ void Presenter::RemoveOverlayLayer(gpu::IOverlayLayer* layer) {
     if (it_existing->second.layer != layer) {
       continue;
     }
-    // Skip the erased drawer if it is next in the loop, since a multimap invalidates only it.
     if (is_executing_ui_drawers_ && ui_draw_next_iterator_ == it_existing) {
       ++ui_draw_next_iterator_;
     }
@@ -347,7 +336,6 @@ void Presenter::RequestOverlayPaint() {
     request_ui_paint_after_current_ui_thread_paint_ = true;
     return;
   }
-  // The guest output thread may own the connection state, so check coarsely via paint_mode_.
   if (!overlay_layers_.empty() && paint_mode_ != PaintMode::kNone) {
     host_->RequestPaint();
   }
@@ -362,7 +350,7 @@ bool Presenter::InitializeCommonSurfaceIndependent() {
 #if REX_PLATFORM_WIN32
   dxgi_ui_tick_thread_ =
       platform::Spawn("DXGI UI Tick", [this](const std::stop_token&) { DXGIUITickThread(); });
-#endif  // REX_PLATFORM_WIN32
+#endif
 
   return true;
 }
@@ -426,7 +414,6 @@ Presenter::GuestOutputPaintFlow Presenter::GetGuestOutputPaintFlow(
   flow.output_x = rect.x;
   flow.output_y = rect.y;
 
-  // Converts from surface pixels, 1:1 with the physical display, to render target pixels.
   if (host_rt_width != surface_width_in_paint_connection_) {
     flow.output_x = RescaleSigned(flow.output_x, host_rt_width, surface_width_in_paint_connection_);
     output_width = RescaleUnsigned(output_width, host_rt_width, surface_width_in_paint_connection_);
@@ -523,7 +510,6 @@ void Presenter::ExecuteOverlayLayersFromUIThread(gpu::OverlayDrawContext& ui_dra
   ui_draw_next_iterator_ = overlay_layers_.begin();
   is_executing_ui_drawers_ = true;
   while (ui_draw_next_iterator_ != overlay_layers_.end()) {
-    // A drawer may modify the list, so ui_draw_next_iterator_ is not std::next of its prior value.
     auto it_current = ui_draw_next_iterator_++;
     if (it_current->second.last_draw != ui_draw_current_) {
       ui_draw_current_z_order_ = it_current->first;
@@ -536,7 +522,6 @@ void Presenter::ExecuteOverlayLayersFromUIThread(gpu::OverlayDrawContext& ui_dra
 }
 
 void Presenter::SetPaintModeFromUIThread(PaintMode new_mode) {
-  // Only the UI thread modifies the mode, so comparing without the lock is safe.
   if (paint_mode_ == new_mode) {
     return;
   }
@@ -552,7 +537,6 @@ Presenter::PaintMode Presenter::GetDesiredPaintModeFromUIThread(bool is_paintabl
     return PaintMode::kNone;
   }
   if (surface_paint_connection_has_implicit_vsync_) {
-    // Avoids host vertical sync CPU waits in the thread generating the guest output.
     return PaintMode::kUIThreadOnRequest;
   }
   if (!overlay_layers_.empty()) {
@@ -646,7 +630,6 @@ bool Presenter::RequestPaintOrConnectionRecoveryViaWindow(bool force_ui_thread_p
 
 void Presenter::UpdateSurfaceMonitorFromUIThread(
     [[maybe_unused]] bool old_monitor_potentially_disconnected) {
-  // A non null monitor requires surface_ (implying host_), so closing a window clears it.
 #if REX_PLATFORM_WIN32
   HMONITOR surface_new_win32_monitor = nullptr;
   if (surface_ && surface_->GetType() == gpu::Surface::kTypeIndexWin32HWND) {
@@ -658,7 +641,6 @@ void Presenter::UpdateSurfaceMonitorFromUIThread(
   if (old_monitor_potentially_disconnected || surface_win32_monitor_ != surface_new_win32_monitor) {
     surface_win32_monitor_ = surface_new_win32_monitor;
     if (dxgi_ui_tick_factory_ && !dxgi_ui_tick_factory_->IsCurrent()) {
-      // A newly connected monitor is absent from the old factory, so recreate it.
       {
         Microsoft::WRL::ComPtr<IDXGIOutput> old_factory_output_to_release;
         {
@@ -678,7 +660,6 @@ void Presenter::UpdateSurfaceMonitorFromUIThread(
       new_dxgi_output =
           GetDXGIOutputForMonitor(dxgi_ui_tick_factory_.Get(), surface_new_win32_monitor);
     }
-    // Notify even when the old output was released early, as the tick thread may wait on null.
     bool signal_dxgi_ui_tick_control;
     {
       std::unique_lock<std::mutex> dxgi_ui_tick_lock(dxgi_ui_tick_mutex_);
@@ -690,7 +671,7 @@ void Presenter::UpdateSurfaceMonitorFromUIThread(
       dxgi_ui_tick_control_condition_.notify_all();
     }
   }
-#endif  // REX_PLATFORM_WIN32
+#endif
 }
 
 bool Presenter::IsSurfaceOnMonitorFromUIThread() const {
@@ -701,7 +682,7 @@ bool Presenter::IsSurfaceOnMonitorFromUIThread() const {
   return surface_win32_monitor_ != nullptr;
 #else
   return true;
-#endif  // REX_PLATFORM_WIN32
+#endif
 }
 
 Presenter::PaintResult Presenter::PaintAndPresent(bool execute_ui_drawers) {
@@ -735,7 +716,6 @@ Presenter::PaintResult Presenter::PaintAndPresent(bool execute_ui_drawers) {
 
 void Presenter::HandleUIDrawersChangeFromUIThread(bool drawers_were_empty) {
   if (is_in_ui_thread_paint_) {
-    // Defer so lifecycle changes do not happen during drawing.
     if (!overlay_layers_.empty()) {
       request_ui_paint_after_current_ui_thread_paint_ = true;
     }
@@ -751,7 +731,6 @@ void Presenter::HandleUIDrawersChangeFromUIThread(bool drawers_were_empty) {
     UpdateUITicksNeededFromUIThread();
   }
 
-  // Disabling the UI needs a paint request, to draw a frame without the UI promptly.
   ForceUIThreadPaintTick();
   host_->RequestPaint();
 }
@@ -796,14 +775,14 @@ void Presenter::WaitForUITickFromUIThread() {
     }
     dxgi_ui_tick_signal_condition_.wait(dxgi_ui_tick_lock);
   }
-#endif  // REX_PLATFORM_WIN32
+#endif
 }
 
 void Presenter::ForceUIThreadPaintTick() {
 #if REX_PLATFORM_WIN32
   std::scoped_lock<std::mutex> dxgi_ui_tick_lock(dxgi_ui_tick_mutex_);
   dxgi_ui_tick_force_requested_ = true;
-#endif  // REX_PLATFORM_WIN32
+#endif
 }
 
 #if REX_PLATFORM_WIN32
@@ -836,7 +815,6 @@ void Presenter::DXGIUITickThread() {
       dxgi_ui_tick_control_condition_.wait(dxgi_ui_tick_lock);
       continue;
     }
-    // Wait unlocked while holding an output reference, so subscribers can early out.
     bool wait_succeeded;
     std::chrono::steady_clock::duration waited;
     {
@@ -862,7 +840,7 @@ void Presenter::DXGIUITickThread() {
     }
   }
 }
-#endif  // REX_PLATFORM_WIN32
+#endif
 
 }  // namespace gpu
 }  // namespace rex
