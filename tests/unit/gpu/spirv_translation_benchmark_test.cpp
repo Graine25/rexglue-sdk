@@ -37,14 +37,12 @@ namespace {
 using rex::test::PreparedSPIRV;
 using rex::test::SPIRVTranslateOptions;
 
-/** The calls of one row and how many translations failed in them. */
 struct Row {
   rex::u64 calls = 0;
   rex::u64 failed = 0;
   size_t words = 0;
 };
 
-/** Times translating the prepared shaders as one row, and reports their word count. */
 Row TimeRow(std::string_view name, std::span<const std::unique_ptr<PreparedSPIRV>> shaders) {
   Row row;
   BENCHMARK(std::string(name)) {
@@ -65,7 +63,6 @@ Row TimeRow(std::string_view name, std::span<const std::unique_ptr<PreparedSPIRV
   return row;
 }
 
-/** Prepares one shader and translates it once, requiring success and a SPIR-V module. */
 std::vector<std::unique_ptr<PreparedSPIRV>> Prepare(std::span<const rex::u32> ucode,
                                                     const SPIRVTranslateOptions& options) {
   std::vector<std::unique_ptr<PreparedSPIRV>> shaders;
@@ -82,7 +79,6 @@ SPIRVTranslateOptions Options(rex::xenos::ShaderType type, bool fsi) {
   return options;
 }
 
-/** FSI pixel shader options with the modification changed by edit. */
 SPIRVTranslateOptions InterlockOptions(
     std::function<void(rex::gpu::SPIRVShaderTranslator::Modification&)> edit) {
   SPIRVTranslateOptions options = Options(rex::xenos::ShaderType::kPixel, true);
@@ -126,8 +122,6 @@ REX_TEST_CASE("SPIR-V translation of the synthetic corpus", "[gpu][benchmark]") 
     CHECK(row.failed == 0);
   }
 
-  // As the storage load does, each thread has its own translator and takes the next shader from a
-  // shared index. The threads start before the timing.
   const int threads =
       static_cast<int>(std::max<rex::u32>(rex::platform::GetLogicalProcessorCount(), 2) - 1);
   std::vector<std::unique_ptr<rex::gpu::SPIRVShaderTranslator>> translators;
