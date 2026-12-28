@@ -517,7 +517,6 @@ constexpr u32 BranchLink(u32 from_index, u32 to_index) {
          ((static_cast<rex::i32>(to_index) - static_cast<rex::i32>(from_index)) * 4 & 0x03FFFFFC);
 }
 
-/** Writes an executable with a kernel import and a callee, whose section digest is all digest. */
 void WriteVariantImage(const fs::path& path, u8 digest) {
   const std::vector<u32> words = {kMflrR0,
                                   BranchLink(kImportCallIndex, kThunkIndex),
@@ -542,7 +541,6 @@ void WriteVariantImage(const fs::path& path, u8 digest) {
       .write(reinterpret_cast<const char*>(file.data()), static_cast<std::streamsize>(file.size()));
 }
 
-/** Writes two variants and the manifest, and returns the result of the run. */
 rex::Result<void> RunVariantProject(const rex::test::TempFolder& folder, u8 global_digest,
                                     u8 asia_digest, std::string_view global_include,
                                     std::string_view asia_include) {
