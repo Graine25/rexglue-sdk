@@ -32,8 +32,6 @@
 namespace {
 
 #if !REX_PLATFORM_WIN32
-// An Android app runs in a process the zygote started from app_process, and every such process is a
-// packaged app.
 bool IsAndroidAppProcess() {
 #if REX_PLATFORM_ANDROID
   return rex::platform::GetExecutablePath().filename().string().starts_with("app_process");
