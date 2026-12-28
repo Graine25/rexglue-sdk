@@ -38,14 +38,12 @@ struct GraphicsSystem::State {
 
   void CountFrame();
 
-  /** Takes the receivers of the frame event at the interface generation given. */
   void CollectFrameEvents(u64 generation);
 
   void PresentLoop(const std::stop_token& stop);
 
   void VblankLoop(const std::stop_token& stop);
 
-  /** Warns once that a Vd call arrived with no Xenos driver. */
   void WarnNoXenos(const char* what);
 
   u32 ReadNullRegister(u32 index);
@@ -56,7 +54,6 @@ struct GraphicsSystem::State {
 
   void ClearTitle();
 
-  /** Gives the driver the stored title and starts the vblank thread. */
   [[nodiscard]] Result<void> AttachTitleToDriver();
 
   GraphicsSystem& owner;
@@ -64,9 +61,7 @@ struct GraphicsSystem::State {
   const rex::gpu::IGraphicsDriver* loaded_driver = nullptr;
   std::string loaded_name;
   IInterfaceFactory* frame_event_source = nullptr;
-  /** Written only while no guest thread runs, and by the thread that ends title frames. */
   std::vector<rex::gpu::IFrameEvents*> frame_events;
-  /** The interface generation frame_events holds the receivers of, empty with no title. */
   std::optional<u64> frame_generation;
   std::atomic<u64> title_frames{0};
   MoveOnlyFunction<bool(std::chrono::milliseconds)> serve_ui;
@@ -96,7 +91,6 @@ struct GraphicsSystem::State {
   IPhysicalWriteWatch* watch = nullptr;
   IGuestInterrupts* interrupts = nullptr;
   ScopeGuard vblank_thread;
-  /** The address and size log2 of the ring buffer. */
   std::optional<std::pair<u32, u32>> ring_buffer;
   u32 writeback_block_log2 = 0;
   std::atomic<u32> null_writeback{0};
