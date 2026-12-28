@@ -29,12 +29,6 @@ namespace rex::codegen {
 
 namespace {
 
-/**
- * Emits the VSCR saturation bit update of a saturating add, subtract or pack. It runs before the
- * instruction so that vD may alias an operand.
- *
- * @param function The rex::ppc::simd saturation function with its template arguments
- */
 void EmitSaturation(BuilderContext& ctx, std::string_view function) {
   ctx.Println(
       "\tctx.vscr.sat |= u8(rex::ppc::simd::{}(simde_mm_load_si128((simde__m128i*){}.u8), "
@@ -84,7 +78,6 @@ bool Build<PPC_INST_VMADDFP>(BuilderContext& ctx) {
   return true;
 }
 
-/** Builds vnmsubfp, vD = -(vA * vB - vC), with a single rounding. */
 template <>
 bool Build<PPC_INST_VNMSUBFP>(BuilderContext& ctx) {
   ctx.EmitSetFlushMode(true);
@@ -181,7 +174,6 @@ bool Build<PPC_INST_VLOGEFP>(BuilderContext& ctx) {
   return true;
 }
 
-/** Builds the bit exact dot product of elements 0 to 2, broadcast to all four elements. */
 template <>
 bool Build<PPC_INST_VMSUM3FP128>(BuilderContext& ctx) {
   ctx.EmitSetFlushMode(true);
@@ -199,7 +191,6 @@ bool Build<PPC_INST_VMSUM3FP128>(BuilderContext& ctx) {
   return true;
 }
 
-/** Builds the bit exact dot product of all four elements, broadcast to all four elements. */
 template <>
 bool Build<PPC_INST_VMSUM4FP128>(BuilderContext& ctx) {
   ctx.EmitSetFlushMode(true);
@@ -267,10 +258,6 @@ bool Build<PPC_INST_VADDSHS>(BuilderContext& ctx) {
   return true;
 }
 
-/**
- * Builds vaddsws. No SSE intrinsic saturates 32 bit signed adds, so overflow is detected through
- * the MSB of (a ^ sum) & (b ^ sum) and blended with (a >> 31) ^ 0x7FFFFFFF.
- */
 template <>
 bool Build<PPC_INST_VADDSWS>(BuilderContext& ctx) {
   EmitSaturation(ctx, "IsAddSaturating<32, true>");
@@ -536,14 +523,12 @@ bool Build<PPC_INST_VAND>(BuilderContext& ctx) {
 
 template <>
 bool Build<PPC_INST_VANDC128>(BuilderContext& ctx) {
-  // simde_mm_andnot_si128 has reversed operand semantics, so vB is its first operand
   ctx.EmitVecIntBinarySwapped("andnot_si128", "u8");
   return true;
 }
 
 template <>
 bool Build<PPC_INST_VANDC>(BuilderContext& ctx) {
-  // simde_mm_andnot_si128 has reversed operand semantics, so vB is its first operand
   ctx.EmitVecIntBinarySwapped("andnot_si128", "u8");
   return true;
 }
@@ -604,10 +589,6 @@ bool Build<PPC_INST_VSEL>(BuilderContext& ctx) {
   return true;
 }
 
-/**
- * Builds vcmpbfp. Per element, 0x80000000 is set unless vA <= vB and 0x40000000 unless vA >= -vB.
- * CR6 is set from vD OR'd with vD shifted left by 1, because movemask_ps reads only bit 31.
- */
 template <>
 bool Build<PPC_INST_VCMPBFP>(BuilderContext& ctx) {
   ctx.EmitSetFlushMode(true);
@@ -781,10 +762,6 @@ bool Build<PPC_INST_VCMPGTSW>(BuilderContext& ctx) {
   return true;
 }
 
-/**
- * Builds mtvscr, keeping the saturation bit (bit 0) and the non Java bit (bit 16) of word 3 of vB.
- * The host flush mode then follows the new non Java bit.
- */
 template <>
 bool Build<PPC_INST_MTVSCR>(BuilderContext& ctx) {
   ctx.Println("\tctx.vscr.Write({}.u32[0]);", ctx.V(ctx.insn.operands[0]));
@@ -794,10 +771,6 @@ bool Build<PPC_INST_MTVSCR>(BuilderContext& ctx) {
   return true;
 }
 
-/**
- * Builds mfvscr, which reads the saturation and non Java bits into word 3 of vD and zeroes the
- * rest.
- */
 template <>
 bool Build<PPC_INST_MFVSCR>(BuilderContext& ctx) {
   ctx.Println("\t{}.u32[0] = ctx.vscr.Read();", ctx.V(ctx.insn.operands[0]));
@@ -1038,7 +1011,6 @@ bool Build<PPC_INST_VRLW>(BuilderContext& ctx) {
   return true;
 }
 
-/** Builds vsl, which shifts the whole vector left by the bit count in the low 3 bits of vB. */
 template <>
 bool Build<PPC_INST_VSL>(BuilderContext& ctx) {
   ctx.Println(
@@ -1049,7 +1021,6 @@ bool Build<PPC_INST_VSL>(BuilderContext& ctx) {
   return true;
 }
 
-/** Builds vslo, which shifts the whole vector left by the byte count in bits 121 to 124 of vB. */
 template <>
 bool Build<PPC_INST_VSLO>(BuilderContext& ctx) {
   ctx.Println(
@@ -1060,7 +1031,6 @@ bool Build<PPC_INST_VSLO>(BuilderContext& ctx) {
   return true;
 }
 
-/** Builds vsro, which shifts the whole vector right by the byte count in bits 121 to 124 of vB. */
 template <>
 bool Build<PPC_INST_VSRO>(BuilderContext& ctx) {
   ctx.Println(
@@ -1183,11 +1153,6 @@ bool Build<PPC_INST_VPKSHUS>(BuilderContext& ctx) {
   return true;
 }
 
-/**
- * Builds vpkpx, packing the eight words of vA and vB into 1:5:5:5 pixels. Each halfword takes the
- * low bit of byte 0 and the top 5 bits of bytes 1 to 3 of its source word. vA fills vector
- * halfwords 0 to 3 and vB fills 4 to 7.
- */
 template <>
 bool Build<PPC_INST_VPKPX>(BuilderContext& ctx) {
   for (size_t i = 0; i < 4; i++) {
@@ -1217,7 +1182,6 @@ bool Build<PPC_INST_VPKUHUM>(BuilderContext& ctx) {
 template <>
 bool Build<PPC_INST_VPKUHUS>(BuilderContext& ctx) {
   EmitSaturation(ctx, "IsPackSaturating<16, false>");
-  // packus reads inputs as signed so unsigned saturation is custom, and vD may alias vA or vB
   for (size_t i = 0; i < 8; i++) {
     ctx.Println("\t{}.u8[{}] = {}.u16[{}] > 0xFF ? 0xFF : (u8){}.u16[{}];", ctx.VTemp(), 15 - i,
                 ctx.V(ctx.insn.operands[1]), 7 - i, ctx.V(ctx.insn.operands[1]), 7 - i);
@@ -1243,7 +1207,6 @@ bool Build<PPC_INST_VPKUWUM>(BuilderContext& ctx) {
 template <>
 bool Build<PPC_INST_VPKUWUS>(BuilderContext& ctx) {
   EmitSaturation(ctx, "IsPackSaturating<32, false>");
-  // packus reads inputs as signed so unsigned saturation is custom, and vD may alias vA or vB
   for (size_t i = 0; i < 4; i++) {
     ctx.Println("\t{}.u16[{}] = {}.u32[{}] > 0xFFFF ? 0xFFFF : (u16){}.u32[{}];", ctx.VTemp(),
                 7 - i, ctx.V(ctx.insn.operands[1]), 3 - i, ctx.V(ctx.insn.operands[1]), 3 - i);
@@ -1287,10 +1250,6 @@ bool Build<PPC_INST_VPKSWUS>(BuilderContext& ctx) {
   return true;
 }
 
-/**
- * Builds vpkd3d128, packing the floats of vB into the format chosen by operand 2. Operand 3 is the
- * mask and operand 4 the shift. rex::ppc::simd::PackD3D does the conversion.
- */
 template <>
 bool Build<PPC_INST_VPKD3D128>(BuilderContext& ctx) {
   ctx.EmitSetFlushMode(true);
@@ -1305,18 +1264,6 @@ bool Build<PPC_INST_VPKD3D128>(BuilderContext& ctx) {
   return true;
 }
 
-/**
- * Builds vupkd3d128, unpacking vB into floats from the format chosen by operand 2 >> 2, numbered
- * as for vpkd3d128. D3DCOLOR bytes are OR'd into the mantissa of 1.0f (0x3F800000). The SHORT and
- * NORM formats yield 0x40400000 plus the field sign extended from 16 bits (SHORT2, SHORT4), 10
- * bits (NORMPACKED32) or 20 bits (NORMPACKED64), and a field at its minimum gives the quiet NaN
- * 0x7FC00000. The NORM formats give w as 0x3F800000 OR the w bits. NORMPACKED32 reads
- * w2:z10:y10:x10 from vector element 3 (host s32[0]) and NORMPACKED64 reads w4:z20:y20:x20 from
- * vector elements 2 and 3 (host u64[0]). FLOAT16 conversion adds 0x1C000 to the 0x7C00 exponent
- * field and maps a zero exponent to a signed zero. Vector element i is host array index 3 - i. The
- * 2 and 4 element short and half float formats read the host u16 array from vector elements 2 and
- * 3, with vector element 0 taken from the highest u16 index.
- */
 template <>
 bool Build<PPC_INST_VUPKD3D128>(BuilderContext& ctx) {
   switch (ctx.insn.operands[2] >> 2) {
