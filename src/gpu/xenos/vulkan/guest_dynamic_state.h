@@ -16,7 +16,6 @@
 
 #include <rex/types.h>
 
-// The same core header configuration as gpu/xenos/host/vulkan/api.h, without the platform headers.
 #ifndef VK_NO_PROTOTYPES
 #define VK_NO_PROTOTYPES
 #endif
@@ -36,10 +35,6 @@ struct GuestDynamicStates {
   }
 };
 
-/**
- * The dynamic states of a guest pipeline. Host render targets add depth bias, and with
- * rasterization the blend constants and stencil masks and references of the fragment states.
- */
 inline GuestDynamicStates GetGuestDynamicStates(bool fragment_shader_interlock,
                                                 bool rasterizer_discard) {
   GuestDynamicStates dynamic_states;
