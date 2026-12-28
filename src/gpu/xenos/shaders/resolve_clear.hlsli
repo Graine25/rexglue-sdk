@@ -8,7 +8,6 @@
 
 XE_DEST_VECTORS(uint4, xe_resolve_edram, 0);
 
-// A thread clears 8 samples.
 XE_RESOLVE_MAIN {
   uint2 samples_log2 = XeSamplesLog2(XeResolveMSAASamples());
   XE_BRANCH if (XE_RESOLVE_THREAD.x >= XeResolveWidthDiv8() << samples_log2.x) {
