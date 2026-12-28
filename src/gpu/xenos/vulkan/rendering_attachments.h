@@ -19,7 +19,6 @@
 #include <rex/types.h>
 #include <rex/xenos/state.h>
 
-// The same core header configuration as gpu/xenos/host/vulkan/api.h, without the platform headers.
 #ifndef VK_NO_PROTOTYPES
 #define VK_NO_PROTOTYPES
 #endif
@@ -30,12 +29,10 @@
 
 namespace rex::gpu::vulkan {
 
-/** Color attachment count of a render pass key's depth_and_color_used (bit 0 depth, 1-4 color). */
 constexpr u32 GetRenderingColorAttachmentCount(u32 depth_and_color_used) {
   return static_cast<u32>(std::bit_width((depth_and_color_used >> 1) & 0b1111));
 }
 
-/** Image views of the host render targets bound for a draw, VK_NULL_HANDLE where none is. */
 struct RenderingAttachmentViews {
   VkImageView depth_stencil = VK_NULL_HANDLE;
   VkImageView color[xenos::kMaxColorRenderTargets] = {};
@@ -54,12 +51,6 @@ inline VkRenderingAttachmentInfo MakeRenderingAttachment(VkImageView view, VkIma
   return attachment;
 }
 
-/**
- * Dynamic rendering attachments for a render pass key's depth_and_color_used. The slots match what
- * the pipelines declare for the key: every color slot below the returned count, and depth and
- * stencil if bit 0 is set, is a valid attachment, with VK_NULL_HANDLE where no view is bound.
- * A depth or stencil attachment left zeroed (sType 0) is not used.
- */
 inline u32 BuildRenderingAttachments(u32 depth_and_color_used,
                                      const RenderingAttachmentViews& views,
                                      VkImageLayout depth_layout, VkImageLayout color_layout,
@@ -78,7 +69,6 @@ inline u32 BuildRenderingAttachments(u32 depth_and_color_used,
     if (i >= color_attachment_count) {
       continue;
     }
-    // Unused slots below the count still need a valid structure, with no view.
     color_attachments[i] = MakeRenderingAttachment(
         (depth_and_color_used & (1u << (1 + i))) ? views.color[i] : VK_NULL_HANDLE, color_layout);
   }
