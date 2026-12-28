@@ -40,13 +40,11 @@ struct XenosOwner : rex::gpu::XenosSettings {
   ~XenosOwner() { REX_SETTINGS().Unregister(*this); }
 };
 
-/** The calls of one row and how many translations failed in them. */
 struct Row {
   rex::u64 calls = 0;
   rex::u64 failed = 0;
 };
 
-/** Times translating the prepared shader as one row, and reports its size and instructions. */
 Row TimeRow(std::string_view name, PreparedDXBC& shader) {
   Row row;
   BENCHMARK(std::string(name)) {
@@ -61,7 +59,6 @@ Row TimeRow(std::string_view name, PreparedDXBC& shader) {
   return row;
 }
 
-/** Translates the prepared shader once, requiring a valid translation with a walkable SHEX. */
 void RequireTranslates(PreparedDXBC& shader) {
   REQUIRE(shader.Translate());
   REQUIRE(shader.IsValid());
