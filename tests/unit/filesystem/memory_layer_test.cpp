@@ -208,7 +208,6 @@ using namespace std::chrono_literals;
 
 constexpr std::string_view kLocked = "\\Device\\Mem\\locked.bin";
 
-/** A tree of one file whose reads wait until the test releases them. */
 class HeldReadProvider final : public rex::filesystem::IFileSystemProvider {
  public:
   std::atomic<bool> entered{false};
