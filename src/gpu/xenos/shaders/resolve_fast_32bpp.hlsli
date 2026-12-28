@@ -34,7 +34,6 @@ uint4 XeResolveSwapRedBlue(uint4 pixels) {
   return pixels;
 }
 
-// A thread copies 8 pixels.
 XE_RESOLVE_MAIN {
   XE_BRANCH if (XE_RESOLVE_THREAD.x >= XeResolveWidthDiv8()) {
     return;
@@ -46,8 +45,6 @@ XE_RESOLVE_MAIN {
   uint source =
       XeResolveSourceDword(pixel, kXenosMSAASamples_4X, XeResolveIsDepth(), 0u) >> 2u;
   uint source_4567 = source + 2u;
-  // The halves of a depth tile are swapped. The next pixels of a thread that ends at the end of a
-  // row of the tile are at its start.
   uint row = 20u * XeResolveScale().x;
   if (source_4567 % row == 0u) {
     source_4567 -= row;
