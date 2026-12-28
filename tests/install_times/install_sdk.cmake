@@ -1,8 +1,3 @@
-# Installs the SDK build tree once into a new folder and twice into another. The second install
-# into the other folder moves no file time and leaves no .rexold. The two folders hold the same
-# files with the same content. It needs every target built.
-# Run with cmake -DBUILD_DIR=<folder> -DCONFIG=<name> -DWORK_DIR=<folder> -P install_sdk.cmake
-
 cmake_minimum_required(VERSION 3.25)
 
 set(_twice "${WORK_DIR}/twice")
@@ -145,7 +140,6 @@ foreach (_file IN LISTS _twice_files)
       message(SEND_ERROR "${_file} differs between the installs")
     endif ()
   endif ()
-  # The install rules of SDL3 rewrite its shared library (RPATH) on every install.
   if (NOT _file MATCHES "(^|/)(lib)?SDL3[^/]*\.(dll|so|dylib)")
     if ("${_twice}/${_file}" IS_NEWER_THAN "${WORK_DIR}/marker")
       message(SEND_ERROR "${_file} moved in the second install")
