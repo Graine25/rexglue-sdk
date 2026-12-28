@@ -42,7 +42,6 @@ static TextureExtent CalculateExtent(const FormatInfo* format_info, u32 pitch, u
     u32 byte_pitch = extent.block_pitch_h * bytes_per_block;
 
     if (!is_tiled) {
-      // Linear rows are multiples of 256 bytes.
       byte_pitch = rex::RoundUpNonZero(byte_pitch, 256);
       extent.block_pitch_h = byte_pitch / bytes_per_block;
       extent.pitch = extent.block_pitch_h * format_info->block_width;
