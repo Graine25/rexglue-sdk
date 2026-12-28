@@ -28,19 +28,12 @@
 
 namespace rex::test {
 
-/** One point fetch of a console fixture. */
 struct TexelFetchRecord {
-  /** The dwords of the fetch constant. The size of dword 2 is left to the test. */
   std::array<u32, 6> fetch = {};
-  /** The texel column, a signed number. A column below 0 reads the border color. */
   u32 texel_x = 0;
-  /** The texel row in its unit. */
   u32 texel_y = 0;
-  /** The stored words of the texel or of its unit after the endian swap. */
   std::array<u32, 4> words = {};
-  /** Bit k is set when the record holds result component k. */
   u32 mask = 0xF;
-  /** The float32 bits of result components x to w. */
   std::array<u32, 4> result = {};
 
   u32 GetFormat() const { return fetch[1] & 0x3F; }
@@ -48,32 +41,10 @@ struct TexelFetchRecord {
   u32 GetSign(u32 component) const { return (fetch[0] >> (2 + component * 2)) & 3; }
 };
 
-/** Dword 3 of a fetch constant with the swizzle that keeps components x to w. */
 inline constexpr u32 kIdentitySwizzleWord = 0 << 1 | 1 << 4 | 2 << 7 | 3 << 10;
 
-/** The clamp mode of x that clamps to the last texel, in dword 0 of a fetch constant. */
 inline constexpr u32 kClampToEdgeWord = 2 << 10;
 
-/**
- * Reads a fixture of point fetches. Its columns are a subset of these names.
- * - `fetch0`, `fetch1`, `fetch3` and `fetch5` are dwords of the fetch constant. A file with no
- *   `fetch3` column has the swizzle that keeps the components, and one with no `fetch0` column
- *   has sign mode 0. A file with no clamp mode has clamp mode 2 along x.
- * - `texel_x` is the texel column.
- * - `texel_y` is the texel row in its unit, 0 for a file with no `texel_y` column.
- * - `w0` to `w3` are the stored words.
- * - `mask` has bit k set when the record holds result component k.
- * - `x`, `y`, `z` and `w` are the result components, or `value` is the word of every component
- *   of the mask.
- *
- * A fixture with the columns `format`, `component`, `h` and `value`, and `sign` and `number` or
- * neither, holds one result component of a 16 bit channel. The channel goes into the field that
- * the component reads in the format row.
- *
- * @param name The file name.
- * @param issue The issue that the file must hold.
- * @return The records in file order.
- */
 inline std::vector<TexelFetchRecord> ReadTexelFetchRecords(std::string_view name,
                                                            std::string_view issue) {
   const ConsoleRecords file = ReadConsoleRecords(name);
