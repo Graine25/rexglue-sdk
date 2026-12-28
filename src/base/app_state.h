@@ -16,17 +16,10 @@
 
 namespace rex::detail {
 
-/**
- * Sets the factory AppInterfaces::Get reads.
- *
- * @param factory The factory of the running app, or null for none.
- */
 void SetAPIFactory(IInterfaceFactory* factory);
 
-/** Raises the timer resolution of the process where the platform needs it. */
 void BeginTimerResolution();
 
-/** Restores the timer resolution BeginTimerResolution raised. */
 void EndTimerResolution();
 
 }  // namespace rex::detail
