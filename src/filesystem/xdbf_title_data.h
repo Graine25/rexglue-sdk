@@ -19,14 +19,8 @@
 
 namespace rex::filesystem {
 
-/** An in memory XDBF database. */
 class XDBFTitleData final : public IXDBFTitleData {
  public:
-  /**
-   * Constructs the reader and validates the database header.
-   *
-   * @param data The database bytes, which must outlive the reader.
-   */
   XDBFTitleData(const u8* data, size_t data_size);
 
   bool IsValid() const override { return data_ != nullptr; }
