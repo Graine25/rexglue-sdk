@@ -38,7 +38,6 @@ class SPIRVShaderTranslator::ALUCodeEmitter {
         type_float_(translator.type_float_vectors[component_count - 1]) {}
 
   Value Constant(u32 value) { return Constants({value, value, value, value}); }
-  /** One for each component. */
   Value Constants(const std::array<u32, 4>& values) {
     if (component_count_ == 1) {
       return builder_.makeUintConstant(values[0]);
@@ -85,7 +84,6 @@ class SPIRVShaderTranslator::ALUCodeEmitter {
     }
     return spv::NoResult;
   }
-  /** The low 32 bits of the unsigned product. */
   Value MultiplyLow(Value a, Value b) {
     return builder_.createBinOp(spv::Op::OpIMul, type_uint_, a, b);
   }
@@ -115,7 +113,6 @@ class SPIRVShaderTranslator::ALUCodeEmitter {
                                         translator_.ext_inst_glsl_std_450_, GLSLstd450FindUMsb,
                                         value));
   }
-  /** The bits of a float or a float vector. */
   Value Bits(spv::Id value) {
     return builder_.createUnaryOp(spv::Op::OpBitcast, type_uint_, value);
   }
