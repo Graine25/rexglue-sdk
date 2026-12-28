@@ -30,18 +30,11 @@
 
 namespace rex::test {
 
-/**
- * An app with no providers. Init and Shutdown run the registry steps, such as freezing the startup
- * settings, and the test body runs before and after them.
- */
 class HarnessApp final : public rex::test::ObjectApp<rex::app::App> {
  public:
-  /** Runs in OnConfigure, before the layers apply. */
   std::function<Result<void>(SettingsRegistry&)> configure;
-  /** Runs in OnInit, after the startup settings froze. */
   std::function<Result<void>()> init;
   std::filesystem::path folder;
-  /** What the test body threw, rethrown by Finish. */
   rex::test::BodyFailure failure;
 
   explicit HarnessApp(std::filesystem::path given = {}) : ObjectApp("harness") {
@@ -57,7 +50,6 @@ class HarnessApp final : public rex::test::ObjectApp<rex::app::App> {
     return Init(CLIArgList::Parse(args));
   }
 
-  /** Runs Shutdown, then rethrows what the test body threw. */
   int Finish() {
     const int code = Shutdown();
     failure.Report();
@@ -88,12 +80,6 @@ class HarnessApp final : public rex::test::ObjectApp<rex::app::App> {
   std::unique_ptr<TempFolder> owned_;
 };
 
-/**
- * Runs a body in OnInit of a fresh app and ends the session.
- *
- * @param args The command line.
- * @return The exit code.
- */
 inline int RunInInit(std::function<void()> body, const std::vector<std::string>& args = {}) {
   HarnessApp app;
   app.init = [&body]() -> Result<void> {
