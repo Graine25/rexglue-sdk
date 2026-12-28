@@ -183,28 +183,14 @@ class REX_API SettingsRegistry final : public ISettingsRegistry {
   friend REX_API SettingsRegistry& GetSettingsRegistry();
   friend class ProcessSettingsControl;
 
-  /**
-   * Returns every setting to its default, those of unregistered owners that still live included,
-   * unlocks it and forgets waiting values.
-   */
   void EndSession();
 
-  /** Applies the REX_<SCOPE>_<NAME> environment variables at the environment layer. */
   void ApplyEnvironment();
 
-  /** Returns once every commit in progress on another thread has stored. */
   void WaitForCommits() const;
 
-  /**
-   * Returns the messages the registry produced, such as an old name used, and clears them, oldest
-   * first.
-   */
   std::vector<std::string> TakeNotices();
 
-  /**
-   * Returns the names a source set that no owner has registered, each once, sorted, with the
-   * highest layer of each.
-   */
   std::vector<UnknownSetting> TakeUnknown();
 
   SettingsRegistry();
