@@ -299,7 +299,7 @@ struct FileObject : IOpenedFile {
                         u64 byte_offset, u32* out_bytes_read, u32 apc_context,
                         bool notify_completion);
 
-  u64 position_ = 0; /**< Current byte offset used by reads and writes that pass no offset. */
+  u64 position_ = 0;
 };
 
 }  // namespace rex::kernel
