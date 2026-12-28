@@ -25,7 +25,6 @@ REXLOG_TABLE(kInputLog, hid)
 
 namespace rex::hid {
 
-/** Merges the pads of the selected drivers. The app starts and stops it. */
 class InputSystem final : public rex::hid::IInputSystem {
  public:
   InputSystem();
@@ -76,16 +75,8 @@ class InputSystem final : public rex::hid::IInputSystem {
   [[nodiscard]] Result<void> RegisterBindings(ISettingsRegistry& settings);
   void UnregisterBindings();
 
-  /**
-   * Starts merging the drivers, in place of those it merged before. A user connected before and
-   * after gets no connection event.
-   *
-   * @param selected The initialized drivers in priority order.
-   * @return Success, or the reason the system cannot start.
-   */
   [[nodiscard]] Result<void> Start(std::span<rex::hid::IInputDriver* const> selected);
 
-  /** Stops merging and forgets the drivers. */
   void Stop();
 
  private:
