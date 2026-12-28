@@ -8,8 +8,4 @@
 
 #include <rex/kernel/recompiled_module.h>
 
-/**
- * Returns the recompiled module of every variant, in manifest order. Pass it to TitleApp, which
- * selects the module whose section digest matches the game executable.
- */
 std::span<rex::kernel::RecompiledModule* const> GetRecompiledModules();
