@@ -167,7 +167,6 @@ class REX_KERNEL_API FunctionDispatcher : public IFunctionRegistrar {
 
   std::vector<ModuleTable> module_tables_;
 
-  /** Code base of the entrypoint module, 0 until registered. */
   u32 entrypoint_code_base_ = 0;
 
   bool registering_ = false;
@@ -180,7 +179,6 @@ class REX_KERNEL_API FunctionDispatcher : public IFunctionRegistrar {
 
   std::unordered_map<std::string, ModuleRegistration> module_addresses_;
 
-  /** Guards module registration and callback dispatch. */
   mutable std::recursive_mutex dispatch_mutex_;
   std::atomic<u64> graphics_interrupt_{0};
 
