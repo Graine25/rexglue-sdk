@@ -20,7 +20,6 @@ namespace rex::gpu {
 
 spv::Id SPIRVBuilder::CreateAccessChain(spv::StorageClass storage_class, spv::Id base,
                                         const std::vector<spv::Id>& offsets) {
-  // The base class takes the result type from its access chain, not from the arguments.
   clearAccessChain();
   setAccessChainLValue(base);
   for (spv::Id offset : offsets) {
