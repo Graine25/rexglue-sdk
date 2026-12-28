@@ -30,7 +30,6 @@ namespace detail {
 class GlobalSinkAccessor;
 }
 
-/** Log sink that owns presentation output for the rexglue CLI. */
 class PresentationSink final : public rex::log::ILogSink {
  public:
   PresentationSink(std::ostream& out, bool tty, bool color, bool sdk_warnings_only);
@@ -60,14 +59,12 @@ class PresentationSink final : public rex::log::ILogSink {
 struct InitOptions {
   bool tty;
   bool color;
-  /** Shows lines of categories the tool does not own only at warn and above. */
   bool sdk_warnings_only = false;
 };
 
 void Init(const InitOptions& opts);
 void Shutdown();
 
-/** Returns the sink to pass to Logger::AddSink. */
 rex::log::ILogSink& GetLogSink();
 
 void Banner(std::string_view title);
@@ -96,7 +93,6 @@ bool IsSinkTTY();
 
 void SetSinkActiveProgress(bool active);
 
-/** Holds the global sink's mutex while writing. */
 class GlobalSinkAccessor : public rex::NonCopyable {
  public:
   GlobalSinkAccessor();
