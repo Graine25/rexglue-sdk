@@ -16,16 +16,6 @@
 #include <rex/logging/log_category.h>
 #include "kernel/categories.h"
 
-/**
- * Logs that an entry point is unimplemented.
- *
- * @param FMT A string literal format.
- * @param ... The format arguments.
- *
- * @code
- * REX_KERNEL_STUB("XamSwapDisc({})", disc_number);
- * @endcode
- */
 #define REX_KERNEL_STUB(FMT, ...)                                                              \
   do {                                                                                         \
     static constinit ::std::atomic_flag rex_stub_seen_;                                        \
