@@ -30,11 +30,8 @@ constexpr std::string_view kUpdatePartition = "\\Device\\Harddisk0\\PartitionUpd
 constexpr std::string_view kHarddisk = "\\Device\\Harddisk0";
 constexpr std::string_view kCachePartition0 = "\\Device\\Harddisk0\\Cache0";
 constexpr std::string_view kCachePartition1 = "\\Device\\Harddisk0\\Cache1";
-/** Bytes of Partition0 before the first partition of the disk. */
 constexpr u64 kPartitionTableSize = 0x80000;
-/** Capacity of the \Device\Harddisk0 mount, Partition0 and any file a title creates beside it. */
 constexpr u64 kHarddiskCapacity = 0x100000;
-/** Size of each cache partition. */
 constexpr u64 kCachePartitionSize = 0x80000000;
 constexpr size_t kMaxLinkDepth = 64;
 
