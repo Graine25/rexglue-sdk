@@ -400,7 +400,6 @@ namespace {
 
 constexpr size_t kPairs = 100000;
 
-/** Allocates and frees 64 bytes kPairs times with the host allocator. */
 void HostPairs() {
   for (size_t i = 0; i < kPairs; ++i) {
     void* block = HostAlloc(64);
@@ -409,7 +408,6 @@ void HostPairs() {
   }
 }
 
-/** Allocates and frees 64 bytes kPairs times with malloc and free. */
 void MallocPairs() {
   for (size_t i = 0; i < kPairs; ++i) {
     void* block = std::malloc(64);
@@ -422,8 +420,6 @@ void MallocPairs() {
 
 REX_TEST_CASE("host allocator cost", "[base][memory][benchmark]") {
   using rex::test::ThreadPool;
-  // Every case runs on threads started before the timed rounds and released together, so the
-  // host allocator and malloc are timed the same way and the thread start is in none of them.
   ThreadPool idle_one(1, [](int, rex::test::Caller*) {});
   ThreadPool idle_eight(8, [](int, rex::test::Caller*) {});
   ThreadPool host_one(1, [](int, rex::test::Caller*) { HostPairs(); });
