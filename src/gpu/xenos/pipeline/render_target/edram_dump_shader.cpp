@@ -32,7 +32,6 @@ namespace rex::gpu {
 
 namespace {
 
-/** Whether the dump packs the components as they are, so an integer source view works. */
 bool IsUintSourceFormat(xenos::ColorRenderTargetFormat format) {
   switch (format) {
     case xenos::ColorRenderTargetFormat::k_16_16:
@@ -54,7 +53,6 @@ std::vector<u32> BuildEDRAMDumpShaderSPIRV(EDRAMDumpShaderKey key,
   if (!key.IsFormatDumpable()) {
     return {};
   }
-  // A direct resolve writes the unscaled destination layout only.
   if (key.direct_resolve && (options.resolution_scale_x != 1 || options.resolution_scale_y != 1)) {
     return {};
   }
@@ -79,12 +77,9 @@ std::vector<u32> BuildEDRAMDumpShaderSPIRV(EDRAMDumpShaderKey key,
 
   bool format_is_64bpp =
       !key.is_depth && xenos::IsColorRenderTargetFormat64bpp(key.GetColorFormat());
-  // The EDRAM buffer in whole samples, or the resolve destination in the 16-byte stores of a
-  // direct resolve's runs of pixels.
   id_vector_temp.clear();
   id_vector_temp.push_back(builder.makeRuntimeArray(
       key.direct_resolve ? type_uint4 : (format_is_64bpp ? type_uint2 : type_uint)));
-  // Storage buffers use std430 packing, so there is no vec4 padding.
   builder.addDecoration(id_vector_temp.back(), spv::Decoration::ArrayStride,
                         key.direct_resolve
                             ? static_cast<int>(sizeof(u32) * 4)
@@ -94,9 +89,7 @@ std::vector<u32> BuildEDRAMDumpShaderSPIRV(EDRAMDumpShaderKey key,
   builder.addMemberName(type_dest, 0, key.direct_resolve ? "resolve_dest" : "edram");
   builder.addMemberDecoration(type_dest, 0, spv::Decoration::NonReadable);
   builder.addMemberDecoration(type_dest, 0, spv::Decoration::Offset, 0);
-  // BufferBlock rather than Block, as SPIR-V 1.0 is generated.
   builder.addDecoration(type_dest, spv::Decoration::BufferBlock);
-  // Uniform rather than StorageBuffer, as SPIR-V 1.0 is generated.
   spv::Id dest_buffer =
       builder.createVariable(spv::NoPrecision, spv::StorageClass::Uniform, type_dest,
                              key.direct_resolve ? "xe_resolve_dest" : "xe_edram");
@@ -133,7 +126,6 @@ std::vector<u32> BuildEDRAMDumpShaderSPIRV(EDRAMDumpShaderKey key,
   }
   spv::Id type_push_constants =
       builder.makeStructType(id_vector_temp, {}, "XeEdramDumpPushConstants");
-  // The direct resolve constants are declared but unused in the dumps, for one layout for both.
   static const char* const kPushConstantNames[] = {
       "pitches",
       "offsets",
@@ -210,8 +202,6 @@ std::vector<u32> BuildEDRAMDumpShaderSPIRV(EDRAMDumpShaderKey key,
         spv::Op::OpBitFieldInsert, type_uint, pack_dump_source16_component_to_uint(component_0),
         pack_dump_source16_component_to_uint(component_1), const_uint_16, const_uint_16);
   };
-  // Loads one source sample and packs it into one or two dwords in the render target's EDRAM
-  // layout. The only part the dump and the direct resolve share.
   auto load_and_pack = [&](spv::Id source_pixel_x, spv::Id source_pixel_y, spv::Id source_sample_id,
                            spv::Id(&packed)[2]) {
     spv::Builder::TextureParameters source_texture_parameters = {};
@@ -240,7 +230,6 @@ std::vector<u32> BuildEDRAMDumpShaderSPIRV(EDRAMDumpShaderKey key,
       spv::Id source_depth32 = builder.createCompositeExtract(source_vec4, type_float, 0);
       switch (key.GetDepthFormat()) {
         case xenos::DepthRenderTargetFormat::kD24S8: {
-          // Nearest even rounding, as +0.5 with truncation makes black red in a clear shader.
           packed[0] = builder.createUnaryOp(
               spv::Op::OpConvertFToU, type_uint,
               builder.CreateUnaryBuiltinCall(
@@ -260,7 +249,6 @@ std::vector<u32> BuildEDRAMDumpShaderSPIRV(EDRAMDumpShaderKey key,
       switch (key.GetColorFormat()) {
         case xenos::ColorRenderTargetFormat::k_8_8_8_8_GAMMA: {
           if (options.gamma_as_unorm16) {
-            // 8_8_8_8_GAMMA is stored as linear in R16G16B16A16_UNORM.
             id_vector_temp.clear();
             for (u32 i = 0; i < 3; ++i) {
               id_vector_temp.push_back(SPIRVShaderTranslator::LinearToPWLGamma(
@@ -334,7 +322,6 @@ std::vector<u32> BuildEDRAMDumpShaderSPIRV(EDRAMDumpShaderKey key,
         } break;
         case xenos::ColorRenderTargetFormat::k_2_10_10_10_FLOAT:
         case xenos::ColorRenderTargetFormat::k_2_10_10_10_FLOAT_AS_16_16_16_16: {
-          // Float16 has a wider range for color and alpha, and NaNs, so clamp and convert.
           packed[0] = SPIRVShaderTranslator::UnclampedFloat32To7e3(
               builder, builder.createCompositeExtract(source_vec4, type_float, 0),
               ext_inst_glsl_std_450);
@@ -372,7 +359,6 @@ std::vector<u32> BuildEDRAMDumpShaderSPIRV(EDRAMDumpShaderKey key,
                 builder.createCompositeExtract(source_vec4, source_component_type, 2 * i + 1));
           }
         } break;
-        // Float32 goes as uint32 to keep NaN encodings, though integer MSAA images are optional.
         case xenos::ColorRenderTargetFormat::k_32_FLOAT:
         case xenos::ColorRenderTargetFormat::k_32_32_FLOAT: {
           for (u32 i = 0; i <= static_cast<u32>(format_is_64bpp); ++i) {
@@ -418,7 +404,6 @@ std::vector<u32> BuildEDRAMDumpShaderSPIRV(EDRAMDumpShaderKey key,
                                 const_uint_0, const_edram_pitch_tiles_bits),
             rectangle_tile_index_y),
         rectangle_tile_index_x);
-    // Not wrapped yet, so the address relative to the base stays non negative after subtraction.
     id_vector_temp.clear();
     id_vector_temp.push_back(builder.makeIntConstant(kEDRAMDumpShaderPushConstantOffsets));
     spv::Id offsets_constant = builder.createLoad(
@@ -443,7 +428,6 @@ std::vector<u32> BuildEDRAMDumpShaderSPIRV(EDRAMDumpShaderKey key,
             builder.createBinOp(spv::Op::OpIMul, type_uint, const_tile_width, tile_sample_y),
             tile_sample_x));
     if (key.is_depth) {
-      // Depth buffers swap 40 sample columns in the destination address.
       u32 tile_width_half = tile_width >> 1;
       edram_sample_address = builder.createUnaryOp(
           spv::Op::OpBitcast, type_uint,
@@ -487,13 +471,11 @@ std::vector<u32> BuildEDRAMDumpShaderSPIRV(EDRAMDumpShaderKey key,
       if (key.msaa_samples >= xenos::MSAASamples::k4X) {
         source_pixel_x = builder.createBinOp(spv::Op::OpShiftRightLogical, type_uint,
                                              source_sample_x, const_uint_1);
-        // The 4x sample index has the horizontal sample in bit 0 and the vertical one in bit 1.
         source_sample_id = builder.CreateQuadOp(
             spv::Op::OpBitFieldInsert, type_uint,
             builder.createBinOp(spv::Op::OpBitwiseAnd, type_uint, source_sample_x, const_uint_1),
             source_sample_y, const_uint_1, const_uint_1);
       } else {
-        // The 2x sample index is converted from the guest to Vulkan standard sample locations.
         source_sample_id = builder.createTriOp(
             spv::Op::OpSelect, type_uint,
             builder.createBinOp(spv::Op::OpINotEqual, builder.makeBoolType(),
@@ -517,11 +499,9 @@ std::vector<u32> BuildEDRAMDumpShaderSPIRV(EDRAMDumpShaderKey key,
       store_value = builder.createCompositeConstruct(type_uint2, id_vector_temp);
     }
     id_vector_temp.clear();
-    // The only SSBO structure member.
     id_vector_temp.push_back(builder.makeIntConstant(0));
     id_vector_temp.push_back(
         builder.createUnaryOp(spv::Op::OpBitcast, type_int, edram_sample_address));
-    // Uniform rather than StorageBuffer, as SPIR-V 1.0 is generated.
     builder.createStore(store_value, builder.CreateAccessChain(spv::StorageClass::Uniform,
                                                                dest_buffer, id_vector_temp));
 
@@ -569,9 +549,6 @@ std::vector<u32> BuildEDRAMDumpShaderSPIRV(EDRAMDumpShaderKey key,
       return builder.createTriOp(spv::Op::OpSelect, type_uint, condition, a, b);
     };
 
-    // One thread writes a run of destination pixels that the guest layout stores contiguously, so
-    // the loads are adjacent texels and the stores whole 16-byte blocks. Mirrors
-    // GetDirectResolveThread in direct_resolve.h.
     u32 pixels_per_store =
         kEDRAMDumpShaderResolvePixelsPerStore >> static_cast<u32>(format_is_64bpp);
     u32 pixels_per_thread = GetEDRAMDumpShaderResolvePixelsPerThread(format_is_64bpp);
@@ -595,8 +572,6 @@ std::vector<u32> BuildEDRAMDumpShaderSPIRV(EDRAMDumpShaderKey key,
     spv::Id run_x = multiply(builder.createCompositeExtract(global_invocation_id, type_uint, 0),
                              uconst(pixels_per_thread));
     spv::Id run_y = builder.createCompositeExtract(global_invocation_id, type_uint, 1);
-    // A run never crosses a tile edge, as tiles are a whole number of runs wide. Tiles are a
-    // power of two pixels tall, but not wide.
     spv::Id tile_x =
         add(extract(dispatch_tile, 0, xenos::kEDRAMPitchTilesBits),
             builder.createBinOp(spv::Op::OpUDiv, type_uint, run_x, uconst(tile_pixels_x)));
@@ -607,8 +582,6 @@ std::vector<u32> BuildEDRAMDumpShaderSPIRV(EDRAMDumpShaderKey key,
         builder.createBinOp(spv::Op::OpUMod, type_uint, run_x, uconst(tile_pixels_x));
     spv::Id pixel_in_tile_y = bitwise_and(run_y, tile_pixels_y - 1);
 
-    // The destination pixel relative to the resolve rectangle. Pixels of the first tile before
-    // the rectangle wrap around and fail the width comparison.
     spv::Id dest_x = subtract(
         add(multiply(tile_x, uconst(tile_pixels_x)), pixel_in_tile_x),
         shift_left(extract(resolve_coordinate_info, kDirectResolveCoordinateInfoOffsetXShift,
@@ -618,7 +591,6 @@ std::vector<u32> BuildEDRAMDumpShaderSPIRV(EDRAMDumpShaderKey key,
         add(multiply(tile_y, uconst(tile_pixels_y)), pixel_in_tile_y),
         shift_left(extract(resolve_coordinate_info, kDirectResolveCoordinateInfoOffsetYShift, 1),
                    xenos::kResolveAlignmentPixelsLog2));
-    // The groups round the dispatch up, and runs past its tiles belong to other dispatches.
     spv::Id in_dispatch = builder.createBinOp(
         spv::Op::OpULessThan, type_bool, run_x,
         multiply(
@@ -638,8 +610,6 @@ std::vector<u32> BuildEDRAMDumpShaderSPIRV(EDRAMDumpShaderKey key,
                 shift_left(load_push_constant(kEDRAMDumpShaderPushConstantResolveHeightDiv8),
                            xenos::kResolveAlignmentPixelsLog2))));
 
-    // The selected sample, as in XeEdramOffsetBytes: bit 1 of the sample index on X, bit 0 on Y.
-    // The fast copies select a single sample, so the field is the sample index.
     spv::Id sample_select =
         extract(resolve_dest_coordinate_info, kDirectResolveDestCoordinateInfoSampleSelectShift, 3);
     spv::Id tile_sample_x = add(shift_left(pixel_in_tile_x, msaa_x_log2),
@@ -651,7 +621,6 @@ std::vector<u32> BuildEDRAMDumpShaderSPIRV(EDRAMDumpShaderKey key,
                         xenos::kEDRAMBaseTilesBits),
                 multiply(extract(resolve_edram_info, 0, xenos::kEDRAMPitchTilesBits), tile_y)),
             tile_x);
-    // The same tile in the source render target, with its own base and pitch.
     spv::Id source_tile_index = subtract(
         edram_tile_index,
         extract(offsets_constant, xenos::kEDRAMBaseTilesBits + 1, xenos::kEDRAMBaseTilesBits));
@@ -665,19 +634,16 @@ std::vector<u32> BuildEDRAMDumpShaderSPIRV(EDRAMDumpShaderKey key,
         multiply(uconst(tile_height), builder.createBinOp(spv::Op::OpUDiv, type_uint,
                                                           source_tile_index, source_pitch_tiles)),
         tile_sample_y);
-    // The sample index is the same across the run, which only advances the pixel.
     spv::Id source_pixel_x = shift_right(source_sample_x, msaa_x_log2);
     spv::Id source_pixel_y = shift_right(source_sample_y, msaa_y_log2);
     spv::Id source_sample_id = spv::NoResult;
     if (source_is_multisampled) {
       spv::Id const_uint_1 = uconst(1);
       if (key.msaa_samples >= xenos::MSAASamples::k4X) {
-        // The 4x sample index has the horizontal sample in bit 0 and the vertical one in bit 1.
         source_sample_id = builder.CreateQuadOp(spv::Op::OpBitFieldInsert, type_uint,
                                                 bitwise_and(source_sample_x, 1), source_sample_y,
                                                 const_uint_1, const_uint_1);
       } else {
-        // The 2x sample index is converted from the guest to Vulkan standard sample locations.
         source_sample_id = select(builder.createBinOp(spv::Op::OpINotEqual, type_bool,
                                                       bitwise_and(source_sample_y, 1), uconst(0)),
                                   uconst(draw_state::GetD3D10SampleIndexForGuest2xMSAA(
@@ -689,7 +655,6 @@ std::vector<u32> BuildEDRAMDumpShaderSPIRV(EDRAMDumpShaderKey key,
 
     SPIRVBuilder::IfBuilder if_write(write_condition, spv::SelectionControlMask::MaskNone, builder);
 
-    // Dense dwords, one per pixel at 32bpp and two at 64bpp, so four are one 16-byte store.
     u32 dwords_per_pixel = static_cast<u32>(format_is_64bpp) + 1;
     std::vector<spv::Id> run_packed(static_cast<size_t>(pixels_per_thread) * dwords_per_pixel);
     for (u32 i = 0; i < pixels_per_thread; ++i) {
@@ -701,8 +666,6 @@ std::vector<u32> BuildEDRAMDumpShaderSPIRV(EDRAMDumpShaderKey key,
       }
     }
 
-    // What the fast copy does to the bits after reading them back from EDRAM. The red and blue
-    // swap is keyed on the resolve's format, not the render target's, like the round trip.
     spv::Id dest_swap = builder.createBinOp(
         spv::Op::OpINotEqual, type_bool,
         bitwise_and(resolve_dest_info, u32(1) << kDirectResolveDestInfoSwapShift), uconst(0));
@@ -718,11 +681,9 @@ std::vector<u32> BuildEDRAMDumpShaderSPIRV(EDRAMDumpShaderKey key,
       }
       return result;
     };
-    // The 8in64 and 8in128 swaps of the fast copies never need a neighbor's dwords.
     spv::Id endian = extract(resolve_dest_info, 0, kDirectResolveDestInfoEndianBits);
     spv::Id is_8in64 = equals(endian, static_cast<u32>(xenos::Endian128::k8in64));
     if (format_is_64bpp) {
-      // XeEndianSwap64 exchanges the dwords for 8in64, then swaps as 8in32.
       endian = select(is_8in64, uconst(static_cast<u32>(xenos::Endian128::k8in32)), endian);
     }
     spv::Id endian_is_8in32 = equals(endian, static_cast<u32>(xenos::Endian128::k8in32));
@@ -742,7 +703,6 @@ std::vector<u32> BuildEDRAMDumpShaderSPIRV(EDRAMDumpShaderKey key,
                      xenos::ColorRenderTargetFormat::k_2_10_10_10_FLOAT_AS_16_16_16_16});
       for (u32 i = 0; i < pixels_per_thread; ++i) {
         spv::Id& pixel = run_packed[i];
-        // XeResolveSwapRedBlue_8_8_8_8 and XeResolveSwapRedBlue_2_10_10_10.
         spv::Id swapped_8888 = bitwise_or(bitwise_or(bitwise_and(pixel, ~u32(0xFF00FF)),
                                                      shift_left(bitwise_and(pixel, 0xFF), 16)),
                                           bitwise_and(shift_right(pixel, 16), 0xFF));
@@ -760,19 +720,16 @@ std::vector<u32> BuildEDRAMDumpShaderSPIRV(EDRAMDumpShaderKey key,
                                          xenos::ColorRenderTargetFormat::k_16_16_16_16_FLOAT}));
       for (u32 i = 0; i < pixels_per_thread; ++i) {
         spv::Id* pixel = &run_packed[size_t{i} * 2];
-        // XeResolveSwap4PixelsRedBlue64bpp exchanges the low halves of the two dwords.
         spv::Id swapped_0 =
             bitwise_or(bitwise_and(pixel[0], ~u32(0xFFFF)), bitwise_and(pixel[1], 0xFFFF));
         spv::Id swapped_1 =
             bitwise_or(bitwise_and(pixel[1], ~u32(0xFFFF)), bitwise_and(pixel[0], 0xFFFF));
         spv::Id red_blue_0 = select(swap_64bpp, swapped_0, pixel[0]);
         spv::Id red_blue_1 = select(swap_64bpp, swapped_1, pixel[1]);
-        // Then the 8in64 dword exchange, before the 32-bit swaps.
         pixel[0] = select(is_8in64, red_blue_1, red_blue_0);
         pixel[1] = select(is_8in64, red_blue_0, red_blue_1);
       }
     }
-    // XeEndianSwap32.
     for (spv::Id& value : run_packed) {
       value = select(swap_bytes_in_16,
                      bitwise_or(shift_left(bitwise_and(value, 0x00FF00FF), 8),
@@ -782,7 +739,6 @@ std::vector<u32> BuildEDRAMDumpShaderSPIRV(EDRAMDumpShaderKey key,
                      value);
     }
 
-    // XeResolveDestPixelAddress for the start of the run, mirroring GetDirectResolveDestOffset.
     spv::Id tiled_x = add(dest_x, shift_left(extract(resolve_dest_coordinate_info,
                                                      kDirectResolveDestCoordinateInfoOffsetXShift,
                                                      kDirectResolveDestCoordinateInfoOffsetBits),
@@ -794,7 +750,6 @@ std::vector<u32> BuildEDRAMDumpShaderSPIRV(EDRAMDumpShaderKey key,
     u32 bytes_per_block_log2 = 2 + static_cast<u32>(format_is_64bpp);
     spv::Id dest_pitch_macro_tiles =
         extract(resolve_dest_coordinate_info, 0, kDirectResolveDestCoordinateInfoPitchBits);
-    // XenosTextureTiledAddressCombine.
     auto combine = [&](spv::Id outer_inner_bytes, spv::Id bank, spv::Id pipe, spv::Id y_lsb) {
       spv::Id address =
           bitwise_or(bitwise_or(shift_left(y_lsb, 4), shift_left(pipe, 6)), shift_left(bank, 11));
@@ -805,7 +760,6 @@ std::vector<u32> BuildEDRAMDumpShaderSPIRV(EDRAMDumpShaderKey key,
           bitwise_or(address, shift_left(bitwise_and(shift_right(outer_inner_bytes, 5), 0x7), 8));
       return bitwise_or(address, shift_left(shift_right(outer_inner_bytes, 8), 12));
     };
-    // XenosTextureTiledAddress2D.
     spv::Id outer_blocks_2d = shift_left(
         add(multiply(shift_right(tiled_y, 5), dest_pitch_macro_tiles), shift_right(tiled_x, 5)), 6);
     spv::Id inner_blocks_2d = bitwise_or(shift_left(bitwise_and(shift_right(tiled_y, 1), 0x7), 3),
@@ -816,7 +770,6 @@ std::vector<u32> BuildEDRAMDumpShaderSPIRV(EDRAMDumpShaderKey key,
                 bitwise_xor(bitwise_and(shift_right(tiled_x, 3), 0x3),
                             shift_left(bitwise_and(shift_right(tiled_y, 3), 0x1), 1)),
                 bitwise_and(tiled_y, 1));
-    // XenosTextureTiledAddress3D, for array destinations.
     spv::Id dest_slice = extract(resolve_dest_info, kDirectResolveDestInfoSliceShift,
                                  kDirectResolveDestInfoSliceBits);
     spv::Id dest_slice_pitch_macro_tiles = shift_left(
@@ -847,7 +800,6 @@ std::vector<u32> BuildEDRAMDumpShaderSPIRV(EDRAMDumpShaderKey key,
                    address_3d, address_2d),
             load_push_constant(kEDRAMDumpShaderPushConstantResolveDestBase));
 
-    // Within a run, the second half is not adjacent to the first in the tiled layout.
     for (u32 block = 0; block < 2; ++block) {
       spv::Id block_address =
           block ? add(dest_address, uconst(GetDirectResolveTiledAddressXInMacroXor(
@@ -860,7 +812,6 @@ std::vector<u32> BuildEDRAMDumpShaderSPIRV(EDRAMDumpShaderKey key,
       }
       spv::Id block_value = builder.createCompositeConstruct(type_uint4, id_vector_temp);
       id_vector_temp.clear();
-      // The only SSBO structure member.
       id_vector_temp.push_back(builder.makeIntConstant(0));
       id_vector_temp.push_back(
           builder.createUnaryOp(spv::Op::OpBitcast, type_int, shift_right(block_address, 4)));
@@ -880,7 +831,6 @@ std::vector<u32> BuildEDRAMDumpShaderSPIRV(EDRAMDumpShaderKey key,
       1);
   spv::Instruction* entry_point =
       builder.addEntryPoint(spv::ExecutionModel::GLCompute, main_function, "main");
-  // SPIR-V 1.0 needs only inputs and outputs in the entry point interface, not bindings.
   entry_point->addIdOperand(input_global_invocation_id);
 
   std::vector<unsigned int> shader_code;
