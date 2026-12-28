@@ -14,11 +14,6 @@
 
 namespace rex::gpu {
 
-/**
- * The axes, bit 0 for X and bit 1 for Y, on which fetches of draw resolution scaled textures take
- * their offsets in host texels and getWeights its weights between host texels, with
- * draw_resolution_scaled_texture_offsets. On the other axes both are in guest texels.
- */
 constexpr u32 GetTextureResolutionScaleAxes(bool scaled_texture_offsets,
                                             u32 draw_resolution_scale_x,
                                             u32 draw_resolution_scale_y) {
