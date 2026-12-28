@@ -24,7 +24,6 @@ struct Store {
   rex::u32 stored;
 };
 
-/** Results of lfs on the console. */
 constexpr Load kLoads[] = {
     {0x00000000, 0x0000000000000000ull}, {0x00000001, 0x36A0000000000000ull},
     {0x00200000, 0x37F0000000000000ull}, {0x00400000, 0x3800000000000000ull},
@@ -41,7 +40,6 @@ constexpr Load kLoads[] = {
     {0xFFC00000, 0xFFF8000000000000ull}, {0xFFFFFFFF, 0xFFFFFFFFE0000000ull},
 };
 
-/** Results of stfs on the console. */
 constexpr Store kStores[] = {
     {0x0000000000000000ull, 0x00000000}, {0x0000000000000001ull, 0x00000000},
     {0x3680000000000001ull, 0x00000000}, {0x3690000000000000ull, 0x00000000},
