@@ -72,11 +72,9 @@ inline constexpr auto kTypeNameChars = [] {
   return chars;
 }();
 
-/** The qualified name of T as a null terminated string, the same text on every compiler. */
 template <typename T>
 inline constexpr const char* kTypeName = kTypeNameChars<T>.data();
 
-/** Stops the program with a message that gives a text no module can have as its name. */
 [[noreturn]] REX_API void FailModuleName(std::string_view text);
 
 }  // namespace detail
@@ -170,12 +168,6 @@ class IInterface : NonCopyable {
   virtual ~IInterface() = default;
 };
 
-/**
- * Passes a class name through unchanged. A macro that declares a class writes the name through it,
- * because a class name cannot be put in parentheses.
- *
- * @param x The class name.
- */
 #define REX_DETAIL_ID(x) x
 
 /**
@@ -456,22 +448,12 @@ struct LoadedModules {
 
 namespace detail {
 
-/**
- * Loads the modules of a comma separated list, for LoadFirst and LoadAll.
- *
- * @param type The interface each module must serve.
- * @param prefix The module name to put before each name, or null for a list of whole module names.
- * @param names The list. "none" and an empty text load nothing when prefix is given.
- * @param first_only True to stop at the first module that loads and to return one error for a list
- *        of which no module loads.
- */
 [[nodiscard]] REX_API LoadedModules<IInterface> LoadModules(IModuleManager& modules,
                                                             InterfaceType type,
                                                             const ModuleName* prefix,
                                                             std::string_view names,
                                                             bool first_only);
 
-/** Returns the result of LoadFirst from what LoadModules loaded. */
 template <typename T>
 Result<T*> GetFirstLoaded(LoadedModules<IInterface> loaded) {
   if (!loaded.interfaces.empty()) {
@@ -541,13 +523,10 @@ class Module : public IModule {
   void Shutdown() override {}
 
  private:
-  /** Returns the interfaces REX_NEEDS lists, empty by default. */
   virtual std::span<const InterfaceType> GetNeededInterfaces() const { return {}; }
 
-  /** Returns the interfaces REX_INIT_AFTER lists, empty by default. */
   virtual std::span<const InterfaceType> GetInitAfterInterfaces() const { return {}; }
 
-  /** Returns the module names REX_AFTER_MODULE lists, empty by default. */
   virtual std::span<const ModuleName> GetAfterModules() const { return {}; }
 };
 
@@ -571,36 +550,15 @@ IInterface* FindModuleInterface(Object& object, std::string_view name, u32 versi
 
 namespace detail {
 
-/**
- * Returns the factory of the running app, or null before the app connects its modules and after it
- * shuts them down.
- */
 REX_API IInterfaceFactory* GetAppInterfaceFactory();
 
-/**
- * Returns the count of times the interfaces of the running app may have changed. Each call to
- * ForgetAppInterfaces and each change of the app factory raises it.
- */
 REX_API u64 GetAppInterfaceGeneration();
 
-/**
- * Makes every later AppInterfaces::Get ask the factory again. Call it after any change that makes
- * a module answer a lookup with a different interface, such as a module that retires its system
- * or a title that starts or stops serving its interfaces. Any thread.
- */
 REX_API void ForgetAppInterfaces();
 
-/**
- * The interface of type T that AppInterfaces::Get found, kept until the generation changes. A
- * reader that races a change takes the slow path, so no call returns a pointer found before
- * ForgetAppInterfaces or SetAPIFactory returned.
- *
- * @tparam T An interface declared with REX_DECLARE_INTERFACE.
- */
 template <typename T>
 class AppInterfaceSlot {
  public:
-  /** Returns the kept interface, or the one the app factory serves now. */
   T* Get() {
     const u64 generation = GetAppInterfaceGeneration();
     const u32 before = sequence_.load();
@@ -687,17 +645,10 @@ using EnumerateInterfacesFn = u32 (*)(InterfaceType* out, u32 capacity);
 
 namespace detail {
 
-/**
- * The identities of a list of interfaces, in the order given.
- *
- * @tparam Interfaces The interfaces, each declared with REX_DECLARE_INTERFACE or
- * REX_DECLARE_PRIVATE_INTERFACE.
- */
 template <typename... Interfaces>
 inline constexpr std::array<InterfaceType, sizeof...(Interfaces)> kInterfaceTypes{
     Interfaces::kInterface...};
 
-/** Lists every interface a module serves, IModule first. */
 inline std::vector<InterfaceType> ListServedInterfaces(const IModule& module) {
   std::vector<InterfaceType> types{IModule::kInterface};
   for (const InterfaceType& type : module.GetServedInterfaces()) {
