@@ -21,7 +21,6 @@ REXLOG_TABLE(kAudioLog, apu)
 
 namespace rex::apu {
 
-/** Mixes the open streams and feeds the device. The app starts and stops it. */
 class AudioSystem final : public rex::apu::IAudioSystem {
  public:
   AudioSystem();
@@ -37,15 +36,8 @@ class AudioSystem final : public rex::apu::IAudioSystem {
   rex::apu::AudioStats GetStats() const override;
   void SetFocused(bool focused) override;
 
-  /**
-   * Starts the mix thread.
-   *
-   * @param driver The device, or null to run the mix on a timer.
-   * @return Success, or the reason the mix cannot start.
-   */
   [[nodiscard]] Result<void> Start(rex::apu::IAudioDriver* driver);
 
-  /** Stops the mix and closes the device. */
   void Stop();
 
  private:
