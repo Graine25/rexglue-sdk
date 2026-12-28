@@ -16,7 +16,6 @@
 
 namespace rex::test {
 
-/** The exit status and the combined stdout and stderr of a finished child. */
 struct ChildResult {
   int status = 0;
   std::string output;
@@ -26,7 +25,6 @@ struct ChildResult {
   bool Has(std::string_view text) const { return output.find(text) != std::string::npos; }
 };
 
-/** Runs rex-crash-test in a mode and returns its exit status and output. */
 ChildResult RunChild(std::string_view mode);
 
 }  // namespace rex::test
