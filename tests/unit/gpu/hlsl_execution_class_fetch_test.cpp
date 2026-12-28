@@ -68,17 +68,14 @@ using shader_test::TexFetchFields;
 
 using Words = std::array<u32, 6>;
 
-/** The fetch constant of the fetches and the descriptor index of its texture. */
 constexpr u32 kSlot = 3;
 constexpr u32 kDescriptor = 5;
 constexpr u32 kTextureSize = 64;
 constexpr u32 kLevelCount = 7;
-/** The width and the height of the pixels of one draw, and the draws in a row of the target. */
 constexpr u32 kTileSize = 16;
 constexpr u32 kTilesPerRow = 8;
 constexpr u32 kTargetSize = kTileSize * kTilesPerRow;
 
-/** One tile of the render target, with a perspective that gives each quad other gradients. */
 constexpr const char* kTileShader = R"(
 #include "stage_constants.hlsli"
 void main(uint id : SV_VertexID, out float4 oPos : SV_Position, out float4 oTexCoord0 : TEXCOORD0)
@@ -92,14 +89,12 @@ void main(uint id : SV_VertexID, out float4 oPos : SV_Position, out float4 oTexC
 }
 )";
 
-/** Sets a field of a fetch constant. */
 void SetField(Words& words, const fetch::TextureFetchField& field, u32 value) {
   const u32 mask = (u32{1} << field.width) - 1;
   words[field.word] &= ~(mask << field.offset);
   words[field.word] |= (value & mask) << field.offset;
 }
 
-/** An 8_8_8_8 texture with linear filters and a clamp mode for both axes. */
 Words MakeTextureWords(u32 clamp_mode) {
   Words words = {};
   SetField(words, fetch::kTextureClampModeFields[0], clamp_mode);
@@ -121,14 +116,11 @@ Words MakeTextureWords(u32 clamp_mode) {
   return words;
 }
 
-/** One draw. */
 struct State {
   Words words = {};
-  /** True when the layout of MakeClassLayout has the class of the texture. */
   bool has_class = false;
 };
 
-/** Textures of two classes and of none, with other data fields in each. */
 std::vector<State> MakeStates() {
   std::vector<State> states;
   constexpr std::array<u32, 3> kClampModes = {0, 2, 1};
@@ -140,7 +132,6 @@ std::vector<State> MakeStates() {
       SetField(state.words, fetch::kTextureSignFields[0], 3);
       SetField(state.words, fetch::kTextureSignFields[2], 1);
     }
-    // One level, two levels that the blend reads, and every level.
     const u32 lowest = i % 4 == 0 ? 2 : 0;
     const u32 highest = i % 4 == 0 ? 2 : i % 4 == 1 ? 1 : kLevelCount - 1;
     SetField(state.words, fetch::kTextureMipLimitFields[0], lowest);
@@ -158,7 +149,6 @@ ShaderBindingLayout MakeLayout() {
   return layout;
 }
 
-/** A layout with the class of each of the textures. */
 ShaderBindingLayout MakeClassLayout(std::span<const Words> textures) {
   ShaderBindingLayout layout = MakeLayout();
   for (const Words& words : textures) {
@@ -170,13 +160,11 @@ ShaderBindingLayout MakeClassLayout(std::span<const Words> textures) {
   return layout;
 }
 
-/** The layout with the first two classes of MakeStates. */
 ShaderBindingLayout MakeClassLayout() {
   const std::vector<State> states = MakeStates();
   return MakeClassLayout(std::array{states[0].words, states[1].words});
 }
 
-/** A texture whose mip levels hold texels of a fixed sequence. */
 HLSLTexture MakeTexture() {
   HLSLTexture texture;
   texture.descriptor_index = kDescriptor;
@@ -216,7 +204,6 @@ std::vector<u8> MakeSharedConstants(const ShaderBindingLayout& layout, const Wor
   return shared.GetBytes();
 }
 
-/** Removes the calls of `rexFetchAnyClass`, which leaves a fetch without a class no result. */
 std::string RemoveFallback(std::string text) {
   constexpr std::string_view kCall = "rexFetchAnyClass(";
   size_t count = 0;
@@ -228,7 +215,6 @@ std::string RemoveFallback(std::string text) {
   return text;
 }
 
-/** The objects of one program without classes, with them, and with no function for the rest. */
 struct Shaders {
   std::vector<u8> general;
   std::vector<u8> classes;
@@ -239,7 +225,6 @@ Shaders CompileShaders(HLSLCompiler& compiler, const Program& program, const Fix
                        ShaderContainerType type) {
   const std::string general = rex::test::TranslateHLSL(program, fixture, MakeLayout());
   const std::string classes = rex::test::TranslateHLSL(program, fixture, MakeClassLayout());
-  // A compile takes several seconds, and two of them run at the same time.
   const ShaderBindingLayout layout = MakeLayout();
   HLSLCompiler general_compiler(layout);
   auto general_shader =
@@ -251,11 +236,6 @@ Shaders CompileShaders(HLSLCompiler& compiler, const Program& program, const Fix
   return shaders;
 }
 
-/**
- * Checks the results of the three shaders of a program.
- *
- * @param get_state Returns the state of a result.
- */
 template <typename GetState>
 void CheckResults(std::span<const Bits4> general, std::span<const Bits4> classes,
                   std::span<const Bits4> only_classes, GetState get_state) {
@@ -287,13 +267,11 @@ void CheckResults(std::span<const Bits4> general, std::span<const Bits4> classes
   INFO(report);
   INFO(std::format("matched {} of {} results", matched, general.size()));
   CHECK(matched == general.size());
-  // The textures of the classes take their functions, and the other ones do not.
   CHECK(class_matched == class_results);
   CHECK(other_changed > (general.size() - class_results) / 4);
   CHECK(std::set<Bits4>(general.begin(), general.end()).size() > general.size() / 8);
 }
 
-/** Checks a pixel shader that reads the interpolator in r0. */
 void CheckPixelProgram(const Program& program) {
   const ShaderBindingLayout layout = MakeLayout();
   HLSLDevice device(layout);
@@ -337,7 +315,6 @@ void CheckPixelProgram(const Program& program) {
       [&states](size_t i) -> const State& { return states[i / (size_t{kTileSize} * kTileSize)]; });
 }
 
-/** A fetch of the texture at r0.xy. */
 TexFetchFields MakeFetch(u32 destination) {
   TexFetchFields fields;
   fields.constant = kSlot;
@@ -345,7 +322,6 @@ TexFetchFields MakeFetch(u32 destination) {
   return fields;
 }
 
-/** Sets the predicate for the pixels with r0.z above 0. */
 Alu MakeSetPredicate() {
   Alu alu;
   alu.scalar_opcode = AluScalarOpcode::kSetpGt;
@@ -354,12 +330,7 @@ Alu MakeSetPredicate() {
   return alu;
 }
 
-/**
- * Returns the number of texture handles that `rexFetchByClass` creates in its entry block, and in
- * every other block, in a disassembled shader.
- */
 std::array<size_t, 2> CountTextureHandles(const std::string& assembly) {
-  // The resource class 0 is the one of a texture.
   constexpr std::string_view kCreateHandle = "@dx.op.createHandle(i32 57, i8 0,";
   const size_t name = assembly.find("rexFetchByClass", assembly.find("\ndefine internal "));
   REQUIRE(name != std::string::npos);
@@ -373,10 +344,6 @@ std::array<size_t, 2> CountTextureHandles(const std::string& assembly) {
   return counts;
 }
 
-/**
- * Checks that `rexFetchByClass` creates its one texture handle in its entry block, in a shader with
- * a fetch after a write of the predicate and of the LOD register. Returns the HLSL of the shader.
- */
 std::string CheckEntryHandle(const TexFetchFields& fields, std::span<const Words> classes,
                              bool is_vertex = false) {
   TexFetchFields level;
@@ -525,7 +492,6 @@ REX_TEST_CASE(
     run.vertex_shader = vertex_shader;
     std::vector<Bits4> results;
     for (const std::vector<Float4>& vertex : device.RunVertices(run)) {
-      // Entry 0 of a captured vertex is the position.
       results.push_back(GetBits(vertex[1]));
     }
     return results;
@@ -546,7 +512,6 @@ REX_TEST_CASE("The function of the texture classes creates its texture handle in
            static_cast<u32>(rex::xenos::TextureFilter::kBaseMap));
   CheckEntryHandle(MakeFetch(1), base_map);
 
-  // Without its first line the function creates a handle in the block of each case.
   std::string changed = text;
   const std::string_view first_line = "\tw = rexGetLevelCount(0u, textureIndex);\n";
   const size_t at = changed.find(first_line);
