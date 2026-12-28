@@ -4,8 +4,6 @@
 #include "{{ project }}_init.h"{% if length(address_names) > 0 %}
 #include "{{ project }}_addresses.h"{% endif %}
 
-// Every slot holds the unbound call function until Load installs the selected variant. It is
-// defined here so that the array is constant initialized on every system.
 REX_FUNC({{ project }}_UnboundCall) {
   REX_MUSTTAIL return rex::ppc::ReportUnboundCall(ctx, base);
 }
