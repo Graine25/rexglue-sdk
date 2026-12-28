@@ -23,15 +23,11 @@ namespace rex::gpu {
 
 namespace {
 
-/** The names of the instructions that read one data dimension. */
 struct FetchForm {
-  /** The end of the names of the functions of the reference header. */
   std::string_view function;
-  /** The table of the descriptor index, its number in the shared block and the end of its name. */
   u32 table;
   std::string_view index_name;
   u32 axis_count;
-  /** What follows the coordinate in a vector of three gradients. */
   std::string_view padding;
 };
 
@@ -49,12 +45,10 @@ FetchForm GetFetchForm(xenos::FetchOpDimension dimension) {
   return {};
 }
 
-/** The bits of a field of an instruction that counts steps of `1 / scale`. */
 u32 GetInstructionField(f32 value, f32 scale) {
   return static_cast<u32>(static_cast<i32>(value * scale));
 }
 
-/** The literal of offsets in halves of a texel, for the axes of a data dimension. */
 std::string GetOffsetLiteral(xenos::FetchOpDimension dimension, u32 x, u32 y, u32 z) {
   if (dimension == xenos::FetchOpDimension::k1D) {
     return std::format("{}u", x);
@@ -65,17 +59,12 @@ std::string GetOffsetLiteral(xenos::FetchOpDimension dimension, u32 x, u32 y, u3
   return std::format("uint3({}u, {}u, {}u)", x, y, z);
 }
 
-/** The literal of the offsets of an instruction. */
 std::string GetOffsetLiteral(const ParsedTextureFetchInstruction& instr) {
   return GetOffsetLiteral(instr.dimension, GetInstructionField(instr.attributes.offset_x, 2.0f),
                           GetInstructionField(instr.attributes.offset_y, 2.0f),
                           GetInstructionField(instr.attributes.offset_z, 2.0f));
 }
 
-/**
- * True when an instruction sets a filter or the anisotropy that a host sampler would take from it.
- * A base map mip filter is a level that the shader selects.
- */
 bool SetsSamplerState(const ParsedTextureFetchInstruction& instr) {
   const auto& attributes = instr.attributes;
   const auto is_set = [](xenos::TextureFilter filter) {
@@ -112,7 +101,6 @@ void HLSLShaderTranslator::ProcessTextureFetchInstruction(
   ++instruction_address_;
   TrackVertexIndexWrite(instr.result);
   using xenos::ucode::FetchOpcode;
-  // The console keeps these registers for each vertex or pixel, and later fetches read them.
   const auto set_register = [&](const std::string& line) {
     BeginInstructionPredicate(instr.is_predicated, instr.predicate_condition);
     Line(line);
@@ -176,7 +164,6 @@ void HLSLShaderTranslator::ProcessTextureFetchInstruction(
         fetch_constant));
     return;
   }
-  // The host computes the LOD of a coordinate from the quad of a pixel shader.
   if (!is_exact && is_computed_lod && (!is_pixel_ || attributes.use_register_gradients)) {
     Refuse(std::format(
         "getCompTexLOD from fetch constant {}, which is not exact, in a vertex shader or with "
@@ -200,8 +187,6 @@ void HLSLShaderTranslator::ProcessTextureFetchInstruction(
         fetch_constant, xenos::kExactTextureIndexesName, index_element));
     return;
   }
-  // A host sampler read takes the computed and the register LOD only where the console applies
-  // them, as a vertex shader has neither without register gradients.
   const bool has_computed_lod =
       attributes.use_computed_lod && (is_exact || is_pixel_ || attributes.use_register_gradients);
   const bool has_register_lod =
@@ -209,7 +194,6 @@ void HLSLShaderTranslator::ProcessTextureFetchInstruction(
   const bool takes_host_gradients = !is_exact && is_fetch;
   const bool is_fast_fetch = is_fetch && !is_exact && !is_fetch_constant_slot;
   const std::string fetch = std::format("REX_TEXTURE_FETCH({})", fetch_constant);
-  // Every instruction of an exact or a fetch constant slot reads the fetch constant.
   bool reads_fetch = !is_fast_fetch;
   const std::string coordinate = GetOperand(instr.operands[0], form.axis_count);
   std::string resource;
@@ -221,7 +205,6 @@ void HLSLShaderTranslator::ProcessTextureFetchInstruction(
     sampler = std::format("{}_SamplerDescriptorIndex", name);
   }
   std::string gradients = "rexMakeGradients(uint3(0u, 0u, 0u), uint3(0u, 0u, 0u))";
-  // What every pixel of the quad runs before the predicate test of the instruction.
   std::string quad_statement;
   std::string expression;
   if (is_fast_fetch) {
@@ -234,8 +217,6 @@ void HLSLShaderTranslator::ProcessTextureFetchInstruction(
                       resource, sampler, fetch, coordinate, attributes.unnormalized_coordinates);
     } else if (has_computed_lod && attributes.use_register_gradients) {
       uses_register_gradients_ = true;
-      // The registers of a cube fetch hold face gradients, and a host sampler takes direction
-      // gradients.
       if (takes_host_gradients && instr.dimension == xenos::FetchOpDimension::kCube) {
         gradients = std::format(
             "rexGetHostCubeRegisterGradients({}, {}, {}, tfetchGradientH, tfetchGradientV)", fetch,
@@ -267,9 +248,6 @@ void HLSLShaderTranslator::ProcessTextureFetchInstruction(
       std::string weights_coordinate = coordinate;
       bool is_unnormalized = attributes.unnormalized_coordinates;
       std::string offset = GetOffsetLiteral(instr);
-      // getWeights of a slot that is not exact reads the coordinate that the fetch of the slot
-      // cuts, which holds the offset. Its level comes from the gradients of the instruction, which
-      // count texels where its coordinate does.
       if (!is_exact && is_weights) {
         if (is_unnormalized && has_computed_lod) {
           gradients = std::format("rexMakeTexelGradients({})", gradients);
@@ -303,8 +281,6 @@ void HLSLShaderTranslator::ProcessTextureFetchInstruction(
     }
   }
 
-  // A fetch from the sampler of a compare rule keeps its coordinate. The coordinate is saved before
-  // the fetch, because the shader can write the fetched value over the register it came from.
   u32 rule_index = 0;
   bool is_tap = false;
   if (is_fetch && instr.dimension == xenos::FetchOpDimension::k2D &&
@@ -344,7 +320,6 @@ void HLSLShaderTranslator::ProcessTextureFetchInstruction(
     Line("#else");
   }
 
-  // Every pixel of the quad runs the derivatives, whatever its predicate is.
   if (!quad_statement.empty()) {
     Line("{");
     ++indent_;
@@ -421,7 +396,6 @@ std::string HLSLShaderTranslator::GetFastFetch(const ParsedTextureFetchInstructi
       gradients = "rexMakeGradients(tfetchGradientH, tfetchGradientV)";
     }
   } else if (has_computed_lod && instr.is_predicated && !is_cube) {
-    // Every pixel of the quad runs the derivatives, before the predicate of the instruction.
     quad_statement = std::format("rexGradients fetchGradients = rexGetHostGradients(float3({}{}));",
                                  location, form.padding);
     gradients = "fetchGradients";
@@ -438,7 +412,6 @@ std::string HLSLShaderTranslator::GetFastFetch(const ParsedTextureFetchInstructi
         bias.empty() ? gradients : std::format("rexScaleHostGradients({}, {})", gradients, bias);
   }
 
-  // A 3D instruction reads a stacked or a 3D texture, which the fetch constant holds.
   std::string fetch_argument;
   if (instr.dimension == xenos::FetchOpDimension::k3DOrStacked) {
     reads_fetch = true;
@@ -465,7 +438,6 @@ std::string HLSLShaderTranslator::GetFetchArguments(
                                  static_cast<u32>(attributes.vol_min_filter));
   }
   uses_register_lod_ |= has_register_lod;
-  // The LOD bias is in 16ths of a level.
   return std::format("{}, {}, {}, {}, uint4({}u, {}u, {}u, {}u){}, {}, {}, {}, {}, {}u", fetch,
                      coordinate, is_unnormalized, offset, static_cast<u32>(attributes.mag_filter),
                      static_cast<u32>(attributes.min_filter),
@@ -675,7 +647,6 @@ void HLSLShaderTranslator::EmitClassFetch(const ParsedTextureFetchInstruction& i
                                           const ClassFetch& fetch, std::span<const u32> classes) {
   const auto& attributes = instr.attributes;
   TextureFetchForm form = GetClassFetchForm(instr);
-  // The pixels of a quad share a derivative only where all of them run it.
   const bool uses_quad = !fetch.quad_gradients.empty() && !instr.is_predicated &&
                          !exec_is_predicated_ && !has_predicated_flow_;
   form.has_register_gradients = form.has_computed_lod && !uses_quad;
@@ -734,7 +705,6 @@ void HLSLShaderTranslator::EmitTextureGradients(const ParsedTextureFetchInstruct
     return;
   }
   uses_texture_functions_ = true;
-  // Every pixel of the quad runs the derivatives, whatever its predicate is.
   Line("{");
   ++indent_;
   Line(std::format("float4 fetchGradients = getGradients({}, iPos.xy, {});",
@@ -786,8 +756,6 @@ bool HLSLShaderTranslator::TryEmitCompareFetch(const ParsedALUInstruction& instr
     return false;
   }
 
-  // The compare is per component, so the components of the result that something reads decide
-  // which components of the operands it needs.
   const u32 mask = layout_.trim_output ? GetLiveMask(result) : result.GetUsedWriteMask();
   u32 needed = 0;
   for (u32 i = 0; i < 4; ++i) {
@@ -815,7 +783,6 @@ bool HLSLShaderTranslator::TryEmitCompareFetch(const ParsedALUInstruction& instr
     if (found == compare_taps_.end() || (!first && found->second.rule != rule_index)) {
       return false;
     }
-    // A tap fetched under a bool constant test holds only in blocks under the same test.
     if (found->second.condition.is_bool && !(found->second.condition == exec_condition_)) {
       return false;
     }
@@ -831,7 +798,6 @@ bool HLSLShaderTranslator::TryEmitCompareFetch(const ParsedALUInstruction& instr
       components[c] = "0.0";
       continue;
     }
-    // The tap register stays read, so the fetch that wrote it and its saved coordinate stay.
     (void)GetOperandComponent(tap_operand, c);
     std::string call = ReplaceAll(rule.function, "{texture}", taps[c]->texture);
     call = ReplaceAll(call, "{uv}", std::format("compareUV{}[{}]", rule_index, taps[c]->index));
