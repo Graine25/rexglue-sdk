@@ -66,7 +66,6 @@ std::span<const u8> Code(const rex::u8 (&code)[N]) {
   return {code, N};
 }
 
-// The bits of TextureCache::LoadConstants::conversion that the shader takes.
 constexpr u32 kTwoComponents = 1, kSigned = 1 << 2, k24Bits = 1 << 5, kGammaX = 1 << 20;
 
 constexpr u32 kWidth = 64;
@@ -83,7 +82,6 @@ std::vector<u32> MakeTexels() {
   return texels;
 }
 
-/** Loads a linear texture of one or two components of 32 bits a texel. */
 std::vector<f32> Load(WARPDevice& device, std::span<const u32> texels, u32 conversion) {
   const u32 width = conversion & kTwoComponents ? kWidth / 2 : kWidth;
   WARPDispatch dispatch;
@@ -100,10 +98,8 @@ std::vector<f32> Load(WARPDevice& device, std::span<const u32> texels, u32 conve
   return result;
 }
 
-/** The magnitude of n bits divided by 2^n - 1, rounded at 2^-bits and truncated to a float. */
 f64 ExpectedMagnitude(u64 magnitude, u32 n, u32 bits) {
   const u64 divisor = (u64{1} << n) - 1;
-  // The quotient's whole part with the bits is below 2^33.
   const u64 scaled = std::min(magnitude, divisor) << bits;
   u64 rounded = scaled / divisor;
   rounded += (scaled % divisor) * 2 >= divisor;
@@ -112,7 +108,6 @@ f64 ExpectedMagnitude(u64 magnitude, u32 n, u32 bits) {
   return std::ldexp(static_cast<f64>(rounded), -static_cast<int>(bits));
 }
 
-/** Gamma of 8 bits to linear. */
 u32 ToLinear8(u32 gamma) {
   const f64 value = gamma;
   const f64 linear = gamma < 64    ? value / 4
@@ -122,7 +117,6 @@ u32 ToLinear8(u32 gamma) {
   return static_cast<u32>(std::floor(linear + 0.5));
 }
 
-/** The linear value of 10 bits of piecewise linear gamma, in 16ths of 8 bits. */
 u32 GammaToLinear10(u32 gamma) {
   if (gamma < 384) {
     return gamma < 256 ? gamma : gamma * 2 - 255;
@@ -148,7 +142,6 @@ u32 FractionToUNorm16(u32 fraction) {
   return std::min(fraction, 65536u) - u32{fraction > 32768};
 }
 
-/** The 16 bits of a component after the conversion of a kind, before any change to float16. */
 u32 Convert16(u32 kind, u32 value, u32 bytes_log2, bool is_gamma) {
   if (kind == 4) {
     if (!is_gamma) {
@@ -183,7 +176,6 @@ u32 Convert16(u32 kind, u32 value, u32 bytes_log2, bool is_gamma) {
   return value;
 }
 
-/** 2 texels of 16 bits with their components in another order, kinds 11 to 15. */
 u32 Reorder(u32 kind, u32 value) {
   switch (kind) {
     case 11:
@@ -199,7 +191,6 @@ u32 Reorder(u32 kind, u32 value) {
   }
 }
 
-/** A texel of 16 bits as 8 bits per component, kinds 7 to 10. */
 u32 To8(u32 kind, u32 value) {
   const auto expand = [value](u32 shift, u32 bits) {
     const u32 component = (value >> shift) & ((1u << bits) - 1);
@@ -297,7 +288,6 @@ REX_TEST_CASE("The gamma of 24 and 32-bit integers is converted in the highest 3
       CHECK(loaded[i] == std::min(std::floor(fraction + 0.5), 65536.0) / 65536.0);
     }
   }
-  // 10 of each 16 bits are converted with 2 components, the first of which is gamma here.
   std::vector<u32> pairs(texels.size());
   pairs[0] = 0x80000000;
   pairs[1] = 0x80000000;
@@ -344,7 +334,6 @@ REX_TEST_CASE("The 8 to 64-bit copy loads swap the bytes of each 32-bit word for
       dispatch.buffer_format = shader.format;
       dispatch.buffer_format_dwords = shader.format_dwords;
       device.Dispatch(shader.code, dispatch);
-      // Mode 1 reads byte a ^ 1, mode 2 byte a ^ 3 and mode 3 byte a ^ 2.
       constexpr u32 kByteXor[] = {0, 1, 3, 2};
       for (size_t i = 0; i < words.size(); ++i) {
         u32 expected = 0;
@@ -442,7 +431,6 @@ REX_TEST_CASE("Each converting load shader does the conversions of its load shad
       const u32 host_pitch = kRowBytes * scale.x;
       const size_t dword_count = size_t{host_pitch / 4} * height;
       for (const u32 linear_components : {0u, 0x5u, 0xFu}) {
-        // The conversions do not depend on the scale.
         if (scaled && linear_components != 0x5u) {
           continue;
         }
@@ -456,7 +444,6 @@ REX_TEST_CASE("Each converting load shader does the conversions of its load shad
         const u32 threads_log2 = to_8 ? 2 : std::min(3u, 4 - bytes_log2);
         WARPDispatch dispatch;
         dispatch.groups = {width >> (2 + threads_log2), height / 32, 1};
-        // 8 in 16 endian.
         const u32 control = (1u << 2) | (scale.x << 4) | (scale.y << 7);
         dispatch.b0_constants = {control, 0, kRowBytes,  0,      width,     height,
                                  1,       0, host_pitch, height, conversion};
@@ -464,7 +451,6 @@ REX_TEST_CASE("Each converting load shader does the conversions of its load shad
         dispatch.buffer.resize(dword_count);
         device.Dispatch(ConvertCode(LoadInfo::GetLoadConvertGroup(index), scaled), dispatch);
         const u32 row_dwords = (width << bytes_log2) / 4;
-        // Scaled resolves keep each run of guest blocks as scale.x * scale.y runs, down first.
         const u32 run_bytes = bytes_log2 ? 16 : 8;
         for (u32 y = 0; y < height; ++y) {
           for (u32 x = 0; x < row_dwords; ++x) {
