@@ -20,11 +20,6 @@
 
 namespace rex::gpu::vulkan {
 
-/**
- * Unpacks the 16-bit component component_index & 1 of a render target ownership transfer
- * destination from a packed uint word: as uint, as float16 with dest_is_float16, or else as
- * snorm16.
- */
 inline spv::Id UnpackTransferDest16Component(SPIRVBuilder& builder, spv::Id ext_inst_glsl_std_450,
                                              spv::Id packed_word, u32 component_index,
                                              bool dest_is_uint, bool dest_is_float16) {
@@ -43,7 +38,6 @@ inline spv::Id UnpackTransferDest16Component(SPIRVBuilder& builder, spv::Id ext_
                                        GLSLstd450UnpackHalf2x16, packed_word);
     return builder.createCompositeExtract(component_pair, type_float, component_index & 1);
   }
-  // The base of OpBitFieldSExtract has the result type.
   spv::Id component_snorm =
       builder.createTriOp(spv::Op::OpBitFieldSExtract, type_int,
                           builder.createUnaryOp(spv::Op::OpBitcast, type_int, packed_word),
