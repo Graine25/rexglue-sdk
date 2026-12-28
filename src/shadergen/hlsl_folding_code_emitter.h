@@ -26,30 +26,18 @@
 
 namespace rex::gpu {
 
-/**
- * Writes the shader code steps as HLSL statements, as HLSLShaderTranslator::ALUCodeEmitter does,
- * for values that can be known when the text is written. A step of known values gives a known value
- * and no statement, and so does a step whose result one known operand decides. A select with a
- * known condition gives one of its operands. GetText leaves out the statements whose results
- * nothing reads.
- */
 class FoldingCodeEmitter {
  public:
-  /** A constant, or a name that the text of the function declares. */
   struct Value {
     Value() = default;
-    /** A parameter of the function, or a name that a statement of Write declares. */
     explicit Value(std::string_view name) : text(name) {}
 
     std::string_view text;
-    /** The bits of a constant. A bool is 0 or 1. */
     std::optional<u32> known;
-    /** The result of the emitter that holds the value, 0 for every other value. */
     u32 result = 0;
   };
 
   Value Constant(u32 value) { return MakeKnown(emitter_.Constant(value), value); }
-  /** A bool constant. */
   static Value Bool(bool value) { return MakeKnown(value ? "true" : "false", value ? 1 : 0); }
 
   Value Int(alu::IntOp op, const Value& a, const Value& b) {
@@ -64,7 +52,6 @@ class FoldingCodeEmitter {
     }
     return Add({a, b}, emitter_.Int(op, a.text, b.text));
   }
-  /** The low 32 bits of the unsigned product. */
   Value MultiplyLow(const Value& a, const Value& b) {
     if (a.known && b.known) {
       return Constant(constants_.MultiplyLow(*a.known, *b.known));
@@ -100,7 +87,6 @@ class FoldingCodeEmitter {
     return Add({value}, emitter_.HighestBit(value.text));
   }
   Value Logical(alu::BoolOp op, const Value& a, const Value& b) {
-    // The value of an operand that leaves the other one as the result.
     const u32 neutral = op == alu::BoolOp::kAnd ? 1 : 0;
     if (a.known) {
       return *a.known == neutral ? b : a;
@@ -110,13 +96,6 @@ class FoldingCodeEmitter {
     }
     return Add({a, b}, emitter_.Logical(op, a.text, b.text));
   }
-  /**
-   * Writes the call of a function that returns a `uint` and has no other effect.
-   *
-   * @param function The name of the function.
-   * @param arguments The arguments in order.
-   * @return The temporary that holds the result.
-   */
   Value Call(std::string_view function, std::span<const Value> arguments) {
     std::vector<std::string_view> texts;
     texts.reserve(arguments.size());
@@ -126,13 +105,6 @@ class FoldingCodeEmitter {
     return Add(arguments, emitter_.Call(function, texts));
   }
 
-  /**
-   * Declares a `uint` that Assign can set.
-   *
-   * @param name The name, which outlives the emitter.
-   * @param start The first value.
-   * @return The variable.
-   */
   Value Variable(std::string_view name, const Value& start) {
     Value variable(name);
     variable.result = ++result_count_;
@@ -143,7 +115,6 @@ class FoldingCodeEmitter {
     return variable;
   }
 
-  /** Writes the assignment of a value to a result of Variable. */
   void Assign(const Value& variable, const Value& value) {
     statements_.push_back(
         {std::string("\t").append(variable.text).append(" = ").append(value.text) + ";\n",
@@ -151,12 +122,6 @@ class FoldingCodeEmitter {
          {value.result}});
   }
 
-  /**
-   * Writes a text that GetText always keeps.
-   *
-   * @param text The text with its line ends.
-   * @param values The values whose names it holds.
-   */
   void Write(std::string text, std::initializer_list<Value> values = {}) {
     std::vector<u32> operands;
     for (const Value& value : values) {
@@ -165,11 +130,9 @@ class FoldingCodeEmitter {
     statements_.push_back({std::move(text), 0, std::move(operands)});
   }
 
-  /** Returns every statement that a text of Write needs, in order. */
   std::string GetText() const {
     std::vector<bool> is_read(result_count_ + 1, false);
     is_read[0] = true;
-    // A loop reads the variables of the round before, which can add statements above the read.
     for (bool has_new = true; has_new;) {
       has_new = false;
       for (size_t i = statements_.size(); i-- > 0;) {
@@ -193,10 +156,8 @@ class FoldingCodeEmitter {
   }
 
  private:
-  /** A text and the results it reads. */
   struct Statement {
     std::string text;
-    /** The result that the text sets, 0 for a text of Write. */
     u32 result = 0;
     std::vector<u32> operands;
   };
@@ -207,7 +168,6 @@ class FoldingCodeEmitter {
     return value;
   }
 
-  /** The result of a step with one known operand that needs no statement. */
   std::optional<Value> FoldInt(alu::IntOp op, const Value& a, const Value& b) {
     constexpr u32 kAllBits = UINT32_C(0xFFFFFFFF);
     switch (op) {
@@ -245,7 +205,6 @@ class FoldingCodeEmitter {
     return std::nullopt;
   }
 
-  /** Takes the statement that emitter_ wrote for a result. */
   Value Add(std::span<const Value> operands, std::string_view name) {
     std::vector<u32> results;
     results.reserve(operands.size());
