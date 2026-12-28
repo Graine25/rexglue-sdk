@@ -192,7 +192,6 @@ REX_HID_API std::span<const VirtualKey> GetBindableKeys();
 struct KeyCaptureConfig {
   /** How long Escape must be held before its release cancels instead of binding Escape. */
   std::chrono::milliseconds cancel_hold{800};
-  /** The pad buttons that cancel when all are held, empty for none. */
   EnumSet<PadInput> pad_cancel_mask{PadInput::kLeftTrigger, PadInput::kRightTrigger};
 };
 
