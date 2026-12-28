@@ -52,14 +52,12 @@ struct BindingSet::Impl {
   mutable platform::RankedMutex sources_mutex{platform::LockRank::kLeaf};
   platform::RankedMutex edit_mutex{platform::lock_rank::kBindingEdit};
 
-  /** Rebuilds the inputs of every binding whose setting moved past the generation they hold. */
   void Refresh() {
     for (size_t i = 0; i < vars.size(); ++i) {
       Refresh(i);
     }
   }
 
-  /** Rebuilds the inputs of one binding when its setting moved past the generation they hold. */
   void Refresh(size_t binding) {
     const u64 generation_now = vars[binding]->GetGeneration();
     {
@@ -77,7 +75,6 @@ struct BindingSet::Impl {
     Apply(binding, value);
   }
 
-  /** Parses a value into the inputs of a binding. Called under the sources lock. */
   void Apply(size_t binding, std::string_view value) {
     const BindingConfig& config = configs[binding];
     std::vector<InputSource> out;
