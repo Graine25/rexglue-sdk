@@ -46,7 +46,6 @@ REXLOG_CATEGORY(rexglue, "The rexglue command line tool")
 
 namespace rexglue {
 
-/** Categories the tool owns, not those of connected modules. */
 inline constexpr std::array<const rex::log::LogCategory*, 2> kLogCategories = {&rex::log::codegen,
                                                                                &rex::log::rexglue};
 
