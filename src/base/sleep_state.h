@@ -15,7 +15,6 @@
 
 namespace rex::platform::detail {
 
-/** Counts the sleeps that used ::Sleep or SleepEx because the high resolution timer failed. */
 REX_API u64 SleepTimerFallbackCount();
 
 }  // namespace rex::platform::detail
