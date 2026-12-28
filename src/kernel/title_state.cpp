@@ -87,7 +87,6 @@ rex::kernel::XLanguage ResolveUserLanguage(u32 value, rex::ui::IUISystem* ui) {
 
 std::atomic<TitleRuntime*> g_active{nullptr};
 
-/** The title the kernel module serves, from before XAM attaches to after its subsystems end. */
 std::atomic<TitleState*> g_serving{nullptr};
 std::atomic<ui::IUIControl*> g_ui_control{nullptr};
 
@@ -374,9 +373,9 @@ Result<void> TitleState::InstallImage() {
     function_dispatcher_->AddRecompiledCode(image_info.recompiled_code());
   }
 
-  if (!function_dispatcher_->InitializeFunctionTable(
-          image_info.code_base, image_info.code_size, image_info.image_base, image_info.image_size,
-          /*is_entrypoint=*/true, image_info.function_table_base)) {
+  if (!function_dispatcher_->InitializeFunctionTable(image_info.code_base, image_info.code_size,
+                                                     image_info.image_base, image_info.image_size,
+                                                     true, image_info.function_table_base)) {
     Shutdown();
     return Err(SetupError(X_STATUS_UNSUCCESSFUL, "the function table cannot be initialized"));
   }
