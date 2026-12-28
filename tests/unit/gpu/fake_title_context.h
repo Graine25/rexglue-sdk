@@ -24,7 +24,6 @@
 
 namespace rex::test {
 
-/** Serves physical memory from a GuestAddressSpace and logs fence writes. The rest does nothing. */
 class FakeTitleContext final : public IPhysicalMemory,
                                public IPhysicalWriteWatch,
                                public IGuestInterrupts,
@@ -97,7 +96,6 @@ class FakeTitleContext final : public IPhysicalMemory,
   }
   std::vector<IPhysicalWriteListener*> listeners;
 
-  /** Makes LockWriteWatches take a non-recursive mutex, like the kernel's lock. Off by default. */
   void SetLockingWriteWatches(bool on) { locking_write_watches_ = on; }
   u64 GetWriteWatchLockCount() const { return write_watch_locks_.load(std::memory_order_relaxed); }
 
