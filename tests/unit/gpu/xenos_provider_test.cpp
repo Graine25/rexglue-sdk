@@ -46,7 +46,6 @@ struct GraphicsGroup {
   }
 };
 
-/** A host device that builds no presenter. */
 class NoPresenterDevice final : public rex::gpu::GraphicsProvider {
  public:
   std::unique_ptr<rex::gpu::Presenter> CreatePresenter(
