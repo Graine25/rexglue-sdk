@@ -37,7 +37,6 @@ constexpr u32 VMX128Load(u32 xop, u32 vd) {
   return (4u << 26) | ((vd & 31) << 21) | (3u << 16) | (4u << 11) | xop | (((vd >> 5) & 3) << 2);
 }
 
-/** Returns the disassembler engine ID for a word, or 0 when it decodes nothing. */
 int EngineID(u32 code) {
   const std::array<rex::u8, 4> bytes = {
       static_cast<rex::u8>(code >> 24), static_cast<rex::u8>(code >> 16),
