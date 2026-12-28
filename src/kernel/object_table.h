@@ -32,27 +32,13 @@ namespace rex::kernel {
 
 class ObjectTable final : public IObjectTable {
  public:
-  /**
-   * @param memory The guest memory that owned object blocks are freed from, null in tests.
-   */
   explicit ObjectTable(GuestAddressSpace* memory);
 
-  /**
-   * Sets the runtime that the files created by the table use for reads and writes.
-   *
-   * @param owner The runtime, which outlives the table.
-   */
   void SetOwner(TitleRuntime& owner) { owner_ = &owner; }
   ~ObjectTable() override;
 
-  /** Closes every handle and destroys every object. */
   void Reset();
 
-  /**
-   * Sets the workspace that kWorkspace blocks come from.
-   *
-   * @param workspace The workspace, which outlives the table.
-   */
   void SetWorkspace(WorkspaceHeap* workspace) { workspace_ = workspace; }
 
   using IObjectTable::Get;
