@@ -116,7 +116,6 @@ bool Build<PPC_INST_FCMPU>(BuilderContext& ctx) {
 
 template <>
 bool Build<PPC_INST_FCMPO>(BuilderContext& ctx) {
-  // fcmpo matches fcmpu here, its FPSCR exception flags for SNaN operands are not emulated.
   return Build<PPC_INST_FCMPU>(ctx);
 }
 
