@@ -16,23 +16,10 @@
 
 namespace rex::gpu {
 
-/**
- * Log2 of the pixels in a run of the resolution-scaled layout: the low X bits of a tiled address,
- * 8 bytes for 8bpp and 16 bytes otherwise.
- */
 constexpr u32 GetResolutionScaledRunPixelsLog2(u32 bytes_per_block_log2) {
   return std::min(u32(3), 4 - std::min(bytes_per_block_log2, u32(4)));
 }
 
-/**
- * Byte offset, from the scaled data of a 32x32 tile, of the kept sample of the 1x block at
- * tile-relative byte tile_rel_bytes. Each guest run of pixels along X becomes scale_x * scale_y
- * host runs, column-major, as the scaled resolve copies write and the scaled texture loads read.
- * resolve_downscale.cs.hlsl computes the same.
- *
- * @param pixel_size_log2 0 to 3 (1 to 8 bytes per block).
- * @param sample_x,sample_y Host block kept within each scale_x * scale_y block.
- */
 constexpr u32 GetResolveDownscaleSourceOffset(u32 tile_rel_bytes, u32 pixel_size_log2, u32 scale_x,
                                               u32 scale_y, u32 sample_x, u32 sample_y) {
   u32 run_pixels_log2 = GetResolutionScaledRunPixelsLog2(pixel_size_log2);
