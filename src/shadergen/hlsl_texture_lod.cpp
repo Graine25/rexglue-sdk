@@ -33,7 +33,6 @@ constexpr std::array<std::string_view, 3> kGradientsV = {"gradientV.x", "gradien
                                                          "gradientV.z"};
 constexpr std::array<std::string_view, 3> kSizeLogs = {"sizeLog.x", "sizeLog.y", "sizeLog.z"};
 
-/** A function whose body is the steps of `emit` and the return of their result. */
 template <typename Emit>
 std::string RenderFunction(std::string_view signature, const Emit& emit) {
   std::string lines;
@@ -47,7 +46,6 @@ Value CallOne(Emitter& e, std::string_view function, Value argument) {
   return e.Call(function, arguments);
 }
 
-/** The function of the level of two gradients, without a bias and a limit. */
 std::string RenderComputedLevel(std::string_view name, size_t axis_count) {
   std::string lines;
   Emitter e(lines);
@@ -64,7 +62,6 @@ std::string RenderComputedLevel(std::string_view name, size_t axis_count) {
       name, axis_count, lines, level.is_horizontal, level.level);
 }
 
-/** The function of getCompTexLOD, for a volume with three axes and else a 1D or a 2D texture. */
 std::string RenderComputedLOD(std::string_view name, std::string_view level_function,
                               size_t axis_count) {
   std::string lines;
@@ -98,7 +95,6 @@ std::string RenderComputedLOD(std::string_view name, std::string_view level_func
       name, sizes.size(), size_lines, level_function, logs, lines, bits);
 }
 
-/** The function of getGradients. */
 std::string RenderGradients() {
   std::string lines;
   Emitter e(lines);
@@ -131,10 +127,6 @@ std::string RenderGradients() {
       lines, results[0], results[1], results[2], results[3]);
 }
 
-/**
- * The function that reads the coordinates of three pixels of the quad of a pixel shader. The casts
- * and the derivatives are its only float operations.
- */
 std::string RenderQuadRead() {
   using QuadRead = fetch::QuadReadCodeEmitter<Emitter>;
   static constexpr std::array<std::string_view, 3> kBits = {"bits.x", "bits.y", "bits.z"};
@@ -165,7 +157,6 @@ std::string RenderQuadRead() {
   const Value is_left = read.IsFirst(parity_x, Value("columnDerivative"));
   const Value is_upper = read.IsFirst(parity_y, Value("rowDerivative"));
 
-  // The corners in the order top left, top right and bottom left, with the halves of each axis.
   std::array<std::array<std::array<Value, 3>, 2>, 3> corners;
   std::deque<std::string> names;
   for (size_t half = 0; half < 2; ++half) {
@@ -222,7 +213,6 @@ std::string RenderQuadRead() {
       text, lines, results[0], results[1], results[2]);
 }
 
-/** The gradients of a fetch and the function that takes them from the quad of a pixel shader. */
 std::string RenderQuadGradients() {
   std::string lines;
   Emitter e(lines);
@@ -264,7 +254,6 @@ std::string RenderQuadGradients() {
       lines, horizontal, vertical);
 }
 
-/** The function of the ratio of the footprint of two gradients. */
 std::string RenderAnisotropyRatio() {
   return RenderFunction(
       "uint rexGetAnisotropyRatio(uint2 gradientH, uint2 gradientV, uint2 sizeLog, uint level, "
@@ -279,7 +268,6 @@ std::string RenderAnisotropyRatio() {
       });
 }
 
-/** The function that selects the levels, the filter and the taps of a fetch. */
 std::string RenderTextureLevel() {
   std::string lines;
   Emitter e(lines);
@@ -376,7 +364,6 @@ std::string RenderTextureLevel() {
       level.second_weight, level.is_linear, level.is_layer_linear, level.tap_count);
 }
 
-/** The function that reads the coordinate of one axis for the functions of a mip level. */
 std::string RenderCoordinate() {
   std::string lines;
   Emitter e(lines);
@@ -393,7 +380,6 @@ std::string RenderCoordinate() {
       lines, coordinate.normalized.whole, coordinate.normalized.fraction, coordinate.texels);
 }
 
-/** The function of the texel coordinate of one axis of a mip level. */
 std::string RenderLevelCoordinate() {
   std::string lines;
   Emitter e(lines);
@@ -413,27 +399,20 @@ std::string RenderLevelCoordinate() {
       lines, coordinate.is_negative, coordinate.magnitude);
 }
 
-/** The coordinate that a getWeights function takes. */
 enum class WeightForm : u8 {
-  /** A 1D or a 2D texture. */
   k2D,
-  /** A stacked or a 3D texture. */
   k3D,
-  /** The face coordinates of a cube map. */
   kCube,
 };
 
-/** The function of getWeights for one form of the coordinate. */
 std::string RenderWeights(std::string_view name, WeightForm form) {
   static constexpr std::string_view kAxes = "xyz";
-  // A fetch of a cube map limits the coordinate to the face under every clamp mode.
   constexpr u32 kFaceClampMode = 4;
   const size_t axis_count = form == WeightForm::k3D ? 3 : 2;
   std::string lines;
   Emitter e(lines);
   LOD lod(e);
   Coordinates coordinates(e);
-  // The mip level fields and the size limit the level.
   const Value level_count = e.Constant(16);
   const std::array<Value, 3> sizes = fetch::EmitTextureSizes(e, kHLSLTextureFetch);
   std::array<Value, 3> clamp_modes;
