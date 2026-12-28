@@ -35,7 +35,6 @@ REX_TEST_CASE("Nested zones have ascending timestamps on the clock of the queue"
   CHECK(timestamps.GetNsPerTick() > 0.0);
   const u64 before = timestamps.ReadClock().value_or(0);
   REQUIRE(before != 0);
-  // The second range does not start at the first query of the heap.
   for (const u32 first : {0u, 10u}) {
     INFO("first query " << first);
     std::array<u64, 4> ticks = {};
