@@ -18,10 +18,8 @@
 
 namespace rex::kernel {
 
-/** Returns the title path settings of scope "title". */
 REX_KERNEL_API TitlePaths& GetTitlePaths();
 
-/** Returns the runtime settings of scope "runtime". */
 RuntimeSettings& GetRuntimeSettings();
 
 }  // namespace rex::kernel
