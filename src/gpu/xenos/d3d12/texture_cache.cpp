@@ -83,10 +83,8 @@ D3D12TextureCache::D3D12TextureCache(Key, const xenos::RegisterFile& register_fi
       bindless_resources_used_(bindless_resources_used) {}
 
 D3D12TextureCache::~D3D12TextureCache() {
-  // Textures must be destroyed while the descriptor cache exists, as ~D3D12Texture uses it.
   DestroyAllTextures(true);
 
-  // Buffers are released before the heaps to detach them.
   for (std::unique_ptr<ScaledResolveVirtualBuffer>& scaled_resolve_buffer_ptr :
        scaled_resolve_2gb_buffers_) {
     scaled_resolve_buffer_ptr.reset();
@@ -100,7 +98,6 @@ bool D3D12TextureCache::Initialize() {
   ID3D12Device* device = provider.GetDevice();
 
   if (IsDrawResolutionScaled()) {
-    // No aliasing barriers are needed for ownership changes while the buffers are unused.
     std::memset(scaled_resolve_1gb_buffer_indices_, UINT8_MAX,
                 sizeof(scaled_resolve_1gb_buffer_indices_));
     REX_ASSERT(scaled_resolve_heaps_.empty());
@@ -282,7 +279,6 @@ bool D3D12TextureCache::Initialize() {
 
   srv_descriptor_cache_allocated_ = 0;
 
-  // Copying a null descriptor is faster than creating an SRV.
   D3D12_DESCRIPTOR_HEAP_DESC null_srv_descriptor_heap_desc;
   null_srv_descriptor_heap_desc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
   null_srv_descriptor_heap_desc.NumDescriptors = std::to_underlying(NullSRVDescriptorIndex::kCount);
@@ -335,7 +331,6 @@ void D3D12TextureCache::ClearCache() {
 void D3D12TextureCache::BeginSubmission(u64 new_submission_index) {
   TextureCache::BeginSubmission(new_submission_index);
 
-  // ExecuteCommandLists is a full UAV and aliasing barrier.
   if (IsDrawResolutionScaled()) {
     size_t scaled_resolve_buffer_count = GetScaledResolveBufferCount();
     for (size_t i = 0; i < scaled_resolve_buffer_count; ++i) {
@@ -354,7 +349,6 @@ void D3D12TextureCache::RequestTextures(u32 used_texture_mask, u32 forced_filter
   TextureCache::RequestTextures(used_texture_mask, forced_filtering_texture_mask,
                                 base_map_fetch_texture_mask);
 
-  // Loading 3D as 2D textures may bind compute pipelines, so they are created here.
   if (command_processor_.GetXenosSettings().texture_3d_to_2d.Get()) {
     u32 textures_3d = used_texture_mask;
     u32 index_3d;
@@ -379,7 +373,6 @@ void D3D12TextureCache::RequestTextures(u32 used_texture_mask, u32 forced_filter
     }
   }
 
-  // Textures always use both read states, as the same texture may be bound to VS and PS.
   u32 textures_remaining = used_texture_mask;
   u32 index;
   while (rex::bit_scan_forward(textures_remaining, &index)) {
@@ -443,7 +436,6 @@ void D3D12TextureCache::WriteActiveTextureBindfulSRV(
                                host_shader_binding.dimension == xenos::FetchOpDimension::k2D);
     const D3D12TextureBinding& d3d12_binding = d3d12_texture_bindings_[fetch_constant_index];
     if (host_shader_binding.is_signed) {
-      // Signed compressed textures (DXN and DXT5A) are not supported.
       if (xenos::HasSignedComponent(binding->swizzled_signs)) {
         texture = IsSignedVersionSeparateForFormat(binding->key) ? binding->texture_signed
                                                                  : binding->texture;
@@ -567,21 +559,14 @@ void D3D12TextureCache::WriteSampler(SamplerParameters parameters,
     desc.MaxAnisotropy = 1;
   }
   static const D3D12_TEXTURE_ADDRESS_MODE kAddressModeMap[] = {
-      /* kRepeat               */ D3D12_TEXTURE_ADDRESS_MODE_WRAP,
-      /* kMirroredRepeat       */ D3D12_TEXTURE_ADDRESS_MODE_MIRROR,
-      /* kClampToEdge          */ D3D12_TEXTURE_ADDRESS_MODE_CLAMP,
-      /* kMirrorClampToEdge    */ D3D12_TEXTURE_ADDRESS_MODE_MIRROR_ONCE,
-      // No Direct3D 12 equivalent of GL_CLAMP (clamp to half edge, half border).
-      /* kClampToHalfway       */ D3D12_TEXTURE_ADDRESS_MODE_CLAMP,
-      // No Direct3D 12 equivalent of mirror and clamp to border.
-      /* kMirrorClampToHalfway */ D3D12_TEXTURE_ADDRESS_MODE_MIRROR_ONCE,
-      /* kClampToBorder        */ D3D12_TEXTURE_ADDRESS_MODE_BORDER,
-      /* kMirrorClampToBorder  */ D3D12_TEXTURE_ADDRESS_MODE_BORDER,
+      D3D12_TEXTURE_ADDRESS_MODE_WRAP,   D3D12_TEXTURE_ADDRESS_MODE_MIRROR,
+      D3D12_TEXTURE_ADDRESS_MODE_CLAMP,  D3D12_TEXTURE_ADDRESS_MODE_MIRROR_ONCE,
+      D3D12_TEXTURE_ADDRESS_MODE_CLAMP,  D3D12_TEXTURE_ADDRESS_MODE_MIRROR_ONCE,
+      D3D12_TEXTURE_ADDRESS_MODE_BORDER, D3D12_TEXTURE_ADDRESS_MODE_BORDER,
   };
   desc.AddressU = kAddressModeMap[static_cast<u32>(parameters.clamp_x)];
   desc.AddressV = kAddressModeMap[static_cast<u32>(parameters.clamp_y)];
   desc.AddressW = kAddressModeMap[static_cast<u32>(parameters.clamp_z)];
-  // LOD biasing is performed in shaders.
   desc.MipLODBias = 0.0f;
   desc.ComparisonFunc = D3D12_COMPARISON_FUNC_NEVER;
   const std::array<f32, 4> border_color = GetTextureBorderColor(
@@ -590,7 +575,6 @@ void D3D12TextureCache::WriteSampler(SamplerParameters parameters,
   desc.MinLOD = static_cast<f32>(parameters.mip_min_level);
   const bool anisotropic = parameters.aniso_filter != xenos::AnisoFilter::kDisabled;
   REX_ASSERT(!parameters.mip_base_map || anisotropic || !parameters.mip_linear);
-  // The lowest level stays above 0 for a base map without a base address.
   desc.MaxLOD = std::max(desc.MinLOD, GetSamplerMaxLOD(parameters.mip_base_map, anisotropic));
   ID3D12Device* device = command_processor_.GetD3D12Provider().GetDevice();
   device->CreateSampler(&desc, handle);
@@ -614,7 +598,6 @@ bool D3D12TextureCache::ClampDrawResolutionScaleToMaxSupported(
         virtual_address_bits_per_resource) {
       break;
     }
-    // Reduce horizontal resolution first, as vertical differences show more in perspective.
     was_clamped = true;
     if (scale_x >= scale_y) {
       --scale_x;
@@ -648,7 +631,6 @@ bool D3D12TextureCache::CommitScaledResolveMemory(u32 start_unscaled, u32 length
   const gpu::d3d12::D3D12Provider& provider = command_processor_.GetD3D12Provider();
   ID3D12Device* device = provider.GetDevice();
 
-  // Buffers for the whole range are created before the heaps, so new ones have no mapped heaps.
   std::array<size_t, 2> possible_buffers_first =
       GetPossibleScaledResolveBufferIndices(first_scaled);
   std::array<size_t, 2> possible_buffers_last = GetPossibleScaledResolveBufferIndices(last_scaled);
@@ -784,7 +766,6 @@ bool D3D12TextureCache::UpdateScaledResolveRange(u32 start_unscaled, u32 length_
 
   size_t new_buffer_index;
   if (possible_buffer_indices_common_count >= 2) {
-    // Prefer the buffer in use to need fewer aliasing barriers.
     REX_ASSERT(gigabyte_first + 1 >= gigabyte_last);
     size_t possible_buffer_indices_already_used[2] = {};
     for (size_t i = gigabyte_first; i <= gigabyte_last; ++i) {
@@ -816,7 +797,6 @@ bool D3D12TextureCache::UpdateScaledResolveRange(u32 start_unscaled, u32 length_
       REX_ASSERT(gigabyte_current_buffer != nullptr);
       command_processor_.PushAliasingBarrier(gigabyte_current_buffer->GetResource(),
                                              new_buffer_resource);
-      // An aliasing barrier synchronizes and flushes everything.
       gigabyte_current_buffer->ClearUAVBarrierPending();
     }
     scaled_resolve_1gb_buffer_indices_[i] = new_buffer_index;
@@ -889,7 +869,6 @@ ID3D12Resource* D3D12TextureCache::RequestSwapTexture(D3D12_SHADER_RESOURCE_VIEW
     return nullptr;
   }
   texture->MarkAsUsed();
-  // Presentation reads the swap texture in compute, so only NON_PIXEL_SHADER_RESOURCE is needed.
   ID3D12Resource* texture_resource = texture->GetResource();
   command_processor_.PushTransitionBarrier(
       texture_resource, texture->SetResourceState(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE),
@@ -903,7 +882,6 @@ ID3D12Resource* D3D12TextureCache::RequestSwapTexture(D3D12_SHADER_RESOURCE_VIEW
   srv_desc_out.Texture2D.MipLevels = 1;
   srv_desc_out.Texture2D.PlaneSlice = 0;
   srv_desc_out.Texture2D.ResourceMinLODClamp = 0.0f;
-  // Only texture->key, not GetTextureKeyFromFetchConstant, says whether the texture is scaled.
   key = texture->GetKey();
   if (width_unscaled_out) {
     *width_unscaled_out = key.GetWidth();
@@ -984,7 +962,6 @@ bool D3D12TextureCache::IsSignedVersionSeparateForFormat(TextureKey key) const {
 }
 
 bool D3D12TextureCache::IsScaledResolveSupportedForFormat(TextureKey key) const {
-  // Block compressed textures are not loaded from scaled resolves.
   if (IsKeySampledBlockCompressed(key)) {
     return false;
   }
@@ -993,7 +970,6 @@ bool D3D12TextureCache::IsScaledResolveSupportedForFormat(TextureKey key) const 
 }
 
 u32 D3D12TextureCache::GetHostFormatSwizzle(TextureKey key) const {
-  // The colors of 16 bits have 8 bits per component in the order of the console then.
   const u32 swizzle = key.linear_components && IsLinearRGBA8Format(key.format)
                           ? static_cast<u32>(xenos::REXGPU_SWIZZLE_RGBA)
                           : GetHostFormat(key).swizzle;
@@ -1004,7 +980,6 @@ u32 D3D12TextureCache::GetMaxHostTextureWidthHeight(xenos::DataDimension dimensi
   switch (dimension) {
     case xenos::DataDimension::k1D:
     case xenos::DataDimension::k2DOrStacked:
-      // 1D and 2D are emulated as 2D arrays.
       return D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION;
     case xenos::DataDimension::k3D:
       return D3D12_REQ_TEXTURE3D_U_V_OR_W_DIMENSION;
@@ -1023,7 +998,6 @@ u32 D3D12TextureCache::GetMaxHostTextureDepthOrArraySize(xenos::DataDimension di
     case xenos::DataDimension::k1D:
     case xenos::DataDimension::k2DOrStacked:
     case xenos::DataDimension::k3D:
-      // 1D and 2D are emulated as 2D arrays.
       return D3D12_REQ_TEXTURE2D_ARRAY_AXIS_DIMENSION;
     case xenos::DataDimension::kCube:
       return D3D12_REQ_TEXTURE2D_ARRAY_AXIS_DIMENSION / 6 * 6;
@@ -1058,7 +1032,6 @@ std::unique_ptr<TextureCache::Texture> D3D12TextureCache::CreateTexture(TextureK
   desc.SampleDesc.Count = 1;
   desc.SampleDesc.Quality = 0;
   desc.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
-  // Untiling goes through a buffer rather than unordered access, as copying is infrequent.
   desc.Flags = D3D12_RESOURCE_FLAG_NONE;
   const gpu::d3d12::D3D12Provider& provider = command_processor_.GetD3D12Provider();
   ID3D12Device* device = provider.GetDevice();
@@ -1117,7 +1090,6 @@ bool D3D12TextureCache::LoadHostTextureDataFromResidentMemory(Texture& texture, 
   u32 texture_resolution_scale_x = texture_resolution_scaled ? GetDrawResolutionScaleX() : 1;
   u32 texture_resolution_scale_y = texture_resolution_scaled ? GetDrawResolutionScaleY() : 1;
 
-  // With the packed tail at level 0, iteration 0 is the base tail and 1 is the mips tail.
   u32 loop_level_first, loop_level_last;
   if (level_packed == 0) {
     loop_level_first = static_cast<u32>(level_first != 0);
@@ -1138,7 +1110,6 @@ bool D3D12TextureCache::LoadHostTextureDataFromResidentMemory(Texture& texture, 
   UINT64 copy_buffer_size = 0;
   D3D12_PLACED_SUBRESOURCE_FOOTPRINT host_layer_layout_base;
   u64 host_layer_size_base = 0;
-  // Indexed like guest stored mips, 1 to min(level_last, level_packed), or 0 if level_packed is 0.
   D3D12_PLACED_SUBRESOURCE_FOOTPRINT
   host_layer_layouts_mips[xenos::kTextureMaxMips];
   UINT64 host_layer_sizes_mips[xenos::kTextureMaxMips];
@@ -1151,7 +1122,6 @@ bool D3D12TextureCache::LoadHostTextureDataFromResidentMemory(Texture& texture, 
     level_host_layer_layout.Offset = copy_buffer_size;
     level_host_layer_layout.Footprint.Format = host_copy_format;
     if (level == level_packed) {
-      // Load the whole packed tail to copy regions out of it.
       const xenos::GuestTextureLayout::Level& guest_layout_packed =
           is_base ? guest_layout.base : guest_layout.mips[level];
       level_host_layer_layout.Footprint.Width = guest_layout_packed.x_extent_blocks * block_width;
@@ -1219,7 +1189,6 @@ bool D3D12TextureCache::LoadHostTextureDataFromResidentMemory(Texture& texture, 
         static_cast<u32>(copy_buffer_size) >> load_shader_info.dest_bpe_log2);
   }
   command_list.D3DSetComputeRootDescriptorTable(2, descriptor_dest.second);
-  // Scaled sources depend on the current buffer, so their descriptors are set later in the loop.
   if (!texture_resolution_scaled) {
     D3D12SharedMemory& d3d12_shared_memory = static_cast<D3D12SharedMemory&>(GetSharedMemory());
     d3d12_shared_memory.UseForReading();
@@ -1245,7 +1214,6 @@ bool D3D12TextureCache::LoadHostTextureDataFromResidentMemory(Texture& texture, 
   }
 
   LoadConstants load_constants;
-  // 3 bits for each.
   REX_ASSERT(texture_resolution_scale_x <= 7);
   REX_ASSERT(texture_resolution_scale_y <= 7);
   load_constants.is_tiled_3d_endian_scale =
@@ -1255,7 +1223,6 @@ bool D3D12TextureCache::LoadHostTextureDataFromResidentMemory(Texture& texture, 
   load_constants.conversion =
       load_shader_info.conversion | (texture_key.linear_components << kLoadLinearComponentsShift);
 
-  // Base and mips can need different scaled resolve ranges, and descriptors need the buffer start.
   bool scaled_mips_source_set_up = false;
   u32 guest_x_blocks_per_group_log2 = load_shader_info.GetGuestXBlocksPerGroupLog2();
   for (u32 loop_level = loop_level_first; loop_level <= loop_level_last; ++loop_level) {
@@ -1289,7 +1256,6 @@ bool D3D12TextureCache::LoadHostTextureDataFromResidentMemory(Texture& texture, 
     }
 
     if (texture_resolution_scaled) {
-      // The offset is applied in the buffer, as some hardware cannot address over 512 MB as R32.
       load_constants.guest_offset = 0;
     } else {
       load_constants.guest_offset = guest_address;
@@ -1302,7 +1268,6 @@ bool D3D12TextureCache::LoadHostTextureDataFromResidentMemory(Texture& texture, 
         is_base ? guest_layout.base : guest_layout.mips[level];
     u32 level_guest_pitch = level_guest_layout.row_pitch_bytes;
     if (texture_key.tiled) {
-      // Shaders expect pitch in blocks for tiled textures.
       level_guest_pitch /= bytes_per_block;
       REX_ASSERT((level_guest_pitch & (xenos::kTextureTileWidthHeight - 1)) == 0);
     }
@@ -1313,7 +1278,6 @@ bool D3D12TextureCache::LoadHostTextureDataFromResidentMemory(Texture& texture, 
 
     u32 level_width, level_height, level_depth;
     if (level == level_packed) {
-      // The packed tail holds other levels too, so load the entire extents.
       level_width = level_guest_layout.x_extent_blocks * block_width;
       level_height = level_guest_layout.y_extent_blocks * block_height;
       level_depth = level_guest_layout.z_extent;
@@ -1408,8 +1372,6 @@ bool D3D12TextureCache::LoadHostTextureDataFromResidentMemory(Texture& texture, 
       source_box_ptr = &source_box;
     } else {
       source_box_ptr = nullptr;
-      // Where a guest mip axis reduces to 0, the scaled footprint can be larger than the host
-      // mip, by more than the block padding of a block-compressed mip at scales above 4.
       const D3D12_SUBRESOURCE_FOOTPRINT& footprint = location_source.PlacedFootprint.Footprint;
       u32 copy_width = ClampScaledMipCopyBoxExtent(width, texture_resolution_scale_x, level,
                                                    footprint.Width, host_block_width);
@@ -1482,7 +1444,6 @@ bool D3D12TextureCache::D3D12Texture::Reload3DAs2DIfOutdated() {
   if (!texture_3d_as_2d_) {
     return true;
   }
-  // The wrapper watches its own copy of the guest data, so a write leaves it outdated here.
   auto& d3d12_cache = static_cast<D3D12TextureCache&>(GetTextureCache());
   if (!d3d12_cache.LoadTextureData(*texture_3d_as_2d_)) {
     REXGPU_ERROR("D3D12TextureCache: Failed to reload 3D as 2D wrapper data");
@@ -1512,7 +1473,6 @@ ID3D12Resource* D3D12TextureCache::D3D12Texture::GetOrCreate3DAs2DResource(
   D3D12_RESOURCE_DESC desc = {};
   desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
   desc.Alignment = 0;
-  // A scaled resolve loads scaled, so the wrapper has the host size of the texture.
   const TextureHostExtent host_extent = d3d12_cache.GetHostExtent(GetKey());
   desc.Width = host_extent.width;
   desc.Height = host_extent.height;
@@ -1645,7 +1605,6 @@ u32 D3D12TextureCache::FindOrCreateTextureDescriptor(D3D12Texture& texture,
     if (srv_descriptor_cache_free_count_) {
       descriptor_index = srv_descriptor_cache_free_[--srv_descriptor_cache_free_count_];
     } else {
-      // Allocated + 1 including the new descriptor, rounded up to the page size.
       u32 cache_pages_needed = (srv_descriptor_cache_allocated_ + kSRVDescriptorCachePageSize) /
                                kSRVDescriptorCachePageSize;
       if (srv_descriptor_cache_.size() < cache_pages_needed) {
