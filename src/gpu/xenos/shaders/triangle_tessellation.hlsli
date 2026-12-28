@@ -3,8 +3,6 @@
 // src/xenia/gpu/shaders/discrete_triangle.hlsli
 // Copyright 2022 Ben Vanik, BSD license in LICENSE
 
-// The shaders that include this define XE_CONTROL_POINTS and XE_PARTITIONING.
-
 #include "tessellation.hlsli"
 
 struct XeTriangleFactors {
@@ -12,8 +10,6 @@ struct XeTriangleFactors {
   float inside : SV_InsideTessFactor;
 };
 
-// Each loop reads the constant, as fxc computes a value from outside of a loop for only one of the
-// instances of the fork phase.
 XeTriangleFactors XePatchConstant() {
   XeTriangleFactors factors = (XeTriangleFactors)0;
   [unroll] for (uint i = 0u; i < 3u; ++i) {
