@@ -1,5 +1,3 @@
-# rexglue_host_tool.cmake
-#   rexglue_add_host_tool() - the rexglue tool for the build machine in a cross build
 include_guard(GLOBAL)
 
 # Sets out_var to the configure preset of the SDK that builds for the build machine, such as
