@@ -19,12 +19,8 @@
 
 namespace rex::ui {
 
-/** Owns the console.echo and console.find commands. */
 class ConsoleCommandTable final : public SettingOwner {
  public:
-  /**
-   * @param settings The registry find searches.
-   */
   explicit ConsoleCommandTable(ISettingsRegistry& settings);
 
   REX_COMMAND(echo, "Echo arguments to the console",
