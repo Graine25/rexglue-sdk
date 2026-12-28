@@ -30,16 +30,8 @@
 // Modified by Tom Clay, 2026 - Only the quality algorithm of FXAA 3.11 for compute shaders, and the
 // dispatch from Xenia (Ben Vanik, 2022).
 
-// The shaders that include this define
-// - XE_FXAA_SUBPIX, how much aliasing smaller than a pixel is removed, from 0 to 1
-// - XE_FXAA_EDGE_THRESHOLD, the contrast of an edge relative to the highest luma
-// - XE_FXAA_EDGE_THRESHOLD_MIN, the lowest contrast of an edge
-// - XE_FXAA_EXTREME, 1 for smaller steps along an edge
-
-// fxc reports a variable as uninitialized after an early return.
 #pragma warning(disable : 4000)
 
-// FXAAConstants in command_processor.h.
 cbuffer FXAAConstants : register(b0) {
   uint2 xe_fxaa_size;
   float2 xe_fxaa_size_inv;
@@ -53,7 +45,6 @@ float4 XeFxaaSample(float2 position) {
   return xe_fxaa_source.SampleLevel(xe_sampler_linear_clamp, position, 0.0f);
 }
 
-// Moves the ends that have not left the edge by a number of pixels.
 #define XE_FXAA_MOVE_ENDS(pixels) \
   if (!done_n) end_n.x -= span_step.x * (pixels); \
   if (!done_n) end_n.y -= span_step.y * (pixels); \
@@ -61,7 +52,6 @@ float4 XeFxaaSample(float2 position) {
   if (!done_p) end_p.x += span_step.x * (pixels); \
   if (!done_p) end_p.y += span_step.y * (pixels);
 
-// Each step is in the block of the one before.
 #define XE_FXAA_STEP(pixels) \
   if (is_searching) { \
     if (!done_n) luma_end_n = XeFxaaSample(end_n).w; \
@@ -105,7 +95,6 @@ float3 XeFxaa(float2 position) {
   float luma_sw =
       xe_fxaa_source.SampleLevel(xe_sampler_linear_clamp, position, 0.0f, int2(-1, 1)).w;
 
-  // The direction of the edge.
   float luma_ns = luma_n + luma_s;
   float luma_we = luma_w + luma_e;
   float range_rcp = 1.0f / range;
@@ -129,7 +118,6 @@ float3 XeFxaa(float2 position) {
   bool is_horizontal = horizontal >= vertical;
   float subpix_a = luma_nswe * 2.0f + luma_corners;
 
-  // The side of the pixel with the higher contrast.
   if (!is_horizontal) luma_n = luma_w;
   if (!is_horizontal) luma_s = luma_e;
   if (is_horizontal) pixel_step = xe_fxaa_size_inv.y;
@@ -143,7 +131,6 @@ float3 XeFxaa(float2 position) {
   if (is_pair_n) pixel_step = -pixel_step;
   float subpix_c = saturate(abs(subpix_b) * range_rcp);
 
-  // The ends of the edge, searched for along the border of the two pixels.
   float2 border = position;
   float2 span_step;
   span_step.x = (!is_horizontal) ? 0.0f : xe_fxaa_size_inv.x;
@@ -191,7 +178,6 @@ float3 XeFxaa(float2 position) {
   }}}
 #endif
 
-  // Samples toward the other side of the border, by the distance to the nearer end.
   float distance_n = position.x - end_n.x;
   float distance_p = end_p.x - position.x;
   if (!is_horizontal) distance_n = position.y - end_n.y;
