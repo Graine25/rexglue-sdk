@@ -26,10 +26,6 @@ class DXBCShaderTranslator::ALUCodeEmitter {
  public:
   using Value = dxbc::Src;
 
-  /**
-   * Values are the components in mask of a temp, or with a mask of 0 single components, 4 to a
-   * temp. The temps are released on destruction.
-   */
   ALUCodeEmitter(DXBCShaderTranslator& translator, u32 mask)
       : translator_(translator), a_(translator.a_), mask_(mask) {}
   ~ALUCodeEmitter() { translator_.PopSystemTemp(temp_count_); }
@@ -79,7 +75,6 @@ class DXBCShaderTranslator::ALUCodeEmitter {
     }
     return result;
   }
-  /** The low 32 bits of the unsigned product. */
   Value MultiplyLow(const Value& a, const Value& b) {
     const auto [dest, result] = NewValue();
     a_.OpUMul(dxbc::Dest::Null(), dest, a, b);
@@ -112,12 +107,10 @@ class DXBCShaderTranslator::ALUCodeEmitter {
     return result;
   }
   Value HighestBit(const Value& value) {
-    // firstbit_hi counts from the top, 0xFFFFFFFF for 0.
     const auto [dest, first_bit_high] = NewValue();
     a_.OpFirstBitHi(dest, value);
     return Int(alu::IntOp::kXor, first_bit_high, Constant(31));
   }
-  /** Applies float modifiers before the value is used as bits. */
   Value Bits(const Value& value) {
     if (!value.absolute && !value.negate) {
       return value;
