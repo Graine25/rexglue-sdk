@@ -1,5 +1,3 @@
-# rexglue_metadata.cmake
-#   rexglue_embed_metadata(<target> ...) - metadata assets
 include_guard(GLOBAL)
 
 # rexglue_embed_metadata(<target> DIRECTORY <dir> [PREFIX <relative-prefix>])
