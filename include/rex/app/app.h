@@ -308,11 +308,6 @@ class REX_APP_API App : public SettingOwner {
   void SetPhase(AppPhase phase);
 
  private:
-  /**
-   * Returns true for a program that runs devices. When false, Init sets apu.driver, gpu.driver and
-   * hid.drivers to none and ui.driver to an empty text, at the title layer before OnConfigure. The
-   * default is false.
-   */
   virtual bool LoadsDrivers() const;
 
   void ReportUnknownSettings();
@@ -428,28 +423,10 @@ namespace rex::app {
 
 namespace detail {
 
-/**
- * Prints an exception that escaped an entry point to stderr.
- *
- * @return rex::ExitCode::kFailure.
- */
 REX_APP_API int ReportEntryFailure(const char* what) noexcept;
 
-/**
- * Runs an entry function, runs it again while a reload is pending, then stops the runtime.
- *
- * @param entry The function that builds an app, runs it and returns its exit code.
- * @param args The command line passed to every run.
- * @return The exit code of the last run.
- */
 REX_APP_API int RunEntry(int (*entry)(const CLIArgList&), const CLIArgList& args);
 
-/**
- * Runs the body of an entry point and turns an escaping exception into a message on stderr.
- *
- * @tparam Fn Callable that takes no arguments and returns the exit code.
- * @return What fn returns, or rex::ExitCode::kFailure when it throws.
- */
 template <typename Fn>
 int RunGuarded(Fn&& fn) noexcept {
   try {
@@ -462,10 +439,6 @@ int RunGuarded(Fn&& fn) noexcept {
 }
 
 #if REX_PLATFORM_WIN32
-/**
- * Returns the process command line on Windows, where wWinMain receives no argv. The arguments
- * exclude the program name.
- */
 REX_APP_API CLIArgList GetWindowsCommandLine();
 #endif
 
@@ -474,15 +447,6 @@ REX_APP_API CLIArgList GetWindowsCommandLine();
 }  // namespace rex::app
 
 #if REX_PLATFORM_WIN32
-/**
- * Defines main and wWinMain, both calling fn with the parsed command line.
- *
- * @param fn A function taking const rex::CLIArgList& and returning int.
- *
- * @code
- * REX_DETAIL_ENTRY_POINTS(FooEntry)
- * @endcode
- */
 #define REX_DETAIL_ENTRY_POINTS(fn)                                                              \
   int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {                                        \
     return ::rex::app::detail::RunGuarded([] {                                                   \
@@ -494,17 +458,6 @@ REX_APP_API CLIArgList GetWindowsCommandLine();
         [&] { return ::rex::app::detail::RunEntry(fn, ::rex::CLIArgList::Parse(argc, argv)); }); \
   }
 #elif REX_PLATFORM_ANDROID
-/**
- * Defines SDL_main and main, both calling fn with the parsed command line. SDL_main has C linkage
- * and default visibility. An Android app loads the program as a shared library and SDL calls its
- * SDL_main.
- *
- * @param fn A function taking const rex::CLIArgList& and returning int.
- *
- * @code
- * REX_DETAIL_ENTRY_POINTS(FooEntry)
- * @endcode
- */
 #define REX_DETAIL_ENTRY_POINTS(fn)                                                              \
   extern "C" __attribute__((visibility("default"))) int SDL_main(int argc, char** argv) {        \
     return ::rex::app::detail::RunGuarded(                                                       \
