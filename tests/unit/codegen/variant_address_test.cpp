@@ -29,13 +29,11 @@ using rex::test::GlobalAddress;
 
 constexpr std::string_view kBody = "REX_MIDASM_HOOK(NamedStep, (PPCRegister& value)) {}\n";
 
-/** Writes a hook source file in the hooks folder of a project. */
 void WriteHooks(const rex::test::TempFolder& folder, std::string_view text) {
   fs::create_directories(folder.path / "hooks");
   std::ofstream(folder.path / "hooks" / "hooks.cpp") << text;
 }
 
-/** Returns the text of one generated function. */
 std::string FunctionBody(const std::string& tree, std::string_view name) {
   const auto begin = tree.find(std::format("DEFINE_REX_FUNC({})", name));
   if (begin == std::string::npos) {
