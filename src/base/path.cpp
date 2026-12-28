@@ -207,7 +207,6 @@ std::string utf8_find_base_path(const std::string_view path, char32_t separator)
     --it;
   }
 
-  // A volume root such as "D:" keeps its separator.
   if (*it == static_cast<u32>(':')) {
     auto length = ByteLength(begin, std::next(sep_pos));
     return std::string(path.substr(0, length));
@@ -230,7 +229,6 @@ std::string utf8_canonicalize_path(const std::string_view path, char32_t separat
     if (part == ".") {
       it = parts.erase(it);
     } else if (part == "..") {
-      // ".." never removes a device name such as "game:".
       if (it != parts.begin()) {
         auto prev = std::prev(it);
         if (!utf8_ends_with(*prev, ":")) {
