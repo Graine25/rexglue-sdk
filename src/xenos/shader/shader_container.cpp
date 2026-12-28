@@ -27,10 +27,8 @@ constexpr u64 kDefinitionTableHeaderSize = 20;
 constexpr u64 kVertexShaderHeaderSize = 0x24;
 constexpr u64 kPixelShaderHeaderSize = 0x20;
 constexpr u32 kMaxUsage = static_cast<u32>(ShaderUsage::kSample);
-/** The float4 registers of one stage. */
 constexpr i64 kStageFloatRegisters = 256;
 
-/** Reads big endian words of a byte range that the caller checked. */
 class Reader {
  public:
   explicit Reader(std::span<const u8> bytes) : bytes_(bytes) {}
@@ -217,7 +215,6 @@ Result<ShaderContainer> ShaderContainer::Parse(std::span<const u8> bytes) {
       literal.register_index = static_cast<u16>(head >> 16);
       literal.float_count = static_cast<u16>(head & 0xFFFF);
       const u64 register_count = (u64{literal.float_count} + 3) / 4;
-      // A stage has 256 float registers, which also bounds the memory of one entry.
       if (literal.float_count > kStageFloatRegisters * 4 ||
           i64{container.GetFloatLiteralRegister(literal)} + static_cast<i64>(register_count) >
               kStageFloatRegisters) {
@@ -260,7 +257,6 @@ Result<ShaderContainer> ShaderContainer::Parse(std::span<const u8> bytes) {
       position += (count + 2) * 4;
     }
     position += 4;
-    // The words left in the table after the int literals. No container seen so far has any.
     u64 bool_end = std::min(position, table_end);
     while (bool_end + 4 <= table_end && reader.ReadU32(bool_end) != 0) {
       bool_end += 4;
@@ -300,8 +296,6 @@ Result<ShaderContainer> ShaderContainer::Parse(std::span<const u8> bytes) {
     container.pixel_outputs_ = reader.ReadU32(u64{shader_offset} + 0x1C);
   }
   const u64 list_words = u64{element_count} + interpolator_count;
-  // Only a vertex shader skips words before its lists. A pixel shader reads them from the header
-  // end.
   const u64 list_start = list_base + (is_vertex ? u64{list_skip} * 4 : 0);
   if (!reader.CanRead(list_start, list_words * 4)) {
     return fail(
