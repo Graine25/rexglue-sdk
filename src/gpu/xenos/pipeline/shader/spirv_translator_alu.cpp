@@ -97,7 +97,6 @@ spv::Id SPIRVShaderTranslator::ALUSubtract(spv::Id a, spv::Id b) {
   if (!UsesExactMath()) {
     return builder_->CreateNoContractionBinOp(spv::Op::OpFSub, builder_->getTypeId(a), a, b);
   }
-  // Flips the sign of a NaN too, as the console does.
   ALUCodeEmitter emitter(*this, static_cast<u32>(builder_->getNumComponents(b)));
   return ALUAdd(a, emitter.FromBits(emitter.Int(alu::IntOp::kXor, emitter.Bits(b),
                                                 emitter.Constant(UINT32_C(0x80000000)))));
@@ -591,7 +590,6 @@ spv::Id SPIRVShaderTranslator::ProcessVectorALUOperation(const ParsedALUInstruct
       for (unsigned int i = 0; i < 3; ++i) {
         operand[i] = builder_->createCompositeExtract(operand_vector, type_float, (i + 1) % 3);
       }
-      // The compares read the flushed components, the results take the components as they are.
       spv::Id operand_compare[3];
       const spv::Id operand_vector_compare = ALUFlushCompareOperand(operand_vector);
       for (unsigned int i = 0; i < 3; ++i) {
@@ -713,8 +711,6 @@ spv::Id SPIRVShaderTranslator::ProcessVectorALUOperation(const ParsedALUInstruct
       }
       REX_ASSERT(id_vector_temp_.size() == used_result_component_count);
       if (used_result_components & 0b0100) {
-        // Like mul: a zero gives +0, an overflow the largest finite value of its sign, and a NaN
-        // keeps its bits.
         spv::Id& ma2 = id_vector_temp_[rex::BitCount(used_result_components & ((1 << 2) - 1))];
         spv::Id ma = ma2;
         ma2 = builder_->CreateNoContractionBinOp(spv::Op::OpFMul, type_float,
@@ -898,9 +894,6 @@ spv::Id SPIRVShaderTranslator::ProcessVectorALUOperation(const ParsedALUInstruct
 }
 
 spv::Id SPIRVShaderTranslator::ReduceFloatPrecision(spv::Id value, u32 mantissa_bits) {
-  // Round to nearest, halfway values away from zero, as Xenia canary 3a44f20 does. The exact
-  // precision and midpoint rounding of Xenos are not known. Signed zero stays signed, and denormals
-  // follow the host float controls.
   REX_ASSERT(mantissa_bits > 0 && mantissa_bits < 23);
   if (!UsesExactMath()) {
     return value;
@@ -908,7 +901,6 @@ spv::Id SPIRVShaderTranslator::ReduceFloatPrecision(spv::Id value, u32 mantissa_
   StartNewBlockIfTerminated();
   spv::Id value_bits = builder_->createUnaryOp(spv::Op::OpBitcast, type_uint, value);
   const u32 truncate_bits = 23 - mantissa_bits;
-  // The sign, the exponent and the mantissa bits that are kept.
   const u32 truncate_mask = ~((u32{1} << truncate_bits) - 1);
   const u32 round_bit = u32{1} << (truncate_bits - 1);
   spv::Id truncated_bits = builder_->createBinOp(spv::Op::OpBitwiseAnd, type_uint, value_bits,
@@ -929,14 +921,12 @@ spv::Id SPIRVShaderTranslator::ReduceFloatPrecision(spv::Id value, u32 mantissa_
       spv::Op::OpIEqual, type_bool,
       builder_->createBinOp(spv::Op::OpBitwiseAnd, type_uint, rounded_up_bits, exponent_mask),
       exponent_mask);
-  // A finite result that would round to infinity keeps its truncated value.
   spv::Id safe_rounded_bits = builder_->createTriOp(
       spv::Op::OpSelect, type_uint,
       builder_->createBinOp(spv::Op::OpLogicalAnd, type_bool, original_finite, rounded_infinite),
       truncated_bits, rounded_up_bits);
   spv::Id result_bits = builder_->createTriOp(spv::Op::OpSelect, type_uint, round_up,
                                               safe_rounded_bits, truncated_bits);
-  // Infinity and NaN stay as the host gave them.
   result_bits =
       builder_->createTriOp(spv::Op::OpSelect, type_uint, original_finite, result_bits, value_bits);
   return builder_->createUnaryOp(spv::Op::OpBitcast, type_float, result_bits);
@@ -1042,9 +1032,7 @@ spv::Id SPIRVShaderTranslator::ProcessScalarALUOperation(const ParsedALUInstruct
           builder_->CreateUnaryBuiltinCall(type_float, ext_inst_glsl_std_450_, GLSLstd450FAbs, ps));
     }
     case xenos::ucode::AluScalarOpcode::kMulsPrev2: {
-      // Compute the condition before OpSelectionMerge, which must be the penultimate instruction.
       spv::Id ps = builder_->createLoad(var_main_previous_scalar_, spv::NoPrecision);
-      // ps > -FLT_MAX and src0.b > 0: a NaN or -Inf ps or a NaN src0.b fails, a +Inf one passes.
       spv::Id const_float_max_neg = builder_->makeFloatConstant(-FLT_MAX);
       spv::Id ps_abs =
           builder_->CreateUnaryBuiltinCall(type_float, ext_inst_glsl_std_450_, GLSLstd450FAbs, ps);
@@ -1176,7 +1164,6 @@ spv::Id SPIRVShaderTranslator::ProcessScalarALUOperation(const ParsedALUInstruct
                                      builder_->createBinOp(spv::Op::OpFOrdEqual, type_bool, result,
                                                            builder_->makeFloatConstant(INFINITY)),
                                      const_float_0, result);
-      // Cannot create -0.0f with makeFloatConstant (float comparison), use the bit pattern.
       result =
           builder_->createTriOp(spv::Op::OpSelect, type_uint,
                                 builder_->createBinOp(spv::Op::OpFOrdEqual, type_bool, result,
@@ -1215,7 +1202,6 @@ spv::Id SPIRVShaderTranslator::ProcessScalarALUOperation(const ParsedALUInstruct
                                      builder_->createBinOp(spv::Op::OpFOrdEqual, type_bool, result,
                                                            builder_->makeFloatConstant(INFINITY)),
                                      const_float_0, result);
-      // Cannot create -0.0f with makeFloatConstant (float comparison), use the bit pattern.
       result =
           builder_->createTriOp(spv::Op::OpSelect, type_uint,
                                 builder_->createBinOp(spv::Op::OpFOrdEqual, type_bool, result,
