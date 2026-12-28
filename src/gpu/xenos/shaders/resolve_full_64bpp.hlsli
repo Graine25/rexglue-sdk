@@ -27,14 +27,12 @@ void XeResolveConvert(uint source, out uint4 pixels_01, out uint4 pixels_23) {
       pixels_23 = uint4(XePackFloat16161616(colors.pixel_2), XePackFloat16161616(colors.pixel_3));
       break;
     default:
-      // 32_32_FLOAT.
       pixels_01 = asuint(float4(colors.pixel_0.xy, colors.pixel_1.xy));
       pixels_23 = asuint(float4(colors.pixel_2.xy, colors.pixel_3.xy));
       break;
   }
 }
 
-// The average of 16_16_16_16_FLOAT samples in their own format.
 void XeResolveAverageFloat16161616(uint source, out uint4 pixels_01, out uint4 pixels_23) {
   uint4 red_green = XeResolveAverageHalves(source);
   uint4 blue_alpha = XeResolveAverageHalves(source + 1u);
@@ -47,7 +45,6 @@ void XeResolveAverageFloat16161616(uint source, out uint4 pixels_01, out uint4 p
   pixels_23 = uint4(red_green.z, blue_alpha.z, red_green.w, blue_alpha.w);
 }
 
-// A thread copies 4 pixels.
 XE_RESOLVE_MAIN {
   uint2 pixel = uint2(XE_RESOLVE_THREAD.x << 2u, XE_RESOLVE_THREAD.y);
   XE_BRANCH if (pixel.x >= XeResolveWidthDiv8() << 3u) {
