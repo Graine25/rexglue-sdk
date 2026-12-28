@@ -24,13 +24,10 @@
 
 namespace rex::kernel {
 
-/** One XAM export symbol of the kernel and the body of rexxam it calls. */
 class XAMForward {
  public:
-  /** Adds the forward to the list that BindXAMForwards walks. */
   explicit XAMForward(std::string_view name) noexcept;
 
-  /** Calls the body. Without a bound body it logs an error and leaves the registers as they are. */
   void Call(PPCContext& ctx, u8* base) const {
     PPCFunc* function = function_.load(std::memory_order_acquire);
     if (function) {
@@ -51,26 +48,12 @@ class XAMForward {
   XAMForward* next_ = nullptr;
 };
 
-/**
- * Binds every forward to the body of the same name.
- *
- * @param bodies The bodies the XAM module serves.
- * @return Ok, or the name of an export that has a forward and no body or a body and no forward.
- */
 [[nodiscard]] Result<void> BindXAMForwards(std::span<const xam::XAMBody> bodies);
 
 void UnbindXAMForwards();
 
 }  // namespace rex::kernel
 
-/**
- * Defines the kernel symbol of an XAM export that calls the body rexxam registered under the same
- * name. A program that defines the symbol itself replaces it.
- *
- * @code
- * REX_XAM_FORWARD(__imp__XamGetSystemVersion)
- * @endcode
- */
 #define REX_XAM_FORWARD(name)                              \
   namespace {                                              \
   ::rex::kernel::XAMForward rex_xam_forward_##name{#name}; \
