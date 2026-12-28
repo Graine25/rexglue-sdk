@@ -21,24 +21,8 @@ class App;
 
 namespace rexglue::cli {
 
-/**
- * Registers the shadergen command, which reads compiled shaders, prints what they hold and the
- * microcode disassembly, and translates them to HLSL.
- *
- * @param parent The application the command joins.
- * @param ctx The context shared by the commands.
- * @param pending Receives the action when the command is chosen.
- */
 void RegisterShadergen(CLI::App& parent, const CLIContext& ctx, DeferredAction& pending);
 
-/**
- * Builds the shader cache of a manifest as `shadergen build` does, with the same summary.
- *
- * @param job The input, the output folder, the layout and the DXC settings.
- * @param report Receives the version of DXC and the files it included.
- * @return An error when a file or a shader fails or the cache cannot be written. A shader that the
- * translator refuses is a warning and is not in the cache.
- */
 [[nodiscard]] rex::Result<void> BuildShaderCache(const ShaderBuildJob& job,
                                                  ShaderBuildReport& report);
 
