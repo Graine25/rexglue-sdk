@@ -104,161 +104,62 @@ class WorkspaceHeap;
 
 namespace kernel {
 
-/**
- * Everything one TitleRuntime owns, and the operations that load, run and stop the title. The
- * public TitleRuntime forwards its calls here. The subsystem getters are valid between Load and
- * Unload.
- */
 class TitleState : public ITitleExit,
                    public ITitleDebugOutput,
                    public ITitleWorkspace,
                    public rex::NonCopyable {
  public:
-  /**
-   * Creates an unloaded state with no image selector.
-   *
-   * @param owner The public object that owns this state.
-   */
   explicit TitleState(TitleRuntime& owner);
 
-  /** Unloads the title when it is loaded. */
   ~TitleState();
 
-  /**
-   * Maps guest memory, mounts the game, loads default.xex and its modules, and reads content and
-   * achievement data.
-   *
-   * @return Ok, or an error. Nothing stays mapped on an error.
-   */
   [[nodiscard]] Result<void> Load();
 
-  /**
-   * Attaches the title to the input, audio, graphics and UI systems, starts the APU, calls
-   * OnTitleLaunch of every module that serves ITitleEvents, starts the main thread and freezes the
-   * settings that cannot change after launch.
-   *
-   * @return Ok, or an error. A launch that fails after it began to attach the systems unloads the
-   *         runtime. An earlier error changes nothing, such as the error of a Launch that runs
-   *         during a Launch or an Unload.
-   */
   [[nodiscard]] Result<void> Launch();
 
-  /**
-   * Ends every guest thread, detaches the title, saves content and frees guest memory. Does
-   * nothing when called during an Unload. After Launch it must run on the UI thread, because
-   * detaching the UI system waits for that thread.
-   *
-   * @param reason Why the title unloads.
-   */
   void Unload(TitleUnloadReason reason);
 
-  /** Returns whether a Launch or an Unload is in progress. */
   bool IsChanging() const { return launching_ || unloading_.load(); }
 
-  /** Returns the recompiled code Load selected, null when there is none. */
   IRecompiledImage* GetImage() const { return image_; }
 
-  /**
-   * Calls OnTitleLaunch of a module that started after Launch began to call the others, and holds
-   * the module for OnTitleUnload. Does nothing before that and from the unload of the title on.
-   *
-   * @return Ok, or the error of OnTitleLaunch.
-   */
   [[nodiscard]] Result<void> AddTitleEvents(ITitleEvents& events);
 
-  /** Calls OnTitleUnload of a module that got OnTitleLaunch and releases it. */
   void RemoveTitleEvents(ITitleEvents& events);
 
-  /** Returns whether the title is loaded. It is true between Load and Unload. */
   bool IsLoaded() const;
 
-  /**
-   * Sets the file tree that Load mounts as the game.
-   *
-   * @return Ok, or kRuntime while a title is loaded.
-   */
   [[nodiscard]] Result<void> SetGameSource(std::shared_ptr<filesystem::IFileSystemProvider> source);
 
-  /**
-   * Sets the VFS overlays that Load lays over the game.
-   *
-   * @return Ok, or kRuntime while a title is loaded.
-   */
   [[nodiscard]] Result<void> SetVFSOverlays(std::vector<filesystem::MountSource> overlays);
 
-  /**
-   * Sets the function that Load calls to select the recompiled code.
-   *
-   * @param selector The function, or null for tool mode.
-   * @return Ok, or kRuntime while a title is loaded.
-   */
   [[nodiscard]] Result<void> SetImageSelector(ImageSelector selector);
 
-  /** Returns whether the title is running. It is true between Launch and Unload. */
   bool IsRunning() const;
 
-  /**
-   * @return The ID from the image, 0 when not loaded.
-   */
   u32 GetTitleID() const;
   std::unique_ptr<rex::filesystem::IXDBFTitleData> GetTitleXDBF() const;
 
-  /**
-   * Builds the facts about the title that systems read at attach.
-   *
-   * @return The video mode, and the title ID when an executable is loaded, else 0.
-   */
   TitleInfo GetTitleInfo();
 
-  /**
-   * @return The memory, null before Load.
-   */
   kernel::GuestAddressSpace* GetAddressSpace() const { return memory_.get(); }
 
   GuestMemory& GetGuestMemory() const { return *guest_memory_; }
 
-  /**
-   * @return The file system, null before Load.
-   */
   filesystem::IFileSystem* GetFileSystem() const;
 
-  /** Returns the STFS devices the title created over cache partitions. */
   STFSDeviceRegistry& GetSTFSDevices() { return stfs_devices_; }
 
-  /** Returns the runtime that is loaded in the process, null when none is loaded. */
   [[nodiscard]] static TitleRuntime* GetActive();
 
-  /**
-   * Finds one of the interfaces the kernel module serves for the title that is being set up, runs
-   * or is being torn down.
-   *
-   * @param name The interface name.
-   * @param version The interface version, matched exactly.
-   * @return The title's instance, or null when no title is in that window or the interface is not
-   *         one the title serves.
-   */
   [[nodiscard]] static IInterface* FindServedInterface(std::string_view name, u32 version);
 
-  /**
-   * Starts the GPU reading commands from the ring buffer.
-   *
-   * @param address Physical address of the ring.
-   * @param size_log2 Log2 of its size in quadwords.
-   */
   void InitializeGPURingBuffer(u32 address, u32 size_log2);
 
-  /**
-   * Writes the ring's read pointer to guest memory as commands complete.
-   *
-   * @param address Physical address to write it to.
-   * @param block_size_log2 Log2 of the quadwords between writes.
-   */
   void EnableGPUReadPointerWriteBack(u32 address, u32 block_size_log2);
 
-  /** Returns the APU the XAudio and XMA exports reach, null before Launch. */
   kernel::APU* GetAPU() const { return apu_.get(); }
 
-  /** Parks or resumes the audio worker and the XMA decoder. */
   void SetAudioPaused(bool paused);
 
   bool IsAudioPaused() const;
@@ -267,87 +168,31 @@ class TitleState : public ITitleExit,
 
   kernel::FunctionDispatcher* GetFunctionDispatcher() const { return function_dispatcher_.get(); }
 
-  /**
-   * Finds a metadata file or directory.
-   *
-   * @param relative_path The path under the metadata root.
-   * @return The host path, empty when nothing is found.
-   */
   std::optional<std::filesystem::path> FindMetadataPath(
       const std::filesystem::path& relative_path) const;
 
-  /** Returns the UI system dialogs show through, or null for a runtime built without one. */
   rex::ui::IUISystem* GetUI() const { return ui_; }
 
-  /**
-   * Returns the language the title sees. It resolves kernel.user_language, which follows the host
-   * language for 0 and falls back to English for a value that is not an XLanguage. English before
-   * Load.
-   */
   rex::kernel::XLanguage GetUserLanguage() const { return user_language_; }
 
   const ppc::PPCCodegenFlags& GetCodegenFlags() const { return codegen_flags_; }
 
-  /**
-   * Finds the argument registers a recompiled function of the image reads at its entry.
-   *
-   * @param host The recompiled function, as the image maps it.
-   * @return The registers read, or no value when the image maps no such function or lists none.
-   */
   std::optional<ppc::PPCCallUsage> GetCallUsage(PPCFunc* host) const;
 
-  /**
-   * Stops the guest threads, calls OnTitleUnload of the modules that got OnTitleLaunch in reverse
-   * order, then stops the subsystems and destroys the memory and every other part the runtime
-   * holds.
-   */
   void Shutdown();
 
-  /**
-   * Loads an XEX image into guest memory and makes it the executable.
-   *
-   * @return Ok, or a Runtime error whose code is the status of the load.
-   */
   [[nodiscard]] Result<void> LoadXEXImage(const std::string_view module_path);
 
-  /**
-   * Creates the suspended main thread of the loaded executable. The caller resumes it.
-   *
-   * @return The main thread handle with a count of 1 that the caller closes, 0 when it failed.
-   */
   X_HANDLE PrepareModuleLaunch();
 
-  /**
-   * Reports that the title is about to run. A caller that resumes the main thread from
-   * PrepareModuleLaunch itself must call it before the resume.
-   */
   void ReportTitleLaunched();
 
-  /**
-   * Returns whether the title is running. It turns false when ReportTitleExit starts, before the
-   * OnTitleExit callback runs, and in Shutdown. It is true between ReportTitleLaunched and the
-   * exit. Safe from any thread.
-   */
   [[nodiscard]] bool IsTitleLaunched() const;
 
-  /**
-   * Sets the function called on the thread that exited the title.
-   *
-   * @param callback Function receiving the reason.
-   * @return A guard that removes the callback.
-   */
   [[nodiscard]] rex::ScopeGuard OnTitleExit(rex::MoveOnlyFunction<void(TitleExitReason)> callback);
 
-  /**
-   * Sets the function Shutdown calls after StopThreads and the OnTitleUnload of the modules, for a
-   * title whose Load finished.
-   *
-   * @param callback The function. A new callback replaces the earlier one.
-   * @return A guard that removes the callback.
-   */
   [[nodiscard]] rex::ScopeGuard OnTitleStopped(rex::MoveOnlyFunction<void()> callback);
 
-  /** Reports that the title exited. Only the first report reaches the callback. */
   void ReportTitleExit(TitleExitReason reason);
 
   kernel::IObjectTable& GetObjectTable();
@@ -369,13 +214,6 @@ class TitleState : public ITitleExit,
 
   u32 GetKernelGlobals() const { return kernel_guest_globals_; }
 
-  /**
-   * Returns the guest address of the type object that a kernel object of a type points at.
-   *
-   * @param type The type of the kernel object.
-   * @return The address of the exported type global, such as ExEventObjectType, or 0 when the
-   *         type has none or the globals are not set up.
-   */
   u32 GetObjectTypeAddress(ObjectType type) const;
 
   u32 GetTitleProcess() const {
@@ -386,24 +224,14 @@ class TitleState : public ITitleExit,
     return kernel_guest_globals_ + offsetof(kernel::KernelGuestGlobals, system_process);
   }
 
-  /**
-   * @return The address, 0 before Load.
-   */
   u32 GetProcessInfoBlockAddress() const { return kernel_guest_globals_ ? GetTitleProcess() : 0; }
 
-  /** Sets the process type of the title process block. */
   void SetProcessType(u32 value);
 
-  /** Returns the process type of the title process block. */
   u32 GetProcessType() const;
 
-  /**
-   * Runs the title terminate notifications, then stops every guest thread. Does not return when
-   * called from a guest thread.
-   */
   void TerminateTitle() override;
 
-  /** Reports a title exit, then terminates the title from the calling thread. */
   void ExitTitle(TitleExitReason reason) override;
 
   void SetCategory(const rex::log::LogCategory& category) override;
@@ -413,30 +241,19 @@ class TitleState : public ITitleExit,
   void Write(std::string_view text, TextEncoding encoding) override;
   void Flush() override;
 
-  /** Allocates from the current workspace, which a title workspace size header can replace. */
   [[nodiscard]] Result<u32> Allocate(u32 size, bool zero) override;
   void Free(u32 address) override;
 
   bool IsTerminatingTitle() const { return terminating_title_.load(std::memory_order_acquire); }
 
-  /**
-   * Registers a title terminate notification.
-   *
-   * @param registration Address of the title's EX_TITLE_TERMINATE_REGISTRATION.
-   */
   void RegisterTitleTerminateNotification(u32 registration);
 
-  /**
-   * Removes a title terminate notification.
-   *
-   * @param registration Address of the title's EX_TITLE_TERMINATE_REGISTRATION.
-   */
   void RemoveTitleTerminateNotification(u32 registration);
 
   KernelSettings& GetKernelSettings() const;
 
   kernel::shim::GuestHeap heap;
-  std::atomic<u32> fiber_count{0}; /**< Fibers created, for unique IDs. */
+  std::atomic<u32> fiber_count{0};
   std::atomic<u32> audio_submit_logs{0};
 
   [[nodiscard]] Result<void> AttachSystems(gpu::IGraphicsControl* graphics, rex::ui::IUISystem* ui,
@@ -474,12 +291,6 @@ class TitleState : public ITitleExit,
   void DestroyXAM();
   void LoadAchievements();
 
-  /**
-   * Reports whether a terminate notification runs past the timeout.
-   *
-   * @param timeout The longest wait.
-   * @return True when one runs past it.
-   */
   bool RunTitleTerminateNotifications(std::chrono::milliseconds timeout);
 
   std::mutex title_exit_mutex_;
@@ -493,7 +304,6 @@ class TitleState : public ITitleExit,
   std::atomic<bool> title_launched_{false};
   TitleUnloadReason unload_reason_ = TitleUnloadReason::kAppStop;
   std::vector<ITitleEvents*> title_events_;
-  /** True from the first OnTitleLaunch of Launch until Shutdown calls OnTitleUnload. */
   bool title_events_open_ = false;
   std::atomic<bool> unloading_{false};
   bool launching_ = false;
@@ -556,7 +366,6 @@ class TitleState : public ITitleExit,
   std::unique_ptr<kernel::APU> apu_;
 };
 
-/** Returns the kernel instance of a runtime, for the kernel, XAM and tests. */
 TitleState& StateOf(const TitleRuntime& runtime);
 
 }  // namespace kernel
