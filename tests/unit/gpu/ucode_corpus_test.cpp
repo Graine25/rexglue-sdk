@@ -32,10 +32,6 @@ using rex::u32;
 
 constexpr u32 kSPIRVMagic = 0x07230203;
 
-/**
- * Counts the OpImageSample* instructions, opcodes 87 to 94, by the name of the image variable they
- * sample.
- */
 std::map<std::string, u32> CountImageSamples(const std::vector<u32>& words) {
   constexpr u32 kOpName = 5;
   constexpr u32 kOpLoad = 61;
@@ -83,10 +79,6 @@ std::map<std::string, u32> CountImageSamples(const std::vector<u32>& words) {
   return samples;
 }
 
-/**
- * The samples of 2D fetches from tf0 to tf<count - 1>, one from the unsigned and one from the
- * signed view of each.
- */
 std::map<std::string, u32> ExpectedSamples(u32 count) {
   std::map<std::string, u32> samples;
   for (u32 i = 0; i < count; ++i) {
@@ -118,7 +110,6 @@ REX_TEST_CASE("Every corpus shader translates in host render target and FSI mode
 }
 
 REX_TEST_CASE("A pixel shader with N texture fetches samples N times", "[gpu]") {
-  // Each fetch samples the unsigned and the signed view of its texture, on two branches.
   for (const u32 count : {1u, 4u}) {
     INFO(count << " texture fetches");
     CHECK(CountImageSamples(rex::test::TranslateSPIRV(rex::test::BuildPixelUcode(count, 32))) ==
