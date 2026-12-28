@@ -94,7 +94,7 @@ int MoveNoReplace(const std::filesystem::path& from, const std::filesystem::path
 
 }  // namespace
 
-HostFile::HostFile(Key /*key*/, std::filesystem::path path, NativeHandle native)
+HostFile::HostFile(Key, std::filesystem::path path, NativeHandle native)
     : path_(std::move(path)), native_(native) {}
 
 HostFile::~HostFile() {
@@ -203,7 +203,6 @@ std::optional<HostFileStat> HostStat(const std::filesystem::path& path) {
     return std::nullopt;
   }
 #if REX_PLATFORM_MAC
-  // canonical returns the name as the folder stores it, which path.filename() does not on macOS.
   std::error_code ec;
   if (const std::filesystem::path stored = std::filesystem::canonical(path, ec); !ec) {
     return FromStat(stored.filename(), st);
