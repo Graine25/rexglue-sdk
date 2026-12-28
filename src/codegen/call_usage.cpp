@@ -23,10 +23,8 @@ constexpr u32 kFirstArgumentFPR = 1;
 constexpr u32 kFPRArgumentCount = 13;
 constexpr size_t kExit = ~static_cast<size_t>(0);
 
-/** r14 to r31, and f14 to f31. */
 constexpr u32 kNonVolatileMask = 0xFFFFC000u;
 
-/** v14 to v31 and v64 to v127. */
 std::bitset<128> NonVolatileVectorMask() {
   std::bitset<128> mask;
   for (u32 n = 14; n < 32; ++n) {
@@ -60,7 +58,6 @@ Live operator~(const Live& a) {
 struct Node {
   const Instruction* instruction = nullptr;
   RegisterEffects effects;
-  /** The function a direct call or tail branch out of the function reaches, if any. */
   std::optional<u32> callee;
   std::vector<size_t> successors;
 };
@@ -167,10 +164,6 @@ std::vector<Node> BuildNodes(const FunctionNode& fn, const std::unordered_set<u3
   return nodes;
 }
 
-/**
- * Runs a backward liveness analysis over the nodes to a fixpoint and returns the registers live at
- * the entry of the function. uses[i] and defs[i] are the registers node i reads and writes.
- */
 template <typename T>
 T LiveAtEntry(const FunctionNode& fn, const std::vector<Node>& nodes, const std::vector<T>& uses,
               const std::vector<T>& defs) {
@@ -197,11 +190,6 @@ T LiveAtEntry(const FunctionNode& fn, const std::vector<Node>& nodes, const std:
   return entry == nodes.end() ? T{} : live_in[static_cast<size_t>(entry - nodes.begin())];
 }
 
-/**
- * Computes a value for every function, again for its callers whenever it changes, until no value
- * changes. compute(fn, values) gives the value of fn from the values known so far. Values equal to
- * T{} are left out of the result.
- */
 template <typename T, typename Compute>
 std::unordered_map<u32, T> ComputeOverCalls(std::span<const FunctionNode* const> functions,
                                             const std::unordered_set<u32>& millicode,
