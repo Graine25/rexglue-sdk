@@ -94,7 +94,6 @@ struct Record {
 
 Record g_record;
 
-/** Records when it shuts down. Added last, it is the first module above core to shut down. */
 class LastProbe final : public rex::Module {
  public:
   REX_MODULE_NAME(rex::ModuleName("reload_last_probe"))
@@ -104,7 +103,6 @@ class LastProbe final : public rex::Module {
   int run = 0;
 };
 
-/** Records the title unloads and the shutdown of one run. */
 class EventsProbe final : public rex::Module, public rex::kernel::TitleEvents {
  public:
   REX_MODULE_NAME(rex::ModuleName("reload_events"))
@@ -127,7 +125,6 @@ class AboveSettings final : public rex::SettingOwner {
   AboveSettings() : SettingOwner("reloadabove") {}
 };
 
-/** Registers a setting owner while it is connected. */
 class AboveModule final : public rex::Module {
  public:
   REX_MODULE_NAME(rex::ModuleName("reload_above"))
@@ -369,7 +366,6 @@ std::array<rex::u8, 0x14> DigestOf(rex::u8 byte) {
   return digest;
 }
 
-/** Records the variant of each attach. */
 class VariantCode final : public rex::kernel::RecompiledModule {
  public:
   VariantCode(std::string_view name, const char* variant, rex::u8 digest, const rex::u32& address)
@@ -466,7 +462,6 @@ std::atomic<bool> g_sync_arm{false};
 std::atomic<bool> g_sync_entered{false};
 std::atomic<bool> g_sync_served{false};
 
-/** A graphics driver whose present thread waits on the UI thread once. */
 class SyncGraphics final : public rex::Module, public rex::gpu::IXenosGraphicsDriver {
  public:
   REX_MODULE_NAME(rex::ModuleName("rexgpu-count"))
@@ -576,7 +571,6 @@ struct HoldRecord {
 
 HoldRecord g_hold;
 
-/** Holds an object of a library above core until the app is destroyed. */
 class HoldApp final : public rex::test::ObjectApp<rex::app::App> {
  public:
   HoldApp() : ObjectApp("hold_reload") {}
@@ -647,7 +641,6 @@ struct StopRuns {
 
 StopRuns g_stop;
 
-/** Records whether the run unloads to core when OnStop runs. */
 class StopApp final : public rex::test::ObjectApp<rex::app::App> {
  public:
   StopApp() : ObjectApp("stop_reload") {}
