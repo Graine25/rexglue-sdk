@@ -1,4 +1,3 @@
-# rexxenos
 add_library(
   rexxenos STATIC
   format.cpp
