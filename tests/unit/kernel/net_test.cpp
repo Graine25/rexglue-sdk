@@ -496,7 +496,6 @@ REX_TEST_CASE("net: a bind to a port in use fails with WSAEADDRINUSE", "[kernel]
 
 namespace {
 
-/** Reports whether the host lets this process bind a datagram socket to an address and port. */
 bool HostAllowsBind(u32 address, u16 port) {
   sockaddr_in name{};
   name.sin_family = AF_INET;
