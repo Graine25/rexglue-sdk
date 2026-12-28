@@ -33,11 +33,6 @@ class TitleRuntime;
 
 namespace rex::kernel {
 
-/**
- * Counts the host threads that run a KernelThread from creation to the end of their entry
- * function, which includes the deletion of the KernelThread. The host threads share ownership, so
- * the fence outlives the registry.
- */
 class HostFence {
  public:
   void Enter() {
@@ -54,21 +49,11 @@ class HostFence {
     idle_.notify_all();
   }
 
-  /** Returns the number of host threads that run. */
   [[nodiscard]] u32 GetCount() {
     std::lock_guard lock(mutex_);
     return count_;
   }
 
-  /**
-   * Waits until no more than the given number of host threads run. It never gives up, because a
-   * host thread that still runs would use what the caller frees next.
-   *
-   * @tparam Report A callable taking the number of host threads that run.
-   * @param remaining The host threads allowed to run, 1 when the caller is one of them.
-   * @param step The time between two calls of report.
-   * @param report Called after each step in which the host threads did not end.
-   */
   template <typename Report>
   void WaitIdle(u32 remaining, std::chrono::milliseconds step, Report report) {
     for (;;) {
@@ -90,18 +75,12 @@ class HostFence {
   u32 count_ = 0;
 };
 
-/**
- * The place of one KernelThread in the HostFence. The KernelThread and its host thread share it,
- * and the first of them to call Leave removes the thread from the count, so the count leaves once
- * whichever of the two ends the thread.
- */
 class HostSlot {
  public:
   explicit HostSlot(std::shared_ptr<HostFence> fence) : fence_(std::move(fence)) {
     fence_->Enter();
   }
 
-  /** Called by the host thread when its entry function starts. */
   void MarkEntered() { entered_.store(true, std::memory_order_release); }
 
   [[nodiscard]] bool IsEntered() const { return entered_.load(std::memory_order_acquire); }
@@ -120,10 +99,6 @@ class HostSlot {
 
 class ThreadRegistry final : public IThreadRegistry, public IObjectWaiter {
  public:
-  /**
-   * @param runtime The runtime whose process blocks hold the TLS bitmaps.
-   * @param table Table of thread handles.
-   */
   ThreadRegistry(TitleRuntime& runtime, ObjectTable& table);
   ~ThreadRegistry() override;
 
@@ -152,32 +127,16 @@ class ThreadRegistry final : public IThreadRegistry, public IObjectWaiter {
   void RegisterThreadNotify(u32 notification) override;
   void UnregisterThreadNotify(u32 notification) override;
 
-  /**
-   * Marks a thread as finished. The KernelThread is destroyed once its handles are closed and no
-   * pin is held.
-   */
   void MarkExited(KernelThread& thread);
 
-  /**
-   * Marks the last handle of a thread as closed. The KernelThread is destroyed once the thread
-   * finished and no pin is held.
-   */
   void MarkHandlesClosed(u32 thread_id);
 
-  /** Destroys the host fibers no title deleted and frees their guest stacks and context blocks. */
   void DestroyFibers();
 
-  /**
-   * Waits until every host thread of a KernelThread has ended its entry function. Teardown calls it
-   * before it frees what a KernelThread reads while it is destroyed, which the destruction of a
-   * thread that left the registry does after the wait on the host thread handles is over.
-   */
   void WaitForHosts(std::chrono::milliseconds interval);
 
-  /** Returns the fence that counts the host threads, shared with each of them. */
   [[nodiscard]] std::shared_ptr<HostFence> GetHostFence() const { return host_fence_; }
 
-  /** Returns a copy of the registered thread notifications, in registration order. */
   std::vector<u32> GetThreadNotifications();
 
  private:
