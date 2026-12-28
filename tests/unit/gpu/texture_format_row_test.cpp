@@ -95,7 +95,6 @@ REX_TEST_CASE("The formats that read as another format have its row", "[gpu]") {
     CAPTURE(static_cast<u32>(format));
     CHECK(GetRow(format) == GetRow(same));
   }
-  // 8_8_8_8_AS_16_16_16_16 reads as 8_8_8_8 with the gamma curve of 16 bit units.
   TextureFormatRow row = GetRow(k_8_8_8_8_AS_16_16_16_16);
   CHECK(row.gamma_curve == TextureGammaCurve::kUnit16);
   row.gamma_curve = TextureGammaCurve::kByte;
