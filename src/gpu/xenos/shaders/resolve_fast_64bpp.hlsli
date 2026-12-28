@@ -22,7 +22,6 @@ void XeResolveSwap4PixelsRedBlue64bpp(inout uint4 pixels_01, inout uint4 pixels_
   }
 }
 
-// A thread copies 4 pixels.
 XE_RESOLVE_MAIN {
   uint2 pixel = uint2(XE_RESOLVE_THREAD.x << 2u, XE_RESOLVE_THREAD.y);
   XE_BRANCH if (pixel.x >= XeResolveWidthDiv8() << 3u) {
