@@ -47,10 +47,8 @@ struct SPIRVDraw {
   texture_rules::Float4 layer_border_color = {};
 };
 
-/** A VulkanTestDevice that draws with the run-time SPIR-V translator's pixel shaders. */
 class SPIRVDevice : public VulkanTestDevice {
  public:
-  /** @return The translator features that the device supports and enables. */
   rex::gpu::SPIRVShaderTranslator::Features GetTranslatorFeatures() const {
     rex::gpu::SPIRVShaderTranslator::Features features(false);
     features.spirv_version = spv::Spv_1_5;
@@ -63,14 +61,6 @@ class SPIRVDevice : public VulkanTestDevice {
     return features;
   }
 
-  /**
-   * Draws each draw into its own pixel.
-   *
-   * @param shader A translated pixel shader with the features of GetTranslatorFeatures.
-   * @param draws The state of each draw.
-   * @param texture The texture and sampler of every fetch. Zeros without one.
-   * @return The first color output of every draw.
-   */
   std::vector<texture_rules::Float4> Run(
       const PreparedSPIRV& shader, const std::vector<SPIRVDraw>& draws,
       const std::optional<texture_rules::TextureRuleTexture>& texture) {
@@ -145,11 +135,6 @@ class SPIRVDevice : public VulkanTestDevice {
     return pixels;
   }
 
-  /**
-   * Runs a compute shader that converts each input on its own.
-   *
-   * @param emit Returns the uint result for the uint input, with the GLSL.std.450 import.
-   */
   template <typename Emit>
   std::vector<rex::u32> Convert(std::span<const rex::u32> inputs, const Emit& emit) {
     Bound bound;
@@ -521,7 +506,6 @@ class SPIRVDevice : public VulkanTestDevice {
     using rex::u32;
     const bool is_3d = type == VK_IMAGE_TYPE_3D;
     const u32 layer_count = is_3d ? 1 : texture.layer_count;
-    // A 3D texture without a depth is one texel of zeros.
     const bool has_volume = is_3d && texture.depth.has_value();
     const u32 mip_count = !is_3d || has_volume ? texture.mip_count : 1;
     const VkExtent3D extent =
