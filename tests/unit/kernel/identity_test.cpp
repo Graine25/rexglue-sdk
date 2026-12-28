@@ -42,7 +42,6 @@ REX_TEST_CASE("identity: a guest initialised event keeps its object and takes no
     const auto registered = table.GetByAddress(event);
     REQUIRE(registered);
     CHECK(registered.GetKernelObject().handles.empty());
-    // KeSetEvent returns the state from before, clear for a new event.
     CHECK(c.Kernel("KeSetEvent", {event, 0, 0}) == 0);
     const auto again = table.GetByAddress(event);
     REQUIRE(again);
