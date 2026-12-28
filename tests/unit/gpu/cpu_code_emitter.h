@@ -21,10 +21,6 @@
 
 namespace rex::test {
 
-/**
- * Runs the shader code steps on the CPU. A zero's highest bit is -1 as SPIR-V FindUMsb gives it,
- * or 32 as 31 XOR DXBC firstbit_hi gives it.
- */
 class CPUCodeEmitter {
  public:
   using Value = u32;
@@ -33,7 +29,6 @@ class CPUCodeEmitter {
   explicit CPUCodeEmitter(bool zero_highest_bit_32 = false)
       : zero_highest_bit_32_(zero_highest_bit_32) {}
 
-  /** Whether a shift was by 32 or more, or a select was of a value that is not a bool. */
   bool IsMisused() const { return misused_; }
 
   Value Constant(u32 value) { return value; }
@@ -69,7 +64,6 @@ class CPUCodeEmitter {
     }
     return 0;
   }
-  /** The low 32 bits of the unsigned product. */
   Value MultiplyLow(u32 a, u32 b) const { return a * b; }
   Value Compare(gpu::alu::IntCompare op, u32 a, u32 b) {
     switch (op) {
