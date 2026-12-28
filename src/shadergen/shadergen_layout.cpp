@@ -61,7 +61,6 @@ Result<void> Fail(const std::string& message) {
   return Err<void>(ErrorCategory::kConfig, "shader layout: " + message);
 }
 
-/** One key of a table of the layout file, with the line the template shows above it. */
 struct SubKey {
   SubKey(std::string_view key_name, std::string_view key_comment,
          std::vector<std::string_view> key_placeholders = {})
@@ -69,7 +68,6 @@ struct SubKey {
 
   std::string_view name;
   std::string_view comment;
-  /** The placeholders the value takes, or empty. */
   std::vector<std::string_view> placeholders;
 };
 
@@ -256,7 +254,6 @@ const SubKey& FindSubKey(const SubKeys& keys, std::string_view name) {
                        [&](const SubKey& key) { return key.name == name; });
 }
 
-/** Fails on a key the table is not allowed to have, so a typo is not silently ignored. */
 Result<void> CheckKeys(const toml::table& table, const std::string& context,
                        const std::vector<std::string_view>& allowed) {
   for (const auto& [key, value] : table) {
@@ -287,10 +284,6 @@ Result<void> ReadString(const toml::table& table, std::string_view key, const st
   return {};
 }
 
-/**
- * Fails on a `{name}` in an expression that is not in the allowed set, or on a brace that does not
- * close, so a misspelt placeholder is not copied into the shader.
- */
 Result<void> CheckPlaceholders(const std::string& expression, const std::string& context,
                                std::string_view key, const std::vector<std::string_view>& allowed) {
   std::string list;
@@ -321,7 +314,6 @@ Result<void> CheckPlaceholders(const std::string& expression, const std::string&
   return {};
 }
 
-/** Reads a string that the table must have and that must not be empty. */
 Result<void> RequireString(const toml::table& table, std::string_view key,
                            const std::string& context, const SubKeys& keys, std::string& out) {
   REX_TRY_VOID(ReadString(table, key, context, out));
@@ -554,7 +546,6 @@ std::optional<u64> ParseHash(std::string_view text) {
   return value;
 }
 
-/** Reads a shader of a rule, which is a hash or a name from the shader_names table. */
 Result<u64> ReadShader(const std::string& text, const std::string& context, std::string_view key,
                        const ShaderBindingLayout& layout) {
   for (const auto& [hash, name] : layout.shader_names) {
@@ -600,7 +591,6 @@ Result<void> ReadShaderNames(const toml::table& root, ShaderBindingLayout& layou
   return {};
 }
 
-/** Gets the array of tables a key holds, or null when the key is missing, or fails. */
 Result<void> GetTableArray(const toml::table& root, std::string_view key,
                            const toml::array*& array) {
   array = nullptr;
@@ -615,10 +605,6 @@ Result<void> GetTableArray(const toml::table& root, std::string_view key,
   return {};
 }
 
-/**
- * Fails when an input repeats the usage and index of an earlier input of the same list, or when
- * check_location is set and the location of an earlier input.
- */
 Result<void> CheckNewInput(const std::vector<VertexInputBinding>& earlier,
                            const VertexInputBinding& input, const std::string& context,
                            bool check_location) {
@@ -744,7 +730,6 @@ Result<void> ReadVertexInputOverrides(const toml::table& root, ShaderBindingLayo
   return {};
 }
 
-/** Reads the list of shaders of a rule, which is required and not empty. */
 Result<void> ReadShaderHashes(const toml::table& table, const std::string& context,
                               const ShaderBindingLayout& layout, std::vector<u64>& out) {
   const toml::node* node = table.get("shaders");
@@ -767,7 +752,6 @@ Result<void> ReadShaderHashes(const toml::table& table, const std::string& conte
   return {};
 }
 
-/** Reads the register index of a rule, which is required. */
 Result<void> ReadRegister(const toml::table& table, const std::string& context, u32& out) {
   if (!table.contains("register")) {
     return Fail(std::format("{}'register' is required", context));
@@ -815,7 +799,6 @@ Result<void> ReadCompareFetchRules(const toml::table& root, ShaderBindingLayout&
   return {};
 }
 
-/** Reads the literals of a rule, each a register and its components, such as "c7.xy". */
 Result<void> ReadLiterals(const toml::table& table, const std::string& context,
                           std::vector<LiteralComponent>& out) {
   constexpr u32 kFloatConstantCount = 256;
@@ -894,7 +877,6 @@ Result<void> ReadLiteralRules(const toml::table& root, ShaderBindingLayout& layo
   return {};
 }
 
-/** Reads the six dwords of a texture class, which hold no bit outside the class. */
 Result<void> ReadClassWords(const toml::table& table, const std::string& context,
                             std::array<u32, 6>& out) {
   const toml::node* node = table.get("words");
@@ -919,7 +901,6 @@ Result<void> ReadClassWords(const toml::table& table, const std::string& context
   return {};
 }
 
-/** Reads the list of fetch constants of a rule, which is empty when it is left out. */
 Result<void> ReadSlots(const toml::table& table, const std::string& context,
                        std::vector<u32>& out) {
   constexpr u32 kFetchConstantCount = 32;
@@ -943,13 +924,11 @@ Result<void> ReadSlots(const toml::table& table, const std::string& context,
   return {};
 }
 
-/** True when two lists share an entry. An empty list holds every entry. */
 template <typename T>
 bool Overlaps(const std::vector<T>& a, const std::vector<T>& b) {
   return a.empty() || b.empty() || std::ranges::find_first_of(a, b) != a.end();
 }
 
-/** Reads the tables of one array of rules that select texture reads for slots of shaders. */
 template <typename Rule>
 Result<void> ReadTextureRules(const toml::table& root, std::string_view key,
                               ShaderBindingLayout& layout, std::vector<Rule>& rules) {
@@ -1050,8 +1029,6 @@ Result<void> ReadInterpolators(const toml::table& root, ShaderBindingLayout& lay
   return {};
 }
 
-// ---- Writing the template.
-
 std::string EscapeString(std::string_view text) {
   std::string out;
   for (char c : text) {
@@ -1069,7 +1046,6 @@ void AddComment(std::string& out, std::string_view comment, std::string_view pre
   out += '\n';
 }
 
-/** The comment of a key, with the placeholders its value takes. */
 std::string GetComment(std::string_view comment,
                        const std::vector<std::string_view>& placeholders) {
   std::string text(comment);
@@ -1083,10 +1059,6 @@ std::string GetComment(std::string_view comment,
   return text;
 }
 
-/**
- * Adds one table with the comments of its keys above them, for the first entry only. A commented
- * table starts its lines with "# " and its key comments with "#   ", as an example does.
- */
 void AddEntry(std::string& out, std::string_view header, const SubKeys& keys,
               const std::vector<std::string>& values, bool with_comments, bool commented = false) {
   const std::string_view prefix = commented ? "# " : "";
@@ -1113,16 +1085,12 @@ std::string UsageStem(ShaderUsage usage) {
   return std::string(stem);
 }
 
-/** A key of the top level of the layout file. */
 struct LayoutKey {
   std::string name;
   std::string comment;
   std::vector<std::string_view> placeholders;
-  /** Reads the key from the root table into the layout. */
   std::function<Result<void>(const toml::table&, ShaderBindingLayout&)> read;
-  /** Adds the key at the value it has in the reference layout, with its comment. */
   std::function<void(const ShaderBindingLayout&, std::string&)> render;
-  /** A table, which the template writes after all the plain keys. */
   bool is_table = false;
 };
 
@@ -1199,7 +1167,6 @@ LayoutKey ConstantBlockKey(const std::string& name, const std::string& comment,
   return key;
 }
 
-/** Adds the lines of an example as comments, with the comment of each key above it. */
 void AddExample(std::string& out, const SubKeys& keys, std::string_view header,
                 const std::vector<std::pair<std::string_view, std::string>>& lines) {
   out += std::format("# {}\n", header);
