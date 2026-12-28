@@ -5,7 +5,6 @@
 
 #include "resolve.hlsli"
 
-// xenos::ColorFormat.
 #define kXenosColorFormat_1_5_5_5 3u
 #define kXenosColorFormat_5_6_5 4u
 #define kXenosColorFormat_6_5_5 5u
@@ -35,7 +34,6 @@ float XeResolveExpBiasFactor() {
   return asfloat(((int(xe_resolve_dest_info) << 10) >> 26 << 23) + 0x3F800000);
 }
 
-// The lowest 16_16 and 16_16_16_16 value. The range of the console is -32 to 32.
 #define XE_FIXED_16_MIN -32.0
 
 float4 XeUnpackUNorm8888(uint value) {
@@ -47,7 +45,6 @@ float4 XeUnpackUNorm1010102(uint value) {
                 uint4(1023u, 1023u, 1023u, 3u)) *
          float4(1.0 / 1023.0, 1.0 / 1023.0, 1.0 / 1023.0, 1.0 / 3.0);
 }
-// Floats of 10 bits with 3 bits of exponent.
 float4 XeUnpackFloat10(uint4 values) {
   uint4 zero = uint4(0u, 0u, 0u, 0u);
   uint4 codes = values & 1023u;
@@ -63,13 +60,11 @@ float4 XeUnpackFloat1010102(uint value) {
   return float4(XeUnpackFloat10(uint4(value, value, value, value) >> uint4(0u, 10u, 20u, 0u)).xyz,
                 float(value >> 30u) * (1.0 / 3.0));
 }
-// The high 16 bits of each value.
 float4 XeUnpackFixed16(uint4 values) {
   return max(float4(XE_FIXED_16_MIN, XE_FIXED_16_MIN, XE_FIXED_16_MIN, XE_FIXED_16_MIN),
              float4(int4(values) >> 16) * (32.0 / 32767.0));
 }
 
-// Colors of the pixels of a thread.
 struct XeResolveColors {
   float4 pixel_0;
   float4 pixel_1;
@@ -89,15 +84,12 @@ XeResolveColors XeResolveAdd(XeResolveColors a, XeResolveColors b) {
   return a;
 }
 
-// The dwords from a pixel to the next one.
 uint XeResolvePixelStride() {
   return 1u << (XeResolveIs64BPP() + XeSamplesLog2(XeResolveMSAASamples()).x);
 }
-// The dwords from a row of samples to the next one, and from a sample to the one at its right.
 uint XeResolveSampleRowStride() { return 80u * XeResolveScale().x; }
 uint XeResolveSampleStride() { return 1u << XeResolveIs64BPP(); }
 
-// One dword of each of 4 pixels.
 uint4 XeResolveLoadDwords(uint source, uint stride) {
   uint4 dwords;
   XE_BRANCH if (stride == 1u) {
@@ -136,7 +128,6 @@ float4 XeUnpackFloat16161616(uint2 value) {
 }
 float4 XeUnpackFloat3232(uint2 value) { return float4(asfloat(value), 0.0, 0.0); }
 
-// One sample of each pixel.
 XeResolveColors XeResolveLoadSamples(uint source) {
   XeResolveColors colors;
   uint stride = XeResolvePixelStride();
@@ -220,8 +211,6 @@ XeResolveColors XeResolveLoadSamples(uint source) {
   return colors;
 }
 
-// The colors of the pixels from the dword of the first sample of the first one, averaged, with the
-// exponent bias and the swap of red and blue.
 XeResolveColors XeResolveLoadColors(uint source) {
   XeResolveColors colors = XeResolveLoadSamples(source);
   float factor = XeResolveExpBiasFactor();
@@ -254,8 +243,6 @@ XeResolveColors XeResolveLoadColors(uint source) {
   return colors;
 }
 
-// The average of 16 bit float samples in their own format, one dword of each of 4 pixels. The
-// console averages the codes as signed integers and cuts the averages of samples in a row.
 uint4 XeAverageHalves(uint4 a, uint4 b, int rounding) {
   int4 low = ((int4(a << 16u) >> 16) + (int4(b << 16u) >> 16) + rounding) >> 1;
   int4 high = ((int4(a) >> 16) + (int4(b) >> 16) + rounding) >> 1;
@@ -274,7 +261,6 @@ uint4 XeResolveAverageHalves(uint source) {
   return XeAverageHalves(top, bottom, 1);
 }
 
-// Each component of a color rounded to an integer after a scale.
 uint4 XeToUNorm(float4 color, float4 scale) { return uint4(saturate(color) * scale + 0.5); }
 uint XePackUNorm8888(float4 color) {
   uint4 n = XeToUNorm(color, float4(255.0, 255.0, 255.0, 255.0));
