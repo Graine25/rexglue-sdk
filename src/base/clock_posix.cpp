@@ -22,7 +22,6 @@ u64 Clock::GetHostTickFrequency() noexcept {
   timespec res;
   int error = clock_getres(CLOCK_MONOTONIC, &res);
   REX_ASSERT(error == 0);
-  // Sub second resolution is required.
   REX_ASSERT(res.tv_sec == 0);
 
   return 1000000000ull / res.tv_nsec;
@@ -31,7 +30,6 @@ u64 Clock::GetHostTickFrequency() noexcept {
 
 u64 Clock::GetHostTickCount() noexcept {
 #ifdef __APPLE__
-  // Ticks must stay in mach units, since nanoseconds against the 24 MHz frequency run 41x fast.
   return mach_absolute_time();
 #else
   timespec tp;
@@ -50,7 +48,6 @@ u64 Clock::QueryHostSystemTime() noexcept {
   int error = gettimeofday(&now, nullptr);
   REX_ASSERT(error == 0);
 
-  // FILETIME counts 100ns intervals.
   return static_cast<u64>((static_cast<i64>(now.tv_sec) + kSeconds1601To1970) * 10000000ull +
                           now.tv_usec * 10);
 }
