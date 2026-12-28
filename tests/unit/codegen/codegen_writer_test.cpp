@@ -42,7 +42,6 @@ using rex::test::ReadText;
 constexpr u32 kBaseAddress = 0x82000000;
 constexpr u32 kFunctionCount = 4;
 
-// One `blr` (0x4E800020) per function.
 std::vector<u8> BuildBlrBinary(u32 function_count) {
   std::vector<u8> data;
   data.reserve(size_t{function_count} * 4);
@@ -317,7 +316,6 @@ REX_TEST_CASE("A changed function rewrites only the files that differ",
   auto initial_count = first.GetWrittenFiles().size();
   REQUIRE(initial_count > 1);
 
-  // Touches init.h, init.cpp, register.cpp and one recomp file, not sources.cmake.
   fx.ctx->graph.SetFunctionName(kBaseAddress + 4, "renamed_function");
 
   CodegenWriter second(*fx.ctx);
@@ -378,7 +376,6 @@ REX_TEST_CASE("Every name a recomp file calls is declared in its header",
       declared.insert((*it)[1].str());
     }
 
-    // A call may precede its definition, so only a declaration makes it valid.
     for (std::sregex_iterator it(body.begin(), body.end(), kCallRe), end; it != end; ++it) {
       auto called = (*it)[1].str();
       INFO("file " << name << " calls " << called << " with no declaration");
@@ -389,7 +386,6 @@ REX_TEST_CASE("Every name a recomp file calls is declared in its header",
 
 REX_TEST_CASE("An emit worker's error reaches the caller of Write as its text",
               "[codegen][codegen_writer]") {
-  // A call to an import named with a non numeric ordinal makes std::stoul throw in the worker.
   const std::vector<u8> data = {0x48, 0x00, 0x00, 0x09, 0x4E, 0x80,
                                 0x00, 0x20, 0x4E, 0x80, 0x00, 0x20};
   rex::test::TempFolder folder("rexglue_writer_failure_");
