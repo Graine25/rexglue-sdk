@@ -176,7 +176,6 @@ u8 XamGetLocaleEx(u8 max_country_id, u8 max_locale_id) {
     }
   }
 
-  // Locale IDs are 20 JP, 21 KR, 35 GB and 36 US.
   auto game_region = GetGameRegion();
   auto region = static_cast<u8>((game_region & 0xFF00u) >> 8);
   if (region == 1) {
