@@ -18,39 +18,25 @@
 
 namespace rex::gpu {
 
-/**
- * A stream of commands, each a header and its arguments in whole uintmax_t elements.
- *
- * @tparam CommandType The command enum of the driver.
- */
 template <typename CommandType>
 class DeferredStream {
  public:
-  /** Start of every command in the stream. */
   struct Header {
     CommandType command;
-    u32 arguments_size_elements; /**< Elements of arguments that follow the header. */
+    u32 arguments_size_elements;
   };
 
-  /** Elements a header takes in the stream. */
   static constexpr size_t kHeaderSizeElements =
       (sizeof(Header) + sizeof(uintmax_t) - 1) / sizeof(uintmax_t);
 
-  /** Reserves room for bytes of commands. */
   void Reserve(size_t bytes) { stream_.reserve(bytes / sizeof(uintmax_t)); }
 
-  /** Discards every command and keeps the capacity. */
   void Clear() { stream_.clear(); }
 
   const uintmax_t* Data() const { return stream_.data(); }
 
   size_t Size() const { return stream_.size(); }
 
-  /**
-   * Appends a header and room for its arguments.
-   *
-   * @return The start of the argument elements, valid until the next write.
-   */
   void* Write(CommandType command, size_t arguments_size_bytes) {
     size_t arguments_size_elements =
         (arguments_size_bytes + sizeof(uintmax_t) - 1) / sizeof(uintmax_t);
