@@ -78,7 +78,6 @@ REX_TEST_CASE("A thread created suspended and resumed still pauses on its next S
 
   REQUIRE(thread->Suspend(&prev_count));
   CHECK(prev_count == 0);
-  // The thread is parked once the counter reads the same value twice, 20 ms apart.
   const auto park_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
   rex::u64 paused_at = ticks.load(std::memory_order_relaxed);
   bool parked = false;
