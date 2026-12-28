@@ -19,13 +19,7 @@
 
 namespace rex::xam {
 
-/** What the kernel hands XAM at attach, and the per title interfaces the kernel module serves. */
 struct XAMTitle : XAMKernelInterfaces {
-  /**
-   * Looks up the interfaces of the title the kernel is setting up, which must exist.
-   *
-   * @param title What the kernel handed XAM at attach.
-   */
   explicit XAMTitle(const XAMKernelInterfaces& title);
 
   kernel::IObjectTable& objects;
