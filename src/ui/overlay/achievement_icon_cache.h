@@ -29,10 +29,6 @@ class AchievementIconCache {
   explicit AchievementIconCache(IAchievementRegistry* achievements);
   ~AchievementIconCache();
 
-  /**
-   * Returns the icon texture for an achievement, loading it on first use, or null when none could
-   * be created.
-   */
   ImTextureData* GetIcon(const Achievement& achievement);
 
  private:
@@ -40,7 +36,6 @@ class AchievementIconCache {
   std::unique_ptr<ImTextureData> LoadTexture(u32 image_id);
 
   IAchievementRegistry* achievements_ = nullptr;
-  /** The context that holds the textures, null before the first one. */
   ImGuiContext* context_ = nullptr;
   std::unordered_map<std::string, std::unique_ptr<ImTextureData>> cache_;
 };
