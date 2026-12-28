@@ -28,7 +28,6 @@ using rex::u32;
 using rex::test::CPUCodeEmitter;
 namespace fetch = rex::gpu::fetch;
 
-/** The blend of four taps of 8_8_8_8 texels that all read the border. */
 std::array<u32, 4> BlendBorder(CPUCodeEmitter& e, u32 color, u32 force_alpha) {
   const fetch::TextureFormatRow& row =
       fetch::kTextureFormatRows[static_cast<u32>(rex::xenos::TextureFormat::k_8_8_8_8)];
@@ -61,7 +60,6 @@ REX_TEST_CASE("The border byte steps give the color of the field and its bytes o
 }
 
 REX_TEST_CASE("A fetch whose four taps read the border returns the border color", "[gpu]") {
-  // The results of the channel values 0, 16, 128 and 255.
   constexpr u32 kZero = 0;
   constexpr u32 kSixteen = 0x3D808000;
   constexpr u32 kHalf = 0x3F008100;
