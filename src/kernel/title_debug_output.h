@@ -16,13 +16,6 @@
 
 namespace rex::kernel {
 
-/**
- * Formats a variadic call and writes it to the debug output of the runtime of the calling thread.
- * Does nothing when the output is disabled or the call does not format.
- *
- * @param ctx The register file at the entry of the export.
- * @param format_index The argument index of the format pointer.
- */
 void WritePrintf(const PPCContext& ctx, u32 format_index);
 
 }  // namespace rex::kernel
