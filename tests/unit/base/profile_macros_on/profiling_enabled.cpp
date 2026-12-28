@@ -28,11 +28,10 @@ void ProfilingEnabledMemory([[maybe_unused]] void* block,
   REX_PROFILE_FREE_NAMED_STACK(block, 8, "ProfilingEnabledMemory");
 }
 
-/** Zones of a command list that keep nothing. */
 struct ProfilingEnabledGPUZones {
-  unsigned Begin(const void* /*location*/) { return 0; }
-  void End(unsigned /*zone*/) {}
-  void BeginRun(const void* /*location*/) {}
+  unsigned Begin(const void*) { return 0; }
+  void End(unsigned) {}
+  void BeginRun(const void*) {}
   void EndRun() {}
 };
 
