@@ -1,6 +1,3 @@
-# Codegen library that recompiles PPC to C++
-
-# Core recompiler sources
 set(CODEGEN_CORE_SOURCES
     codegen.cpp
     analyze.cpp
@@ -36,10 +33,8 @@ set(CODEGEN_CORE_SOURCES
     tool_runtime.cpp
 )
 
-# PPC architecture sources (merged from rexarch)
 set(CODEGEN_PPC_SOURCES ppc/opcode.cpp ppc/instruction.cpp ppc/disasm.cpp ppc/ppc_dis_access.c)
 
-# Instruction builder sources
 set(CODEGEN_BUILDER_SOURCES
     builder/context.cpp
     builder/comparison.cpp
@@ -52,7 +47,6 @@ set(CODEGEN_BUILDER_SOURCES
     builder/vector.cpp
 )
 
-# Inja templates
 set(TEMPLATE_SOURCE_DIR "${REXGLUE_ROOT}/resources/templates")
 set(TEMPLATE_OUTPUT_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated/templates")
 
@@ -60,7 +54,6 @@ include(${REXGLUE_ROOT}/cmake/embed_template_names.cmake)
 
 file(GLOB_RECURSE INJA_TEMPLATE_FILES CONFIGURE_DEPENDS "${TEMPLATE_SOURCE_DIR}/*.inja")
 
-# Build output header paths
 set(EMBEDDED_HEADERS "")
 foreach (template_file ${INJA_TEMPLATE_FILES})
   file(RELATIVE_PATH REL_PATH "${TEMPLATE_SOURCE_DIR}" "${template_file}")
