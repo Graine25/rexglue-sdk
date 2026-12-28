@@ -19,7 +19,7 @@ const KernelHooks* GetHooks() {
   return g_hooks.load(std::memory_order_acquire);
 }
 
-void InvalidFunctionTrap(PPCContext& ctx, u8* /*base*/) {
+void InvalidFunctionTrap(PPCContext& ctx, u8*) {
   REXCPU_FATAL("Call to invalid or unregistered function at guest address 0x{:08X}",
                ctx.last_indirect_target);
 }
