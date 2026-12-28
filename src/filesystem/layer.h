@@ -26,33 +26,27 @@
 
 namespace rex::filesystem {
 
-/** One entry a layer reports. */
 struct LayerEntry {
-  FileStat info;  /**< name, attributes, size, allocation_size and times. Paths are not read. */
-  u64 device = 0; /**< Host device ID of a folder, 0 when the layer has none. */
-  u64 inode = 0;  /**< Host file ID of a folder, 0 when the layer has none. */
+  FileStat info;
+  u64 device = 0;
+  u64 inode = 0;
 };
 
-/** One source of a mount. Paths are relative to the layer root in the letter case List returned. */
 class Layer : public NonCopyable {
  public:
   virtual ~Layer() = default;
 
-  /** True when the layer creates, writes, moves and removes. */
   [[nodiscard]] virtual bool IsWritable() const { return false; }
 
-  /** True when files may appear or vanish while mounted. */
   [[nodiscard]] virtual bool CanChange() const { return false; }
 
   [[nodiscard]] virtual VolumeStat GetVolume() const = 0;
 
-  /** Matches the last component ignoring case. kNotFound when missing. */
   [[nodiscard]] virtual Result<LayerEntry> Stat(std::string_view path) = 0;
   [[nodiscard]] virtual Result<std::vector<LayerEntry>> List(std::string_view path) = 0;
   [[nodiscard]] virtual Result<std::unique_ptr<NodeStream>> Open(std::string_view path,
                                                                  Access access) = 0;
 
-  /** The four calls below return kUnsupported unless IsWritable. */
   [[nodiscard]] virtual Result<LayerEntry> Create(std::string_view path,
                                                   FileAttributes attributes) {
     (void)path;
