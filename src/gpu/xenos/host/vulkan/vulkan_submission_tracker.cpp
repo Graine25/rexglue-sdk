@@ -138,7 +138,6 @@ VulkanSubmissionTracker::AcquireFenceToAdvanceSubmission() {
     fence_create_info.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
     fence_create_info.pNext = nullptr;
     fence_create_info.flags = 0;
-    // May fail, and FenceAcquisition handles a null fence.
     dfn.vkCreateFence(device, &fence_create_info, nullptr, &fence_acquired_);
   }
   return FenceAcquisition(*this, fence_acquired_);
