@@ -38,7 +38,6 @@ struct Fixture {
 
   rex::ui::IUIDriver* Get() { return group.FindAll<rex::ui::IUIDriver>().front(); }
 
-  /** Inits the module. */
   void Start() { REQUIRE(group.Init().has_value()); }
 
   void Stop() { group.Shutdown(); }
