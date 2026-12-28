@@ -89,8 +89,6 @@ int RunProcess(const std::filesystem::path& program, std::string_view mode,
 #if defined(__APPLE__)
   char** environment = *_NSGetEnviron();
 #elif REX_PLATFORM_ANDROID
-  // The Android executables carry no run path, so the child finds the SDK libraries in its folder
-  // through LD_LIBRARY_PATH.
   std::vector<std::string> entries;
   for (char** entry = environ; *entry != nullptr; ++entry) {
     if (!std::string_view(*entry).starts_with("LD_LIBRARY_PATH=")) {
