@@ -49,7 +49,6 @@ using rex::xenos::ShaderContainerType;
 using rex::xenos::ShaderUsage;
 using rex::xenos::TextureFetch;
 
-/** The columns of a record of T-FILTER.8888.txt. */
 enum Column : u8 {
   kKind,
   kTexture,
@@ -60,13 +59,9 @@ enum Column : u8 {
 };
 
 constexpr u32 kKindCount = static_cast<u32>(FilterFetchType::kCount);
-/** The constants of a draw hold one record each, and the last holds the descriptor index. */
 constexpr u32 kConstantCount = 256;
 constexpr u32 kRecordsPerDraw = kConstantCount - 1;
 
-/**
- * One vertex for each record fetches from the texture of the draw with the linear filter.
- */
 constexpr const char* kFetchShader = R"(
 #include "rexglue_shader.hlsli"
 #include "stage_constants.hlsli"
@@ -83,7 +78,6 @@ void main(
 }
 )";
 
-/** The fetch constant of a 2D 8_8_8_8 texture with clamp mode 2 on both axes. */
 std::array<u32, 6> MakeFetchConstant(const FilterTexture& texture) {
   TextureFetch fetch;
   std::memset(&fetch, 0, sizeof(fetch));
@@ -184,7 +178,6 @@ REX_TEST_CASE("T-FILTER a bilinear 8_8_8_8 fetch of the reference header equals 
     }
   }
   INFO(report);
-  // The fixture holds no 8_8_8_8 fetch at normalized 2D coordinates.
   for (u32 kind = 0; kind < static_cast<u32>(FilterFetchType::kRandomNormalized); ++kind) {
     INFO(std::format("kind {} matched {} of {}", kind, matched[kind], scored[kind]));
     CHECK(scored[kind] != 0);
