@@ -44,7 +44,6 @@
 #include "xam/xam_state.h"
 
 #if REX_PLATFORM_WIN32
-// Must be included last, it expects windows.h to be included before it.
 // NOLINTNEXTLINE(bugprone-reserved-identifier): Windows SDK macro name
 #define _WINSOCK_DEPRECATED_NO_WARNINGS
 #include <winsock2.h>
@@ -153,9 +152,8 @@ enum : u8 {
 };
 
 struct XNADDR {
-  // IN_ADDR fields are in network byte order.
-  in_addr ina;       /**< IP address, zero unless static or DHCP. */
-  in_addr inaOnline; /**< Online IP address, zero when not online. */
+  in_addr ina;
+  in_addr inaOnline;
   be_u16 wPortOnline;
   u8 abEnet[6];
   u8 abOnline[20];
@@ -213,7 +211,7 @@ struct XWSAOVERLAPPED {
     struct {
       be_u32 low;
       be_u32 high;
-    } offset;  // Named because GCC rejects members with constructors in an anonymous struct.
+    } offset;
     be_u32 pointer;
   };
   be_u32 event_handle;
@@ -256,14 +254,12 @@ u32 NetDll_XNetGetOpt_entry(u32 one, u32 option_id, MappedVoid buffer_ptr, Mappe
     case 1:
       if (*buffer_size < sizeof(XNetStartupParams)) {
         *buffer_size = sizeof(XNetStartupParams);
-        // WSAEMSGSIZE
         return 0x2738;
       }
       std::memcpy(buffer_ptr, CurrentXAM().GetNetStartupParams().data(), sizeof(XNetStartupParams));
       return 0;
     default:
       REX_XAM_STUB("NetDll_XNetGetOpt: option {}", option_id);
-      // WSAEINVAL
       return 0x2726;
   }
 }
@@ -338,21 +334,6 @@ void CompleteReceive(GuestPtrT<XWSAOVERLAPPED> overlapped, GuestPtrT<XSOCKADDR_I
 
 }  // namespace
 
-/**
- * Receives a datagram into buffer 0, at once or overlapped.
- *
- * @param socket_handle The socket to receive on.
- * @param buffers The buffers, only the first is used.
- * @param buffer_count Ignored.
- * @param num_bytes_recv Receives the byte count of a receive that completes at once.
- * @param flags_ptr Receives 0 for a receive that completes at once.
- * @param from_ptr Receives the sender, at most *from_len bytes of it.
- * @param from_len The size of the sender buffer, receives the size of the sender address.
- * @param overlapped Optional overlapped block that receives the result, and whose event is set.
- * @param completion_routine Ignored.
- * @return 0 when the receive completed, -1 with the last error set otherwise, kWSAIOPending for
- * a receive that completes later.
- */
 u32 NetDll_WSARecvFrom_entry([[maybe_unused]] u32 caller, u32 socket_handle,
                              GuestPtrT<XWSABUF> buffers, [[maybe_unused]] u32 buffer_count,
                              MappedU32 num_bytes_recv, MappedU32 flags_ptr,
@@ -416,12 +397,6 @@ u32 NetDll_WSARecvFrom_entry([[maybe_unused]] u32 caller, u32 socket_handle,
   return 0;
 }
 
-/**
- * Cancels the pending overlapped receive of a socket, which then reports WSAECANCELLED.
- *
- * @param socket_handle The socket to cancel the receive on.
- * @return 0, or -1 with the last error set for a handle that is not a socket.
- */
 u32 NetDll_WSACancelOverlappedIO_entry([[maybe_unused]] u32 caller, u32 socket_handle) {
   auto socket = GetSocket(socket_handle);
   if (!socket) {
@@ -431,21 +406,6 @@ u32 NetDll_WSACancelOverlappedIO_entry([[maybe_unused]] u32 caller, u32 socket_h
   return 0;
 }
 
-/**
- * Sends the buffers as one datagram.
- *
- * For a VDP socket, buffer 0 holds the title data length and buffer 1 the unencrypted title data.
- *
- * @param socket_handle The socket to send on.
- * @param buffers The buffers to send.
- * @param num_bytes_sent Receives the byte count.
- * @param flags The flags passed to the socket send.
- * @param to_ptr The destination address.
- * @param to_len The size of the destination address.
- * @param overlapped Optional overlapped block that receives the result, and whose event is set.
- * @param completion_routine Ignored.
- * @return 0 on success, -1 with the last error set on failure.
- */
 u32 NetDll_WSASendTo_entry([[maybe_unused]] u32 caller, u32 socket_handle,
                            GuestPtrT<XWSABUF> buffers, u32 num_buffers, MappedU32 num_bytes_sent,
                            u32 flags, GuestPtrT<XSOCKADDR_IN> to_ptr, u32 to_len,
@@ -456,7 +416,6 @@ u32 NetDll_WSASendTo_entry([[maybe_unused]] u32 caller, u32 socket_handle,
     return -1;
   }
 
-  // The socket layer takes one buffer, so combine the guest buffers.
   std::vector<u8> combined_buffer_mem;
   u32 combined_buffer_size = 0;
   u32 combined_buffer_offset = 0;
@@ -494,16 +453,6 @@ u32 NetDll_WSASendTo_entry([[maybe_unused]] u32 caller, u32 socket_handle,
   return 0;
 }
 
-/**
- * Reports the result of an overlapped operation.
- *
- * @param socket_handle Ignored.
- * @param overlapped The overlapped block of the operation.
- * @param bytes_transferred Receives the byte count.
- * @param wait Nonzero to wait on the event of a pending operation until it completes.
- * @param flags_ptr Receives 0.
- * @return 1 when the operation succeeded, 0 with its error set as the last error otherwise.
- */
 u32 NetDll_WSAGetOverlappedResult_entry([[maybe_unused]] u32 caller,
                                         [[maybe_unused]] u32 socket_handle,
                                         GuestPtrT<XWSAOVERLAPPED> overlapped,
@@ -539,7 +488,6 @@ u32 NetDll_WSAGetOverlappedResult_entry([[maybe_unused]] u32 caller,
 u32 NetDll_WSAWaitForMultipleEvents_entry(u32 num_events, MappedU32 events, u32 wait_all,
                                           u32 timeout, u32 alertable) {
   if (num_events > 64) {
-    // ERROR_INVALID_PARAMETER
     CurrentThread().SetLastError(87);
     return ~0u;
   }
@@ -607,9 +555,7 @@ u32 NetDll_WSASetEvent_entry(u32 event_handle) {
 
 struct XnAddrStatus {
   static const u32 kXNetGetXNAddrPending = 0x00000000;
-  /** The network stack is uninitialized or no debugger was found. */
   static const u32 kXNetGetXNAddrNone = 0x00000001;
-  /** The host has an Ethernet address and no IP address. */
   static const u32 kXNetGetXNAddrEthernet = 0x00000002;
   static const u32 kXNetGetXNAddrStatic = 0x00000004;
   static const u32 kXNetGetXNAddrDHCP = 0x00000008;
@@ -625,7 +571,6 @@ u32 NetDll_XNetGetTitleXnAddr_entry([[maybe_unused]] u32 caller, GuestPtrT<XNADD
   addr_ptr->inaOnline.s_addr = 0;
   addr_ptr->wPortOnline = 0;
 
-  // A zero abEnet makes titles that derive random numbers from it fail.
   std::memset(addr_ptr->abEnet, 0xCC, 6);
 
   std::memset(addr_ptr->abOnline, 0, 20);
@@ -642,7 +587,6 @@ u32 NetDll_XNetGetDebugXnAddr_entry([[maybe_unused]] u32 caller, GuestPtrT<XNADD
 u32 NetDll_XNetXnAddrToMachineId_entry([[maybe_unused]] u32 caller,
                                        [[maybe_unused]] GuestPtrT<XNADDR> addr_ptr,
                                        [[maybe_unused]] MappedU32 id_ptr) {
-  // Non zero means the title is not signed in to Live.
   return 1;
 }
 
@@ -693,7 +637,6 @@ u32 NetDll_XNetDnsLookup_entry([[maybe_unused]] u32 caller, [[maybe_unused]] Map
   if (pdns) {
     auto dns_guest = CurrentTitle().heap.SystemHeapAlloc(sizeof(XNDNS));
     auto dns = CurrentTitle().membase.TranslateVirtual<XNDNS*>(dns_guest);
-    // A non zero status is an error.
     dns->status = 1;
     *pdns = dns_guest;
   }
@@ -715,7 +658,6 @@ u32 NetDll_XNetDnsRelease_entry([[maybe_unused]] u32 caller, GuestPtrT<XNDNS> dn
 
 u32 NetDll_XNetQosServiceLookup_entry([[maybe_unused]] u32 caller, [[maybe_unused]] u32 flags,
                                       u32 event_handle, MappedU32 pqos) {
-  // Titles read pqos even after a failure, so always set it.
   if (pqos) {
     auto qos_guest = CurrentTitle().heap.SystemHeapAlloc(sizeof(XNQOS));
     auto qos = CurrentTitle().membase.TranslateVirtual<XNQOS*>(qos_guest);
@@ -750,7 +692,6 @@ u32 NetDll_inet_addr_entry(MappedString addr_ptr) {
   }
 
   u32 addr = inet_addr(addr_ptr);
-  // An empty string returns 0 instead of -1.
   if (addr == INADDR_NONE && addr_ptr.GetValue().empty()) {
     return 0;
   }
@@ -760,17 +701,14 @@ u32 NetDll_inet_addr_entry(MappedString addr_ptr) {
 
 u32 NetDll_socket_entry([[maybe_unused]] u32 caller, u32 af, u32 type, u32 protocol) {
   if (af > 0xFF) {
-    // WSAEAFNOSUPPORT
     CurrentThread().SetLastError(0x273F);
     return -1;
   }
   if (type > 0xFF) {
-    // WSAESOCKTNOSUPPORT
     CurrentThread().SetLastError(0x273C);
     return -1;
   }
   if (protocol > 0xFF) {
-    // WSAEPROTONOSUPPORT
     CurrentThread().SetLastError(0x273B);
     return -1;
   }
@@ -880,8 +818,6 @@ u32 NetDll_bind_entry([[maybe_unused]] u32 caller, u32 socket_handle, GuestPtrT<
   N_XSOCKADDR_IN native_name(name);
 
   kernel::X_STATUS status = socket->Bind(&native_name, namelen);
-  // A host can refuse a port below 1024 to a process without privileges: Linux does for every
-  // address, macOS for a specific address but not for any address. Only then the port moves up.
   const u32 port = native_name.sin_port;
   if (kernel::XFAILED(status) && port > 0 && port < 1024 && IsValidNameLength(namelen) &&
       CallError(*socket) == kWSAEACCES) {
@@ -956,7 +892,6 @@ u32 NetDll_listen_entry([[maybe_unused]] u32 caller, u32 socket_handle, i32 back
 
 u32 NetDll_accept_entry([[maybe_unused]] u32 caller, u32 socket_handle,
                         GuestPtrT<XSOCKADDR> addr_ptr, MappedU32 addrlen_ptr) {
-  // The address is optional, and one asked for needs room for a whole sockaddr.
   if (addr_ptr && (!addrlen_ptr || *addrlen_ptr < sizeof(XSOCKADDR))) {
     CurrentThread().SetLastError(kWSAEFAULT);
     return -1;
