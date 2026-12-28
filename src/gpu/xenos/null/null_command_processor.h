@@ -18,7 +18,6 @@
 
 namespace rex::gpu::null {
 
-/** Runs PM4, fences, memory and register writes and interrupts. Skips draws, copies and swaps. */
 class NullCommandProcessor final : public CommandProcessor {
  public:
   NullCommandProcessor(XenosGraphicsDriverBase* graphics_system, const TitleInfo& info,
