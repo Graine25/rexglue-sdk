@@ -37,7 +37,6 @@ constexpr rex::u32 Index(TextureFormat format) {
 constexpr TextureFormat kAliases[] = {TextureFormat::k_8_A, TextureFormat::k_8_B,
                                       TextureFormat::k_8_8_8_8_A};
 
-/** Formats only render targets can have. */
 constexpr bool IsEdramOnly(TextureFormat format) {
   switch (format) {
     case TextureFormat::k_16_16_EDRAM:
@@ -59,7 +58,6 @@ struct LoadInfo : rex::gpu::TextureCache {
   using TextureCache::LoadShaderInfo;
 };
 
-/** Bytes of a host texel, or of a block of a block compressed format or a 4:2:2 one. */
 rex::u32 HostBlockBytes(VkFormat format) {
   switch (format) {
     case VK_FORMAT_R8_UNORM:
@@ -137,7 +135,6 @@ REX_TEST_CASE("Gamma converted on load and partial blocks are decompressed", "[g
 REX_TEST_CASE("Vulkan block compressed formats decompress signed data", "[gpu]") {
   using rex::gpu::vulkan::texture_host_formats::GetBlockCompressedHostFormatPair;
   using rex::gpu::vulkan::texture_host_formats::kBestHostFormats;
-  // The signed format of a pair that decompresses.
   constexpr auto kDecompressed = kBestHostFormats[Index(TextureFormat::k_8_8_8_8)];
   for (TextureFormat format : kBlockCompressedFormats) {
     CAPTURE(format);
@@ -156,7 +153,6 @@ REX_TEST_CASE("Vulkan block compressed formats decompress signed data", "[gpu]")
 REX_TEST_CASE("Vulkan has no block compressed formats without device support", "[gpu]") {
   using rex::gpu::vulkan::texture_host_formats::GetBlockCompressedHostFormatPair;
   using rex::gpu::vulkan::texture_host_formats::kBestHostFormats;
-  // A format without blocks, as a device without BC1 leaves DXT1.
   constexpr auto kNoBlocks = kBestHostFormats[Index(TextureFormat::k_8_8_8_8)];
   const auto pair = GetBlockCompressedHostFormatPair(kNoBlocks, kNoBlocks);
   CHECK(pair.format_unsigned.format == VK_FORMAT_UNDEFINED);
@@ -206,7 +202,6 @@ REX_TEST_CASE("Load shaders write texels of the size of the Vulkan host format",
     for (const auto& format :
          {kBestHostFormats[i].format_unsigned, kBestHostFormats[i].format_signed}) {
       if (format.format != VK_FORMAT_UNDEFINED) {
-        // The decompressed 4:2:2 formats write two texels per guest block.
         const bool is_422 = format.load_shader == LoadInfo::kLoadShaderIndexGBGR8ToRGB8 ||
                             format.load_shader == LoadInfo::kLoadShaderIndexBGRG8ToRGB8;
         CHECK(LoadInfo::GetLoadShaderInfo(format.load_shader).bytes_per_host_block ==
@@ -242,7 +237,6 @@ REX_TEST_CASE("Every format with gamma has a load shader converting it", "[gpu]"
     if (load_shader == TextureCache::kLoadShaderIndexUnknown) {
       continue;
     }
-    // Only the block compressed formats are decoded.
     CHECK(LoadInfo::IsBlockLoadShader(load_shader) ==
           (rex::xenos::FormatInfo::Get(format)->block_width == 4));
     if (rex::xenos::IsExpandedTo16Format(format)) {
@@ -299,7 +293,6 @@ REX_TEST_CASE("Every Direct3D 12 host format has a load shader", "[gpu]") {
     CAPTURE(i);
     CHECK((kHostFormats[i].dxgi_format_unsigned == DXGI_FORMAT_UNKNOWN) ==
           (kHostFormats[i].load_shader == TextureCache::kLoadShaderIndexUnknown));
-    // A separate signed version is written by its own shader.
     if (kHostFormats[i].load_shader_signed != TextureCache::kLoadShaderIndexUnknown) {
       CHECK(kHostFormats[i].dxgi_format_signed != DXGI_FORMAT_UNKNOWN);
     }
