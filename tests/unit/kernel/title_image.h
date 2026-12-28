@@ -82,12 +82,6 @@ inline ppc::PPCImage MakeTitleImage(const PPCFuncMapping* mappings = nullptr,
   return image;
 }
 
-/**
- * Sets the selector of a runtime to code.
- *
- * @param title The runtime.
- * @param code The module, which must outlive the runtime.
- */
 inline void UseImage(kernel::TitleRuntime& title, kernel::RecompiledModule& code) {
   REQUIRE(title.SetImageSelector(
       [&code](const kernel::ImageQuery&) -> Result<kernel::IRecompiledImage*> {
@@ -95,7 +89,6 @@ inline void UseImage(kernel::TitleRuntime& title, kernel::RecompiledModule& code
       }));
 }
 
-/** Holds a module over an image, as a base class that builds before the app that takes it. */
 class CodeHolder {
  public:
   explicit CodeHolder(const ppc::PPCImage& image) : code_("test_code", image) {}
