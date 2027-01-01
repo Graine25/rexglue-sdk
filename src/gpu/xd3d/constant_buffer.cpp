@@ -127,6 +127,7 @@ struct DrawTextureSlots {
   // Bit n is set for a slot that a shader reads by the fetch constant method or as a cube.
   u32 fetch_constant = 0;
   u32 cube = 0;
+  bool index_bits = false;  // the shaders that sample know the bits above a texture index
 };
 
 }  // namespace
@@ -164,6 +165,7 @@ struct ConstantBufferData {
   RawBufferView raw_view;
   std::array<CachedSampler, kernel::xd3d::kTextureCount> samplers;
   DrawTextureSlots texture_slots;
+  u64 shader_generation = 0;  // of the shaders that texture_slots describes
 };
 
 void DataDeleter::operator()(ConstantBufferData* manager_data) const {
@@ -386,6 +388,43 @@ xenos::TextureFetch BuildTextureFetch(const HostTexture& texture, u32 title_form
   return fetch;
 }
 
+// The bits of a texture index for what a view does not apply, in the order of rexHostSlot in
+// rexglue_shader_texture.hlsli. The shader reads the signs and the exponent of a fetch constant
+// slot from the fetch constant.
+u32 GetFetchBits(const xenos::TextureFetch& fetch, bool fast) {
+  const u32 title_format = static_cast<u32>(fetch.format) |
+                           (u32{fetch.num_format} << kNumFormatShift) |
+                           (u32{fetch.swizzle} << kSwizzleShift);
+  bool bgra = false;
+  const HostFormat format = GetHostFormat(title_format, bgra);
+  const nri::FormatProps& properties = *nri::nriGetFormatProps(GetNRIFormat(format));
+  const bool is_fixed = !IsDepth(format) && !properties.isFloat;
+  const u32 largest = is_fixed ? GetLargestInteger(title_format) : 0;
+  const u32 number = largest == 0 ? 0 : largest == 0xFF ? 1 : 2;
+  if (!fast) {
+    return number << 30;
+  }
+  u32 biased = 0;
+  u32 stored = 0;
+  for (u32 component = 0; component < 4; ++component) {
+    const u32 source = (u32{fetch.swizzle} >> (3 * component)) & 7;
+    if (source >= 4) {
+      continue;
+    }
+    stored |= 1u << component;
+    const auto sign = static_cast<xenos::TextureSign>((fetch.dword_0 >> (2 + 2 * source)) & 3);
+    if (is_fixed && sign == xenos::TextureSign::kUnsignedBiased) {
+      biased |= 1u << component;
+    }
+  }
+  const i32 exponent = fetch.exp_adjust;
+  if (stored == 0 || (biased == 0 && exponent == 0 && number == 0)) {
+    return 0;
+  }
+  return (biased << 16) | (stored << 20) | ((static_cast<u32>(exponent) & 0x3F) << 24) |
+         (number << 30);
+}
+
 DrawTextureSlots FindTextureSlots(const xenos::ShaderCache* cache, u64 vertex_shader_hash,
                                   u64 pixel_shader_hash) {
   DrawTextureSlots slots{.vertex_shader_hash = vertex_shader_hash,
@@ -514,8 +553,10 @@ DrawManager::Impl::ConstantsUpdate DrawManager::Impl::UpdateSharedConstants(
            manager_data.shared_upload.memory != nullptr &&
            manager_data.shared_list_number == rs.frames.GetListNumber();
   };
+  const u64 shader_generation = shaders.shader_generation.load(std::memory_order_acquire);
   const auto has_equal_inputs = [&] {
     if (constants_dirty || manager_data.state_serial != state_serial ||
+        manager_data.shader_generation != shader_generation ||
         manager_data.texture_generation != generation_before_copies ||
         (manager_data.dirty_slots & used_mask) != 0 || manager_data.anisotropy != anisotropy ||
         manager_data.vertex_index_offset != input.vertex_index_offset ||
@@ -589,13 +630,19 @@ DrawManager::Impl::ConstantsUpdate DrawManager::Impl::UpdateSharedConstants(
   }
   DrawTextureSlots& texture_slots = manager_data.texture_slots;
   if (texture_slots.vertex_shader_hash != state.vertex_shader_hash ||
-      texture_slots.pixel_shader_hash != state.pixel_shader_hash) {
+      texture_slots.pixel_shader_hash != state.pixel_shader_hash ||
+      manager_data.shader_generation != shader_generation) {
+    manager_data.shader_generation = shader_generation;
     const DrawTextureSlots previous = texture_slots;
     texture_slots = FindTextureSlots(device.GetShaderCache(), state.vertex_shader_hash,
                                      state.pixel_shader_hash);
+    texture_slots.index_bits =
+        shaders.IsCachedShader(state.vertex_shader_hash) &&
+        (state.pixel_shader_hash == 0 || shaders.IsCachedShader(state.pixel_shader_hash));
     manager_data.dirty_slots |= (previous.fetch_constant ^ texture_slots.fetch_constant) |
                                 (previous.cube ^ texture_slots.cube);
-    if (previous.pixel_shader_hash != texture_slots.pixel_shader_hash) {
+    if (previous.pixel_shader_hash != texture_slots.pixel_shader_hash ||
+        previous.index_bits != texture_slots.index_bits) {
       manager_data.dirty_slots |= bound_slots;
     }
   }
@@ -735,13 +782,16 @@ DrawManager::Impl::ConstantsUpdate DrawManager::Impl::UpdateSharedConstants(
       fetch.dword_4 = cached.dword_4;
       const u32 sampler_index = cached.index;
       const std::array<u32, 3> indices = find_indices(*texture, slot, manager_data.sampled[slot]);
-      put_index(kTable2D, slot, indices[kTable2D]);
-      put_index(kTable3D, slot, indices[kTable3D]);
-      put_index(kTableCube, slot, indices[kTableCube]);
-      put_index(kTableSampler, slot, sampler_index);
       fetch =
           BuildTextureFetch(*texture, states.GetTextureFormat(slot).value_or(texture->title_format),
                             fetch, states.project_textures[slot] != nullptr);
+      const u32 bits = texture_slots.index_bits && states.project_textures[slot] == nullptr
+                           ? GetFetchBits(fetch, !fetch_constant_slot)
+                           : 0;
+      put_index(kTable2D, slot, indices[kTable2D] | bits);
+      put_index(kTable3D, slot, indices[kTable3D] | bits);
+      put_index(kTableCube, slot, indices[kTableCube] | bits);
+      put_index(kTableSampler, slot, sampler_index);
     }
     if (offsets.texture_fetch != kernel::xd3d::kNoOffset) {
       write_constant(offsets.texture_fetch + slot * 6 * static_cast<u32>(sizeof(u32)),

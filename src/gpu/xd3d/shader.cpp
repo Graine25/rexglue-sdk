@@ -288,6 +288,7 @@ void ShaderManager::ReplaceShader(u64 hash, const ShaderBytecode& shader) {
     std::lock_guard lock(impl.shaders->mutex);
     impl.shaders->replaced_shaders.insert_or_assign(hash, shader);
   }
+  impl.shader_generation.fetch_add(1, std::memory_order_release);
   impl.RebuildPipelines(hash);
 }
 
@@ -375,6 +376,7 @@ u32 ShaderManager::CreateHostShader(xenos::ShaderType type, const ShaderBytecode
     added = impl.shaders->project_shaders.insert_or_assign(hash, shader).second;
   }
   if (added) {
+    impl.shader_generation.fetch_add(1, std::memory_order_release);
     impl.RebuildPipelines(hash);
   }
   u32 address = 0;

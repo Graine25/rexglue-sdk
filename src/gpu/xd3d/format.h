@@ -65,8 +65,14 @@ constexpr u8 GetLinearByte(u32 code) {
   return static_cast<u8>(linear);
 }
 /**
+ * Returns the largest number of an unsigned component of 8 or 16 bits when the title format selects
+ * integers, or 0.
+ */
+u32 GetLargestInteger(u32 title_format);
+/**
  * Returns true when a view of `format`, or of the linear copy of the texture, gives the values that
- * the title format selects.
+ * the title format selects, apart from biased components and unsigned integers, which the shader
+ * applies.
  */
 bool HasTitleValues(u32 title_format, nri::Format format);
 /** With `bgra`, the first component of the title is in the blue channel of the host format. */

@@ -19,6 +19,22 @@ SamplerState g_SamplerDescriptorHeap[] : register(s0, space3);
 Texture2DArray<float4> g_Texture2DArrayDescriptorHeap[] : register(t0, space4);
 #endif
 
+// The descriptor of a texture index. The bits above it hold what the view does not apply. Bits 30 and
+// 31 are 1 for integers of 8 bits and 2 for integers of 16 bits. A fast slot also has a bit for each
+// biased component from bit 16, a bit for each component of the texture from bit 20 and the exponent
+// from bit 24.
+uint rexHostSlot(uint textureIndex)
+{
+    return textureIndex & 0xFFFFu;
+}
+
+// The largest unsigned integer of a texture index, 1 for a texture without integers.
+float rexHostLargest(uint textureIndex)
+{
+    uint number = textureIndex >> 30u;
+    return number == 0u ? 1.0 : (float)(0xFFFFu >> (16u - 8u * number));
+}
+
 // The normalized coordinate of one axis with the offset of the instruction, in halves of a texel.
 float rexHostNormalized(float coordinate, float size, bool isUnnormalized, uint offset, uint clampMode)
 {
@@ -94,7 +110,7 @@ float2 rexHostSize2D(rexTextureFetch fetch, bool isUnnormalized)
     return (float2)size;
 }
 
-float rexHostComponent(float value, rexTextureFetch fetch, uint component, int exponentBias)
+float rexHostComponent(float value, rexTextureFetch fetch, uint component, int exponentBias, float largest)
 {
     uint source = rexGetTextureSwizzle(fetch, component);
     // A constant of the swizzle has no sign mode and no bias.
@@ -103,13 +119,19 @@ float rexHostComponent(float value, rexTextureFetch fetch, uint component, int e
         return value;
     }
     uint sign = rexGetTextureSign(fetch, source);
-    if (sign == 2u)
-    {
-        value = rexHostBiased(value);
-    }
-    else if (sign == 3u)
+    if (sign == 3u)
     {
         value = rexHostGamma(value);
+    }
+    else if (largest != 1.0)
+    {
+        // A signed integer has half of the range.
+        float middle = (largest + 1.0) * 0.5;
+        value = sign == 0u ? value * largest : sign == 1u ? value * (middle - 1.0) : value * largest - middle;
+    }
+    else if (sign == 2u)
+    {
+        value = rexHostBiased(value);
     }
     if (exponentBias != 0)
     {
@@ -118,17 +140,19 @@ float rexHostComponent(float value, rexTextureFetch fetch, uint component, int e
     return value;
 }
 
-// The sign modes and the exponent bias of a filtered value. A host view gives the signed components.
-float4 rexHostResult(float4 value, rexTextureFetch fetch)
+// The sign modes, the integers and the exponent bias of a filtered value. A host view gives the signed
+// components.
+float4 rexHostResult(float4 value, rexTextureFetch fetch, uint textureIndex)
 {
     int exponentBias = rexGetTextureExponentBias(fetch);
+    float largest = rexHostLargest(textureIndex);
     // The high bit of a sign field is set for the unsigned biased and the gamma mode.
-    REX_BRANCH if ((fetch.words[0] & 0x2A8u) != 0u || exponentBias != 0)
+    REX_BRANCH if ((fetch.words[0] & 0x2A8u) != 0u || exponentBias != 0 || largest != 1.0)
     {
-        value.x = rexHostComponent(value.x, fetch, 0u, exponentBias);
-        value.y = rexHostComponent(value.y, fetch, 1u, exponentBias);
-        value.z = rexHostComponent(value.z, fetch, 2u, exponentBias);
-        value.w = rexHostComponent(value.w, fetch, 3u, exponentBias);
+        value.x = rexHostComponent(value.x, fetch, 0u, exponentBias, largest);
+        value.y = rexHostComponent(value.y, fetch, 1u, exponentBias, largest);
+        value.z = rexHostComponent(value.z, fetch, 2u, exponentBias, largest);
+        value.w = rexHostComponent(value.w, fetch, 3u, exponentBias, largest);
     }
     return value;
 }
@@ -152,7 +176,7 @@ float2 rexHostLevelSize2D(uint textureIndex, float2 gradientH, float2 gradientV,
     uint width;
     uint height;
     uint levelCount;
-    g_Texture2DDescriptorHeap[textureIndex].GetDimensions(0u, width, height, levelCount);
+    g_Texture2DDescriptorHeap[rexHostSlot(textureIndex)].GetDimensions(0u, width, height, levelCount);
     if (levelCount == 1u)
     {
         level = 0.0;
@@ -167,7 +191,7 @@ float2 rexHostLevelSize2D(uint textureIndex, float2 gradientH, float2 gradientV,
         }
         float highest = (float)min(levelLimits.y, levelCount - 1u);
         uint nearest = (uint)clamp(floor(level + 0.5), min((float)levelLimits.x, highest), highest);
-        g_Texture2DDescriptorHeap[textureIndex].GetDimensions(nearest, width, height, levelCount);
+        g_Texture2DDescriptorHeap[rexHostSlot(textureIndex)].GetDimensions(nearest, width, height, levelCount);
     }
     return float2(width, height);
 }
@@ -201,18 +225,18 @@ float4 rexHostSample2D(uint textureIndex, uint samplerIndex, rexTextureFetch fet
     float4 value;
     if (mipFilter == 2u)
     {
-        value = g_Texture2DDescriptorHeap[textureIndex].SampleLevel(g_SamplerDescriptorHeap[samplerIndex], coordinate, 0.0);
+        value = g_Texture2DDescriptorHeap[rexHostSlot(textureIndex)].SampleLevel(g_SamplerDescriptorHeap[samplerIndex], coordinate, 0.0);
     }
     else if (hasComputedLOD)
     {
         float scale = exp2(rexHostLOD(fetch, hasRegisterLOD, registerLOD, instructionBias));
-        value = g_Texture2DDescriptorHeap[textureIndex].SampleGrad(g_SamplerDescriptorHeap[samplerIndex], coordinate, gradientH * scale, gradientV * scale);
+        value = g_Texture2DDescriptorHeap[rexHostSlot(textureIndex)].SampleGrad(g_SamplerDescriptorHeap[samplerIndex], coordinate, gradientH * scale, gradientV * scale);
     }
     else
     {
-        value = g_Texture2DDescriptorHeap[textureIndex].SampleLevel(g_SamplerDescriptorHeap[samplerIndex], coordinate, rexHostLOD(fetch, hasRegisterLOD, registerLOD, instructionBias));
+        value = g_Texture2DDescriptorHeap[rexHostSlot(textureIndex)].SampleLevel(g_SamplerDescriptorHeap[samplerIndex], coordinate, rexHostLOD(fetch, hasRegisterLOD, registerLOD, instructionBias));
     }
-    return rexHostResult(value, fetch);
+    return rexHostResult(value, fetch, textureIndex);
 }
 
 float4 tfetch1DFetchConstant(uint textureIndex, uint samplerIndex, rexTextureFetch fetch, float texCoord, bool isUnnormalized, uint offset, uint4 filters, bool hasComputedLOD, rexGradients gradients, bool hasRegisterLOD, uint registerLOD, uint instructionBias)
@@ -275,12 +299,12 @@ float4 tfetch2DFetchConstant(uint textureIndex, uint samplerIndex, rexTextureFet
         {
             float2 weights;
             float4 texels = rexHostLinearCoordinates2D(textureIndex, uv, gradientH, gradientV, hasGradients, levelLimits, level, weights);
-            float4 upper = lerp(rexHostResult(g_Texture2DDescriptorHeap[textureIndex].SampleLevel(g_SamplerDescriptorHeap[samplerIndex], texels.xy, level), fetch), rexHostResult(g_Texture2DDescriptorHeap[textureIndex].SampleLevel(g_SamplerDescriptorHeap[samplerIndex], texels.zy, level), fetch), weights.x);
-            float4 lower = lerp(rexHostResult(g_Texture2DDescriptorHeap[textureIndex].SampleLevel(g_SamplerDescriptorHeap[samplerIndex], texels.xw, level), fetch), rexHostResult(g_Texture2DDescriptorHeap[textureIndex].SampleLevel(g_SamplerDescriptorHeap[samplerIndex], texels.zw, level), fetch), weights.x);
+            float4 upper = lerp(rexHostResult(g_Texture2DDescriptorHeap[rexHostSlot(textureIndex)].SampleLevel(g_SamplerDescriptorHeap[samplerIndex], texels.xy, level), fetch, textureIndex), rexHostResult(g_Texture2DDescriptorHeap[rexHostSlot(textureIndex)].SampleLevel(g_SamplerDescriptorHeap[samplerIndex], texels.zy, level), fetch, textureIndex), weights.x);
+            float4 lower = lerp(rexHostResult(g_Texture2DDescriptorHeap[rexHostSlot(textureIndex)].SampleLevel(g_SamplerDescriptorHeap[samplerIndex], texels.xw, level), fetch, textureIndex), rexHostResult(g_Texture2DDescriptorHeap[rexHostSlot(textureIndex)].SampleLevel(g_SamplerDescriptorHeap[samplerIndex], texels.zw, level), fetch, textureIndex), weights.x);
             return lerp(upper, lower, weights.y);
         }
         float2 center = rexHostPointCoordinate2D(textureIndex, uv, (clampMode & 6u) == 4u, gradientH, gradientV, hasGradients, levelLimits, level);
-        return rexHostResult(g_Texture2DDescriptorHeap[textureIndex].SampleLevel(g_SamplerDescriptorHeap[samplerIndex], center, level), fetch);
+        return rexHostResult(g_Texture2DDescriptorHeap[rexHostSlot(textureIndex)].SampleLevel(g_SamplerDescriptorHeap[samplerIndex], center, level), fetch, textureIndex);
     }
     return rexHostSample2D(textureIndex, samplerIndex, fetch, uv, gradientH, gradientV, filters.z, hasComputedLOD, hasRegisterLOD, registerLOD, instructionBias);
 }
@@ -321,11 +345,11 @@ float4 tfetch3DFetchConstant(uint textureIndex, uint samplerIndex, rexTextureFet
         if (hasComputedLOD && filters.z != 2u)
         {
             float gradientScale = exp2(lod);
-            value = g_Texture3DDescriptorHeap[textureIndex].SampleGrad(g_SamplerDescriptorHeap[samplerIndex], float3(uv, w), gradientH * gradientScale, gradientV * gradientScale);
+            value = g_Texture3DDescriptorHeap[rexHostSlot(textureIndex)].SampleGrad(g_SamplerDescriptorHeap[samplerIndex], float3(uv, w), gradientH * gradientScale, gradientV * gradientScale);
         }
         else
         {
-            value = g_Texture3DDescriptorHeap[textureIndex].SampleLevel(g_SamplerDescriptorHeap[samplerIndex], float3(uv, w), lod);
+            value = g_Texture3DDescriptorHeap[rexHostSlot(textureIndex)].SampleLevel(g_SamplerDescriptorHeap[samplerIndex], float3(uv, w), lod);
         }
     }
     else
@@ -357,14 +381,14 @@ float4 tfetch3DFetchConstant(uint textureIndex, uint samplerIndex, rexTextureFet
         else if (hasComputedLOD && filters.z != 2u)
         {
             float gradientScale = exp2(lod);
-            value = g_Texture2DArrayDescriptorHeap[textureIndex].SampleGrad(g_SamplerDescriptorHeap[samplerIndex], location, gradientH.xy * gradientScale, gradientV.xy * gradientScale);
+            value = g_Texture2DArrayDescriptorHeap[rexHostSlot(textureIndex)].SampleGrad(g_SamplerDescriptorHeap[samplerIndex], location, gradientH.xy * gradientScale, gradientV.xy * gradientScale);
         }
         else
         {
-            value = g_Texture2DArrayDescriptorHeap[textureIndex].SampleLevel(g_SamplerDescriptorHeap[samplerIndex], location, lod);
+            value = g_Texture2DArrayDescriptorHeap[rexHostSlot(textureIndex)].SampleLevel(g_SamplerDescriptorHeap[samplerIndex], location, lod);
         }
     }
-    return rexHostResult(value, fetch);
+    return rexHostResult(value, fetch, textureIndex);
 }
 
 // The face coordinates of a cube map, limited to 0 to 1 before the offset adds, without the cut,
@@ -410,18 +434,18 @@ float4 tfetchCubeFetchConstant(uint textureIndex, uint samplerIndex, rexTextureF
     float4 value;
     if (filters.z == 2u)
     {
-        value = g_TextureCubeDescriptorHeap[textureIndex].SampleLevel(g_SamplerDescriptorHeap[samplerIndex], direction, 0.0);
+        value = g_TextureCubeDescriptorHeap[rexHostSlot(textureIndex)].SampleLevel(g_SamplerDescriptorHeap[samplerIndex], direction, 0.0);
     }
     else if (hasComputedLOD)
     {
         float scale = exp2(rexHostLOD(fetch, hasRegisterLOD, registerLOD, instructionBias));
-        value = g_TextureCubeDescriptorHeap[textureIndex].SampleGrad(g_SamplerDescriptorHeap[samplerIndex], direction, asfloat(gradients.horizontal) * scale, asfloat(gradients.vertical) * scale);
+        value = g_TextureCubeDescriptorHeap[rexHostSlot(textureIndex)].SampleGrad(g_SamplerDescriptorHeap[samplerIndex], direction, asfloat(gradients.horizontal) * scale, asfloat(gradients.vertical) * scale);
     }
     else
     {
-        value = g_TextureCubeDescriptorHeap[textureIndex].SampleLevel(g_SamplerDescriptorHeap[samplerIndex], direction, rexHostLOD(fetch, hasRegisterLOD, registerLOD, instructionBias));
+        value = g_TextureCubeDescriptorHeap[rexHostSlot(textureIndex)].SampleLevel(g_SamplerDescriptorHeap[samplerIndex], direction, rexHostLOD(fetch, hasRegisterLOD, registerLOD, instructionBias));
     }
-    return rexHostResult(value, fetch);
+    return rexHostResult(value, fetch, textureIndex);
 }
 
 // The gradients that a fetch with a host sampler takes from the quad of a pixel shader.
@@ -532,51 +556,67 @@ rexGradients rexGetHostTexelGradients3D(rexTextureFetch fetch, uint3 gradientH, 
     return rexMakeGradients(asuint(asfloat(gradientH) * scale), asuint(asfloat(gradientV) * scale));
 }
 
+// The biased components, the integers and the exponent of a fetch constant, for a value of a fast slot.
+float4 rexHostFastResult(float4 value, uint textureIndex)
+{
+    REX_BRANCH if (textureIndex > 0xFFFFu)
+    {
+        float largest = rexHostLargest(textureIndex);
+        uint4 bits = uint4(textureIndex, textureIndex, textureIndex, textureIndex);
+        float4 biased = largest == 1.0 ? value * 2.0 - 1.0 : value * largest - (largest + 1.0) * 0.5;
+        float4 number = select((bits & uint4(0x10000u, 0x20000u, 0x40000u, 0x80000u)) != 0u, biased, value * largest);
+        int exponent = (int)(textureIndex << 2u) >> 26;
+        float scale = asfloat((uint)(exponent + 127) << 23u);
+        value = select((bits & uint4(0x100000u, 0x200000u, 0x400000u, 0x800000u)) != 0u, number * scale, value);
+    }
+    return value;
+}
+
 float4 tfetch1D(uint textureIndex, uint samplerIndex, float texCoord)
 {
-    return g_Texture2DDescriptorHeap[textureIndex].Sample(g_SamplerDescriptorHeap[samplerIndex], float2(texCoord, 0.5));
+    return rexHostFastResult(g_Texture2DDescriptorHeap[rexHostSlot(textureIndex)].Sample(g_SamplerDescriptorHeap[samplerIndex], float2(texCoord, 0.5)), textureIndex);
 }
 
 float4 tfetch1DBias(uint textureIndex, uint samplerIndex, float texCoord, float bias)
 {
-    return g_Texture2DDescriptorHeap[textureIndex].SampleBias(g_SamplerDescriptorHeap[samplerIndex], float2(texCoord, 0.5), bias);
+    return rexHostFastResult(g_Texture2DDescriptorHeap[rexHostSlot(textureIndex)].SampleBias(g_SamplerDescriptorHeap[samplerIndex], float2(texCoord, 0.5), bias), textureIndex);
 }
 
 float4 tfetch1DLevel(uint textureIndex, uint samplerIndex, float texCoord, float level)
 {
-    return g_Texture2DDescriptorHeap[textureIndex].SampleLevel(g_SamplerDescriptorHeap[samplerIndex], float2(texCoord, 0.5), level);
+    return rexHostFastResult(g_Texture2DDescriptorHeap[rexHostSlot(textureIndex)].SampleLevel(g_SamplerDescriptorHeap[samplerIndex], float2(texCoord, 0.5), level), textureIndex);
 }
 
 float4 tfetch1DGrad(uint textureIndex, uint samplerIndex, float texCoord, rexGradients gradients)
 {
-    return g_Texture2DDescriptorHeap[textureIndex].SampleGrad(g_SamplerDescriptorHeap[samplerIndex], float2(texCoord, 0.5), float2(asfloat(gradients.horizontal.x), 0.0), float2(asfloat(gradients.vertical.x), 0.0));
+    return rexHostFastResult(g_Texture2DDescriptorHeap[rexHostSlot(textureIndex)].SampleGrad(g_SamplerDescriptorHeap[samplerIndex], float2(texCoord, 0.5), float2(asfloat(gradients.horizontal.x), 0.0), float2(asfloat(gradients.vertical.x), 0.0)), textureIndex);
 }
 
 float4 tfetch2D(uint textureIndex, uint samplerIndex, float2 texCoord)
 {
-    return g_Texture2DDescriptorHeap[textureIndex].Sample(g_SamplerDescriptorHeap[samplerIndex], texCoord);
+    return rexHostFastResult(g_Texture2DDescriptorHeap[rexHostSlot(textureIndex)].Sample(g_SamplerDescriptorHeap[samplerIndex], texCoord), textureIndex);
 }
 
 float4 tfetch2DBias(uint textureIndex, uint samplerIndex, float2 texCoord, float bias)
 {
-    return g_Texture2DDescriptorHeap[textureIndex].SampleBias(g_SamplerDescriptorHeap[samplerIndex], texCoord, bias);
+    return rexHostFastResult(g_Texture2DDescriptorHeap[rexHostSlot(textureIndex)].SampleBias(g_SamplerDescriptorHeap[samplerIndex], texCoord, bias), textureIndex);
 }
 
 float4 tfetch2DLevel(uint textureIndex, uint samplerIndex, float2 texCoord, float level)
 {
-    return g_Texture2DDescriptorHeap[textureIndex].SampleLevel(g_SamplerDescriptorHeap[samplerIndex], texCoord, level);
+    return rexHostFastResult(g_Texture2DDescriptorHeap[rexHostSlot(textureIndex)].SampleLevel(g_SamplerDescriptorHeap[samplerIndex], texCoord, level), textureIndex);
 }
 
 float4 tfetch2DGrad(uint textureIndex, uint samplerIndex, float2 texCoord, rexGradients gradients)
 {
-    return g_Texture2DDescriptorHeap[textureIndex].SampleGrad(g_SamplerDescriptorHeap[samplerIndex], texCoord, asfloat(gradients.horizontal.xy), asfloat(gradients.vertical.xy));
+    return rexHostFastResult(g_Texture2DDescriptorHeap[rexHostSlot(textureIndex)].SampleGrad(g_SamplerDescriptorHeap[samplerIndex], texCoord, asfloat(gradients.horizontal.xy), asfloat(gradients.vertical.xy)), textureIndex);
 }
 
 float4 tfetch2DPointGrad(uint textureIndex, uint samplerIndex, float2 texCoord, rexGradients gradients)
 {
     float level = 0.0;
     float2 center = rexHostPointCoordinate2D(textureIndex, texCoord, bool2(false, false), asfloat(gradients.horizontal.xy), asfloat(gradients.vertical.xy), true, uint2(0u, 15u), level);
-    return g_Texture2DDescriptorHeap[textureIndex].SampleLevel(g_SamplerDescriptorHeap[samplerIndex], center, level);
+    return rexHostFastResult(g_Texture2DDescriptorHeap[rexHostSlot(textureIndex)].SampleLevel(g_SamplerDescriptorHeap[samplerIndex], center, level), textureIndex);
 }
 
 float4 tfetch2DPoint(uint textureIndex, uint samplerIndex, float2 texCoord)
@@ -592,7 +632,7 @@ float4 tfetch2DPointBias(uint textureIndex, uint samplerIndex, float2 texCoord, 
 float4 tfetch2DPointLevel(uint textureIndex, uint samplerIndex, float2 texCoord, float level)
 {
     float2 center = rexHostPointCoordinate2D(textureIndex, texCoord, bool2(false, false), float2(0.0, 0.0), float2(0.0, 0.0), false, uint2(0u, 15u), level);
-    return g_Texture2DDescriptorHeap[textureIndex].SampleLevel(g_SamplerDescriptorHeap[samplerIndex], center, level);
+    return rexHostFastResult(g_Texture2DDescriptorHeap[rexHostSlot(textureIndex)].SampleLevel(g_SamplerDescriptorHeap[samplerIndex], center, level), textureIndex);
 }
 
 float4 tfetch2DLinearGrad(uint textureIndex, uint samplerIndex, float2 texCoord, rexGradients gradients)
@@ -600,9 +640,9 @@ float4 tfetch2DLinearGrad(uint textureIndex, uint samplerIndex, float2 texCoord,
     float level = 0.0;
     float2 weights;
     float4 texels = rexHostLinearCoordinates2D(textureIndex, texCoord, asfloat(gradients.horizontal.xy), asfloat(gradients.vertical.xy), true, uint2(0u, 15u), level, weights);
-    float4 upper = lerp(g_Texture2DDescriptorHeap[textureIndex].SampleLevel(g_SamplerDescriptorHeap[samplerIndex], texels.xy, level), g_Texture2DDescriptorHeap[textureIndex].SampleLevel(g_SamplerDescriptorHeap[samplerIndex], texels.zy, level), weights.x);
-    float4 lower = lerp(g_Texture2DDescriptorHeap[textureIndex].SampleLevel(g_SamplerDescriptorHeap[samplerIndex], texels.xw, level), g_Texture2DDescriptorHeap[textureIndex].SampleLevel(g_SamplerDescriptorHeap[samplerIndex], texels.zw, level), weights.x);
-    return lerp(upper, lower, weights.y);
+    float4 upper = lerp(g_Texture2DDescriptorHeap[rexHostSlot(textureIndex)].SampleLevel(g_SamplerDescriptorHeap[samplerIndex], texels.xy, level), g_Texture2DDescriptorHeap[rexHostSlot(textureIndex)].SampleLevel(g_SamplerDescriptorHeap[samplerIndex], texels.zy, level), weights.x);
+    float4 lower = lerp(g_Texture2DDescriptorHeap[rexHostSlot(textureIndex)].SampleLevel(g_SamplerDescriptorHeap[samplerIndex], texels.xw, level), g_Texture2DDescriptorHeap[rexHostSlot(textureIndex)].SampleLevel(g_SamplerDescriptorHeap[samplerIndex], texels.zw, level), weights.x);
+    return rexHostFastResult(lerp(upper, lower, weights.y), textureIndex);
 }
 
 float4 tfetch2DLinear(uint textureIndex, uint samplerIndex, float2 texCoord)
@@ -619,65 +659,65 @@ float4 tfetch2DLinearLevel(uint textureIndex, uint samplerIndex, float2 texCoord
 {
     float2 weights;
     float4 texels = rexHostLinearCoordinates2D(textureIndex, texCoord, float2(0.0, 0.0), float2(0.0, 0.0), false, uint2(0u, 15u), level, weights);
-    float4 upper = lerp(g_Texture2DDescriptorHeap[textureIndex].SampleLevel(g_SamplerDescriptorHeap[samplerIndex], texels.xy, level), g_Texture2DDescriptorHeap[textureIndex].SampleLevel(g_SamplerDescriptorHeap[samplerIndex], texels.zy, level), weights.x);
-    float4 lower = lerp(g_Texture2DDescriptorHeap[textureIndex].SampleLevel(g_SamplerDescriptorHeap[samplerIndex], texels.xw, level), g_Texture2DDescriptorHeap[textureIndex].SampleLevel(g_SamplerDescriptorHeap[samplerIndex], texels.zw, level), weights.x);
-    return lerp(upper, lower, weights.y);
+    float4 upper = lerp(g_Texture2DDescriptorHeap[rexHostSlot(textureIndex)].SampleLevel(g_SamplerDescriptorHeap[samplerIndex], texels.xy, level), g_Texture2DDescriptorHeap[rexHostSlot(textureIndex)].SampleLevel(g_SamplerDescriptorHeap[samplerIndex], texels.zy, level), weights.x);
+    float4 lower = lerp(g_Texture2DDescriptorHeap[rexHostSlot(textureIndex)].SampleLevel(g_SamplerDescriptorHeap[samplerIndex], texels.xw, level), g_Texture2DDescriptorHeap[rexHostSlot(textureIndex)].SampleLevel(g_SamplerDescriptorHeap[samplerIndex], texels.zw, level), weights.x);
+    return rexHostFastResult(lerp(upper, lower, weights.y), textureIndex);
 }
 
 float4 tfetchCube(uint textureIndex, uint samplerIndex, float3 texCoord)
 {
-    return g_TextureCubeDescriptorHeap[textureIndex].Sample(g_SamplerDescriptorHeap[samplerIndex], rexGetHostCubeDirection(texCoord));
+    return rexHostFastResult(g_TextureCubeDescriptorHeap[rexHostSlot(textureIndex)].Sample(g_SamplerDescriptorHeap[samplerIndex], rexGetHostCubeDirection(texCoord)), textureIndex);
 }
 
 float4 tfetchCubeBias(uint textureIndex, uint samplerIndex, float3 texCoord, float bias)
 {
-    return g_TextureCubeDescriptorHeap[textureIndex].SampleBias(g_SamplerDescriptorHeap[samplerIndex], rexGetHostCubeDirection(texCoord), bias);
+    return rexHostFastResult(g_TextureCubeDescriptorHeap[rexHostSlot(textureIndex)].SampleBias(g_SamplerDescriptorHeap[samplerIndex], rexGetHostCubeDirection(texCoord), bias), textureIndex);
 }
 
 float4 tfetchCubeLevel(uint textureIndex, uint samplerIndex, float3 texCoord, float level)
 {
-    return g_TextureCubeDescriptorHeap[textureIndex].SampleLevel(g_SamplerDescriptorHeap[samplerIndex], rexGetHostCubeDirection(texCoord), level);
+    return rexHostFastResult(g_TextureCubeDescriptorHeap[rexHostSlot(textureIndex)].SampleLevel(g_SamplerDescriptorHeap[samplerIndex], rexGetHostCubeDirection(texCoord), level), textureIndex);
 }
 
 float4 tfetchCubeGrad(uint textureIndex, uint samplerIndex, float3 texCoord, rexGradients gradients)
 {
-    return g_TextureCubeDescriptorHeap[textureIndex].SampleGrad(g_SamplerDescriptorHeap[samplerIndex], rexGetHostCubeDirection(texCoord), asfloat(gradients.horizontal), asfloat(gradients.vertical));
+    return rexHostFastResult(g_TextureCubeDescriptorHeap[rexHostSlot(textureIndex)].SampleGrad(g_SamplerDescriptorHeap[samplerIndex], rexGetHostCubeDirection(texCoord), asfloat(gradients.horizontal), asfloat(gradients.vertical)), textureIndex);
 }
 
 float4 tfetch3D(uint textureIndex, uint samplerIndex, rexTextureFetch fetch, float3 texCoord)
 {
     REX_BRANCH if (rexGetTextureDimension(fetch) == 1u)
     {
-        return g_Texture2DArrayDescriptorHeap[textureIndex].Sample(g_SamplerDescriptorHeap[samplerIndex], rexGetHostLayerCoordinate(fetch, texCoord));
+        return rexHostFastResult(g_Texture2DArrayDescriptorHeap[rexHostSlot(textureIndex)].Sample(g_SamplerDescriptorHeap[samplerIndex], rexGetHostLayerCoordinate(fetch, texCoord)), textureIndex);
     }
-    return g_Texture3DDescriptorHeap[textureIndex].Sample(g_SamplerDescriptorHeap[samplerIndex], texCoord);
+    return rexHostFastResult(g_Texture3DDescriptorHeap[rexHostSlot(textureIndex)].Sample(g_SamplerDescriptorHeap[samplerIndex], texCoord), textureIndex);
 }
 
 float4 tfetch3DBias(uint textureIndex, uint samplerIndex, rexTextureFetch fetch, float3 texCoord, float bias)
 {
     REX_BRANCH if (rexGetTextureDimension(fetch) == 1u)
     {
-        return g_Texture2DArrayDescriptorHeap[textureIndex].SampleBias(g_SamplerDescriptorHeap[samplerIndex], rexGetHostLayerCoordinate(fetch, texCoord), bias);
+        return rexHostFastResult(g_Texture2DArrayDescriptorHeap[rexHostSlot(textureIndex)].SampleBias(g_SamplerDescriptorHeap[samplerIndex], rexGetHostLayerCoordinate(fetch, texCoord), bias), textureIndex);
     }
-    return g_Texture3DDescriptorHeap[textureIndex].SampleBias(g_SamplerDescriptorHeap[samplerIndex], texCoord, bias);
+    return rexHostFastResult(g_Texture3DDescriptorHeap[rexHostSlot(textureIndex)].SampleBias(g_SamplerDescriptorHeap[samplerIndex], texCoord, bias), textureIndex);
 }
 
 float4 tfetch3DLevel(uint textureIndex, uint samplerIndex, rexTextureFetch fetch, float3 texCoord, float level)
 {
     REX_BRANCH if (rexGetTextureDimension(fetch) == 1u)
     {
-        return g_Texture2DArrayDescriptorHeap[textureIndex].SampleLevel(g_SamplerDescriptorHeap[samplerIndex], rexGetHostLayerCoordinate(fetch, texCoord), level);
+        return rexHostFastResult(g_Texture2DArrayDescriptorHeap[rexHostSlot(textureIndex)].SampleLevel(g_SamplerDescriptorHeap[samplerIndex], rexGetHostLayerCoordinate(fetch, texCoord), level), textureIndex);
     }
-    return g_Texture3DDescriptorHeap[textureIndex].SampleLevel(g_SamplerDescriptorHeap[samplerIndex], texCoord, level);
+    return rexHostFastResult(g_Texture3DDescriptorHeap[rexHostSlot(textureIndex)].SampleLevel(g_SamplerDescriptorHeap[samplerIndex], texCoord, level), textureIndex);
 }
 
 float4 tfetch3DGrad(uint textureIndex, uint samplerIndex, rexTextureFetch fetch, float3 texCoord, rexGradients gradients)
 {
     REX_BRANCH if (rexGetTextureDimension(fetch) == 1u)
     {
-        return g_Texture2DArrayDescriptorHeap[textureIndex].SampleGrad(g_SamplerDescriptorHeap[samplerIndex], rexGetHostLayerCoordinate(fetch, texCoord), asfloat(gradients.horizontal.xy), asfloat(gradients.vertical.xy));
+        return rexHostFastResult(g_Texture2DArrayDescriptorHeap[rexHostSlot(textureIndex)].SampleGrad(g_SamplerDescriptorHeap[samplerIndex], rexGetHostLayerCoordinate(fetch, texCoord), asfloat(gradients.horizontal.xy), asfloat(gradients.vertical.xy)), textureIndex);
     }
-    return g_Texture3DDescriptorHeap[textureIndex].SampleGrad(g_SamplerDescriptorHeap[samplerIndex], texCoord, asfloat(gradients.horizontal), asfloat(gradients.vertical));
+    return rexHostFastResult(g_Texture3DDescriptorHeap[rexHostSlot(textureIndex)].SampleGrad(g_SamplerDescriptorHeap[samplerIndex], texCoord, asfloat(gradients.horizontal), asfloat(gradients.vertical)), textureIndex);
 }
 
 float4 getCompTexLOD1D(uint textureIndex, uint samplerIndex, rexTextureFetch fetch, float texCoord, bool isUnnormalized)
@@ -688,7 +728,7 @@ float4 getCompTexLOD1D(uint textureIndex, uint samplerIndex, rexTextureFetch fet
     }
     float size = (float)rexGetTextureSize(fetch).x;
     float u = rexHostNormalized(texCoord, size, isUnnormalized, 0u, rexGetTextureClampMode(fetch, 0u));
-    return float4(g_Texture2DDescriptorHeap[textureIndex].CalculateLevelOfDetailUnclamped(g_SamplerDescriptorHeap[samplerIndex], float2(u, 0.5)), 0.0, 0.0, 0.0);
+    return float4(g_Texture2DDescriptorHeap[rexHostSlot(textureIndex)].CalculateLevelOfDetailUnclamped(g_SamplerDescriptorHeap[samplerIndex], float2(u, 0.5)), 0.0, 0.0, 0.0);
 }
 
 float4 getCompTexLOD2D(uint textureIndex, uint samplerIndex, rexTextureFetch fetch, float2 texCoord, bool isUnnormalized)
@@ -701,7 +741,7 @@ float4 getCompTexLOD2D(uint textureIndex, uint samplerIndex, rexTextureFetch fet
     float2 uv;
     uv.x = rexHostNormalized(texCoord.x, size.x, isUnnormalized, 0u, rexGetTextureClampMode(fetch, 0u));
     uv.y = rexHostNormalized(texCoord.y, size.y, isUnnormalized, 0u, rexGetTextureClampMode(fetch, 1u));
-    return float4(g_Texture2DDescriptorHeap[textureIndex].CalculateLevelOfDetailUnclamped(g_SamplerDescriptorHeap[samplerIndex], uv), 0.0, 0.0, 0.0);
+    return float4(g_Texture2DDescriptorHeap[rexHostSlot(textureIndex)].CalculateLevelOfDetailUnclamped(g_SamplerDescriptorHeap[samplerIndex], uv), 0.0, 0.0, 0.0);
 }
 
 float4 getCompTexLOD3D(uint textureIndex, uint samplerIndex, rexTextureFetch fetch, float3 texCoord, bool isUnnormalized)
@@ -719,11 +759,11 @@ float4 getCompTexLOD3D(uint textureIndex, uint samplerIndex, rexTextureFetch fet
     if (dimension == 2u)
     {
         location.z = rexHostNormalized(texCoord.z, size.z, isUnnormalized, 0u, rexGetTextureClampMode(fetch, 2u));
-        lod = g_Texture3DDescriptorHeap[textureIndex].CalculateLevelOfDetailUnclamped(g_SamplerDescriptorHeap[samplerIndex], location);
+        lod = g_Texture3DDescriptorHeap[rexHostSlot(textureIndex)].CalculateLevelOfDetailUnclamped(g_SamplerDescriptorHeap[samplerIndex], location);
     }
     else
     {
-        lod = g_Texture2DArrayDescriptorHeap[textureIndex].CalculateLevelOfDetailUnclamped(g_SamplerDescriptorHeap[samplerIndex], location.xy);
+        lod = g_Texture2DArrayDescriptorHeap[rexHostSlot(textureIndex)].CalculateLevelOfDetailUnclamped(g_SamplerDescriptorHeap[samplerIndex], location.xy);
     }
     return float4(lod, 0.0, 0.0, 0.0);
 }
@@ -736,7 +776,7 @@ float4 getCompTexLODCube(uint textureIndex, uint samplerIndex, rexTextureFetch f
     }
     float3 face = rexHostFaceCoordinates(fetch, texCoord, isUnnormalized, uint3(0u, 0u, 0u));
     float3 direction = rexHostCubeDirection(face.x, face.y, (uint)face.z);
-    return float4(g_TextureCubeDescriptorHeap[textureIndex].CalculateLevelOfDetailUnclamped(g_SamplerDescriptorHeap[samplerIndex], direction), 0.0, 0.0, 0.0);
+    return float4(g_TextureCubeDescriptorHeap[rexHostSlot(textureIndex)].CalculateLevelOfDetailUnclamped(g_SamplerDescriptorHeap[samplerIndex], direction), 0.0, 0.0, 0.0);
 }
 
 // The coordinate of getWeights of a slot that is not exact. getWeights cuts it to the 64ths that the

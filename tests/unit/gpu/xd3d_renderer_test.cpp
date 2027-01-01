@@ -6952,6 +6952,55 @@ REX_TEST_CASE("an XD3D surface with more samples has the pixels of a larger one 
   }
 }
 
+REX_TEST_CASE("an XD3D resolve to a texture of integers stores the color as a part of the largest",
+              "[gpu]") {
+  xd3d::RenderDevice device;
+  XD3DRendererFixture renderer(device);
+  const DrawTitleImage library;
+  renderer.RequireAttach(library);
+  const TexelCounter texels(device);
+  xd3d::TextureManager& textures = device.GetTextureManager();
+  const TitleTexture texture = CreateTitleTexture(device, AllocateTitleTexels(device, 0));
+  const auto set_header = [&texture](bool integer, rex::xenos::TextureSign sign) {
+    ChangeHeader(texture, [&](rex::xenos::TextureFetch& fetch) {
+      fetch.format = rex::xenos::TextureFormat::k_16_16_16_16;
+      fetch.num_format = integer ? 1 : 0;
+      fetch.exp_adjust = -11;
+      fetch.sign_x = sign;
+    });
+  };
+  const auto count = [&](const Color& surface_color, rex::i32 exponent, const Color& expected) {
+    const rex::u32 surface = textures.CreateSurface(
+        kWidth, kHeight, static_cast<rex::u32>(rex::xenos::TextureFormat::k_16_16_16_16_FLOAT), 0,
+        0);
+    REQUIRE(surface != 0);
+    xd3d::HostTexture* const host = textures.GetHostTexture(surface);
+    REQUIRE(host);
+    textures.ClearTexture(*host,
+                          {surface_color[0], surface_color[1], surface_color[2], surface_color[3]});
+    device.GetStateManager().SetRenderTarget(0, surface);
+    textures.Resolve(static_cast<rex::u32>(exponent) << 26, {}, texture.address, {}, 0, 0, {}, 1.0,
+                     0, 0);
+    return texels.Count(texture.address, expected, kWidth, kHeight);
+  };
+
+  constexpr rex::i32 kExponent = 11;
+  constexpr rex::f32 kPart = 2048.0f / 65535.0f;
+  // The draw applies the signs and the exponent of the fetch, which can change after the resolve.
+  for (const auto sign :
+       {rex::xenos::TextureSign::kUnsigned, rex::xenos::TextureSign::kUnsignedBiased}) {
+    CAPTURE(static_cast<rex::u32>(sign));
+    set_header(true, sign);
+    CHECK(count({2.0f, 0.5f, 8.0f, 32.0f}, kExponent,
+                {2.0f * kPart, 0.5f * kPart, 8.0f * kPart, 1.0f}) == kTargetPixels);
+    // The integers have 16 bits and no sign.
+    CHECK(count({64.0f, -1.0f, 16.0f, 0.0f}, kExponent, {1.0f, 0.0f, 16.0f * kPart, 0.0f}) ==
+          kTargetPixels);
+    set_header(false, sign);
+    CHECK(count({3.0f, 1.0f, 2.0f, 4.0f}, -2, {0.75f, 0.25f, 0.5f, 1.0f}) == kTargetPixels);
+  }
+}
+
 REX_TEST_CASE("an XD3D resolve applies the exponent bias of the surface", "[gpu]") {
   xd3d::RenderDevice device;
   XD3DRendererFixture renderer(device);
@@ -6970,6 +7019,77 @@ REX_TEST_CASE("an XD3D resolve applies the exponent bias of the surface", "[gpu]
   constexpr rex::f32 kHalf = 128.0f / 255.0f;
   CHECK(texels.CountResolved(surface, {kHalf, kHalf, kHalf, kHalf}, kWidth, kHeight) ==
         kTargetPixels);
+}
+
+REX_TEST_CASE("the texture index of an XD3D fast slot has the biased components and the exponent",
+              "[gpu]") {
+  OverrideTextureRenderDevice device;
+  XD3DRendererFixture renderer(device);
+  const DrawTitleImage library;
+  renderer.RequireAttach(library);
+  PrepareDraws(device);
+  xd3d::StateManager& states = device.GetStateManager();
+  const rex::u32 host_vertex_shader = device.GetShaderManager().CreateHostShader(
+      rex::xenos::ShaderType::kVertex, GetDrawShaders().GetVertexShader());
+  const rex::u32 vertex_shader = CreateTitleShader(device, GetTitleShaderContainer(true), true);
+  const std::vector<rex::u8> pixel_container = GetTitleShaderContainer(false);
+  states.SetVertexShader(vertex_shader);
+  states.SetPixelShader(CreateTitleShader(device, pixel_container, false));
+  const TitleTexture texture = CreateTitleTexture(device, AllocateTitleTexels(device, 0));
+  rex::u32 bits = 0;
+  device.draw_manager->fill_constants = [&](std::span<std::byte> constants) {
+    // The first entry is the 2D texture of slot 0.
+    bits = ReadConstant<rex::u32>(constants, 0) >> 16;
+  };
+  const auto get_bits = [&](const auto& change) {
+    ChangeHeader(texture, change);
+    bits = 0xFFFF;
+    device.GetStateManager().SetTexture(0, texture.address, 0);
+    DrawStrip(device);
+    return bits;
+  };
+  CHECK(get_bits([](rex::xenos::TextureFetch&) {}) == 0);
+  CHECK(get_bits([](rex::xenos::TextureFetch& fetch) {
+          fetch.sign_x = rex::xenos::TextureSign::kUnsignedBiased;
+          fetch.sign_y = rex::xenos::TextureSign::kUnsignedBiased;
+        }) == (0x3u | 0xF0u));
+  CHECK(get_bits([](rex::xenos::TextureFetch& fetch) { fetch.exp_adjust = -3; }) ==
+        (0x3u | 0xF0u | (0x3Du << 8)));
+  constexpr rex::u32 kInteger8 = 1u << 14;
+  CHECK(get_bits([](rex::xenos::TextureFetch& fetch) { fetch.num_format = 1; }) ==
+        (0x3u | 0xF0u | (0x3Du << 8) | kInteger8));
+
+  // A texture that an override gives has its own signs and number format.
+  const rex::u32 surface = device.GetTextureManager().CreateSurface(
+      kWidth, kHeight, static_cast<rex::u32>(rex::xenos::TextureFormat::k_8_8_8_8), 0, 0);
+  REQUIRE(surface != 0);
+  device.texture_manager->replacement = device.GetTextureManager().GetHostTexture(surface);
+  REQUIRE(device.texture_manager->replacement);
+  device.texture_manager->replaced_address = texture.address;
+  constexpr rex::u32 kInteger16 = 2u << 14;
+  const auto set_integer16 = [](rex::xenos::TextureFetch& fetch) {
+    fetch.format = rex::xenos::TextureFormat::k_16_16_16_16;
+  };
+  CHECK(get_bits(set_integer16) == (0xF0u | (0x3Du << 8)));
+  device.texture_manager->replaced_address = 0;
+  CHECK(get_bits(set_integer16) == (0x3u | 0xF0u | (0x3Du << 8) | kInteger16));
+
+  // A shader of the project can use the index as it is.
+  const auto draw_again = [&] {
+    bits = 0xFFFF;
+    DrawStrip(device);
+    return bits;
+  };
+  states.SetVertexShader(host_vertex_shader);
+  CHECK(draw_again() == 0);
+  states.SetVertexShader(vertex_shader);
+  CHECK(draw_again() == (0x3u | 0xF0u | (0x3Du << 8) | kInteger16));
+  const rex::Result<rex::u64> hash = rex::xenos::GetShaderHash(pixel_container);
+  REQUIRE(hash);
+  device.GetShaderManager().ReplaceShader(*hash, GetDrawShaders().GetPixelShader());
+  CHECK(draw_again() == 0);
+  SetHostPixelShader(device, GetDrawShaders().GetPixelShader());
+  CHECK(get_bits([](rex::xenos::TextureFetch&) {}) == 0);
 }
 
 REX_TEST_CASE("an XD3D surface with other samples does not take the memory of a released one",

@@ -34,6 +34,17 @@ For each texture of these slots:
 2. Create a [view](#views-of-fast-and-fetch-constant-slots) and a [sampler](#samplers-of-fast-and-fetch-constant-slots) in the descriptor heaps.
 3. Write the index of the view to the [table](shader-layout.md#shared-constants) for its dimension in the shared constants. Write the index of the sampler to the fourth table.
 
+A texture index has 16 bits. The bits above hold what the view does not apply. Leave them 0 for a view that gives the values of the fetch constant:
+
+| Bits | Slots | Meaning |
+|---|---|---|
+| 16 to 19 | Fast | One bit for each component of the result that has the biased sign mode in a view without signs. The shader maps it from 0 to 1 to -1 to 1. |
+| 20 to 23 | Fast | One bit for each component of the result that the swizzle reads from the texture. The other bits only apply to these. |
+| 24 to 29 | Fast | The exponent bias of the fetch constant, as a signed number. |
+| 30 and 31 | Fast and fetch constant | 1 for a texture of 8 bit integers and 2 for one of 16 bit integers, in a view that gives them as a part of the largest integer. Otherwise 0. |
+
+The XD3D renderer leaves these bits 0 for a pixel shader that the project wrote, which can use the index as it is.
+
 The vertex and pixel shader of a draw share the indexes of a slot. If a slot is fast in one shader and a fetch constant slot in the other, list it in [`[[fetch_constant_texture]]`](shader-layout.md#accuracy) for both shaders.
 
 The field `fetch_constant_textures` of the [shader cache](cli.md#shader-cache) entry lists the fetch constant slots of a shader. Bit n is set for slot n.

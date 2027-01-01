@@ -282,6 +282,30 @@ bool RequiresLinearCopy(u32 title_format) {
   return has_gamma;
 }
 
+u32 GetLargestInteger(u32 title_format) {
+  if (((title_format >> kNumFormatShift) & 1) == 0) {
+    return 0;
+  }
+  using Format = xenos::TextureFormat;
+  switch (rex::xenos::GetBaseFormat(static_cast<Format>(title_format & kFormatMask))) {
+    case Format::k_8:
+    case Format::k_8_8:
+    case Format::k_8_8_8_8:
+    case Format::k_DXT1:
+    case Format::k_DXT2_3:
+    case Format::k_DXT4_5:
+    case Format::k_DXN:
+    case Format::k_DXT5A:
+      return 0xFF;
+    case Format::k_16:
+    case Format::k_16_16:
+    case Format::k_16_16_16_16:
+      return 0xFFFF;
+    default:
+      return 0;
+  }
+}
+
 bool HasTitleValues(u32 title_format, nri::Format format) {
   if ((title_format & kSignAndNumFormatMask) == 0) {
     return true;
@@ -291,17 +315,19 @@ bool HasTitleValues(u32 title_format, nri::Format format) {
   if (IsDepth(stored) || nri::nriGetFormatProps(GetNRIFormat(stored))->isFloat) {
     return true;
   }
-  if (((title_format >> kNumFormatShift) & 1) != 0) {
+  const bool is_integer = ((title_format >> kNumFormatShift) & 1) != 0;
+  if (is_integer && GetLargestInteger(title_format) == 0) {
     return false;
   }
-  if (GetSampledFormat(title_format, format) != format ||
-      GetLinearFormat(title_format, format) != format ||
-      (format == nri::Format::R8_UNORM && RequiresLinearCopy(title_format))) {
+  if (!is_integer && (GetSampledFormat(title_format, format) != format ||
+                      GetLinearFormat(title_format, format) != format ||
+                      (format == nri::Format::R8_UNORM && RequiresLinearCopy(title_format)))) {
     return true;
   }
   for (u32 component = 0; component < 4; ++component) {
     const u32 source = GetSwizzleSource(title_format, component);
-    if (source < 4 && GetSign(title_format, source) != xenos::TextureSign::kUnsigned) {
+    if (source < 4 && GetSign(title_format, source) != xenos::TextureSign::kUnsigned &&
+        GetSign(title_format, source) != xenos::TextureSign::kUnsignedBiased) {
       return false;
     }
   }

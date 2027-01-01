@@ -703,7 +703,7 @@ void StateManager::SetTexture(u32 sampler, u32 texture, [[maybe_unused]] u64 pen
     repeated = manager.MakeRepeatedTexture(*host_texture, texture, *header, words);
   }
   if (host_texture != nullptr &&
-      (exponent_bias != 0 || !HasTitleValues(host_texture->title_format, host_texture->format))) {
+      !HasTitleValues(host_texture->title_format, host_texture->format)) {
     REXGPU_WARN_FIRST(
         8,
         "The texture 0x{:08X} of format {} has the sign modes 0x{:02X}, the number format {} and "

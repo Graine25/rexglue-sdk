@@ -1905,3 +1905,156 @@ REX_TEST_CASE("A fetch constant slot with its own filter reads the level of its 
     CHECK(std::abs(value[2] - static_cast<f32>(40 * level) / 255.0f) <= 1.0e-6f);
   }
 }
+
+REX_TEST_CASE("A fast slot applies the numbers and the exponent in its texture index",
+              "[gpu][hlsl][dxc]") {
+  constexpr const char* kIndexShader = R"(
+#include "rexglue_shader.hlsli"
+#include "stage_constants.hlsli"
+void main(
+    uint id : SV_VertexID,
+    out float4 oPos : SV_Position,
+    out float4 o0 : TEXCOORD0,
+    out float4 o1 : TEXCOORD1)
+{
+    uint index = readVertexConstant(id).x;
+    oPos = float4(0.0, 0.0, 0.0, 1.0);
+    o0 = tfetch2DLevel(index, 0u, float2(0.5, 0.5), 0.0);
+    o1 = tfetch2DPointLevel(index, 0u, float2(0.5, 0.5), 0.0);
+}
+)";
+  constexpr std::array<u8, 4> kIndexTexel = {255, 128, 0, 51};
+  const rex::xenos::ShaderBindingLayout layout = MakeLayout();
+  HLSLDevice device(layout);
+  HLSLCompiler compiler(layout);
+  const std::vector<u8> shader = compiler.Compile(kIndexShader, ShaderContainerType::kVertex);
+  HLSLRun run;
+  run.vertex_shader = shader;
+  run.samplers = {HLSLSampler{}};
+  HLSLTexture& texture = run.textures.emplace_back();
+  texture.is_float = true;
+  texture.format = rex::test::kHLSLR8G8B8A8Unorm;
+  texture.view_dimension = rex::test::HLSLViewDimension::k2D;
+  texture.subresources = {{kIndexTexel.begin(), kIndexTexel.end()}};
+
+  struct Case {
+    u32 biased;
+    u32 stored;
+    i32 exponent;
+    u32 largest;
+  };
+  constexpr std::array<Case, 8> kIndexes = {{{0, 0, 0, 1},
+                                             {0xF, 0xF, 0, 1},
+                                             {0x3, 0xF, 1, 1},
+                                             {0, 0x7, -3, 1},
+                                             {0x8, 0x8, 31, 1},
+                                             {0, 0xF, 0, 255},
+                                             {0x7, 0xF, -15, 65535},
+                                             {0x1, 0x3, -7, 255}}};
+  for (const Case& item : kIndexes) {
+    const u32 number = item.largest == 1 ? 0 : item.largest == 255 ? 1 : 2;
+    const u32 index = (item.biased << 16) | (item.stored << 20) |
+                      ((static_cast<u32>(item.exponent) & 0x3F) << 24) | (number << 30);
+    HLSLDraw& draw = run.draws.emplace_back();
+    draw.vertex_constants = {std::bit_cast<Float4>(Bits4{index, 0, 0, 0})};
+    draw.shared_constants = rex::test::HLSLSharedConstants(layout).GetBytes();
+  }
+  const std::vector<std::vector<Float4>> vertices = device.RunVertices(run);
+  REQUIRE(vertices.size() == kIndexes.size());
+  for (size_t i = 0; i < kIndexes.size(); ++i) {
+    const Case& item = kIndexes[i];
+    for (u32 component = 0; component < 4; ++component) {
+      CAPTURE(i, component);
+      f32 expected = static_cast<f32>(kIndexTexel[component]) / 255.0f;
+      if ((item.stored >> component) & 1) {
+        const f32 largest = static_cast<f32>(item.largest);
+        const bool is_biased = ((item.biased >> component) & 1) != 0;
+        expected = !is_biased          ? expected * largest
+                   : item.largest == 1 ? 2.0f * expected - 1.0f
+                                       : expected * largest - (largest + 1.0f) / 2.0f;
+        expected = std::ldexp(expected, item.exponent);
+      }
+      const f32 tolerance = 1.0e-6f * std::max(1.0f, std::abs(expected));
+      CHECK(std::abs(vertices[i][1][component] - expected) <= tolerance);
+      CHECK(std::abs(vertices[i][2][component] - expected) <= tolerance);
+    }
+  }
+}
+
+REX_TEST_CASE("A fetch constant slot reads integers of each sign", "[gpu][hlsl][dxc]") {
+  constexpr const char* kIntegerShader = R"(
+#include "rexglue_shader.hlsli"
+#include "stage_constants.hlsli"
+void main(
+    uint id : SV_VertexID,
+    out float4 oPos : SV_Position,
+    out float4 o0 : TEXCOORD0,
+    out float4 o1 : TEXCOORD1)
+{
+    uint4 first = readVertexConstant(id * 2u);
+    uint4 second = readVertexConstant(id * 2u + 1u);
+    rexTextureFetch fetch;
+    fetch.words[0] = first.x;
+    fetch.words[1] = first.y;
+    fetch.words[2] = first.z;
+    fetch.words[3] = first.w;
+    fetch.words[4] = second.x;
+    fetch.words[5] = second.y;
+    rexGradients gradients = rexMakeGradients(uint3(0u, 0u, 0u), uint3(0u, 0u, 0u));
+    oPos = float4(0.0, 0.0, 0.0, 1.0);
+    o0 = tfetch2DFetchConstant(second.z, 0u, fetch, float2(0.5, 0.5), false, uint2(0u, 0u), uint4(3u, 3u, 3u, 7u), true, gradients, false, 0u, 0u);
+    o1 = float4(0.0, 0.0, 0.0, 0.0);
+}
+)";
+  constexpr std::array<u8, 4> kIntegerTexel = {255, 128, 0, 51};
+  const rex::xenos::ShaderBindingLayout layout = MakeLayout();
+  HLSLDevice device(layout);
+  HLSLCompiler compiler(layout);
+  const std::vector<u8> shader = compiler.Compile(kIntegerShader, ShaderContainerType::kVertex);
+  HLSLRun run;
+  run.vertex_shader = shader;
+  run.samplers = {HLSLSampler{}};
+  HLSLTexture& texture = run.textures.emplace_back();
+  texture.is_float = true;
+  texture.format = rex::test::kHLSLR8G8B8A8Unorm;
+  texture.view_dimension = rex::test::HLSLViewDimension::k2D;
+  texture.subresources = {{kIntegerTexel.begin(), kIntegerTexel.end()}};
+
+  struct Case {
+    TextureSign sign;
+    u32 largest;
+  };
+  // The view gives the signed components, so the shader gets a part of the largest for each sign.
+  constexpr std::array<Case, 6> kCases = {{{TextureSign::kUnsigned, 255},
+                                           {TextureSign::kSigned, 255},
+                                           {TextureSign::kUnsignedBiased, 255},
+                                           {TextureSign::kUnsigned, 65535},
+                                           {TextureSign::kSigned, 65535},
+                                           {TextureSign::kUnsignedBiased, 65535}}};
+  for (const Case& item : kCases) {
+    auto fetch = std::bit_cast<TextureFetch>(
+        MakeConstant(TextureFormat::k_8_8_8_8, 1, 1, ClampMode::kRepeat, item.sign));
+    fetch.swizzle = 0 | 1 << 3 | 2 << 6 | 3 << 9;
+    const auto words = std::bit_cast<std::array<u32, 6>>(fetch);
+    HLSLDraw& draw = run.draws.emplace_back();
+    const u32 index = (item.largest == 255 ? 1u : 2u) << 30;
+    draw.vertex_constants = {std::bit_cast<Float4>(Bits4{words[0], words[1], words[2], words[3]}),
+                             std::bit_cast<Float4>(Bits4{words[4], words[5], index, 0})};
+    draw.shared_constants = rex::test::HLSLSharedConstants(layout).GetBytes();
+  }
+  const std::vector<std::vector<Float4>> vertices = device.RunVertices(run);
+  REQUIRE(vertices.size() == kCases.size());
+  for (size_t i = 0; i < kCases.size(); ++i) {
+    const f32 largest = static_cast<f32>(kCases[i].largest);
+    const f32 middle = (largest + 1.0f) / 2.0f;
+    for (u32 component = 0; component < 4; ++component) {
+      CAPTURE(i, component);
+      const f32 part = static_cast<f32>(kIntegerTexel[component]) / 255.0f;
+      const f32 expected = kCases[i].sign == TextureSign::kUnsigned ? part * largest
+                           : kCases[i].sign == TextureSign::kSigned ? part * (middle - 1.0f)
+                                                                    : part * largest - middle;
+      CHECK(std::abs(vertices[i][1][component] - expected) <=
+            1.0e-6f * std::max(1.0f, std::abs(expected)) * 4.0f);
+    }
+  }
+}
