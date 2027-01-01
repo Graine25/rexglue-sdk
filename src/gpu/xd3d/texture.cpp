@@ -2573,16 +2573,12 @@ void TextureManager::Impl::PrepareForDepthClear(HostTexture& target, f32 depth) 
   target.content_undefined = false;
 }
 
-bool TextureManager::Impl::CopyStartContent(HostTexture& target) const {
+bool TextureManager::Impl::CopyStartContent(HostTexture& target) {
   if (!target.takes_content || target.texture == nullptr) {
     return false;
   }
   auto& render = owner.GetRenderDevice().GetImpl();
-  if (!render.IsRunning()) {
-    return false;
-  }
-  CommandList* list = render.GetCommandList();
-  if (list == nullptr) {
+  if (!render.IsRunning() || render.GetCommandList() == nullptr) {
     return false;
   }
   target.takes_content = false;
@@ -2594,6 +2590,11 @@ bool TextureManager::Impl::CopyStartContent(HostTexture& target) const {
     source = nullptr;
   }
   if (source == nullptr || source->texture == nullptr) {
+    return false;
+  }
+  CopyPendingResolvesFrom(target);
+  CommandList* list = render.GetCommandList();
+  if (list == nullptr) {
     return false;
   }
   list->UnbindTargets();

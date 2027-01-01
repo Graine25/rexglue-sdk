@@ -710,7 +710,7 @@ struct TextureManager::Impl {
   // clear that replaces the whole content, after PrepareForRendering.
   void PrepareForDepthClear(HostTexture& target, f32 depth) const;
   // Copies the picture that a surface starts with. False when nothing is copied.
-  bool CopyStartContent(HostTexture& target) const;
+  bool CopyStartContent(HostTexture& target);
   // Before the first resolve, draw or host write after a load of the title memory.
   void HashTitleMemory(HostTexture& texture) const;
   // With by_upload, the write went to the linear copy too.
