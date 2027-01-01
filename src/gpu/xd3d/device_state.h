@@ -720,6 +720,9 @@ struct TextureManager::Impl {
   // Creates a depth target again when its first clear has another value than the fast one. For a
   // clear that replaces the whole content, after PrepareForRendering.
   void PrepareForDepthClear(HostTexture& target, f32 depth) const;
+  // True when the target can take the image of a surface at its EDRAM base. The source takes the
+  // picture back when it is used again, as a surface of the title does after each SetRenderTarget.
+  bool MovesContent(const HostTexture& source, const HostTexture& target) const;
   // Copies the picture that a surface starts with. False when nothing is copied.
   bool CopyStartContent(HostTexture& target);
   // Before the first resolve, draw or host write after a load of the title memory.

@@ -2623,6 +2623,17 @@ void TextureManager::Impl::PrepareForDepthClear(HostTexture& target, f32 depth) 
   target.content_undefined = false;
 }
 
+bool TextureManager::Impl::MovesContent(const HostTexture& source,
+                                        const HostTexture& target) const {
+  const StateManager::Impl& states = owner.GetRenderDevice().GetStateManager().GetImpl();
+  const bool bound =
+      source.title_address != 0 && (std::ranges::contains(states.targets, source.title_address) ||
+                                    states.depth == source.title_address);
+  return target.edram_base && (source.title_surface || target.title_surface) && !bound &&
+         !source.takes_content && source.resolve_destinations.empty() &&
+         CanExchangeImages(source, target);
+}
+
 bool TextureManager::Impl::CopyStartContent(HostTexture& target) {
   if (!target.takes_content || target.texture == nullptr) {
     return false;
@@ -2650,6 +2661,13 @@ bool TextureManager::Impl::CopyStartContent(HostTexture& target) {
   CommandList* list = render.GetCommandList();
   if (list == nullptr) {
     return false;
+  }
+  if (MovesContent(*source, target)) {
+    ExchangeImages(*source, target);
+    target.write_serial = std::exchange(source->write_serial, 0);
+    source->takes_content = true;
+    owner.GetRenderDevice().GetDrawManager().GetImpl().MarkAllDirty();
+    return true;
   }
   list->UnbindTargets();
   // The source can have a start content of its own that is not copied yet.
@@ -3890,7 +3908,8 @@ void TextureManager::Impl::ResetSurface(u32 address, u32 width, u32 height, u32 
 
   // The other surfaces and the textures take the old content before it is destroyed.
   for (HostTexture* other : textures->surfaces) {
-    if (other->content_source == surface) {
+    if (other->content_source == surface ||
+        (other != surface && other->takes_content && HasSamePlace(*other, *surface))) {
       CopyStartContent(*other);
       other->content_source = nullptr;
     }

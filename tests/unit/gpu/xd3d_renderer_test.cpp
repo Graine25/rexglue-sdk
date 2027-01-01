@@ -7362,6 +7362,84 @@ REX_TEST_CASE("an XD3D resolve keeps its picture when the surface takes a later 
   }
 }
 
+REX_TEST_CASE("XD3D surfaces of the title at one EDRAM base pass on one image", "[gpu]") {
+  xd3d::RenderDevice device;
+  XD3DRendererFixture renderer(device);
+  const DrawTitleImage library;
+  renderer.RequireAttach(library);
+  const TexelCounter texels(device);
+  xd3d::StateManager& states = device.GetStateManager();
+  const rex::u32 first = CreateTitleSurface(device, 0);
+  const rex::u32 second = CreateTitleSurface(device, 0);
+  const kernel_xd3d::Rect half{.left = 0, .top = 0, .right = kWidth / 2, .bottom = kHeight};
+  const auto clear_half = [&](rex::u32 surface, rex::u32 color) {
+    states.SetRenderTarget(0, surface);
+    device.GetDrawManager().Clear(1,
+                                  rex::memory::MappedPtr<const kernel_xd3d::Rect>::FromHost(&half),
+                                  kClearTarget, color, 1.0, 0, 0);
+  };
+  const auto check_halves = [&](rex::u32 texture, const Color& left, const Color& right) {
+    CHECK(texels.Count(texture, left, kWidth, kHeight) == kTargetPixels / 2);
+    CHECK(texels.Count(texture, right, kWidth, kHeight) == kTargetPixels / 2);
+  };
+  const auto resolve = [&](rex::u32 surface) {
+    const rex::u32 texture = texels.CreateTexture(kWidth, kHeight);
+    states.SetRenderTarget(0, surface);
+    ResolveTarget(device, texture);
+    return texture;
+  };
+  ClearSurface(device, first, kGreenClear);
+  const rex::u32 image = GetSurfaceIndex(device, first);
+
+  SECTION("in each frame") {
+    for (int frame = 0; frame < 3; ++frame) {
+      CAPTURE(frame);
+      ClearSurface(device, first, kGreenClear);
+      REQUIRE(GetSurfaceIndex(device, first) == image);
+      clear_half(second, kRedClear);
+      CHECK(GetSurfaceIndex(device, second) == image);
+      clear_half(first, kGreenClear);
+      CHECK(GetSurfaceIndex(device, first) == image);
+      Swap(device);
+    }
+    clear_half(second, kRedClear);
+    check_halves(resolve(second), kRed, kGreen);
+    check_halves(resolve(first), kRed, kGreen);
+  }
+  SECTION("a read of the first surface") {
+    clear_half(second, kRedClear);
+    check_halves(first, kRed, kGreen);
+  }
+  SECTION("a resolved surface keeps its image") {
+    const rex::u32 texture = resolve(first);
+    clear_half(second, kRedClear);
+    CHECK(GetSurfaceIndex(device, second) != image);
+    CHECK(texels.Count(texture, kGreen, kWidth, kHeight) == kTargetPixels);
+    check_halves(resolve(second), kRed, kGreen);
+  }
+  SECTION("a bound surface keeps its image") {
+    states.SetRenderTarget(1, first);
+    clear_half(second, kRedClear);
+    CHECK(GetSurfaceIndex(device, first) == image);
+    states.SetRenderTarget(1, 0);
+    check_halves(resolve(second), kRed, kGreen);
+  }
+  SECTION("with a third surface") {
+    const rex::u32 third = CreateTitleSurface(device, 0);
+    clear_half(second, kRedClear);
+    check_halves(resolve(third), kRed, kGreen);
+    clear_half(third, kGreenClear);
+    CHECK(texels.Count(resolve(first), kGreen, kWidth, kHeight) == kTargetPixels);
+    CHECK(texels.Count(resolve(second), kGreen, kWidth, kHeight) == kTargetPixels);
+  }
+  SECTION("the header of the surface with the picture gets another base") {
+    clear_half(second, kRedClear);
+    WriteTitleSurface(device, second, 100, kWidth, kHeight);
+    states.SetRenderTarget(0, second);
+    check_halves(resolve(first), kRed, kGreen);
+  }
+}
+
 REX_TEST_CASE("an XD3D texture takes the image of a surface that the title clears", "[gpu]") {
   using rex::xenos::TextureFormat;
   FrameRenderDevice device;
