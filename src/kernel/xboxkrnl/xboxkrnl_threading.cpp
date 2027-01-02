@@ -363,7 +363,7 @@ u32 KeQueryPerformanceFrequency_entry() {
 u32 KeDelayExecutionThread_entry(u32 processor_mode, u32 alertable, MappedU64 interval_ptr) {
   KernelThread* thread = KernelThread::GetCallingThread();
 
-  if (alertable && thread->HasPendingAPCs()) {
+  if (processor_mode && alertable && thread->HasPendingAPCs()) {
     thread->DeliverAPCs();
     return X_STATUS_USER_APC;
   }
@@ -677,6 +677,10 @@ u32 NtCreateSemaphore_entry(MappedU32 handle_ptr, MappedVoid obj_attributes_ptr,
 }
 
 u32 NtReleaseSemaphore_entry(u32 sem_handle, u32 release_count, MappedU32 previous_count_ptr) {
+  if (static_cast<i32>(release_count) <= 0) {
+    return X_STATUS_INVALID_PARAMETER;
+  }
+
   X_STATUS result = X_STATUS_SUCCESS;
   i32 previous_count = 0;
 
@@ -843,9 +847,8 @@ void KeInitializeTimerEx_entry(GuestPtrT<X_KTIMER> timer_ptr, u32 timer_type, u3
 
 u32 NtSetTimerEx_entry(u32 timer_handle, MappedU64 due_time_ptr, MappedVoid routine_ptr,
                        u32 unk_one, MappedVoid routine_arg, u32 resume, u32 period_ms,
-                       u32 unk_zero) {
+                       GuestPtrT<u8> previous_state_ptr) {
   REX_ASSERT(unk_one == 1);
-  REX_ASSERT(unk_zero == 0);
 
   u64 due_time = *due_time_ptr;
 
@@ -853,9 +856,13 @@ u32 NtSetTimerEx_entry(u32 timer_handle, MappedU64 due_time_ptr, MappedVoid rout
 
   auto timer = kernel::GetCurrentRuntime().GetObjectTable().Get<TimerObject>(timer_handle);
   if (timer) {
+    const i32 previous_state = timer->Cancel();
     result = timer->Set(kernel::GetCurrentRuntime(), static_cast<i64>(due_time), period_ms,
                         routine_ptr.GetGuestAddress(), routine_arg.GetGuestAddress(),
                         resume ? true : false);
+    if (previous_state_ptr.GetGuestAddress() != 0) {
+      *previous_state_ptr = static_cast<u8>(previous_state);
+    }
   } else {
     result = X_STATUS_INVALID_HANDLE;
   }
@@ -868,10 +875,11 @@ u32 NtCancelTimer_entry(u32 timer_handle, GuestPtrT<u8> current_state_ptr) {
   if (!timer) {
     return X_STATUS_INVALID_HANDLE;
   }
+  const i32 state = timer->Cancel();
   if (current_state_ptr.GetGuestAddress() != 0) {
-    *current_state_ptr = 0;
+    *current_state_ptr = static_cast<u8>(state);
   }
-  return timer->Cancel();
+  return X_STATUS_SUCCESS;
 }
 
 namespace {
@@ -1036,8 +1044,8 @@ u32 NtWaitForMultipleObjectsEx_entry(u32 count, MappedU32 handles, u32 wait_type
                                     timeout_ptr ? &timeout : nullptr);
 }
 
-u32 NtSignalAndWaitForSingleObjectEx_entry(u32 signal_handle, u32 wait_handle, u32 alertable,
-                                           [[maybe_unused]] u32 r6, MappedU64 timeout_ptr) {
+u32 NtSignalAndWaitForSingleObjectEx_entry(u32 signal_handle, u32 wait_handle, u32 processor_mode,
+                                           u32 alertable, MappedU64 timeout_ptr) {
   u64 timeout = timeout_ptr ? static_cast<u64>(*timeout_ptr) : 0u;
   auto& table = kernel::GetCurrentRuntime().GetObjectTable();
   ObjectPin signal = table.Get(signal_handle);
@@ -1045,8 +1053,8 @@ u32 NtSignalAndWaitForSingleObjectEx_entry(u32 signal_handle, u32 wait_handle, u
   if (!signal || !wait) {
     return X_STATUS_INVALID_HANDLE;
   }
-  X_STATUS result = SignalAndWait(kernel::GetCurrentRuntime(), signal, wait, 3, 1, alertable,
-                                  timeout_ptr ? &timeout : nullptr);
+  X_STATUS result = SignalAndWait(kernel::GetCurrentRuntime(), signal, wait, 3, processor_mode,
+                                  alertable, timeout_ptr ? &timeout : nullptr);
 
   if (alertable && result == X_STATUS_USER_APC) {
     KernelThread::GetCallingThread()->DeliverAPCs();

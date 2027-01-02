@@ -92,6 +92,11 @@ REX_TEST_CASE("semaphores: create release wait and limit", "[kernel][semaphores]
           rex::kernel::X_STATUS_SEMAPHORE_LIMIT_EXCEEDED);
     CHECK(c.Load32(previous) == 0xCDCDCDCD);
     CHECK(c.Kernel("NtReleaseSemaphore", {0xF8001230, 1, previous}) == kInvalidHandle);
+    CHECK(c.Kernel("NtReleaseSemaphore", {0xF8001230, 0, previous}) ==
+          rex::kernel::X_STATUS_INVALID_PARAMETER);
+    CHECK(c.Kernel("NtReleaseSemaphore", {handle, 0xFFFFFFFF, previous}) ==
+          rex::kernel::X_STATUS_INVALID_PARAMETER);
+    CHECK(c.Load32(previous) == 0xCDCDCDCD);
     CHECK(c.Kernel("NtClose", {handle}) == 0);
   });
 }
@@ -200,7 +205,7 @@ REX_TEST_CASE("timers: create set wait cancel", "[kernel][timers]") {
     const u32 state_ptr = c.Alloc(4);
     c.Store32(state_ptr, 0xAABBCCDDu);
     CHECK(c.Kernel("NtCancelTimer", {handle, state_ptr}) == 0);
-    CHECK(c.Load32(state_ptr) == 0x00BBCCDDu);
+    CHECK(c.Load32(state_ptr) == 0x01BBCCDDu);
     CHECK(c.Kernel("NtCancelTimer", {handle, 0}) == 0);
     CHECK(c.Kernel("NtSetTimerEx", {handle, c.AllocQuad(-100000), 0, 1, 0, 1, 0, 0}) ==
           rex::kernel::X_STATUS_TIMER_RESUME_IGNORED);
@@ -208,6 +213,54 @@ REX_TEST_CASE("timers: create set wait cancel", "[kernel][timers]") {
     CHECK(c.Kernel("NtSetTimerEx", {0xF8001230, c.AllocQuad(-100000), 0, 1, 0, 0, 0, 0}) ==
           kInvalidHandle);
     CHECK(c.Kernel("NtClose", {handle}) == 0);
+
+    // A notification timer is type 0, a synchronization timer type 1.
+    for (const u32 type : {0u, 1u}) {
+      REQUIRE(c.Kernel("NtCreateTimer", {handle_ptr, 0, type}) == 0);
+      const u32 timer = c.Load32(handle_ptr);
+      const auto object = c.GetRuntime().GetObjectTable().Get<rex::kernel::TimerObject>(timer);
+      REQUIRE(object);
+      const auto cancel = [&c, timer, state_ptr] {
+        CHECK(c.Kernel("NtCancelTimer", {timer, state_ptr}) == 0);
+        return c.Load8(state_ptr);
+      };
+      const auto set = [&c, timer](rex::i64 due, u32 period_ms) {
+        return c.Kernel("NtSetTimerEx", {timer, c.AllocQuad(due), 0, 1, 0, 0, period_ms, 0});
+      };
+      const auto poll = [&c, timer] {
+        return c.Kernel("NtWaitForSingleObjectEx", {timer, 1, 0, Poll(c)});
+      };
+
+      CHECK(cancel() == 0);
+      CHECK(set(-100000000, 0) == 0);
+      CHECK(cancel() == 0);
+      CHECK(poll() == kTimeout);
+      CHECK(set(-10000, 0) == 0);
+      // A wait on the object would take the signal of a synchronization timer.
+      REQUIRE(WaitUntil([&] { return object->expiry.expired(); }));
+      CHECK(cancel() == 1);
+      CHECK(cancel() == 1);
+      CHECK(poll() == 0);
+      CHECK(cancel() == (type == 0 ? 1 : 0));
+      for (const rex::i64 due : {0, 1}) {
+        for (const u32 period_ms : {0u, 60000u}) {
+          CHECK(set(due, period_ms) == 0);
+          CHECK(cancel() == 1);
+          CHECK(poll() == 0);
+        }
+      }
+      for (const u32 previous_state : {type == 0 ? 1u : 0u, 1u}) {
+        c.Store32(state_ptr, 0xAABBCCDDu);
+        CHECK(c.Kernel("NtSetTimerEx", {timer, c.AllocQuad(0), 0, 1, 0, 0, 0, state_ptr}) == 0);
+        CHECK(c.Load32(state_ptr) == (previous_state << 24 | 0x00BBCCDDu));
+      }
+      if (type == 0) {
+        CHECK(set(-10000, 1000) == 0);
+        CHECK(c.Kernel("NtWaitForSingleObjectEx", {timer, 1, 0, c.AllocQuad(-50000000)}) == 0);
+        CHECK(cancel() == 1);
+      }
+      CHECK(c.Kernel("NtClose", {timer}) == 0);
+    }
   });
 }
 
@@ -275,6 +328,9 @@ REX_TEST_CASE("timers: completion routine runs as an APC on the setting thread",
     CHECK(c.Kernel("NtWaitForSingleObjectEx", {c.Load32(event_ptr), 1, 1, c.AllocQuad(-5000000)}) ==
           rex::kernel::X_STATUS_USER_APC);
     CHECK(g_routine_calls == 1);
+    CHECK(c.Kernel("NtSetTimerEx", {handle, c.AllocQuad(0), routine, 1, 0, 0, 0, 0}) == 0);
+    CHECK(c.Kernel("KeDelayExecutionThread", {1, 1, Poll(c)}) == rex::kernel::X_STATUS_USER_APC);
+    CHECK(g_routine_calls == 2);
     c.Kernel("NtClose", {handle});
     c.Kernel("NtClose", {c.Load32(event_ptr)});
   });
@@ -620,12 +676,13 @@ REX_TEST_CASE("interrupts: KeQueryInterruptTime grows in 100 ns units", "[kernel
   });
 }
 
-REX_TEST_CASE("timers: a Ke timer with an absolute due time of 0 expires at once",
+REX_TEST_CASE("timers: a Ke timer with an absolute due time of 0 expires inside the call",
               "[kernel][timers]") {
   KernelFixture fixture;
   fixture.RunOnGuestThread([](Caller& c) {
     const u32 timer = KeTimer(c, 0);
     CHECK(c.Kernel("KeSetTimer", {timer, 0, 0}) == 0);
+    CHECK(c.Kernel("KeCancelTimer", {timer}) == 0);
     CHECK(WaitTimer(c, timer, -10000000) == 0);
   });
 }

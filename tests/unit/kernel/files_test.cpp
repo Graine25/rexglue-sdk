@@ -20,6 +20,7 @@
 #include <future>
 #include <string_view>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include <rex/filesystem/mount.h>
@@ -374,7 +375,26 @@ REX_TEST_CASE("files: symbolic link and directory calls report the console statu
           rex::kernel::X_STATUS_OBJECT_NAME_NOT_FOUND);
 
     const u32 target = c.Alloc(12);
-    CHECK(c.Kernel("NtQuerySymbolicLinkObject", {0x1234, target}) == kInvalidHandle);
+    CHECK(c.Kernel("NtQuerySymbolicLinkObject", {0x1234, target, 0}) == kInvalidHandle);
+
+    const u32 scratch = c.AllocAttributes("scratch:");
+    c.Store32(scratch + 8, 0x40);
+    REQUIRE(c.Kernel("NtOpenSymbolicLinkObject", {handle_ptr, scratch}) == 0);
+    const u32 symlink = c.Load32(handle_ptr);
+    const u32 text = c.Alloc(32);
+    const u32 return_length = c.Alloc(4);
+    c.Store32(text + 8, 0xCDCDCDCD);
+    c.Store32(target, 8);
+    c.Store32(target + 4, text);
+    CHECK(c.Kernel("NtQuerySymbolicLinkObject", {symlink, target, return_length}) ==
+          rex::kernel::X_STATUS_BUFFER_TOO_SMALL);
+    CHECK(c.Load32(target) == 0x00080008);
+    CHECK(c.Load32(return_length) == 15);
+    CHECK(c.Load32(text + 8) == 0xCDCDCDCD);
+    c.Store32(target, 32);
+    CHECK(c.Kernel("NtQuerySymbolicLinkObject", {symlink, target, 0}) == 0);
+    CHECK(c.Load32(target) == 0x000F0020);
+    CHECK(c.Kernel("NtClose", {symlink}) == 0);
 
     const u32 status_block = c.Alloc(8);
     const u32 info = c.Alloc(0x100);
@@ -388,7 +408,7 @@ REX_TEST_CASE("files: symbolic link and directory calls report the console statu
       return;
     }
     const u32 file = c.Load32(handle_ptr);
-    CHECK(c.Kernel("NtQuerySymbolicLinkObject", {file, target}) ==
+    CHECK(c.Kernel("NtQuerySymbolicLinkObject", {file, target, 0}) ==
           rex::kernel::X_STATUS_OBJECT_TYPE_MISMATCH);
     CHECK(c.Kernel("NtClose", {file}) == 0);
   });
@@ -399,6 +419,8 @@ REX_TEST_CASE("files: a directory query with no match is no such file only when 
   KernelFixture fixture([](const std::filesystem::path& root) {
     WriteScratch(root, "q.bin", 4);
     std::filesystem::create_directories(root / "scratch" / "empty");
+    std::filesystem::create_directories(root / "scratch" / "long");
+    std::ofstream(root / "scratch" / "long" / "abcdefghij.bin");
   });
   MountScratch(fixture);
   fixture.RunOnGuestThread([](Caller& c) {
@@ -436,6 +458,40 @@ REX_TEST_CASE("files: a directory query with no match is no such file only when 
     CHECK(query(full, 0) == rex::kernel::X_STATUS_NO_MORE_FILES);
     CHECK(query(full, 1) == 0);
     CHECK(c.Kernel("NtClose", {full}) == 0);
+
+    const auto query_mask = [&](u32 directory, const char* mask, u32 restart) {
+      const u32 name = c.Load32(c.AllocAttributes(mask) + 4);
+      return c.Kernel("NtQueryDirectoryFile",
+                      {directory, 0, 0, 0, status_block, info, 0x100, name, restart});
+    };
+    const u32 masked = open_directory("scratch:\\");
+    if (masked == 0) {
+      return;
+    }
+    CHECK(query_mask(masked, "q.bin", 0) == 0);
+    CHECK(query_mask(masked, "long", 0) == rex::kernel::X_STATUS_NO_MORE_FILES);
+    CHECK(query_mask(masked, "long", 1) == 0);
+    CHECK(c.Load32(info + 0x40) == 0x712E6269);
+    CHECK(c.Kernel("NtClose", {masked}) == 0);
+
+    const u32 long_named = open_directory("scratch:\\long");
+    if (long_named == 0) {
+      return;
+    }
+    const u32 event = NewEvent(c);
+    c.Store32(info + 0x48, 0xCDCDCDCD);
+    CHECK(c.Kernel("NtQueryDirectoryFile", {long_named, event, 0, 0, status_block, info, 0x4A, 0,
+                                            0}) == rex::kernel::X_STATUS_BUFFER_OVERFLOW);
+    CHECK(c.Load32(status_block) == rex::kernel::X_STATUS_BUFFER_OVERFLOW);
+    CHECK(c.Load32(status_block + 4) == 0x48);
+    CHECK(c.Load32(info + 0x3C) == 14);
+    CHECK(c.Load32(info + 0x40) == 0x61626364);
+    CHECK(c.Load32(info + 0x44) == 0x65666768);
+    CHECK(c.Load32(info + 0x48) == 0xCDCDCDCD);
+    CHECK(c.Kernel("NtWaitForSingleObjectEx", {event, 1, 0, c.AllocQuad(0)}) == 0);
+    CHECK(query(long_named, 0) == rex::kernel::X_STATUS_NO_MORE_FILES);
+    CHECK(c.Kernel("NtClose", {event}) == 0);
+    CHECK(c.Kernel("NtClose", {long_named}) == 0);
   });
 }
 
@@ -796,7 +852,13 @@ REX_TEST_CASE("files: XamContentCreate fails when the content header cannot be w
                               "rexsave";
     REQUIRE_FALSE(std::filesystem::exists(package_path));
 
-    CHECK(c.XAM("XamContentCreateInternal", {root, data, 1, 0, 0, 0, 0, 0}) != 0);
+    const u32 disposition = c.Alloc(4);
+    const u32 license = c.Alloc(4);
+    c.Store32(disposition, 0xCDCDCDCD);
+    c.Store32(license, 0xCDCDCDCD);
+    CHECK(c.XAM("XamContentCreateInternal", {root, data, 1, disposition, license, 0, 0, 0}) != 0);
+    CHECK(c.Load32(disposition) == 0);
+    CHECK(c.Load32(license) == 0);
     CHECK_FALSE(c.GetRuntime().GetContentManager().IsContentOpen(*host));
     CHECK_FALSE(std::filesystem::exists(package_path));
   });
@@ -834,9 +896,12 @@ REX_TEST_CASE("files: an overlapped XamContentCreate mounts the root name passed
 
     const u32 disposition = c.Alloc(4);
     c.Store32(disposition, 0xCDCDCDCD);
-    CHECK(c.XAM("XamContentCreateInternal", {root, data, 1, disposition, 0, 0, 0, overlapped}) ==
-          rex::kernel::X_ERROR_IO_PENDING);
-    CHECK(c.Load32(disposition) == 0xCDCDCDCD);
+    const u32 license = c.Alloc(4);
+    c.Store32(license, 0xCDCDCDCD);
+    CHECK(c.XAM("XamContentCreateInternal", {root, data, 1, disposition, license, 0, 0,
+                                             overlapped}) == rex::kernel::X_ERROR_IO_PENDING);
+    CHECK(c.Load32(disposition) == 0);
+    CHECK(c.Load32(license) == 0);
     std::memcpy(memory->TranslateVirtual<char*>(root), "gone", 4);
     overwritten.set_value();
 
@@ -848,7 +913,8 @@ REX_TEST_CASE("files: an overlapped XamContentCreate mounts the root name passed
     }
     REQUIRE(c.LoadAcquire32(overlapped + offsetof(XOVERLAPPED, result)) ==
             rex::kernel::X_ERROR_SUCCESS);
-    CHECK(c.Load32(disposition) == 0xCDCDCDCD);
+    CHECK(c.Load32(disposition) == 1);
+    CHECK(c.Load32(license) == 0);
 
     const u32 png = c.Alloc(15617);
     CHECK(c.XAM("XamContentSetThumbnail", {0, data, png, 15617, 0}) ==
@@ -1287,6 +1353,7 @@ REX_TEST_CASE("files: a directory query signals its event and queues its APC",
     const u32 info = c.Alloc(0x100);
     CHECK(c.Kernel("NtQueryDirectoryFile",
                    {directory, event, routine, 0, status_block, info, 0x100, 0, 0}) == 0);
+    CHECK(c.Load32(status_block + 4) == 0x45);
     CHECK(c.Kernel("NtWaitForSingleObjectEx", {event, 1, 0, c.AllocQuad(0)}) == 0);
     CHECK(DeliverAPCs(c) == rex::kernel::X_STATUS_USER_APC);
     CHECK(g_apc_calls == 1);
@@ -1929,7 +1996,7 @@ REX_TEST_CASE(
   REQUIRE((write_time >> 32) != (write_time & 0xFFFFFFFF));
   fixture.RunOnGuestThread([&](Caller& c) {
     const u32 info = c.Alloc(36);
-    CHECK(c.XAM("GetFileAttributesExA", {0, c.AllocString("scratch:\\t.bin"), info}) == 1);
+    CHECK(c.XAM("GetFileAttributesExA", {c.AllocString("scratch:\\t.bin"), 0, info}) == 1);
     CHECK(LoadGuestTime(c, info + 4) == file_info->create_time);
     CHECK(LoadGuestTime(c, info + 12) == file_info->access_time);
     CHECK(LoadGuestTime(c, info + 20) == write_time);
@@ -1941,6 +2008,15 @@ REX_TEST_CASE(
     CHECK(LoadGuestTime(c, find + 12) == file_info->access_time);
     CHECK(LoadGuestTime(c, find + 20) == write_time);
     c.Kernel("NtClose", {handle});
+
+    constexpr u64 kNewWriteTime = 0x01D0000000000000;
+    const u32 file =
+        CreateFileHandle(c, "scratch:\\t.bin", kReadWriteAccess, kShareAll, 1, kSynchronousIO);
+    CHECK(c.XAM("SetFileTime", {file, c.AllocQuad(-1), 0, c.AllocQuad(kNewWriteTime)}) == 1);
+    CHECK(c.XAM("GetFileAttributesExA", {c.AllocString("scratch:\\t.bin"), 0, info}) == 1);
+    CHECK(LoadGuestTime(c, info + 4) == file_info->create_time);
+    CHECK(LoadGuestTime(c, info + 20) == kNewWriteTime);
+    CHECK(c.Kernel("NtClose", {file}) == 0);
   });
 }
 
@@ -2318,7 +2394,7 @@ REX_TEST_CASE("files: GetFileAttributesExA on a missing file sets the last error
   fixture.RunOnGuestThread([](Caller& c) {
     const u32 info = c.Alloc(36);
     CallingThread(c).SetLastError(kSentinelError);
-    CHECK(c.XAM("GetFileAttributesExA", {0, c.AllocString("scratch:\\absent.bin"), info}) == 0);
+    CHECK(c.XAM("GetFileAttributesExA", {c.AllocString("scratch:\\absent.bin"), 0, info}) == 0);
     CHECK(CallingThread(c).GetLastError() == NtToDos(rex::kernel::X_STATUS_OBJECT_NAME_NOT_FOUND));
   });
 }
@@ -2376,8 +2452,11 @@ REX_TEST_CASE("files: setting basic information keeps the attributes", "[kernel]
     REQUIRE(c.Kernel("NtQueryInformationFile",
                      {handle, status_block, open_info, 56, kNetworkOpenInformation}) == 0);
     const u32 attributes = c.Load32(open_info + kAttributesOffset);
+    const u32 creation_time = c.Load32(open_info);
     // Read only, hidden and system: as on the console, the file keeps none of them.
     const u32 info = c.Alloc(40);
+    c.Store32(info, 0xFFFFFFFF);
+    c.Store32(info + 4, 0xFFFFFFFF);
     c.Store32(info + 0x20, 0x07);
     c.Store32(status_block + 4, 0xCDCDCDCD);
     CHECK(c.Kernel("NtSetInformationFile", {handle, status_block, info, 40, kBasicInformation}) ==
@@ -2388,6 +2467,7 @@ REX_TEST_CASE("files: setting basic information keeps the attributes", "[kernel]
                    {handle, status_block, open_info, 56, kNetworkOpenInformation}) == 0);
     CHECK(c.Load32(status_block + 4) == 56);
     CHECK(c.Load32(open_info + kAttributesOffset) == attributes);
+    CHECK(c.Load32(open_info) == creation_time);
     CHECK(c.Kernel("NtClose", {handle}) == 0);
   });
 }
@@ -2750,6 +2830,16 @@ REX_TEST_CASE("files: CreateFileA reports a failed open and a file that existed"
               "[kernel][files][xam]") {
   KernelFixture fixture([](const std::filesystem::path& root) { WriteScratch(root, "e.bin", 4); });
   MountScratch(fixture);
+  auto* file_system = StateOf(fixture.GetRuntime()).GetFileSystem();
+  REQUIRE(file_system->Mount({"\\Device\\Package",
+                              rex::filesystem::ProviderType::kSTFS,
+                              rex::test::GetFixtureFolder() / "stfs_con.bin",
+                              rex::filesystem::MountFlags::kNone,
+                              {},
+                              {},
+                              {},
+                              {}}));
+  REQUIRE(file_system->AddSymbolicLink("package:", "\\Device\\Package"));
   fixture.RunOnGuestThread([](Caller& c) {
     constexpr u32 kGenericReadWrite = 0xC0000000;
     constexpr u32 kWin32CreateNew = 1;
@@ -2775,7 +2865,15 @@ REX_TEST_CASE("files: CreateFileA reports a failed open and a file that existed"
 
     fails("scratch:\\absent", kWin32OpenExisting, rex::kernel::X_STATUS_OBJECT_NAME_NOT_FOUND);
     fails("scratch:\\gone\\a.bin", kWin32OpenExisting, rex::kernel::X_STATUS_OBJECT_PATH_NOT_FOUND);
-    fails("scratch:\\e.bin", kWin32CreateNew, rex::kernel::X_STATUS_OBJECT_NAME_COLLISION);
+    REQUIRE(c.XAM("CreateDirectoryA", {c.AllocString("scratch:\\folder"), 0}) == 1);
+    for (const auto& [path, disposition] : {std::pair{"scratch:\\e.bin", kWin32CreateNew},
+                                            std::pair{"scratch:\\folder", kWin32CreateNew},
+                                            std::pair{"scratch:\\folder", kWin32CreateAlways}}) {
+      CHECK(create(path, disposition) == 0xFFFFFFFF);
+      CHECK(CallingThread(c).GetLastError() == 80);
+    }
+    CHECK(create("package:\\a.txt", kWin32CreateNew) == 0xFFFFFFFF);
+    CHECK(CallingThread(c).GetLastError() == 5);
     opens("scratch:\\e.bin", kWin32OpenAlways, kErrorAlreadyExists);
     opens("scratch:\\e.bin", kWin32CreateAlways, kErrorAlreadyExists);
     opens("scratch:\\open.bin", kWin32OpenAlways, 0);
@@ -2920,6 +3018,10 @@ REX_TEST_CASE("files: FindFirstFileA, FindNextFileA and FindClose set the last e
     CHECK(CallingThread(c).GetLastError() == NtToDos(rex::kernel::X_STATUS_OBJECT_NAME_NOT_FOUND));
     CHECK(first("scratch:\\*.none") == 0xFFFFFFFF);
     CHECK(CallingThread(c).GetLastError() == NtToDos(rex::kernel::X_STATUS_NO_SUCH_FILE));
+    CHECK(first("scratch:\\s.bin\\*") == 0xFFFFFFFF);
+    CHECK(CallingThread(c).GetLastError() == 267);
+    CHECK(first("scratch:\\") == 0xFFFFFFFF);
+    CHECK(CallingThread(c).GetLastError() == 87);
 
     const u32 search = first("scratch:\\*.bin");
     REQUIRE(search != 0xFFFFFFFF);
@@ -2972,6 +3074,10 @@ REX_TEST_CASE("files: the XAM handle, size and position calls set the last error
     check("GetFileSizeEx", {bad, out}, 0, invalid_handle);
     check("SetEndOfFile", {bad}, 0, invalid_handle);
     check("SetEndOfFile", {read_only}, 0, NtToDos(rex::kernel::X_STATUS_ACCESS_DENIED));
+    check("SetFileTime", {bad, 0, 0, 0}, 0, invalid_handle);
+    check("FlushFileBuffers", {bad}, 0, invalid_handle);
+    check("FlushFileBuffers", {handle}, 1, kSentinelError);
+    check("FlushFileBuffers", {read_only}, 1, kSentinelError);
     check("CloseHandle", {bad}, 0, invalid_handle);
     check("CloseHandle", {0}, 0, invalid_handle);
     check("GetFileAttributesA", {absent}, 0xFFFFFFFF, not_found);

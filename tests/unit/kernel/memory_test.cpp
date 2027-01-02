@@ -16,6 +16,7 @@
 #include <rex/platform.h>
 
 #include <cstdint>
+#include <utility>
 
 #if REX_PLATFORM_LINUX
 #include <sys/mman.h>
@@ -39,6 +40,9 @@ constexpr u32 kPageReadOnly = 0x02;
 constexpr u32 kPageReadWrite = 0x04;
 constexpr u32 kPageSize = 0x10000;
 constexpr u32 kStateOffset = 16;
+constexpr u32 kConflictingAddresses = 0xC0000018;
+constexpr u32 kInvalidParameter = 0xC000000D;
+constexpr u32 kFreeVMNotAtBase = 0xC000009F;
 }  // namespace
 
 REX_TEST_CASE("memory: a reset leaves committed pages committed", "[kernel][memory]") {
@@ -61,6 +65,18 @@ REX_TEST_CASE("memory: a reset leaves committed pages committed", "[kernel][memo
     const u32 info = c.Alloc(28);
     REQUIRE(c.Kernel("NtQueryVirtualMemory", {base, info, 0}) == 0);
     CHECK(c.Load32(info + kStateOffset) == kMemCommit);
+    c.Store32(size_ptr, 0);
+    REQUIRE(c.Kernel("NtFreeVirtualMemory", {base_ptr, size_ptr, kMemRelease, 0}) == 0);
+    c.Store32(base_ptr, base);
+    c.Store32(size_ptr, 1);
+    CHECK(c.Kernel("NtAllocateVirtualMemory", {base_ptr, size_ptr, kMemReset, kPageReadWrite, 0}) ==
+          kConflictingAddresses);
+    CHECK(c.Load32(size_ptr) == 1);
+    c.Store32(base_ptr, 0);
+    REQUIRE(c.Kernel("NtAllocateVirtualMemory",
+                     {base_ptr, size_ptr, kMemReset, kPageReadWrite, 0}) == 0);
+    REQUIRE(c.Kernel("NtQueryVirtualMemory", {c.Load32(base_ptr), info, 0}) == 0);
+    CHECK(c.Load32(info + kStateOffset) == kMemReserve);
   });
 }
 
@@ -97,18 +113,24 @@ REX_TEST_CASE("memory: a commit zeroes only the pages that it commits", "[kernel
     CHECK(c.Load32(middle) == kKept);
     CHECK(c.Load32(last) == 0);
 
-    CHECK(allocate(base, 3 * kSmallPageSize, kMemReserve | kMemCommit) ==
-          rex::kernel::X_STATUS_NO_MEMORY);
-    CHECK(allocate(last, kSmallPageSize, kMemReserve | kMemCommit) ==
-          rex::kernel::X_STATUS_NO_MEMORY);
+    CHECK(allocate(base, 3 * kSmallPageSize, kMemReserve | kMemCommit) == kConflictingAddresses);
+    CHECK(allocate(last, kSmallPageSize, kMemReserve | kMemCommit) == kConflictingAddresses);
     CHECK(c.Load32(middle) == kKept);
 
     c.Store32(base_ptr, base);
     c.Store32(size_ptr, 3 * kSmallPageSize);
     REQUIRE(c.Kernel("NtFreeVirtualMemory", {base_ptr, size_ptr, kMemDecommit, 0}) == 0);
+    REQUIRE(allocate(middle - 1, 1, kMemCommit) == 0);
+    CHECK(c.Load32(base_ptr) == middle);
+    CHECK(c.Load32(size_ptr) == 0);
+    CHECK(c.Kernel("MmIsAddressValid", {base}) == 0);
+    CHECK(c.Kernel("MmIsAddressValid", {middle}) == 0);
+    CHECK(allocate(last + kSmallPageSize - 1, 1, kMemCommit) == kConflictingAddresses);
+
     REQUIRE(allocate(middle - 1, 2, kMemCommit) == 0);
-    CHECK(c.Load32(base_ptr) == base);
-    CHECK(c.Load32(size_ptr) == 2 * kSmallPageSize);
+    CHECK(c.Load32(base_ptr) == middle);
+    CHECK(c.Load32(size_ptr) == kSmallPageSize);
+    CHECK(c.Kernel("MmIsAddressValid", {base}) == 0);
     c.Store32(middle, kKept);
     CHECK(c.Load32(middle) == kKept);
   });
@@ -137,8 +159,7 @@ REX_TEST_CASE("memory: a reserve over a used page reserves nothing and a second 
     REQUIRE(allocate(second, kSmallPageSize, kMemCommit) == 0);
     c.Store32(second, kKept);
 
-    CHECK(allocate(base, 2 * kSmallPageSize, kMemReserve | kMemCommit) ==
-          rex::kernel::X_STATUS_NO_MEMORY);
+    CHECK(allocate(base, 2 * kSmallPageSize, kMemReserve | kMemCommit) == kConflictingAddresses);
     REQUIRE(c.Kernel("NtQueryVirtualMemory", {base, info, 0}) == 0);
     CHECK(c.Load32(info + kStateOffset) == kMemFree);
 
@@ -148,6 +169,11 @@ REX_TEST_CASE("memory: a reserve over a used page reserves nothing and a second 
     REQUIRE(allocate(second, kSmallPageSize, kMemCommit) == 0);
     CHECK(c.Load32(base) == kKept);
     CHECK(c.Load32(second) == kKept);
+
+    CHECK(allocate(base, 2 * kSmallPageSize, kMemCommit) == kConflictingAddresses);
+    CHECK(allocate(second + kSmallPageSize, kSmallPageSize, kMemCommit) == kConflictingAddresses);
+    REQUIRE(c.Kernel("NtQueryVirtualMemory", {second + kSmallPageSize, info, 0}) == 0);
+    CHECK(c.Load32(info + kStateOffset) == kMemFree);
   });
 }
 
@@ -179,12 +205,11 @@ REX_TEST_CASE("memory: a reserve at a given base rounds it down to 64 KB", "[ker
       CHECK(release(region) == 0);
     }
 
-    REQUIRE(allocate(kSmallPageSize, kSmallPageSize, kMemReserve) == 0);
-    const u32 chosen = c.Load32(base_ptr);
-    CHECK(chosen >= kPageSize);
-    CHECK(chosen % kPageSize == 0);
-    CHECK(c.Load32(size_ptr) == 2 * kSmallPageSize);
-    CHECK(release(chosen) == 0);
+    for (const u32 type : {kMemReserve, kMemCommit, kMemReset}) {
+      INFO(type);
+      CHECK(allocate(kSmallPageSize, kSmallPageSize, type) == kInvalidParameter);
+      CHECK(c.Load32(base_ptr) == kSmallPageSize);
+    }
   });
 }
 
@@ -213,6 +238,16 @@ REX_TEST_CASE("memory: an export size within a page of 4 GiB fails", "[kernel][m
     CHECK(c.XAM("XamAllocEx", {0, kXamAllocPhysical, kNear4GiB, address_ptr}) ==
           static_cast<u32>(rex::kernel::kXEOutOfMemory));
     CHECK(c.Load32(address_ptr) == 0);
+
+    const u32 size_ptr = c.Alloc(4);
+    for (const auto [base, size] :
+         {std::pair{0u, kNear4GiB}, std::pair{0x7EFF0000u, 2 * kPageSize}}) {
+      INFO(base);
+      c.Store32(address_ptr, base);
+      c.Store32(size_ptr, size);
+      CHECK(c.Kernel("NtAllocateVirtualMemory", {address_ptr, size_ptr, kMemReserve, kPageReadWrite,
+                                                 0}) == rex::kernel::X_STATUS_INVALID_PARAMETER);
+    }
   });
 }
 
@@ -246,7 +281,7 @@ REX_TEST_CASE("memory: a protection change covers every page that the range touc
   });
 }
 
-REX_TEST_CASE("memory: encrypted memory is freed at the address that allocated it",
+REX_TEST_CASE("memory: encrypted memory is freed from the first 4 KB of its allocation",
               "[kernel][memory]") {
   KernelFixture fixture;
   fixture.RunOnGuestThread([](Caller& c) {
@@ -256,14 +291,13 @@ REX_TEST_CASE("memory: encrypted memory is freed at the address that allocated i
       return c.Load32(address_ptr);
     };
     const auto free_at = [&](u32 address) {
-      c.Store32(address_ptr, address);
-      return c.Kernel("NtFreeEncryptedMemory", {0, address_ptr});
+      return c.Kernel("NtFreeEncryptedMemory", {0, address});
     };
     const u32 address = allocate();
-    CHECK(free_at(address + kPageSize) == rex::kernel::X_STATUS_INVALID_PARAMETER);
-    CHECK(free_at(address + 4) == rex::kernel::X_STATUS_INVALID_PARAMETER);
+    CHECK(free_at(address + kPageSize) == kFreeVMNotAtBase);
+    CHECK(free_at(address + 0x1000) == kFreeVMNotAtBase);
     CHECK(free_at(0x80000000) == rex::kernel::X_STATUS_INVALID_PARAMETER);
-    CHECK(free_at(address) == 0);
+    CHECK(free_at(address + 0xFFF) == 0);
     CHECK(free_at(address) == rex::kernel::X_STATUS_INVALID_PARAMETER);
     CHECK(allocate() == address);
     CHECK(free_at(address) == 0);
@@ -340,6 +374,10 @@ REX_TEST_CASE("memory: an address outside every heap fails instead of reaching a
     const u32 base_ptr = c.Alloc(4);
     const u32 size_ptr = c.Alloc(4);
     const u32 old_ptr = c.Alloc(4);
+    c.Store32(base_ptr, 0);
+    c.Store32(size_ptr, 0);
+    CHECK(c.Kernel("NtFreeVirtualMemory", {base_ptr, size_ptr, kMemRelease, 0}) ==
+          rex::kernel::X_STATUS_INVALID_PARAMETER);
     for (const u32 address : {kUnmapped, kUnmappedHigh}) {
       c.Store32(base_ptr, address);
       c.Store32(size_ptr, kPageSize);
@@ -348,7 +386,7 @@ REX_TEST_CASE("memory: an address outside every heap fails instead of reaching a
       c.Store32(base_ptr, address);
       c.Store32(size_ptr, 0);
       CHECK(c.Kernel("NtFreeVirtualMemory", {base_ptr, size_ptr, kMemRelease, 0}) ==
-            rex::kernel::X_STATUS_MEMORY_NOT_ALLOCATED);
+            rex::kernel::X_STATUS_INVALID_PARAMETER);
       c.Kernel("MmFreePhysicalMemory", {0, address});
       CHECK(c.Kernel("MmQueryAddressProtect", {address}) == 0);
       CHECK(c.Kernel("MmQueryAllocationSize", {address}) == 0);

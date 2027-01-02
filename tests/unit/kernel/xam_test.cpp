@@ -12,6 +12,8 @@
 
 #include <cstddef>
 #include <cstring>
+#include <memory>
+#include <vector>
 
 #include <rex/kernel/types/content.h>
 #include <rex/kernel/types/io.h>
@@ -62,7 +64,7 @@ REX_TEST_CASE("XAM: a launch with no name ends the title", "[kernel][xam]") {
 namespace {
 constexpr u32 kKnownSetting = 0x10040003;
 constexpr u32 kUnknownSetting = 0x10040FFF;
-constexpr u32 kBinarySetting = 0x63E80100;
+constexpr u32 kBinarySetting = 0x63E80040;
 constexpr u32 kHeaderSize = 8;
 constexpr u32 kEntrySize = 40;
 
@@ -102,19 +104,17 @@ REX_TEST_CASE("XAM: a profile read writes 1 entry per XUID and setting", "[kerne
   });
 }
 
-REX_TEST_CASE("XAM: an unknown profile setting reads as no value", "[kernel][xam]") {
+REX_TEST_CASE("XAM: a profile read refuses an unknown setting ID", "[kernel][xam]") {
   KernelFixture fixture;
   fixture.RunOnGuestThread([](Caller& c) {
     const u32 setting_ids = c.Alloc(8);
     c.Store32(setting_ids, kKnownSetting);
     c.Store32(setting_ids + 4, kUnknownSetting);
-    const u32 buffer = c.Alloc(0x200);
-    REQUIRE(ReadProfile(c, 0, 0, 0, 2, setting_ids, buffer) == 0);
-    CHECK(c.Load32(buffer) == 2);
-    const u32 second = buffer + kHeaderSize + kEntrySize;
-    CHECK(c.Load32(buffer + kHeaderSize) != 0);
-    CHECK(c.Load32(second) == 0);
-    CHECK(c.Load32(second + 16) == kUnknownSetting);
+    const u32 size_ptr = c.Alloc(4);
+    c.Store32(size_ptr, 0);
+    CHECK(c.XAM("XamUserReadProfileSettings", {0, 0, 0, 0, 2, setting_ids, size_ptr, 0, 0}) ==
+          rex::kernel::X_ERROR_INVALID_PARAMETER);
+    CHECK(c.Load32(size_ptr) == 0);
   });
 }
 
@@ -192,6 +192,85 @@ REX_TEST_CASE("XAM: a binary profile setting of size 0 is stored with no bytes",
     const u32 first = buffer + kHeaderSize;
     CHECK(c.Load8(first + 24) == kBinaryType);
     CHECK(c.Load32(first + 32) == 0);
+  });
+}
+
+REX_TEST_CASE("XAM: a profile write stores the type of the setting ID", "[kernel][xam]") {
+  KernelFixture fixture;
+  fixture.RunOnGuestThread([](Caller& c) {
+    constexpr u32 kMottoSetting = 0x402C0011;
+    constexpr u32 kMottoBytes = 44;
+    const u32 entries = c.Alloc(2 * kEntrySize);
+    const u32 second = entries + kEntrySize;
+    c.Store32(entries + 16, kKnownSetting);
+    c.Store32(entries + 32, 7);
+    c.Store32(second + 16, kUnknownSetting);
+
+    const u32 setting_ids = c.Alloc(4);
+    c.Store32(setting_ids, kKnownSetting);
+    const u32 buffer = c.Alloc(0x200);
+    const u32 first = buffer + kHeaderSize;
+    CHECK(c.XAM("XamUserWriteProfileSettings", {0, 0, 2, entries, 0}) ==
+          rex::kernel::X_ERROR_INVALID_PARAMETER);
+    REQUIRE(ReadProfile(c, 0, 0, 0, 1, setting_ids, buffer) == 0);
+    CHECK(c.Load32(first + 32) == 3);
+
+    const u32 text = c.Alloc(64);
+    for (u32 offset = 0; offset < 60; offset += 4) {
+      c.Store32(text + offset, 0x00410041);
+    }
+    c.Store32(second + 16, kMottoSetting);
+    c.Store32(second + 32, 62);
+    c.Store32(second + 36, text);
+    REQUIRE(c.XAM("XamUserWriteProfileSettings", {0, 0, 2, entries, 0}) == 0);
+    REQUIRE(ReadProfile(c, 0, 0, 0, 1, setting_ids, buffer) == 0);
+    CHECK(c.Load8(first + 24) == 1);
+    CHECK(c.Load32(first + 32) == 7);
+
+    c.Store32(setting_ids, kMottoSetting);
+    REQUIRE(ReadProfile(c, 0, 0, 0, 1, setting_ids, buffer) == 0);
+    CHECK(c.Load32(first + 32) == kMottoBytes);
+    CHECK(c.Load32(c.Load32(first + 36) + kMottoBytes - 4) == 0x00410000);
+  });
+}
+
+REX_TEST_CASE("XAM: a profile read writes no setting data past the space of its ID",
+              "[kernel][xam]") {
+  KernelFixture fixture;
+  fixture.RunOnGuestThread([](Caller& c) {
+    constexpr u32 kContextSetting = 0x00000050;
+    constexpr u32 kBinaryBytes = 1000;
+    constexpr u32 kGuard = 0x12345678;
+    const u32 setting_ids = c.Alloc(4);
+    const u32 size_ptr = c.Alloc(4);
+    const u32 buffer = c.Alloc(0x1000);
+    const u32 first = buffer + kHeaderSize;
+    const auto read = [&](u32 setting_id, u32 size) {
+      c.Store32(setting_ids, setting_id);
+      c.Store32(size_ptr, size);
+      c.Store32(buffer + size, kGuard);
+      REQUIRE(c.XAM("XamUserReadProfileSettings",
+                    {0, 0, 0, 0, 1, setting_ids, size_ptr, buffer, 0}) == 0);
+      CHECK(c.Load32(buffer + size) == kGuard);
+    };
+
+    const u32 entry = c.Alloc(kEntrySize);
+    c.Store32(entry + 16, kContextSetting);
+    c.Store32(entry + 24, 6u << 24);
+    c.Store32(entry + 32, 0x100);
+    c.Store32(entry + 36, c.Alloc(0x100));
+    REQUIRE(c.XAM("XamUserWriteProfileSettings", {0, 0, 1, entry, 0}) == 0);
+    read(kContextSetting, kHeaderSize + kEntrySize);
+    CHECK(c.Load8(first + 24) == 0);
+    CHECK(c.Load32(first + 32) == 0x100);
+
+    rex::xam::CurrentXAM().GetUserProfile().AddSetting(
+        std::make_unique<rex::xam::UserProfile::BinarySetting>(
+            kBinarySetting, std::vector<rex::u8>(kBinaryBytes + 200, 0xAB)));
+    read(kBinarySetting, kHeaderSize + kEntrySize + kBinaryBytes);
+    CHECK(c.Load32(first + 32) == kBinaryBytes);
+    CHECK(c.Load32(first + 36) == first + kEntrySize);
+    CHECK(c.Load8(first + kEntrySize + kBinaryBytes - 1) == 0xAB);
   });
 }
 
@@ -480,8 +559,32 @@ REX_TEST_CASE("XAM: a profile read refuses more than 16 XUIDs and reports the ne
     CHECK(read(17, 0x400) == rex::kernel::X_ERROR_INVALID_PARAMETER);
     CHECK(read(0x06666667, 0x400) == rex::kernel::X_ERROR_INVALID_PARAMETER);
     CHECK(read(2, 16) == rex::kernel::X_ERROR_INSUFFICIENT_BUFFER);
+    CHECK(c.Load32(size_ptr) == 16);
+    CHECK(read(2, 0) == rex::kernel::X_ERROR_INSUFFICIENT_BUFFER);
     CHECK(c.Load32(size_ptr) == kHeaderSize + 2 * kEntrySize);
     CHECK(read(16, 0x400) == rex::kernel::X_ERROR_SUCCESS);
+  });
+}
+
+REX_TEST_CASE("XAM: a profile call for an absent user fails with an extended error",
+              "[kernel][xam]") {
+  KernelFixture fixture;
+  fixture.RunOnGuestThread([](Caller& c) {
+    auto* const thread = rex::kernel::KernelThread::GetCallingThread();
+    const u32 setting_ids = c.Alloc(4);
+    c.Store32(setting_ids, kKnownSetting);
+    const u32 buffer = c.Alloc(0x400);
+    const u32 size_ptr = c.Alloc(4);
+    c.Store32(size_ptr, 0x400);
+    CHECK(c.XAM("XamUserReadProfileSettings", {0, 1, 0, 0, 1, setting_ids, size_ptr, buffer, 0}) ==
+          rex::kernel::X_ERROR_FUNCTION_FAILED);
+    CHECK(thread->GetLastError() == static_cast<u32>(rex::kernel::X_E_NO_SUCH_USER));
+
+    const u32 entry = c.Alloc(kEntrySize);
+    c.Store32(entry + 16, kKnownSetting);
+    CHECK(c.XAM("XamUserWriteProfileSettings", {0, 1, 1, entry, 0}) ==
+          rex::kernel::X_ERROR_FUNCTION_FAILED);
+    CHECK(thread->GetLastError() == static_cast<u32>(rex::kernel::X_E_NOTFOUND));
   });
 }
 

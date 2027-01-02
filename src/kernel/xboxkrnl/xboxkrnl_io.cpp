@@ -369,6 +369,7 @@ u32 NtReadFile_entry(u32 file_handle, u32 event_handle, MappedVoid apc_routine_p
       // Signal the event only after the info is written.
       signal_event = true;
     }
+    file->async_event->Set();
   }
 
   if (ev && signal_event) {
@@ -440,6 +441,7 @@ u32 NtReadFileScatter_entry(u32 file_handle, u32 event_handle, MappedVoid apc_ro
       // Signal the event only after the info is written.
       signal_event = true;
     }
+    file->async_event->Set();
   }
 
   if (ev && signal_event) {
@@ -498,6 +500,7 @@ u32 NtWriteFile_entry(u32 file_handle, u32 event_handle, u32 apc_routine, Mapped
       // Signal the event only after the info is written.
       signal_event = true;
     }
+    file->async_event->Set();
   }
 
   if (ev && signal_event) {
@@ -696,6 +699,7 @@ u32 NtQueryDirectoryFile_entry(u32 file_handle, u32 event_handle, u32 apc_routin
 
   X_STATUS result = X_STATUS_UNSUCCESSFUL;
   u32 info = 0;
+  bool completed = false;
 
   auto file = kernel::GetCurrentRuntime().GetObjectTable().Get<FileObject>(file_handle);
   auto name = kernel::TranslateAnsiPath(kernel::GetCurrentState().GetAddressSpace(), file_name);
@@ -707,15 +711,15 @@ u32 NtQueryDirectoryFile_entry(u32 file_handle, u32 event_handle, u32 apc_routin
   if (file) {
     result = file->QueryDirectory(kernel::GetCurrentRuntime(), file_info_ptr, length, name,
                                   restart_scan != 0);
-    if (XSUCCEEDED(result)) {
-      info = length;
+    completed = XSUCCEEDED(result) || result == X_STATUS_BUFFER_OVERFLOW;
+    if (completed) {
+      constexpr u32 kNameOffset = offsetof(X_FILE_DIRECTORY_INFORMATION, file_name);
+      info = kNameOffset + (result == X_STATUS_BUFFER_OVERFLOW
+                                ? (length - kNameOffset) & ~3u
+                                : static_cast<u32>(file_info_ptr->file_name_length));
     }
   } else {
     result = X_STATUS_INVALID_HANDLE;
-  }
-
-  if (XFAILED(result)) {
-    info = 0;
   }
 
   if (io_status_block) {
@@ -723,7 +727,7 @@ u32 NtQueryDirectoryFile_entry(u32 file_handle, u32 event_handle, u32 apc_routin
     io_status_block->information = info;
   }
 
-  if (XSUCCEEDED(result)) {
+  if (completed) {
     if (auto ev = kernel::GetCurrentRuntime().GetObjectTable().Get<EventObject>(event_handle)) {
       ev->Set();
     }
@@ -792,7 +796,8 @@ u32 NtOpenSymbolicLinkObject_entry(MappedU32 handle_out,
   return X_STATUS_SUCCESS;
 }
 
-u32 NtQuerySymbolicLinkObject_entry(u32 handle, GuestPtrT<X_ANSI_STRING> target) {
+u32 NtQuerySymbolicLinkObject_entry(u32 handle, GuestPtrT<X_ANSI_STRING> target,
+                                    MappedU32 return_length_ptr) {
   auto& table = kernel::GetCurrentRuntime().GetObjectTable();
   if (!table.Get(handle)) {
     return X_STATUS_INVALID_HANDLE;
@@ -808,7 +813,10 @@ u32 NtQuerySymbolicLinkObject_entry(u32 handle, GuestPtrT<X_ANSI_STRING> target)
     std::memcpy(target_buf, symlink->target.c_str(), length);
   }
   target->length = static_cast<u16>(length);
-  return X_STATUS_SUCCESS;
+  if (return_length_ptr) {
+    *return_length_ptr = static_cast<u32>(symlink->target.size());
+  }
+  return length < symlink->target.size() ? X_STATUS_BUFFER_TOO_SMALL : X_STATUS_SUCCESS;
 }
 
 u32 FscGetCacheElementCount_entry([[maybe_unused]] u32 r3) {

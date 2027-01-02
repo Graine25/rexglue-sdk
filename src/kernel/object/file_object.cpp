@@ -25,6 +25,7 @@
 #include <rex/platform/sync.h>
 #include <rex/utility.h>
 
+#include <cstddef>
 #include <span>
 #include <string>
 #include <utility>
@@ -157,8 +158,6 @@ X_STATUS FileObject::ReadInternal(TitleRuntime& runtime, u32 buffer_address, u32
     notify.status = result;
 
     NotifyIOCompletionPorts(runtime.GetObjectTable(), *this, notify);
-
-    async_event->Set();
   }
 
   return result;
@@ -185,33 +184,16 @@ X_STATUS FileObject::QueryDirectory(TitleRuntime&, X_FILE_DIRECTORY_INFORMATION*
   std::lock_guard<std::mutex> lock(file_lock);
   REX_ASSERT(out_info != nullptr);
 
-  std::optional<filesystem::FileInfo> entry;
-
-  if (!file_name.empty()) {
+  const bool started = !find;
+  if (started) {
     REX_ASSERT(rex::string::utf8_find_any_of(file_name, "\\") == std::string_view::npos);
     SetFindPattern(file_name);
-    entry = FindNext();
-    if (!entry) {
-      return X_STATUS_NO_SUCH_FILE;
-    }
-  } else {
-    const bool started = !find;
-    if (started) {
-      SetFindPattern({});
-    } else if (restart) {
-      find->Restart();
-    }
-    entry = FindNext();
-    if (!entry) {
-      return started ? X_STATUS_NO_SUCH_FILE : X_STATUS_NO_MORE_FILES;
-    }
+  } else if (restart) {
+    find->Restart();
   }
-
-  auto end = reinterpret_cast<u8*>(out_info) + length;
-  const std::string& entry_name = entry->name;
-  if (reinterpret_cast<u8*>(&out_info->file_name[0]) + entry_name.size() > end) {
-    REX_ASSERT_ALWAYS("Buffer overflow?");
-    return X_STATUS_BUFFER_OVERFLOW;
+  const std::optional<filesystem::FileInfo> entry = FindNext();
+  if (!entry) {
+    return started ? X_STATUS_NO_SUCH_FILE : X_STATUS_NO_MORE_FILES;
   }
 
   out_info->next_entry_offset = 0;
@@ -223,10 +205,14 @@ X_STATUS FileObject::QueryDirectory(TitleRuntime&, X_FILE_DIRECTORY_INFORMATION*
   out_info->end_of_file = entry->size;
   out_info->allocation_size = entry->allocation_size;
   out_info->attributes = std::to_underlying(entry->attributes);
+  const std::string& entry_name = entry->name;
   out_info->file_name_length = static_cast<u32>(entry_name.size());
-  std::memcpy(out_info->file_name, entry_name.data(), entry_name.size());
+  const size_t name_room = length - offsetof(X_FILE_DIRECTORY_INFORMATION, file_name);
+  const bool fits = entry_name.size() <= name_room;
+  std::memcpy(out_info->file_name, entry_name.data(),
+              fits ? entry_name.size() : name_room & ~size_t{3});
 
-  return X_STATUS_SUCCESS;
+  return fits ? X_STATUS_SUCCESS : X_STATUS_BUFFER_OVERFLOW;
 }
 
 X_STATUS FileObject::Read(TitleRuntime& runtime, u32 buffer_address, u32 buffer_length,
@@ -292,8 +278,6 @@ X_STATUS FileObject::ReadScatter(TitleRuntime& runtime, u32 segments_address, u3
 
   NotifyIOCompletionPorts(runtime.GetObjectTable(), *this, notify);
 
-  async_event->Set();
-
   return result;
 }
 
@@ -357,7 +341,6 @@ X_STATUS FileObject::Write(TitleRuntime& runtime, u32 buffer_address, u32 buffer
     *out_bytes_written = static_cast<u32>(bytes_written);
   }
 
-  async_event->Set();
   return result;
 }
 

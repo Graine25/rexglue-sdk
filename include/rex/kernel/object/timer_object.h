@@ -55,8 +55,8 @@ struct TimerObject {
 
   /** Held by Set, SetDPC and Cancel for the whole call. */
   std::mutex set_mutex;
-  /** Host timer that signals the object when it expires. */
-  PublishedPtr<rex::platform::Timer> timer;
+  /** Host event that is signaled when the timer expires. */
+  PublishedPtr<rex::platform::Event> event;
   /** Pending expiry entry the dispatcher tracks, expired when the timer is canceled. */
   std::weak_ptr<rex::platform::TimerQueueWaitItem> expiry;
   /** ID of the thread that armed the timer, the thread its completion routine runs on. */
@@ -78,7 +78,8 @@ struct TimerObject {
                                  u32 dpc);
 
   /**
-   * Arms a timer. A completion routine runs as an APC on the calling thread.
+   * Arms a timer. A completion routine runs as an APC on the calling thread. A timer with a due
+   * time in the past expires before the call returns.
    *
    * @param due_time A negative relative time in 100 nanosecond ticks, or an absolute file time.
    * @param period_ms The repeat period in milliseconds, 0 for a single shot.
@@ -90,9 +91,11 @@ struct TimerObject {
                               u32 routine_arg, bool resume);
 
   /**
-   * @return X_STATUS_SUCCESS, or X_STATUS_UNSUCCESSFUL.
+   * Disarms the timer and keeps its signal state.
+   *
+   * @return The signal state, 1 when the timer is signaled and 0 otherwise.
    */
-  REX_KERNEL_API X_STATUS Cancel();
+  REX_KERNEL_API i32 Cancel();
 
  private:
   /** Count of the canceled completion routines, shared with their posted work. */

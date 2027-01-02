@@ -751,11 +751,7 @@ void KernelThread::EnterCriticalRegion() {
 }
 
 void KernelThread::LeaveCriticalRegion() {
-  auto kthread = GetGuestObject<X_KTHREAD>();
-  auto apc_disable_count = ++kthread->apc_disable_count;
-  if (apc_disable_count == 0) {
-    // APCs are not delivered here because they could fire in the wrong context.
-  }
+  GetGuestObject<X_KTHREAD>()->apc_disable_count++;
 }
 
 void KernelThread::EnqueueAPC(u32 normal_routine, u32 normal_context, u32 arg1, u32 arg2) {
@@ -851,8 +847,7 @@ bool KernelThread::HasPendingAPCs() {
   auto kthread = GetGuestObject<X_KTHREAD>();
   auto old_irql =
       kernel::xboxkrnl::KeKfAcquireSpinLock(*GetAddressSpace(), ctx, &kthread->apc_lock);
-  const bool pending =
-      !kthread->apc_lists[1].empty(GetAddressSpace()) && kthread->apc_disable_count == 0;
+  const bool pending = !kthread->apc_lists[1].empty(GetAddressSpace());
   kernel::xboxkrnl::KeKfReleaseSpinLock(*GetAddressSpace(), ctx, &kthread->apc_lock, old_irql);
   return pending;
 }
@@ -882,7 +877,7 @@ void KernelThread::DeliverAPCs() {
       kernel::xboxkrnl::KeKfAcquireSpinLock(*GetAddressSpace(), ctx, &kthread->apc_lock);
   auto& user_apc_queue = kthread->apc_lists[1];
 
-  while (!user_apc_queue.empty(mem) && kthread->apc_disable_count == 0) {
+  while (!user_apc_queue.empty(mem)) {
     REX_PERF_INC("apc_queue_depth");
     XAPC* apc = user_apc_queue.HeadObject(mem);
     u32 apc_ptr = mem->HostToGuestAddress(apc);
@@ -953,6 +948,7 @@ void KernelThread::RundownAPCs() {
       XAPC* apc = apc_queue.HeadObject(mem);
       u32 apc_ptr = mem->HostToGuestAddress(apc);
       bool requires_freeing = apc->kernel_routine == XAPC::kDummyKernelRoutine;
+      const bool has_rundown = apc->rundown_routine != 0;
 
       kernel::RemoveEntryList(&apc->list_entry, mem);
       apc->enqueued = 0;
@@ -975,6 +971,8 @@ void KernelThread::RundownAPCs() {
 
       if (requires_freeing) {
         FreeAPC(mem, apc_ptr);
+      } else if (mode == 1 && !has_rundown) {
+        mem->GetPool().Free(apc_ptr);
       }
 
       old_irql = kernel::xboxkrnl::KeKfAcquireSpinLock(*GetAddressSpace(), ctx, &kthread->apc_lock);
@@ -1187,8 +1185,8 @@ void SetDelayObserverForTest(DelayObserver observer) {
   g_delay_observer.store(observer, std::memory_order_release);
 }
 
-X_STATUS KernelThread::Delay([[maybe_unused]] u32 processor_mode, u32 alertable,
-                             u64 interval) const {
+X_STATUS KernelThread::Delay(u32 processor_mode, u32 alertable, u64 interval) const {
+  alertable = alertable && processor_mode;
   const auto duration = DelayFromTicks(static_cast<i64>(interval));
   ThrowIfStopRequested();
   WriteKernelTime();

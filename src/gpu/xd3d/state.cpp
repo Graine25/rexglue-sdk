@@ -31,6 +31,7 @@ namespace {
 constexpr u32 kSamplerFetchBits[6] = {0x003FFC00, 0x00000800, 0,
                                       0x7FF80000, 0xFFFFFC03, 0x000001FF};
 constexpr u32 kStreamZeroFetchConstant = 17;
+constexpr u32 kUnsetStreamStride = 4;
 
 // Keeps the bits of the sampler states. The words are in the byte order of the title.
 void WriteTextureFetch(kernel::xd3d::DeviceConstants& constants, u32 slot,
@@ -704,6 +705,31 @@ void StateManager::SetTexture(u32 sampler, u32 texture, [[maybe_unused]] u64 pen
   if (has_header && impl.title_formats[sampler]) {
     repeated = manager.MakeRepeatedTexture(*host_texture, texture, *header, words);
   }
+  const u32 value_slots = host_texture != nullptr && device.shader_manager != nullptr
+                              ? device.shader_manager->GetTextureValueSlots()
+                              : 0;
+  if (value_slots != 0) {
+    const TextureValueNeed need = GetTextureValueNeed(
+        {.fetch = std::bit_cast<xenos::TextureFetch>(words),
+         .view_format = impl.title_formats[sampler].value_or(host_texture->title_format),
+         .format = host_texture->format,
+         .exponent = host_texture->surface ? host_texture->exponent_bias : 0,
+         .holds_numbers = host_texture->surface});
+    if (need == TextureValueNeed::kUnsupported) {
+      REXGPU_WARN_FIRST(
+          8,
+          "The texture 0x{:08X} of format {} has the sign modes 0x{:02X}, the number format {} and "
+          "the exponent bias {}, which the value rows do not give",
+          texture, words[1] & kFormatMask, sign_modes, words[3] & 1, exponent_bias);
+    } else if (need == TextureValueNeed::kRows && sampler >= value_slots) {
+      REXGPU_WARN_FIRST(
+          8,
+          "The texture 0x{:08X} of format {} has the sign modes 0x{:02X}, the number format {} and "
+          "the exponent bias {}, and the [[value_texture]] rules hold no rows for slot {}",
+          texture, words[1] & kFormatMask, sign_modes, words[3] & 1, exponent_bias, sampler);
+    }
+    return;
+  }
   if (host_texture != nullptr &&
       (exponent_bias != 0 || !HasTitleValues(host_texture->title_format, host_texture->format))) {
     REXGPU_WARN_FIRST(
@@ -825,14 +851,25 @@ void StateManager::UnsetAll() {
     if (!device.IsRunning()) {
       return;
     }
-    back_buffer = GetImpl().auto_back_buffer;
-    depth = GetImpl().auto_depth;
+    const Impl& impl = GetImpl();
+    if (impl.targets[0] == impl.auto_back_buffer) {
+      back_buffer = impl.auto_back_buffer;
+    }
+    if (impl.depth == impl.auto_depth) {
+      depth = impl.auto_depth;
+    }
   }
   for (u32 sampler = 0; sampler < kernel::xd3d::kTextureCount; ++sampler) {
     SetTexture(sampler, 0, 0);
   }
   for (u32 stream = 0; stream < kernel::xd3d::kStreamCount; ++stream) {
     SetStreamSource(stream, 0, 0, 0, 0);
+  }
+  {
+    std::lock_guard lock(device.mutex);
+    for (Impl::Stream& source : GetImpl().stream_sources) {
+      source.stride = kUnsetStreamStride;
+    }
   }
   SetIndices(0);
   SetVertexShader(0);

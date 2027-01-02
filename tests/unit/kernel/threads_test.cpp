@@ -35,6 +35,7 @@
 
 #include "kernel_fixture.h"
 #include "kernel/delay_observer.h"
+#include "kernel/kernel_pool.h"
 #include "kernel/title_state.h"
 
 using rex::u32;
@@ -363,6 +364,22 @@ REX_TEST_CASE("threads: a guest APC with a kernel routine is delivered without f
   });
 }
 
+REX_TEST_CASE("threads: a thread exit frees a queued user APC that has no rundown routine",
+              "[kernel][threads][apc]") {
+  KernelFixture fixture;
+  fixture.RunOnGuestThread([](Caller& c) {
+    const u32 routine = StateOf(c.GetRuntime())
+                            .GetFunctionDispatcher()
+                            ->AllocateThunk(+[](PPCContext& ctx, u8*) { ctx.r3.u64 = 0; }, 0);
+    const u32 apc = c.Kernel("ExAllocatePool", {rex::kernel::XAPC::kSize});
+    Join(c, c.Spawn([apc, routine](Caller& t) {
+      t.Kernel("KeInitializeApc", {apc, KThread(t), routine, 0, routine, 1, 0});
+      CHECK(t.Kernel("KeInsertQueueApc", {apc, 0, 0, 0}) == 1);
+    }));
+    CHECK_FALSE(StateOf(c.GetRuntime()).GetAddressSpace()->GetPool().Owns(apc));
+  });
+}
+
 REX_TEST_CASE("threads: KeDelayExecutionThread holds a sub millisecond interval to its tick count",
               "[kernel][threads][delay]") {
   KernelFixture fixture;
@@ -477,7 +494,7 @@ REX_TEST_CASE("threads: an APC queued before a non-alertable wait runs at the ne
 
     queue_behind_plain_wait();
     CHECK(c.Kernel("NtSignalAndWaitForSingleObjectEx",
-                   {signaled, idle, 1, 0, c.AllocQuad(-20000000)}) ==
+                   {signaled, idle, 1, 1, c.AllocQuad(-20000000)}) ==
           rex::kernel::X_STATUS_USER_APC);
     CHECK(g_apc_calls == calls_before + 3);
 
@@ -506,7 +523,10 @@ REX_TEST_CASE("threads: a signal and wait signals when a user APC is pending",
 
     rex::kernel::KernelThread::GetCallingThread()->EnqueueAPC(routine, 0, 0, 0);
     CHECK(c.Kernel("NtSignalAndWaitForSingleObjectEx",
-                   {request, idle, 1, 0, c.AllocQuad(-20000000)}) ==
+                   {request, idle, 1, 0, c.AllocQuad(-200000)}) == rex::kernel::X_STATUS_TIMEOUT);
+    CHECK(c.Kernel("NtClearEvent", {request}) == 0);
+    CHECK(c.Kernel("NtSignalAndWaitForSingleObjectEx",
+                   {request, idle, 1, 1, c.AllocQuad(-20000000)}) ==
           rex::kernel::X_STATUS_USER_APC);
     CHECK(c.Kernel("NtWaitForSingleObjectEx", {request, 1, 0, c.AllocQuad(0)}) == 0);
 
@@ -549,13 +569,15 @@ REX_TEST_CASE("threads: a signal and wait whose signal fails acquires nothing",
               "[kernel][threads]") {
   KernelFixture fixture;
   fixture.RunOnGuestThread([](Caller& c) {
-    const u32 handles = c.Alloc(12);
+    const u32 handles = c.Alloc(16);
     REQUIRE(c.Kernel("NtCreateMutant", {handles, 0, 0}) == 0);
     REQUIRE(c.Kernel("NtCreateMutant", {handles + 4, 0, 0}) == 0);
     REQUIRE(c.Kernel("NtCreateSemaphore", {handles + 8, 0, 1, 1}) == 0);
+    REQUIRE(c.Kernel("NtCreateTimer", {handles + 12, 0, 0}) == 0);
     const u32 unowned = c.Load32(handles);
     const u32 waited = c.Load32(handles + 4);
     const u32 full = c.Load32(handles + 8);
+    const u32 timer = c.Load32(handles + 12);
     const u32 poll = c.AllocQuad(0);
     const u32 previous = c.Alloc(4);
 
@@ -563,6 +585,10 @@ REX_TEST_CASE("threads: a signal and wait whose signal fails acquires nothing",
           rex::kernel::X_STATUS_MUTANT_NOT_OWNED);
     CHECK(c.Kernel("NtSignalAndWaitForSingleObjectEx", {full, waited, 0, 0, poll}) ==
           rex::kernel::X_STATUS_SEMAPHORE_LIMIT_EXCEEDED);
+    CHECK(c.Kernel("NtSignalAndWaitForSingleObjectEx", {timer, waited, 0, 0, poll}) ==
+          rex::kernel::X_STATUS_OBJECT_TYPE_MISMATCH);
+    CHECK(c.Kernel("NtWaitForSingleObjectEx", {timer, 1, 0, poll}) ==
+          rex::kernel::X_STATUS_TIMEOUT);
     REQUIRE(c.Kernel("NtWaitForSingleObjectEx", {waited, 1, 0, poll}) == 0);
     CHECK(c.Kernel("NtReleaseMutant", {waited, previous}) == 0);
     CHECK(c.Load32(previous) == 0);
@@ -570,6 +596,7 @@ REX_TEST_CASE("threads: a signal and wait whose signal fails acquires nothing",
     c.Kernel("NtClose", {unowned});
     c.Kernel("NtClose", {waited});
     c.Kernel("NtClose", {full});
+    c.Kernel("NtClose", {timer});
   });
 }
 
@@ -650,13 +677,26 @@ REX_TEST_CASE("threads: an APC taken before a wait leaves the next alertable wai
           rex::kernel::X_STATUS_TIMEOUT);
 
     take_without_waiting();
-    CHECK(c.Kernel("NtSignalAndWaitForSingleObjectEx", {other, idle, 1, 0, due}) ==
+    CHECK(c.Kernel("NtSignalAndWaitForSingleObjectEx", {other, idle, 1, 1, due}) ==
           rex::kernel::X_STATUS_TIMEOUT);
 
     take_without_waiting();
     CHECK(c.Kernel("KeDelayExecutionThread", {1, 1, due}) == 0);
 
-    CHECK(g_apc_calls == 5);
+    c.Kernel("KeEnterCriticalRegion", {});
+    take_without_waiting();
+    c.Kernel("KeLeaveCriticalRegion", {});
+
+    rex::kernel::KernelThread::GetCallingThread()->EnqueueAPC(routine, 0, 0, 0);
+    CHECK(c.Kernel("KeDelayExecutionThread", {0, 1, due}) == 0);
+    CHECK(c.Kernel("NtWaitForSingleObjectEx", {idle, 0, 1, due}) == rex::kernel::X_STATUS_TIMEOUT);
+    CHECK(c.Kernel("NtWaitForMultipleObjectsEx", {2, events, 0, 0, 1, due}) ==
+          rex::kernel::X_STATUS_TIMEOUT);
+    CHECK(c.Kernel("NtSignalAndWaitForSingleObjectEx", {other, idle, 0, 1, due}) ==
+          rex::kernel::X_STATUS_TIMEOUT);
+    CHECK(g_apc_calls == 6);
+    CHECK(c.Kernel("KeDelayExecutionThread", {1, 1, due}) == rex::kernel::X_STATUS_USER_APC);
+    CHECK(g_apc_calls == 7);
     c.Kernel("NtClose", {idle});
     c.Kernel("NtClose", {other});
   });

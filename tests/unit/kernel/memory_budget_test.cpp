@@ -533,7 +533,7 @@ REX_TEST_CASE("A decommit of size 0 inside a region succeeds and changes nothing
   });
 }
 
-REX_TEST_CASE("A decommit range that crosses a page boundary decommits both pages",
+REX_TEST_CASE("A decommit starts at the next page and stays inside its region",
               "[kernel][budget]") {
   KernelFixture fixture;
   fixture.RunOnGuestThread([](Caller& c) {
@@ -549,12 +549,14 @@ REX_TEST_CASE("A decommit range that crosses a page boundary decommits both page
     u32 address = 0;
     u32 size = 0;
     CHECK(DecommitVirtual(c, region + 0xFFF, 2, &address, &size) == 0);
-    CHECK(address == region);
-    CHECK(size == 0x2000);
-    CHECK(PageState(heap, region) == rex::kernel::kMemoryAllocationReserve);
+    CHECK(address == region + 0x1000);
+    CHECK(size == 0x1000);
+    CHECK(DecommitVirtual(c, region + 0x2000, 0x2000, &address, &size) == 0xC000001A);
+    CHECK(DecommitVirtual(c, region, 0xFFFFF000, &address, &size) == 0xC000000D);
+    CHECK(PageState(heap, region) == kCommit);
     CHECK(PageState(heap, region + 0x1000) == rex::kernel::kMemoryAllocationReserve);
     CHECK(PageState(heap, region + 0x2000) == kCommit);
-    CHECK(memory.GetTitlePages() == before - 2);
+    CHECK(memory.GetTitlePages() == before - 1);
 
     CHECKED_ELSE(heap->Release(region)) {
       FAIL_CHECK("the check above failed");
@@ -622,15 +624,26 @@ REX_TEST_CASE("A release with a nonzero size frees that range", "[kernel][budget
 
     const u32 base_ptr = c.Alloc(4);
     const u32 size_ptr = c.Alloc(4);
-    c.Store32(base_ptr, region + 0x1000);
-    c.Store32(size_ptr, 0x1000);
-    CHECK(c.Kernel("NtFreeVirtualMemory", {base_ptr, size_ptr, 0x8000, 0}) == 0);
+    const auto release = [&](u32 address, u32 size) {
+      c.Store32(base_ptr, address);
+      c.Store32(size_ptr, size);
+      return c.Kernel("NtFreeVirtualMemory", {base_ptr, size_ptr, 0x8000, 0});
+    };
+    CHECK(release(region + 0x2000, 0x2000) == 0xC000001A);
+    CHECK(release(region + 0x1000, 0) == 0xC000009F);
+    CHECK(release(region + 0xFFF, 2) == 0);
     CHECK(c.Load32(base_ptr) == region + 0x1000);
     CHECK(c.Load32(size_ptr) == 0x1000);
     CHECK(PageState(heap, region) == kCommit);
     CHECK(PageState(heap, region + 0x1000) == 0);
     CHECK(PageState(heap, region + 0x2000) == kCommit);
     CHECK(memory.GetTitlePages() == before - 1);
+    CHECK(release(region + 0x1000, 0) == 0xC00000A0);
+    CHECK(release(region + 0xFFF, 0) == 0xC00000A0);
+    CHECK(release(region, 0xFFFFF000) == 0xC000000D);
+    u32 address = 0;
+    u32 size = 0;
+    CHECK(DecommitVirtual(c, region + 0x1000, 0x1000, &address, &size) == 0xC00000A0);
 
     CHECKED_ELSE(heap->Release(region)) {
       FAIL_CHECK("the check above failed");

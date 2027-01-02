@@ -185,6 +185,16 @@ void XMADecoder::ReleaseContext(u32 context_ptr) {
   context_bitmap_.ReleaseEntry(context_id);
 }
 
+bool XMADecoder::InitializeContext(u32 context_ptr, const XMA_CONTEXT_DATA& data) {
+  auto context_id = GetContextID(context_ptr);
+  if (context_id < 0) {
+    return false;
+  }
+
+  contexts_[context_id].Initialize(data);
+  return true;
+}
+
 bool XMADecoder::BlockOnContext(u32 context_ptr, bool poll) {
   auto context_id = GetContextID(context_ptr);
   if (context_id < 0) {
@@ -292,14 +302,7 @@ void XMADecoder::WriteRegister(u32 addr, u32 value) {
       }
     }
   } else if (r >= XMARegister::Context0Clear && r <= XMARegister::Context9Clear) {
-    u32 base_context_id = (r - XMARegister::Context0Clear) * 32;
-    for (int i = 0; value && i < 32; ++i, value >>= 1) {
-      if (value & 1) {
-        u32 context_id = base_context_id + i;
-        XMAContext& context = contexts_[context_id];
-        context.Clear();
-      }
-    }
+    // A title clears an error here, and the context keeps its stream.
   } else {
     // Register 0x0601 receives 0x02000000 and 0x03000000 around a lock operation.
     const auto register_info = register_file_.GetRegisterInfo(r);

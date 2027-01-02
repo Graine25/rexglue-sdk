@@ -10,9 +10,11 @@
  */
 
 #include "xam/xam_state.h"
+#include <algorithm>
 #include <cstring>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <span>
 #include <system_error>
 
@@ -57,6 +59,7 @@ constexpr u32 kDeleteAccess = 0x00010000;
 
 constexpr u32 kFileEnd = 2;
 
+constexpr u32 kErrorFileExists = 80;
 constexpr u32 kErrorNegativeSeek = 131;
 
 constexpr u64 kCurrentPositionOffset = ~u64{1};
@@ -84,6 +87,18 @@ static auto GetOpenedFile(u32 handle) {
     SetLastNTError(kernel::X_STATUS_INVALID_HANDLE);
   }
   return file;
+}
+
+/** True when an existing path is on a package that takes no writes. */
+static bool IsOnReadOnlyPackage(std::string_view path) {
+  const auto info = CurrentTitle().file_system.GetFileInfo(path);
+  return info && std::ranges::any_of(CurrentTitle().file_system.GetMounts(),
+                                     [&](const filesystem::MountEntry& mount) {
+                                       return mount.type == filesystem::ProviderType::kSTFS &&
+                                              mount.vfs_write_overlay.empty() &&
+                                              rex::string::utf8_join_guest_paths(
+                                                  mount.path, info->path) == info->absolute_path;
+                                     });
 }
 
 static filesystem::Disposition MapDisposition(u32 win32_disp) {
@@ -120,9 +135,19 @@ REX_XAM_SHIM_FN(CreateFileA, u32, MappedString lpFileName, u32 dwDesiredAccess, 
   options.share = static_cast<filesystem::ShareAccess>(dwShareMode);
   auto opened = CurrentTitle().file_system.Open(path, options);
   if (!opened) {
-    REXXAM_DEV("rexshim_CreateFileA: FAILED path='{}' status={:#x}", path,
-               rex::kernel::ToXStatus(opened.error()));
-    SetLastNTError(kernel::ToXStatus(opened.error()));
+    const X_STATUS status = kernel::ToXStatus(opened.error());
+    REXXAM_DEV("rexshim_CreateFileA: FAILED path='{}' status={:#x}", path, status);
+    const bool creates = disposition == filesystem::Disposition::kCreate ||
+                         disposition == filesystem::Disposition::kOverwriteIf;
+    const bool taken = creates && (status == kernel::X_STATUS_OBJECT_NAME_COLLISION ||
+                                   status == kernel::X_STATUS_FILE_IS_A_DIRECTORY);
+    if (!taken) {
+      SetLastNTError(status);
+    } else if (IsOnReadOnlyPackage(path)) {
+      SetLastNTError(kernel::X_STATUS_ACCESS_DENIED);
+    } else {
+      CurrentTitle().threads.GetCallingThread()->SetLastError(kErrorFileExists);
+    }
     return kernel::kXInvalidHandleValue;
   }
 
@@ -182,6 +207,7 @@ static u32 ReadOrWriteFile(u32 hFile, MappedVoid lpBuffer, u32 length, MappedU32
   u32 transferred = 0;
   X_STATUS status = kernel::X_STATUS_INVALID_HANDLE;
   kernel::IOCompletionPacket packet{};
+  bool transfer_ended = false;
   if (file && (!event_handle || event)) {
     if (event) {
       event->Reset();
@@ -192,6 +218,7 @@ static u32 ReadOrWriteFile(u32 hFile, MappedVoid lpBuffer, u32 length, MappedU32
       status = write ? file->Write(lpBuffer.GetGuestAddress(), length, offset, &transferred, 0)
                      : file->Read(lpBuffer.GetGuestAddress(), length, offset, &transferred, 0);
       if (status != kernel::X_STATUS_INVALID_PARAMETER) {
+        transfer_ended = true;
         packet.apc_context = port_context;
       }
     }
@@ -213,6 +240,9 @@ static u32 ReadOrWriteFile(u32 hFile, MappedVoid lpBuffer, u32 length, MappedU32
       packet.num_bytes = transferred;
       kernel::NotifyIOCompletionPorts(CurrentTitle().objects, *file, packet);
     }
+  }
+  if (transfer_ended) {
+    file->async_event->Set();
   }
   if (event && kernel::XSUCCEEDED(status)) {
     event->Set();
@@ -302,7 +332,15 @@ REX_XAM_SHIM_FN(SetEndOfFile, u32, u32 hFile) {
 }
 
 REX_XAM_SHIM_FN(FlushFileBuffers, u32, u32 hFile) {
-  (void)hFile;
+  auto file = CurrentTitle().objects.Get<rex::kernel::FileObject>(hFile);
+  if (!file) {
+    SetLastNTError(kernel::X_STATUS_INVALID_HANDLE);
+    return 0;
+  }
+  if (auto flushed = file->file->Flush(); !flushed) {
+    SetLastNTError(kernel::ToXStatus(flushed.error()));
+    return 0;
+  }
   return 1;
 }
 
@@ -354,6 +392,10 @@ static void FillFindData(MappedVoid lpFindFileData, const filesystem::FileInfo& 
 
 REX_XAM_SHIM_FN(FindFirstFileA, u32, MappedString lpFileName, MappedVoid lpFindFileData) {
   const char* path = static_cast<const char*>(lpFileName);
+  if (std::string_view(path).ends_with('\\')) {
+    SetLastNTError(kernel::X_STATUS_INVALID_PARAMETER);
+    return kernel::kXInvalidHandleValue;
+  }
   auto dir = rex::string::utf8_find_base_guest_path(path);
   auto pattern = rex::string::utf8_find_name_from_guest_path(path);
 
@@ -367,7 +409,6 @@ REX_XAM_SHIM_FN(FindFirstFileA, u32, MappedString lpFileName, MappedVoid lpFindF
     SetLastNTError(kernel::ToXStatus(opened.error()));
     return kernel::kXInvalidHandleValue;
   }
-
   auto added = CurrentTitle().objects.AddFile(std::move(opened->file), true, false);
   if (!added) {
     SetLastNTError(kernel::ToXStatus(added.error()));
@@ -435,8 +476,8 @@ REX_XAM_SHIM_FN(GetFileAttributesA, u32, MappedString lpFileName) {
   return std::to_underlying(entry->attributes);
 }
 
-REX_XAM_SHIM_FN(GetFileAttributesExA, u32, [[maybe_unused]] u32 fInfoLevelId,
-                MappedString lpFileName, MappedVoid lpFileInformation) {
+REX_XAM_SHIM_FN(GetFileAttributesExA, u32, MappedString lpFileName,
+                [[maybe_unused]] u32 fInfoLevelId, MappedVoid lpFileInformation) {
   const char* path = static_cast<const char*>(lpFileName);
   auto entry = CurrentTitle().file_system.GetFileInfo(path);
   if (!entry) {
@@ -481,11 +522,24 @@ REX_XAM_SHIM_FN(SetFilePointerEx, u32, u32 hFile, u64 distance, MappedU64 lpNewF
 
 REX_XAM_SHIM_FN(SetFileTime, u32, u32 hFile, MappedVoid lpCreationTime, MappedVoid lpLastAccessTime,
                 MappedVoid lpLastWriteTime) {
-  // The filesystem cannot modify timestamps, so report success.
-  (void)hFile;
-  (void)lpCreationTime;
-  (void)lpLastAccessTime;
-  (void)lpLastWriteTime;
+  auto file = CurrentTitle().objects.Get<rex::kernel::FileObject>(hFile);
+  if (!file) {
+    SetLastNTError(kernel::X_STATUS_INVALID_HANDLE);
+    return 0;
+  }
+  const auto load = [](MappedVoid guest_time) -> std::optional<u64> {
+    const u64 value = guest_time ? LoadFileTime(guest_time.AsArray<u32>()) : 0;
+    return value != 0 && value != ~u64{0} ? std::optional<u64>(value) : std::nullopt;
+  };
+  const filesystem::FileTimes times{.create = load(lpCreationTime),
+                                    .access = load(lpLastAccessTime),
+                                    .write = load(lpLastWriteTime)};
+  if (auto applied = file->file->SetTimes(times);
+      !applied &&
+      filesystem::CodeOf(applied.error()) != filesystem::FileSystemError::kAccessDenied) {
+    SetLastNTError(kernel::ToXStatus(applied.error()));
+    return 0;
+  }
   return 1;
 }
 
