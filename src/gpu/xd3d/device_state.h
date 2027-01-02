@@ -141,6 +141,7 @@ struct HostTextureBase : NonCopyable {
   // Set during the last copy before a write of every pixel. The copy can take the host texture.
   bool gives_image = false;
   HostTexture* dimension_textures[4] = {};
+  bool is_view = false;    // another texture can have it in dimension_textures
   u32 locked_address = 0;  // the guest memory that LockRect returned
   u32 lock_count = 0;
   bool locked_for_write = false;  // by one of the open locks
