@@ -15489,3 +15489,595 @@ REX_TEST_CASE("an XD3D Reset creates and releases the automatic depth surface", 
   // The getter above and this call, without the reference of the device.
   CHECK(device.AddResourceReference(depth) == 2);
 }
+
+// The model holds the strips that the title wrote, and each frame counts the pixels of its draws.
+REX_TEST_CASE("XD3D draws read what the title wrote last to overlapping buffers", "[gpu]") {
+  const bool tracked = GENERATE(false, true);
+  const auto seed = GENERATE(1u, 2u, 3u, 4u);
+  CAPTURE(tracked, seed);
+  xd3d::RenderDevice device;
+  XD3DRendererFixture renderer(device);
+  const DrawTitleImage library;
+  renderer.RequireAttach(library);
+  PrepareDraws(device);
+  xd3d::BufferManager& buffers = device.GetBufferManager();
+  xd3d::StateManager& states = device.GetStateManager();
+  const rex::kernel::MemoryView view = device.GetMemory().GetView();
+  constexpr rex::u32 kStride = 2 * sizeof(rex::be_f32);
+  constexpr rex::u32 kStripBytes = 4 * kStride;
+  constexpr rex::u32 kVertexBytes = 0x40000;
+  constexpr rex::u32 kIndexBytes = 0x10000;
+  constexpr rex::u32 kDrawnIndices = 64;
+  constexpr auto kStripType = static_cast<rex::u32>(rex::xenos::PrimitiveType::kTriangleStrip);
+  const rex::Result<rex::u32> address = device.GetMemory().Allocate(
+      0x1000 + kVertexBytes + 2 * kIndexBytes, 0x1000, rex::kernel::GuestProtect::kReadWrite);
+  REQUIRE(address);
+  const rex::u32 vertex_data = *address + 0x1000;
+  // Indices of 16 and 32 bits. Each group of four selects one strip, the first one at the start.
+  const std::array<rex::u32, 2> index_data{vertex_data + kVertexBytes,
+                                           vertex_data + kVertexBytes + kIndexBytes};
+  std::memset(view.TranslateVirtual<rex::u8*>(vertex_data), 0, kVertexBytes);
+  const auto write_group = [&](size_t type, rex::u32 group, rex::u32 strip) {
+    for (rex::u32 i = 0; i < 4; ++i) {
+      const rex::u32 index = 4 * group + i;
+      if (type == 0) {
+        view.TranslateVirtual<rex::be_u16*>(index_data[type])[index] =
+            static_cast<rex::u16>(4 * strip + i);
+      } else {
+        view.TranslateVirtual<rex::be_u32*>(index_data[type])[index] = 4 * strip + i;
+      }
+    }
+  };
+
+  struct Part {
+    rex::u32 header = 0;
+    rex::u32 data = 0;
+    rex::u32 size = 0;
+  };
+  std::vector<Part> parts;
+  const auto create_header = [&](bool vertex, rex::u32 data, rex::u32 size, rex::u32 format = 0) {
+    const rex::u32 header = *address + static_cast<rex::u32>(parts.size()) * 0x20;
+    if (vertex) {
+      WriteTitleVertices(device, header, data, std::array<rex::be_f32, 8>{});
+    } else {
+      WriteTitleIndices(device, header, data, format, std::array<rex::be_u16, 4>{});
+    }
+    view.TranslateVirtual<kernel_xd3d::BufferHeader*>(header)->size = size;
+    parts.push_back({.header = header, .data = data, .size = size});
+  };
+  constexpr size_t kVertexParts = 6;
+  for (const auto& [offset, size] :
+       std::array<std::pair<rex::u32, rex::u32>, kVertexParts>{{{0, kVertexBytes},
+                                                                {0x1000, 0x8000},
+                                                                {0x4000, 0x4000},
+                                                                {0x4000, 0x20000},
+                                                                {0x20000, 0x800},
+                                                                {0x3F000, 0x1000}}}) {
+    create_header(true, vertex_data + offset, size);
+  }
+  // The order 1, 0, 3, 2 of the exchanged indices covers the target too.
+  create_header(false, index_data[0], kIndexBytes, kTitleIndex16);
+  create_header(false, index_data[0], kIndexBytes, kTitleIndex16In32);
+  create_header(false, index_data[1], kIndexBytes, kTitleIndex32);
+  for (rex::u32 group = 0; group < kIndexBytes / 16; ++group) {
+    write_group(0, group, 0);
+    write_group(1, group, 0);
+  }
+  if (tracked) {
+    REQUIRE(buffers.TrackPhysicalMemory(vertex_data, kVertexBytes + 2 * kIndexBytes));
+  }
+
+  std::mt19937 random(seed);
+  const auto below = [&random](size_t limit) { return static_cast<rex::u32>(random() % limit); };
+  std::vector<bool> full(kVertexBytes / kStripBytes);
+  std::array<std::array<rex::u32, kDrawnIndices>, 2> groups{};
+  const auto pick_strip = [&] {
+    constexpr std::array<rex::u32, 5> kOften{0, 0x80, 0x200, 0x1000, 0x1F80};
+    return below(3) == 0 ? below(full.size()) : kOften[below(kOften.size())] + below(16);
+  };
+  const auto has = [](const Part& part, rex::u32 data, rex::u32 size) {
+    return data >= part.data && data + size <= part.data + part.size;
+  };
+  // Tells the renderer of a write with a range, with a lock or only with an unlock.
+  const auto finish_write = [&](rex::u32 data, rex::u32 size) {
+    const rex::u32 kind = below(3);
+    if (kind == 0) {
+      buffers.SyncPhysicalMemory(data, size);
+      return;
+    }
+    for (const Part& part : parts) {
+      if (!has(part, data, size)) {
+        continue;
+      }
+      if (kind == 1) {
+        buffers.LockVertexBuffer(part.header, data - part.data, size, 0);
+      }
+      device.UnlockDeviceResource(part.header, 0, 0);
+      if (tracked) {
+        break;
+      }
+    }
+  };
+  // Returns the offset of the strip in a buffer that has it, which stream 0 gets.
+  const auto bind_strip = [&](rex::u32 strip) {
+    const rex::u32 data = vertex_data + strip * kStripBytes;
+    std::vector<Part> found;
+    std::copy_if(parts.begin(), parts.begin() + kVertexParts, std::back_inserter(found),
+                 [&](const Part& part) { return has(part, data, kStripBytes); });
+    const Part& part = found[below(found.size())];
+    states.SetStreamSource(0, part.header, 0, kStride, 0);
+    return static_cast<rex::i32>(data - part.data);
+  };
+  constexpr rex::u32 kEventType = 8;
+  const rex::u32 event = *address + 0x800;
+  view.TranslateVirtual<rex::be_u32*>(event)[1] = kEventType;
+
+  for (int frame = 0; frame < 120; ++frame) {
+    CAPTURE(frame);
+    // The title writes nothing in every second group of 20 frames.
+    const bool writes = frame % 40 < 20;
+    rex::u64 expected = 0;
+    const rex::u64 pixels = CountPixels(device, [&] {
+      for (int i = 0; i < 12; ++i) {
+        const rex::u32 strip = pick_strip();
+        const rex::u32 action = below(8);
+        if (action < 3 && writes) {
+          const rex::u32 data = vertex_data + strip * kStripBytes;
+          full[strip] = below(2) == 0;
+          std::ranges::copy(full[strip] ? kTargetStrip : std::array<rex::f32, 8>{},
+                            view.TranslateVirtual<rex::be_f32*>(data));
+          finish_write(data, kStripBytes);
+        } else if (action < 5) {
+          const rex::i32 offset = bind_strip(strip);
+          device.GetDrawManager().DrawVertices(kStripType, static_cast<rex::u32>(offset) / kStride,
+                                               4);
+          expected += full[strip] ? kTargetPixels : 0;
+        } else {
+          const size_t type = below(2);
+          const rex::u32 group = below(kDrawnIndices);
+          if (writes && below(2) == 0) {
+            groups[type][group] = strip;
+            write_group(type, group, strip);
+            const rex::u32 group_bytes = type == 0 ? 8 : 16;
+            finish_write(index_data[type] + group * group_bytes, group_bytes);
+          }
+          const rex::u32 selected = groups[type][group];
+          const rex::i32 offset = bind_strip(selected);
+          states.SetIndices(parts[kVertexParts + (type == 1 ? 2 : below(2))].header);
+          device.GetDrawManager().DrawIndexedVertices(
+              kStripType,
+              (offset - static_cast<rex::i32>(selected * kStripBytes)) /
+                  static_cast<rex::i32>(kStride),
+              4 * group, 4);
+          expected += full[selected] ? kTargetPixels : 0;
+        }
+        if (below(16) == 0) {
+          // The title asks for the end of its work, which submits the list.
+          device.GetQueryManager().Issue(event, 1);
+          device.GetQueryManager().GetData(event, event + 0x100, 4, 0);
+        }
+      }
+    });
+    REQUIRE(pixels == expected);
+  }
+}
+
+// Surfaces at one EDRAM base share their picture in the model. A picture has a color in each half.
+REX_TEST_CASE("XD3D surfaces and textures keep their pictures in any order of calls", "[gpu]") {
+  const rex::u32 multisample = GENERATE(0u, 2u);
+  const auto seed = GENERATE(1u, 2u, 3u, 4u);
+  CAPTURE(multisample, seed);
+  ScalingRenderDevice device;
+  device.texture_manager->scale = 1.0f;
+  XD3DRendererFixture renderer(device);
+  const DrawTitleImage library;
+  renderer.RequireAttach(library);
+  const TexelCounter texels(device);
+  xd3d::StateManager& states = device.GetStateManager();
+  xd3d::TextureManager& textures = device.GetTextureManager();
+  rex::xenos::reg::RB_BLENDCONTROL blend{};
+  blend.color_srcblend = rex::xenos::BlendFactor::kOne;
+  blend.alpha_srcblend = rex::xenos::BlendFactor::kOne;
+  device.GetRegisters()->blend_control0 = blend.value;
+  // The first color is that of the draws.
+  constexpr std::array<rex::u32, 4> kClears{0xFFFFFFFF, kGreenClear, kRedClear, 0xFF0000FF};
+  constexpr std::array<Color, 4> kColors{Color{1.0f, 1.0f, 1.0f, 1.0f}, kGreen, kRed,
+                                         Color{0.0f, 0.0f, 1.0f, 1.0f}};
+  using Picture = std::array<rex::u32, 2>;
+  struct Surface {
+    rex::u32 address = 0;
+    size_t picture = 0;
+  };
+  const auto create_title_surface = [&](rex::u32 base) {
+    const rex::u32 surface = AllocateTitleHeader(device);
+    WriteTitleSurface(device, surface, base, kWidth, kHeight, multisample);
+    return surface;
+  };
+  const std::array<Surface, 6> surfaces{{
+      {create_title_surface(0), 0},
+      {create_title_surface(0), 0},
+      {create_title_surface(0), 0},
+      {create_title_surface(100), 1},
+      {textures.CreateSurface(kWidth, kHeight, kColorFormat, multisample, 0), 2},
+      {textures.CreateSurface(kWidth, kHeight, kColorFormat, multisample, 0), 3},
+  }};
+  std::array<Picture, 4> pictures{};
+  for (const Surface& surface : surfaces) {
+    ClearSurface(device, surface.address, kClears[0]);
+  }
+  struct Texture {
+    rex::u32 address = 0;
+    std::optional<Picture> picture;  // none before the first resolve
+  };
+  constexpr rex::u32 kHalfFormat =
+      static_cast<rex::u32>(rex::xenos::TextureFormat::k_16_16_16_16_FLOAT) | kColorSwizzle;
+  constexpr rex::u32 kReversedFormat = kFormat | (0x60Au << 18);
+  std::vector<Texture> targets;
+  for (const rex::u32 format : {kColorFormat, kColorFormat, kHalfFormat, kReversedFormat}) {
+    targets.push_back({texels.CreateTexture(kWidth, kHeight, format), std::nullopt});
+  }
+  targets.push_back({CreateTitleTexture(device, AllocateTitleTexels(device, 0)).address, {}});
+
+  const rex::u32 pixel_shader = device.GetShaderManager().CreateHostShader(
+      rex::xenos::ShaderType::kPixel, GetDrawShaders().GetPixelShader());
+  REQUIRE(pixel_shader != 0);
+  const auto bind = [&](const Surface& surface) {
+    states.SetRenderTarget(0, surface.address);
+    states.SetHostTexture(0, nullptr);
+    states.SetHostTexture(1, nullptr);
+    states.SetPixelShader(pixel_shader);
+  };
+  bool scaled = false;
+  const auto check = [&](const Texture& texture) {
+    const Picture& picture = *texture.picture;
+    const rex::u64 expected = picture[0] == picture[1] ? kTargetPixels : kTargetPixels / 2;
+    for (const rex::u32 color : picture) {
+      const rex::u64 pixels = texels.Count(texture.address, kColors[color], kWidth, kHeight);
+      REQUIRE(pixels <= expected);
+      // A new scale mixes the colors of both halves at their edge.
+      REQUIRE(pixels + (scaled ? 3 * kHeight : 0) >= expected);
+    }
+  };
+
+  std::mt19937 random(seed);
+  const auto below = [&random](size_t limit) { return static_cast<rex::u32>(random() % limit); };
+  for (int step = 0; step < 300; ++step) {
+    CAPTURE(step);
+    const Surface& surface = surfaces[below(surfaces.size())];
+    Picture& picture = pictures[surface.picture];
+    Texture& texture = targets[below(targets.size())];
+    const rex::u32 color = below(kColors.size());
+    const rex::u32 half = below(2);
+    const auto left = static_cast<rex::i32>(half * kWidth / 2);
+    const kernel_xd3d::Rect area{.left = left,
+                                 .top = 0,
+                                 .right = left + static_cast<rex::i32>(kWidth / 2),
+                                 .bottom = static_cast<rex::i32>(kHeight)};
+    const auto area_pointer = rex::memory::MappedPtr<const kernel_xd3d::Rect>::FromHost(&area);
+    bind(surface);
+    switch (below(10)) {
+      case 0:
+        ClearSurface(device, surface.address, kClears[color]);
+        picture = {color, color};
+        break;
+      case 1:
+        device.GetDrawManager().Clear(1, area_pointer, kClearTarget, kClears[color], 1.0, 0, 0);
+        picture[half] = color;
+        break;
+      case 2:
+        CHECK(DrawPositions(device, rex::xenos::PrimitiveType::kTriangleStrip, kTargetStrip));
+        picture = {0, 0};
+        break;
+      case 3:
+      case 4:
+        ResolveTarget(device, texture.address);
+        texture.picture = picture;
+        break;
+      case 5:
+      case 6: {
+        constexpr rex::u32 kResolveClearTarget = 0x100;
+        std::array<rex::be_f32, 4> channels{};
+        std::ranges::copy(kColors[color], channels.begin());
+        textures.Resolve(kResolveClearTarget, {}, texture.address, {}, 0, 0,
+                         rex::memory::MappedPtr<const rex::be_f32>::FromHost(channels.data()), 1.0,
+                         0, 0);
+        texture.picture = picture;
+        picture = {color, color};
+        break;
+      }
+      case 7:
+        if (texture.picture) {
+          const kernel_xd3d::Point point{.x = left, .y = 0};
+          textures.Resolve(0, area_pointer, texture.address,
+                           rex::memory::MappedPtr<const kernel_xd3d::Point>::FromHost(&point), 0, 0,
+                           {}, 1.0, 0, 0);
+          (*texture.picture)[half] = picture[half];
+        }
+        break;
+      case 8:
+        // A draw that samples the texture and writes nothing.
+        states.SetTexture(0, texture.address, 0);
+        device.GetRegisters()->color_mask = 0;
+        CHECK(DrawPositions(device, rex::xenos::PrimitiveType::kTriangleStrip, kTargetStrip));
+        device.GetRegisters()->color_mask = 0xF;
+        break;
+      default:
+        if (texture.picture) {
+          check(texture);
+        }
+        break;
+    }
+    if (below(40) == 0) {
+      // A texture keeps its scale until the next resolve, and the check compares equal scales.
+      scaled = true;
+      device.texture_manager->scale = 3.0f - device.texture_manager->scale;
+      textures.RecreateRenderTargets();
+      std::ranges::for_each(targets, [](Texture& target) { target.picture.reset(); });
+      Swap(device);
+    }
+  }
+  for (const Surface& surface : surfaces) {
+    const rex::u32 texture = texels.CreateTexture(kWidth, kHeight);
+    bind(surface);
+    ResolveTarget(device, texture);
+    check({texture, pictures[surface.picture]});
+  }
+}
+
+// As the test case above, for depths of 0 and 1.
+REX_TEST_CASE("XD3D depth surfaces and textures keep their depth in any order of calls", "[gpu]") {
+  const rex::u32 multisample = GENERATE(0u, 2u);
+  const auto seed = GENERATE(1u, 2u, 3u, 4u);
+  CAPTURE(multisample, seed);
+  constexpr rex::u32 kClearStencil = 0x20;
+  constexpr rex::u32 kDepthSource = 0x4;
+  constexpr rex::u32 kResolveClearDepth = 0x200;
+  constexpr rex::u32 kTextureType = 3;
+  const rex::u32 format =
+      seed % 2 == 0 ? kDepthFormat : static_cast<rex::u32>(rex::xenos::TextureFormat::k_24_8_FLOAT);
+  xd3d::RenderDevice device;
+  XD3DRendererFixture renderer(device);
+  const DrawTitleImage library;
+  renderer.RequireAttach(library);
+  const TexelCounter texels(device);
+  xd3d::StateManager& states = device.GetStateManager();
+  xd3d::TextureManager& textures = device.GetTextureManager();
+  const rex::u32 color = CreateSurfaceOf(device, kWidth, kHeight, multisample);
+  const rex::u32 pixel_shader = device.GetShaderManager().CreateHostShader(
+      rex::xenos::ShaderType::kPixel, GetDrawShaders().GetPixelShader());
+  REQUIRE(pixel_shader != 0);
+  using Picture = std::array<bool, 2>;  // true for a half with the depth 1
+  struct Surface {
+    rex::u32 address = 0;
+    size_t picture = 0;
+  };
+  const auto create_title_surface = [&](rex::u32 base) {
+    const rex::u32 surface = AllocateTitleHeader(device);
+    WriteTitleSurface(device, surface, base, kWidth, kHeight, multisample);
+    device.GetMemory().GetView().TranslateVirtual<kernel_xd3d::SurfaceHeader*>(surface)->format =
+        format;
+    return surface;
+  };
+  const std::array<Surface, 4> surfaces{{
+      {create_title_surface(0), 0},
+      {create_title_surface(0), 0},
+      {create_title_surface(100), 1},
+      {textures.CreateSurface(kWidth, kHeight, format, multisample, 0), 2},
+  }};
+  const auto bind = [&](const Surface& surface) {
+    states.SetRenderTarget(0, color);
+    states.SetDepthStencilSurface(surface.address);
+    states.SetPixelShader(pixel_shader);
+  };
+  // Draws at depth 0, which pass where the depth is 1.
+  const auto set_depth_write = [&](bool write) {
+    rex::xenos::reg::RB_DEPTHCONTROL control{};
+    control.z_enable = 1;
+    control.z_write_enable = write ? 1 : 0;
+    control.zfunc = rex::xenos::CompareFunction::kLess;
+    device.GetRegisters()->depth_control = control.value;
+  };
+  std::array<Picture, 3> pictures{};
+  for (const Surface& surface : surfaces) {
+    bind(surface);
+    device.GetDrawManager().Clear(0, {}, kClearDepth | kClearStencil, 0, 0.0, 0, 0);
+  }
+  struct Texture {
+    rex::u32 address = 0;
+    std::optional<Picture> picture;  // none before the first resolve
+  };
+  const auto create_texture = [&] {
+    const rex::u32 texture =
+        textures.CreateTexture(kWidth, kHeight, 1, 1, 0, format, 0, kTextureType);
+    REQUIRE(texture != 0);
+    return texture;
+  };
+  std::array<Texture, 3> targets{};
+  for (Texture& texture : targets) {
+    texture.address = create_texture();
+  }
+  const auto count_far = [](const Picture& picture) {
+    return static_cast<rex::u64>(std::ranges::count(picture, true)) * kTargetPixels / 2;
+  };
+  const auto check = [&](const Texture& texture) {
+    const rex::u64 far_texels = count_far(*texture.picture);
+    REQUIRE(texels.Count(texture.address, {1.0f, 1.0f, 1.0f, 1.0f}, kWidth, kHeight) == far_texels);
+    REQUIRE(texels.Count(texture.address, kNoColor, kWidth, kHeight) == kTargetPixels - far_texels);
+  };
+  const auto check_surface = [&](const Surface& surface) {
+    bind(surface);
+    set_depth_write(false);
+    // A query counts each sample.
+    const rex::u32 samples = multisample == 0 ? 1 : 4;
+    REQUIRE(CountTargetPixels(device) == samples * count_far(pictures[surface.picture]));
+  };
+
+  std::mt19937 random(seed);
+  const auto below = [&random](size_t limit) { return static_cast<rex::u32>(random() % limit); };
+  for (int step = 0; step < 300; ++step) {
+    CAPTURE(step);
+    const Surface& surface = surfaces[below(surfaces.size())];
+    Picture& picture = pictures[surface.picture];
+    Texture& texture = targets[below(targets.size())];
+    const bool is_far = below(2) == 0;
+    const rex::f64 z = is_far ? 1.0 : 0.0;
+    bind(surface);
+    switch (below(10)) {
+      case 0:
+      case 1:
+        device.GetDrawManager().Clear(0, {}, kClearDepth | (below(2) * kClearStencil), 0, z, 0, 0);
+        picture = {is_far, is_far};
+        break;
+      case 2: {
+        const rex::u32 half = below(2);
+        const auto left = static_cast<rex::i32>(half * kWidth / 2);
+        const kernel_xd3d::Rect area{.left = left,
+                                     .top = 0,
+                                     .right = left + static_cast<rex::i32>(kWidth / 2),
+                                     .bottom = static_cast<rex::i32>(kHeight)};
+        device.GetDrawManager().Clear(
+            1, rex::memory::MappedPtr<const kernel_xd3d::Rect>::FromHost(&area), kClearDepth, 0, z,
+            0, 0);
+        picture[half] = is_far;
+        break;
+      }
+      case 3:
+        set_depth_write(true);
+        CHECK(DrawPositions(device, rex::xenos::PrimitiveType::kTriangleStrip, kTargetStrip));
+        picture = {false, false};
+        break;
+      case 4:
+      case 5:
+        textures.Resolve(kDepthSource, {}, texture.address, {}, 0, 0, {}, 1.0, 0, 0);
+        texture.picture = picture;
+        break;
+      case 6:
+      case 7:
+        textures.Resolve(kDepthSource | kResolveClearDepth, {}, texture.address, {}, 0, 0, {}, z, 0,
+                         0);
+        texture.picture = picture;
+        picture = {is_far, is_far};
+        break;
+      case 8:
+        check_surface(surface);
+        break;
+      default:
+        if (texture.picture) {
+          check(texture);
+        }
+        break;
+    }
+  }
+  for (const Surface& surface : surfaces) {
+    check_surface(surface);
+    const rex::u32 texture = create_texture();
+    bind(surface);
+    textures.Resolve(kDepthSource, {}, texture, {}, 0, 0, {}, 1.0, 0, 0);
+    check({texture, pictures[surface.picture]});
+  }
+}
+
+REX_TEST_CASE("threads of an XD3D title create, write and release buffers while another one swaps",
+              "[gpu]") {
+  xd3d::RenderDevice device;
+  XD3DRendererFixture renderer(device);
+  const DrawTitleImage library;
+  renderer.RequireAttach(library);
+  PrepareDraws(device);
+  xd3d::BufferManager& buffers = device.GetBufferManager();
+  const auto create_buffer = [&](rex::u32 size, const std::array<rex::f32, 8>& strip) {
+    const rex::u32 buffer = buffers.CreateVertexBuffer(size, 0, 0);
+    const rex::u32 data = buffers.LockVertexBuffer(buffer, 0, 0, 0);
+    if (data != 0) {
+      std::ranges::copy(strip, device.GetMemory().GetView().TranslateVirtual<rex::be_f32*>(data));
+    }
+    buffers.UnlockVertexBuffer(buffer);
+    return buffer;
+  };
+  std::mutex mutex;
+  std::vector<rex::u32> created;  // the next buffers for the thread that draws
+  std::atomic<bool> stop{false};
+  std::vector<std::jthread> loaders;
+  const rex::ScopeGuard stop_loaders([&stop] { stop.store(true); });
+  constexpr rex::u32 kLoaders = 3;
+  loaders.reserve(kLoaders);
+  for (rex::u32 thread = 0; thread < kLoaders; ++thread) {
+    loaders.emplace_back([&, thread] {
+      std::mt19937 random(thread);
+      std::vector<rex::u32> own;
+      while (!stop.load()) {
+        const rex::u32 drawn = create_buffer(32u << random() % 14, kTargetStrip);
+        own.push_back(create_buffer(32u << random() % 14, {}));
+        const rex::u32 written = own[random() % own.size()];
+        buffers.LockVertexBuffer(written, 0, 16, 0);
+        buffers.UnlockVertexBuffer(written);
+        if (own.size() > 20) {
+          device.ReleaseResource(own.front());
+          own.erase(own.begin());
+        }
+        {
+          std::lock_guard lock(mutex);
+          created.push_back(drawn);
+        }
+        std::this_thread::sleep_for(1ms);
+      }
+    });
+  }
+
+  std::vector<rex::u32> drawn;
+  for (int frame = 0; frame < 150; ++frame) {
+    CAPTURE(frame);
+    {
+      std::lock_guard lock(mutex);
+      drawn.insert(drawn.end(), created.begin(), created.end());
+      created.clear();
+    }
+    while (drawn.size() > 40) {
+      device.ReleaseResource(drawn.front());
+      drawn.erase(drawn.begin());
+    }
+    const rex::u64 pixels = CountPixels(device, [&] {
+      for (const rex::u32 buffer : drawn) {
+        device.GetStateManager().SetStreamSource(0, buffer, 0, 2 * sizeof(rex::be_f32), 0);
+        DrawStrip(device);
+      }
+    });
+    REQUIRE(pixels == drawn.size() * kTargetPixels);
+  }
+}
+
+REX_TEST_CASE("the XD3D renderer detaches while a swap waits for the GPU", "[gpu]") {
+  constexpr rex::u32 kSize = 1024;
+  constexpr int kDraws = 100;
+  xd3d::RenderDevice device;
+  XD3DRendererFixture renderer(device);
+  const DrawTitleImage library;
+  for (int round = 0; round < 4; ++round) {
+    CAPTURE(round);
+    renderer.RequireAttach(library);
+    PrepareDraws(device);
+    device.GetStateManager().SetRenderTarget(0, CreateSurfaceOf(device, kSize, kSize));
+    std::atomic<int> swaps{0};
+    std::jthread title([&](const std::stop_token& stop) {
+      while (!stop.stop_requested()) {
+        for (int i = 0; i < kDraws; ++i) {
+          // False after the detach.
+          std::ignore =
+              DrawPositions(device, rex::xenos::PrimitiveType::kTriangleStrip, kTargetStrip);
+        }
+        Swap(device);
+        swaps.fetch_add(1);
+      }
+    });
+    while (swaps.load() < 3) {
+      std::this_thread::sleep_for(1ms);
+    }
+    renderer.GetDriver()->DetachTitle();
+    title.request_stop();
+    title.join();
+    renderer.Detach();
+  }
+  renderer.RequireAttach(library);
+  PrepareDraws(device);
+  CHECK(CountTargetPixels(device) == kTargetPixels);
+}
