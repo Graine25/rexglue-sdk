@@ -113,7 +113,7 @@ struct BufferManagerData {
   std::deque<WaitingUpload> waiting_uploads;  // the oldest first
   u64 last_upload_serial = 0;
   bool video_memory_full = false;
-  u64 last_cleanup = 0;  // the submit of the last search for idle buffers
+  CleanupCursor cleanup;  // in title_buffers
   // Changes when a header can have other data without a change of its words or of a version.
   u32 generation = 1;
   // A hash table with linear probing, at most half full. The size is a power of two.
@@ -947,23 +947,23 @@ void BufferManager::Impl::DestroyIdleBuffers() const {
   const kernel::GuestMemory& memory = owner.GetDevice().GetMemory();
   const u64 submit = render.frames.GetSubmitValue();
   buffers->pool.Update(render.frames);
-  if (submit - buffers->last_cleanup < kMaxIdleSubmits) {
-    return;
-  }
-  buffers->last_cleanup = submit;
   const bool crowded = buffers->title_buffers.size() > kMaxTitleBuffers;
-  const size_t destroyed = std::erase_if(buffers->title_buffers, [&](auto& entry) {
-    auto& [header, buffer] = entry;
+  std::vector<u32> idle;
+  buffers->cleanup.Visit(buffers->title_buffers, [&](const auto& entry) {
+    const auto& [header, buffer] = entry;
     BufferResource current;
-    if (buffer->use.last_use + kMaxIdleSubmits >= submit ||
-        (!crowded && ReadHeader(memory, header, current) && HasSameData(*buffer, current))) {
-      return false;
+    if (buffer->use.last_use + kMaxIdleSubmits < submit &&
+        (crowded || !ReadHeader(memory, header, current) || !HasSameData(*buffer, current))) {
+      idle.push_back(header);
     }
-    FreeSlices(render.frames, buffers->pool, *buffer);
-    buffers->locks.erase(header);
-    return true;
   });
-  if (destroyed != 0) {
+  for (const u32 header : idle) {
+    const auto found = buffers->title_buffers.find(header);
+    FreeSlices(render.frames, buffers->pool, *found->second);
+    buffers->title_buffers.erase(found);
+    buffers->locks.erase(header);
+  }
+  if (!idle.empty()) {
     ResetRecentRanges();
   }
 }
