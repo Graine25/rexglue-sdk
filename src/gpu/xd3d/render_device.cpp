@@ -287,11 +287,13 @@ u64 RenderDevice::Impl::SubmitList() {
 
 void RenderDevice::Impl::WaitForNextFrame(std::unique_lock<RendererMutex>& lock) {
   if (mutex.GetDepth() != 1) {
+    frames.DestroyUnused();
     return;
   }
   const u64 value = frames.GetNextFrameValue();
   waiting_threads.fetch_add(1);
   lock.unlock();
+  frames.DestroyUnused();
   const auto start = std::chrono::steady_clock::now();
   frames.WaitForValue(value);
   const auto end = std::chrono::steady_clock::now();
