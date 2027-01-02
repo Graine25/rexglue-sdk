@@ -8120,6 +8120,35 @@ REX_TEST_CASE("an XD3D surface takes its picture back when the surface that took
   CHECK(texels.CountResolved(first, kGreen, kWidth, kHeight) == kTargetPixels);
 }
 
+REX_TEST_CASE("an override of an XD3D resolve copies a surface twice before the title clears it",
+              "[gpu]") {
+  FrameRenderDevice device;
+  XD3DRendererFixture renderer(device);
+  const DrawTitleImage library;
+  renderer.RequireAttach(library);
+  const TexelCounter texels(device);
+  xd3d::TextureManager& textures = device.GetTextureManager();
+  const rex::u32 surface = textures.CreateSurface(kWidth, kHeight, kColorFormat, 0, 0);
+  REQUIRE(surface != 0);
+  const rex::u32 texture = texels.CreateTexture(kWidth, kHeight);
+  xd3d::HostTexture* const second =
+      textures.CreateHostTexture("second copy", {.width = kWidth,
+                                                 .height = kHeight,
+                                                 .format = xd3d::HostFormat::kRGBA8,
+                                                 .render_target = true});
+  REQUIRE(second);
+  device.texture_manager->copy_resolve = [&](const xd3d::ResolveCopy& copy) {
+    textures.CopyTexture(*copy.destination, *copy.source);
+    textures.CopyTexture(*second, *copy.source);
+  };
+  ClearSurface(device, surface, kGreenClear);
+  ResolveTarget(device, texture);
+  ClearSurface(device, surface, kRedClear);
+  CHECK(device.texture_manager->resolve_copies == 1);
+  CHECK(texels.Count(texture, kGreen, kWidth, kHeight) == kTargetPixels);
+  CHECK(texels.Count(0, kGreen, kWidth, kHeight, second) == kTargetPixels);
+}
+
 REX_TEST_CASE("XD3D surfaces of the title at one EDRAM base pass on one image", "[gpu]") {
   xd3d::RenderDevice device;
   XD3DRendererFixture renderer(device);
