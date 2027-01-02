@@ -285,6 +285,21 @@ u64 RenderDevice::Impl::SubmitList() {
   return value;
 }
 
+void RenderDevice::Impl::WaitForNextFrame(std::unique_lock<RendererMutex>& lock) {
+  if (mutex.GetDepth() != 1) {
+    return;
+  }
+  const u64 value = frames.GetNextFrameValue();
+  waiting_threads.fetch_add(1);
+  lock.unlock();
+  const auto start = std::chrono::steady_clock::now();
+  frames.WaitForValue(value);
+  const auto end = std::chrono::steady_clock::now();
+  lock.lock();
+  waiting_threads.fetch_sub(1);
+  frames.CountGPUWait(end - start);
+}
+
 void RenderDevice::Impl::AdvanceFrame() {
   SubmitList();
   frames.AdvanceFrame();

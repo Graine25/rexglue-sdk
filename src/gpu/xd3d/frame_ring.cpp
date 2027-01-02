@@ -236,7 +236,7 @@ void FrameRing::AdvanceFrame() {
   Frame& frame = frames_[next];
   const auto start = std::chrono::steady_clock::now();
   const bool idle = WaitForValue(frame.value);
-  work_.gpu_wait += std::chrono::steady_clock::now() - start;
+  CountGPUWait(std::chrono::steady_clock::now() - start);
   if (stream_ != nullptr) {
     work_.command_thread += stream_->GetRing().TakeBusyTime();
   }
