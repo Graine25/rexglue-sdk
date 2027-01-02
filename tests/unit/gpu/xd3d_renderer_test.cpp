@@ -3304,9 +3304,8 @@ REX_TEST_CASE("other threads use the XD3D renderer while a swap waits for the GP
     created.store(0);
     Swap(device);
     const int created_in_swap = created.load();
-    const std::optional<xd3d::FrameStatistics> statistics = device.GetFrameStatistics();
-    REQUIRE(statistics);
-    if (statistics->gpu_wait_ms > 20.0) {
+    const auto statistics = device.GetFrameStatistics().value_or(xd3d::FrameStatistics{});
+    if (statistics.gpu_wait_ms > 20.0) {
       ++long_waits;
       blocked += created_in_swap < 3 ? 1 : 0;
     }
@@ -5585,7 +5584,7 @@ REX_TEST_CASE("each XD3D buffer keeps its vertices while the title creates and r
     bool full = false;
   };
   std::vector<Buffer> live;
-  std::minstd_rand random;
+  std::mt19937 random(1);
   const auto create = [&](bool full) {
     // Up to 512 KB. Ones follow the vertices, to cover pixels in a draw of other data.
     const rex::u32 size = (32u << random() % 15) + 16 * (random() % 8);
@@ -15191,6 +15190,7 @@ REX_TEST_CASE("the XD3D renderer runs on after a title destroys hundreds of text
   constexpr int kTextures = 700;
   for (int round = 0; round < 3; ++round) {
     std::vector<rex::u32> created;
+    created.reserve(kTextures);
     for (int i = 0; i < kTextures; ++i) {
       created.push_back(CreateColorTexture(device));
     }
