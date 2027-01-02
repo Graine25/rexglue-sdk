@@ -143,6 +143,11 @@ class NoInterrupts final : public rex::IGuestInterrupts {
   }
 };
 
+// The value of gpu.d3d12.adapter, a software adapter without the variable. -1 is the graphics card.
+std::string GetTestAdapter() {
+  return rex::platform::GetEnvironmentValue("REX_TEST_D3D12_ADAPTER").value_or("-2");
+}
+
 // The thread that presents, a test in place of the SDK for kTest.
 enum class Presenter : rex::u8 { kSDK, kTest };
 
@@ -212,12 +217,11 @@ class RendererApp final : public rex::test::ObjectApp<rex::codegen::ToolApp> {
         settings.SetText(rex::SettingLayer::kTitle, "gpu.xd3d.command_thread", command_thread_));
     REX_TRY_VOID(settings.SetText(rex::SettingLayer::kTitle,
                                   kD3D12 ? "gpu.d3d12.debug" : "gpu.vulkan.validation",
-                                  validation_ ? "true" : "false"));
+                                  rex::platform::GetEnvironmentValue("REX_TEST_VALIDATION")
+                                      .value_or(validation_ ? "true" : "false")));
     if (kD3D12) {
-      // -1 runs the tests on the graphics card.
-      REX_TRY_VOID(settings.SetText(
-          rex::SettingLayer::kTitle, "gpu.d3d12.adapter",
-          rex::platform::GetEnvironmentValue("REX_TEST_D3D12_ADAPTER").value_or("-2")));
+      REX_TRY_VOID(
+          settings.SetText(rex::SettingLayer::kTitle, "gpu.d3d12.adapter", GetTestAdapter()));
     }
     return GetGraphics().GetSettings().driver.SetText(
         rex::SettingLayer::kTitle, presenter_ == Presenter::kTest ? "none" : "rexgpu-xd3d");
@@ -6100,6 +6104,112 @@ REX_TEST_CASE("CPU cost of an XD3D draw", "[gpu][benchmark]") {
   BENCHMARK_ADVANCED("1000 overridden draws of 512 passed vertices")
   (Catch::Benchmark::Chronometer meter) {
     measure(meter, [&] { draw_passed(kManyVertices); });
+  };
+}
+
+// Each run is one frame. On a graphics card its time is that of the GPU, which the next frames wait
+// for. REX_TEST_VALIDATION=false turns the validation off.
+REX_TEST_CASE("GPU cost of the targets of an XD3D frame", "[gpu][benchmark]") {
+  using rex::xenos::TextureFormat;
+  constexpr int kPasses = 8;
+  constexpr rex::u32 kTextureType = 3;
+  constexpr rex::u32 kHalfFormat =
+      static_cast<rex::u32>(TextureFormat::k_16_16_16_16_FLOAT) | kColorSwizzle;
+  constexpr rex::u32 kClearStencil = 0x20;
+  constexpr rex::u32 kDepthSource = 0x4;
+  constexpr rex::u32 kResolveClearTarget = 0x100;
+  const bool is_card = GetTestAdapter() != "-2";
+  const rex::u32 width = is_card ? 3840 : kWidth;
+  const rex::u32 height = is_card ? 2160 : kHeight;
+  xd3d::RenderDevice device;
+  XD3DRendererFixture renderer(device);
+  const DrawTitleImage library;
+  renderer.RequireAttach(library);
+  PrepareDraws(device);
+  xd3d::StateManager& states = device.GetStateManager();
+  xd3d::TextureManager& textures = device.GetTextureManager();
+  kernel_xd3d::DeviceRegisters* const registers = device.GetRegisters();
+  rex::xenos::reg::RB_BLENDCONTROL blend{};
+  blend.color_srcblend = rex::xenos::BlendFactor::kOne;
+  blend.color_destblend = rex::xenos::BlendFactor::kOne;
+  blend.alpha_srcblend = rex::xenos::BlendFactor::kOne;
+  registers->blend_control0 = blend.value;
+  const auto create_surface = [&](rex::u32 format) {
+    const rex::u32 surface = textures.CreateSurface(width, height, format, 0, 0);
+    REQUIRE(surface != 0);
+    return surface;
+  };
+  const auto create_texture = [&](rex::u32 format) {
+    const rex::u32 texture =
+        textures.CreateTexture(width, height, 1, 1, 0, format, 0, kTextureType);
+    REQUIRE(texture != 0);
+    return texture;
+  };
+  const rex::u32 color = create_surface(kHalfFormat);
+  const rex::u32 depth = create_surface(kDepthFormat);
+  const rex::u32 color_texture = create_texture(kHalfFormat);
+  const rex::u32 depth_texture = create_texture(kDepthFormat);
+  // The draws of an empty strip bind the targets and cover no pixel.
+  constexpr std::array<rex::f32, 8> kEmptyStrip{};
+  const auto draw = [&](const std::array<rex::f32, 8>& strip) {
+    std::ignore = DrawPositions(device, rex::xenos::PrimitiveType::kTriangleStrip, strip);
+  };
+  const auto set_depth = [&](rex::u32 surface) {
+    states.SetDepthStencilSurface(surface);
+    rex::xenos::reg::RB_DEPTHCONTROL control{};
+    control.z_enable = surface != 0 ? 1 : 0;
+    control.zfunc = rex::xenos::CompareFunction::kLess;
+    registers->depth_control = control.value;
+  };
+  const auto clear_depth = [&](rex::f64 z) {
+    device.GetDrawManager().Clear(0, {}, kClearDepth | kClearStencil, 0, z, 0, 0);
+  };
+
+  states.SetRenderTarget(0, color);
+  BENCHMARK("8 blended passes to a half float target") {
+    ClearSurface(device, color, 0);
+    for (int i = 0; i < kPasses; ++i) {
+      draw(kTargetStrip);
+    }
+    Swap(device);
+  };
+  set_depth(depth);
+  BENCHMARK("8 clears of a depth target to 0 with a hidden pass") {
+    for (int i = 0; i < kPasses; ++i) {
+      clear_depth(0.0);
+      draw(kTargetStrip);
+    }
+    Swap(device);
+  };
+  clear_depth(1.0);
+  BENCHMARK("8 resolves of a depth target that no draw writes") {
+    for (int i = 0; i < kPasses; ++i) {
+      textures.Resolve(kDepthSource, {}, depth_texture, {}, 0, 0, {}, 1.0, 0, 0);
+      draw(kEmptyStrip);
+    }
+    Swap(device);
+  };
+  set_depth(0);
+  BENCHMARK("8 resolves of a half float target with a clear") {
+    for (int i = 0; i < kPasses; ++i) {
+      textures.Resolve(kResolveClearTarget, {}, color_texture, {}, 0, 0, {}, 1.0, 0, 0);
+      draw(kEmptyStrip);
+    }
+    Swap(device);
+  };
+  const std::array<rex::u32, 2> surfaces{AllocateTitleHeader(device), AllocateTitleHeader(device)};
+  for (const rex::u32 surface : surfaces) {
+    WriteTitleSurface(device, surface, 0, width, height);
+    device.GetMemory().GetView().TranslateVirtual<kernel_xd3d::SurfaceHeader*>(surface)->format =
+        kHalfFormat;
+  }
+  ClearSurface(device, surfaces[0], 0);
+  BENCHMARK("8 changes between two surfaces at one EDRAM base") {
+    for (int i = 0; i < kPasses; ++i) {
+      states.SetRenderTarget(0, surfaces[i % 2]);
+      draw(kEmptyStrip);
+    }
+    Swap(device);
   };
 }
 
